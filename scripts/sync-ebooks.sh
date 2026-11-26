@@ -308,35 +308,52 @@ get_pod_name() {
   return 1
 }
 
-# --- 传到 pod：管道流式传输 + 原地 sha256 校验（单次 exec 会话）---
+# --- 传到 pod：管道流式传输 + 先写 .part、pod 内校验 sha256、通过才改名（单次 exec 会话）---
 # ☠️ 刻意**不用 `kubectl cp`**（非 ASCII 文件名静默丢失）与**本地中间 tar 临时文件**。
-# 标准流管道直传，远端解包成功后立即原地计算 sha256 并输出，消除 SPDY 握手税与 Ingest 竞态。
+#
+# ☠️ **不能直接解包进 ingest 目录**（2026-11-26 修）：CWA 用 `inotifywait -r -e close_write -e moved_to`
+#    盯 ingest。流在半路断掉时 tar 照样关闭文件 → close_write 照样触发 → **截断的半截书被当成成品入库**
+#    （实测：断流后 ingest 里留下同名、但比原文件小的半截文件）。书库里清出过的截断书
+#    就长这样。所以先写 `.<名>.part`（CWA 的 ingest_processor 内置忽略 `.part`，也不会删它），
+#    pod 里算 sha256 与本地比对，**一致才 `mv` 成真名**——同目录 rename 是原子的，触发 moved_to。
+#    断流最多留下一个被忽略的 `.part`，下次重试用 `>` 覆盖。
+# 单 member 的 tar 用 `-xOf -` 解到 stdout 再重定向，才能落成我们指定的 .part 名。
+# ☠️ `COPYFILE_DISABLE=1 --no-xattrs --no-mac-metadata` **是必需的，不是降噪**：macOS tar 默认会给带
+#    隔离/来源类 xattr 的下载文件多塞一个 `._<名>` AppleDouble 成员。**本机 `tar -t` 列不出它**（macOS tar
+#    读包时会把 `._` 并回原文件），pod 里的 GNU tar 才看得见。旧写法 `-xf` 会把它当成另一本书解进 ingest、
+#    被 CWA 入库成标题以 `. ` 开头、作者 Unknown 的垃圾条目；新写法 `-xOf` 则会把它拼在书前面 → 校验必挂。
 upload_and_verify_once() {
   local file="$1" dest_dir="$2"
   local pod
   pod=$(get_pod_name) || return 1
   local filename; filename=$(basename "$file")
   local src_cksum; src_cksum=$(checksum "$file")
+  [[ -n "$src_cksum" ]] || return 1
 
-  local remote_output
-  # 单引号是刻意的：$1/$2 要由 pod 里的 sh 展开（值经 `_ "$dest_dir" "$filename"` 作为位置参数传进去），
+  local remote_output rc=0
+  # 单引号是刻意的：$1/$2/$3 要由 pod 里的 sh 展开（作为位置参数传进去），
   # 不能在本机先展开拼进命令串 —— 书名里的引号/空格/$ 会被当成 shell 语法。SC2016 在这里是误报。
+  # ⚠️ `|| rc=$?` 不能省：`set -e` 下赋值语句的命令替换失败会**直接退出整个脚本**（零输出），
+  #    重试和失败计数全成摆设（2026-11-26 实测：一批中途一本断流，脚本静默 exit 1，后面的全没传）。
   # shellcheck disable=SC2016
-  remote_output=$(tar -C "$(dirname "$file")" -cf - "$filename" 2>/dev/null | \
+  remote_output=$(COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata \
+      -C "$(dirname "$file")" -cf - "$filename" 2>/dev/null | \
     kt "$CP_TIMEOUT" exec -i -n "$NAMESPACE" -c "$CONTAINER" "$pod" -- \
-      sh -c 'tar -C "$1" -xf - && sha256sum "$1/$2"' _ "$dest_dir" "$filename" 2>/dev/null)
-  local rc=$?
-  if [[ $rc -ne 0 ]]; then
+      sh -c 'part="$1/.$2.part"
+             tar -xOf - > "$part" || { rm -f "$part"; exit 1; }
+             h=$(sha256sum "$part" | cut -d" " -f1)
+             [ "$h" = "$3" ] || { rm -f "$part"; exit 2; }
+             mv -f "$part" "$1/$2" && echo "$h"' \
+      _ "$dest_dir" "$filename" "$src_cksum" 2>/dev/null) || rc=$?
+
+  if [[ $rc -eq 2 ]]; then
+    return 2 # 校验和不匹配（pod 里已删掉 .part，未进 ingest）
+  elif [[ $rc -ne 0 ]]; then
     # 若失败可能是 Pod 重启/漂移，失效缓存供重试
     CACHED_POD_NAME=""
     return 1
   fi
-
-  local remote_cksum
-  remote_cksum=$(echo "$remote_output" | awk '{print $1}')
-  if [[ -z "$remote_cksum" || "$src_cksum" != "$remote_cksum" ]]; then
-    return 2 # 校验和不匹配
-  fi
+  [[ "$remote_output" == "$src_cksum" ]] || return 2
   return 0
 }
 
@@ -347,8 +364,8 @@ upload_and_verify() {
 
   while (( attempt < RETRY_COUNT )); do
     ((++attempt))
-    upload_and_verify_once "$file" "$dest"
-    rc=$?
+    rc=0
+    upload_and_verify_once "$file" "$dest" || rc=$?   # ⚠️ 裸调用在 set -e 下失败即退出整个脚本
     [[ $rc -eq 0 ]] && break
     [[ $attempt -lt $RETRY_COUNT ]] && sleep $(( attempt * 3 ))
   done
@@ -659,10 +676,9 @@ do_upload() {
       continue
     fi
 
-    # 流式传输 + 原地原子校验
-    local rc=1
-    upload_and_verify "$file" "$DEST_DIR"
-    rc=$?
+    # 流式传输 + pod 内校验后原子改名
+    local rc=0
+    upload_and_verify "$file" "$DEST_DIR" || rc=$?   # ⚠️ 同上：不加 || 则一本失败整批中止
     if [[ $rc -eq 0 ]]; then
       echo -e "${GREEN}✅${NC}"
       ((++success_count))

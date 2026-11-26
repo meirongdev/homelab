@@ -1,6 +1,6 @@
 # calibre-web 电子书同步
 
-> Last updated: 2026-11-10
+> Last updated: 2026-11-26
 >
 > ☠️ **calibre 全家在 oracle-k3s**（2026-08-03 迁走），脚本默认 `--context oracle-k3s`；
 > 别按「homelab 的书库」去规划。本文是这个流程的真相源，`scripts/README.md` 不再复制它。
@@ -44,6 +44,20 @@
 三条共同点：**没有任何一条会报错**，都只是让结果变空或变错。所以改这个脚本后
 必须真跑一轮 `--check` 看分类数对不对，`bash -n` 通过不算验证过。
 
+### ☠️ 2026-11-26 修掉的三个缺陷（一个静默中止、两个往书库里塞坏条目）
+
+| 缺陷 | 症状 | 判据 |
+|---|---|---|
+| 远端 `tar -C ingest -xf -` **直接解包进 ingest** | 断流时 tar 照样关闭文件 → CWA 的 `inotifywait -e close_write` 照样触发 → **半截书入库**；重跑时它又因「已在 ingest」被跳过 | 断流后 ingest 里留下的是**同名、但比原文件小**的半截文件；书库里清出过的截断书就是这个形状 |
+| `upload_and_verify …; rc=$?` 与 `remote_output=$(…)` 在 `set -e` 下是裸命令 | **第一次传输失败就整个脚本 exit 1、零输出**，重试循环和「❌ 失败」计数从没执行过 | 一批书传到中途有一本断流，脚本就静默退出，后面的全没传，输出里也没有失败行 |
+| 本机 tar 没加 `COPYFILE_DISABLE=1 --no-xattrs` | macOS tar 给带隔离/来源 xattr 的下载文件多塞一个 `._<名>` AppleDouble 成员，被解进 ingest **当成另一本书入库** | 书库里出现标题以 `. ` 开头、作者 Unknown、只有几百字节的条目。**本机 `tar -t` 列不出 `._` 成员**（macOS tar 读包时把它并回原文件），要用 pod 里的 GNU tar 看 |
+
+现在的做法：本机 tar 一律带 `COPYFILE_DISABLE=1 --no-xattrs --no-mac-metadata`；pod 里先写 `.<名>.part`（CWA `ingest_processor` 内置忽略 `.part` 扩展名、也不删它），
+在 pod 内算 sha256 与本地比对，**一致才 `mv` 成真名**（同目录 rename 原子，触发 `moved_to`）；
+不一致或断流就删掉 `.part`、按 `RETRY_COUNT` 重试。调用处一律 `|| rc=$?`。
+验收（2026-11-26，对 pod 内临时目录）：正常 → rc=0 且只有真名文件；校验和不符 → rc=2、目录为空；
+人为截断流 → rc=1、目录为空，且脚本继续跑下一本。
+
 ## K8s CronJob
 
 ⚠️ **calibre 全家 2026-08-03 迁到 oracle-k3s**，这个 CronJob 跟着走了：清单与集群都变了。
@@ -72,7 +86,7 @@ kubectl --context oracle-k3s -n personal-services get cronjob ebook-sync-monitor
 ## 传输流程
 
 ```
-本机 ~/Downloads/books/ ──(tar | kubectl exec -i + sha256 校验)──→ pod /cwa-book-ingest/ ──→ calibre-web 自动入库
+本机 ~/Downloads/books/ ──(tar | kubectl exec -i)──→ pod /cwa-book-ingest/.<名>.part ──(pod 内 sha256 一致才 mv)──→ /cwa-book-ingest/<名> ──→ calibre-web 自动入库
 ```
 
 ## 去重
