@@ -1,6 +1,6 @@
 # Calibre 元数据 — 覆盖率、污染与回补机制（架构事实）
 
-> Last updated: 2026-11-10
+> Last updated: 2026-11-26
 > Status: 生效事实
 > Scope: calibre 书库（oracle-k3s `personal-services`）的元数据现状、已知污染、
 > 回补作业的设计与判据，本文是 source of truth。书库本身的存储/备份口径见
@@ -87,7 +87,7 @@ EPUB 取 OPF 元数据 → spine 前部正文（命中约一半），PDF 取前 
 | `…Best Practices (Md Johirul Islam)` | 作者名 | 去掉才命中 | correct D 类删 |
 | `…Organizations (Casey Sisterson's Library)` | 收藏标记 | 保留才命中 | correct D 类删 |
 | `What to Do (and NOT Do) in 75+…` | 书名的一部分 | 保留 | **删了就毁了书名** |
-| `An Illustrated Guide to AI Agents (for . .)` | 下载源水印 | 去掉 | 匿名的 `(for . .)` 剥掉，具名的 `(for Raymond Rhine)` 历来保留 |
+| `An Illustrated Guide to AI Agents (for . .)` | 下载源水印 | 去掉 | 一律剥掉：匿名的 `(for . .)` 与具名的 `(for Raymond Rhine)` 都是（2026-11-26 定，此前具名的保留） |
 
 backfill 两个变体都试、取过门的那个。correct D 类唯一可靠的判据：拿 ISBN 查回权威书名，
 **括号内容在权威书名里出现过半就保留**。☠️ 水印是本地文件名里就带着的，**不是 CWA 导入
@@ -223,6 +223,20 @@ kubectl --context oracle-k3s -n personal-services exec deploy/calibre-web -c cal
 
 ⚠️ 集群里的 correct / backfill / llm 作业都用 sqlite 直接写库，**完全不刷 sidecar**；backfill 每周自动跑，
 sidecar 因此持续漂移，跑完要重新同步一遍。
+
+☠️ **作业改书名还留下另外两处旧名：书目录 / 文件名，和书文件内嵌的标题**。calibre-web 显示的是 DB，
+看着已经修好；但书一下载到阅读器，显示的是文件内嵌的那个，水印、文件名式书名都还在。
+2026-11-26 查出一批 DB 书名早已干净、这两处仍带 `(for …)` 的书，都是此前 correct 作业改的名。
+correct 改过书名后，用 calibre API 补齐（pod 内以 abc 身份跑 `calibre-debug -e`）：
+
+```python
+d.update_path(set(ids))      # 按 DB 书名重命名目录和文件；和 mark_as_dirty 一样要 set
+d.embed_metadata(ids)        # 走 API 实测能写进 EPUB/PDF，不像上面的 calibredb 子命令
+d.mark_as_dirty(set(ids)); d.dump_metadata(ids)
+```
+
+核验别信这几个调用自己的输出：EPUB 读 zip 里 OPF 的 `dc:title`，PDF 用
+`LD_LIBRARY_PATH=/app/calibre/lib /app/calibre/bin/pdfinfo` 读 `Title:`，再搜水印。
 
 ⚠️ 值取自**书本身**（`pdftotext -f 1 -l 4` 取版权页 / EPUB 的
 `toc.ncx`·`nav.xhtml`），不要凭记忆也不要照抄文件名（文件名里的 `Sana Aburass` 在扉页上是
