@@ -1,0 +1,50 @@
+# 夜备 pg_dump 的数据库凭据（2026-12-02 起）：Vault 动态凭据，一个用户 dump apps-pg 上全部租户库。
+# 领到的用户（v-backup-homelab-…，VALID UNTIL 7 天后）属于 backup_reader 属主组：
+# pg_read_all_data + 各租户库 CONNECT，只读，登录即 SET ROLE backup_reader。
+# 之前每个库各用一份租户自己的静态口令（restic-backup / blogstats-pg 两个 ExternalSecret 里那几把），
+# 租户属主组改 NOLOGIN 之后那些就不能再用了。
+# ESO 每 48h 换一次；CronJob 每晚新起 pod，天然读到最新的 Secret，不需要 Reloader。
+# 挂载方式见 cronjob-patch.yaml 的 creds-pg（optional：没同步出来时只跳过 PG 段，不拖垮整条夜备）。
+# Vault 侧（k8s 认证 role db-backup → 只能读 database/creds/backup-homelab）：vault/terraform/database.tf。
+# 决策：docs/decisions/vault-dynamic-db-credentials.md
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-db-backup
+  namespace: backup
+# 只给 ESO 拿来换 Vault token；不挂进任何 pod。
+automountServiceAccountToken: false
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: VaultDynamicSecret
+metadata:
+  name: backup-pg
+  namespace: backup
+spec:
+  path: database/creds/backup-homelab
+  method: GET
+  provider:
+    server: http://vault.vault.svc.cluster.local:8200
+    auth:
+      kubernetes:
+        mountPath: kubernetes
+        role: db-backup
+        serviceAccountRef:
+          name: vault-db-backup
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: backup-pg
+  namespace: backup
+spec:
+  refreshInterval: 48h
+  target:
+    name: backup-pg
+    creationPolicy: Owner
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: VaultDynamicSecret
+          name: backup-pg
