@@ -60,7 +60,8 @@
         mode: "0755"
 
     # 版本取自 M5 当时实际在用的：node/go/pnpm 是 brew 的，java/maven/gradle 是 sdkman 的，
-    # python 3.13 是用 uv 装过的那个。rust 走 rustup（mise 的 core:rust 复用 ~/.rustup）。
+    # python 起初是 uv 装过的 3.13，2026-11-27 升到当时最新的稳定版 3.15。
+    # rust 走 rustup（mise 的 core:rust 复用 ~/.rustup）。
     - name: Write the global mise config
       ansible.builtin.copy:
         dest: ~/.config/mise/config.toml
@@ -80,7 +81,7 @@
           pnpm = "10"
           bun = "1"
           go = "1.27"
-          python = "3.13"
+          python = "3.15"
           java = "temurin-25"
           maven = "3.9"
           gradle = "9"
