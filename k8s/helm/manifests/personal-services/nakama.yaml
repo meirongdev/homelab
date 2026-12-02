@@ -25,13 +25,46 @@
 # 状态全在 Postgres：**没有 PVC**。库是共享实例 databases/apps-pg 的第三个租户
 # （litellm / multica / nakama），备份靠 backup/overlays/homelab/backup-script.yaml
 # 的 2e) 段 pg_dump —— H4 看不见"实例里多了个库"，那一行是唯一的保命绳。
+# 连库用**动态凭据**（2026-12-02 起，不再用 Vault KV 里的 db_password）：ESO 每次刷新都向 Vault
+# 领一个新的 PG 用户（v-nakama-…，VALID UNTIL 7 天后），它属于 nakama 属主组、登录即 SET ROLE nakama，
+# migrate 建的表照旧归 nakama。Secret 带 reloader.stakater.com/watch 标签，一换 Reloader 就滚动重启。
+# Vault 侧（k8s 认证 role db-nakama → 只能读 database/creds/nakama）：vault/terraform/database.tf。
+# 泄漏处置：vault lease revoke -prefix database/creds/nakama，再给 nakama-config 打 force-sync 注解。
+# 决策：docs/decisions/vault-dynamic-db-credentials.md
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-db-nakama
+  namespace: personal-services
+# 只给 ESO 拿来换 Vault token；不挂进任何 pod。
+automountServiceAccountToken: false
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: VaultDynamicSecret
+metadata:
+  name: nakama-db
+  namespace: personal-services
+spec:
+  path: database/creds/nakama
+  method: GET
+  provider:
+    server: http://vault.vault.svc.cluster.local:8200
+    auth:
+      kubernetes:
+        mountPath: kubernetes
+        role: db-nakama
+        serviceAccountRef:
+          name: vault-db-nakama
+---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: nakama-config
   namespace: personal-services
 spec:
-  refreshInterval: "1h"
+  # ⚠️ 每次刷新都会领一个新的 DB 用户并触发一次重启，所以从 1h 放宽到 48h（凭据 TTL 7 天）。
+  #    代价：下面那些 KV 里的 key 改了不再一小时内生效 —— 改完给本对象打 force-sync 注解。
+  refreshInterval: "48h"
   secretStoreRef:
     name: vault-backend
     kind: ClusterSecretStore
@@ -46,6 +79,11 @@ spec:
     #    （Nakama **不读环境变量**配置 —— 只有 flag 和 YAML 两条路，2026-08-25 查 --help 确认。）
     template:
       engineVersion: v2
+      metadata:
+        labels:
+          # Reloader 只 watch 带这个标签的 Secret：它一变（48h 换一次 DB 凭据，或 force-sync）
+          # 就滚动重启 nakama，因为 config.yml 只在启动时读一次（k8s/helm/values/reloader.yaml）。
+          reloader.stakater.com/watch: "true"
       data:
         config.yml: |
           name: nakama-homelab
@@ -55,8 +93,9 @@ spec:
             format: JSON
           database:
             # ⚠️ 不是 URL！格式是 `user:pass@host:port/dbname`，前面加 postgres:// 会连不上。
+            # username / password 来自下面 dataFrom 的 VaultDynamicSecret（动态凭据）。
             address:
-              - "nakama:{{ .db_password }}@apps-pg.databases.svc:5432/nakama"
+              - "{{ .username }}:{{ .password }}@apps-pg.databases.svc:5432/nakama"
           socket:
             # ☠️ **这个值不是密钥，是契约常量，必须与游戏客户端里的一致。**
             #    它跟着 web 制品公开发布（任何人都能从页面里把它取出来），所以按
@@ -95,9 +134,14 @@ spec:
   #    （2026-08-25 从 3.40.0 的 --help 逐条抄的实际默认值，不是从文档猜的。）
   #    `socket.server_key` 曾经也在这张表里，2026-08-27 移出去了 —— 它是公开常量，
   #    见上面 socket 段的说明。别"顺手"把它挪回 Vault。
+  # DB 凭据：每次刷新新领一个（键名 username / password，与下面的 KV 键不冲突）。
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: VaultDynamicSecret
+          name: nakama-db
   data:
-    - secretKey: db_password
-      remoteRef: { key: homelab/nakama, property: db_password }
     - secretKey: session_encryption_key
       remoteRef: { key: homelab/nakama, property: session_encryption_key }
     - secretKey: session_refresh_encryption_key
@@ -128,11 +172,10 @@ spec:
       labels:
         app: nakama
       annotations:
-        # config.yml 是**整份配置**（含 DB 地址与全部密钥），改 Vault → ESO 刷新后
-        # pod 不会自己重启（挂的是 Secret 卷，且进程只在启动时读一次）。
-        # 轮换任何一个 key 之后必须 `kubectl rollout restart deployment/nakama -n personal-services`。
+        # config.yml 是**整份配置**（含 DB 地址与全部密钥），进程只在启动时读一次。2026-12-02 起
+        # Secret 变了由 Reloader 重启（nakama-config 带 watch 标签），不再需要手工 rollout restart。
         # 这里不放 checksum：Secret 的内容不在 git 里，算不出稳定的 hash。
-        reloader-note: "rotate a key in Vault -> rollout restart required"
+        reloader-note: "nakama-config changes are rolled out by Reloader"
     spec:
       # priorityClassName 刻意**不设**（默认 0）：这是公网服务，`bulk`(-10) 会让它成为
       # 节点吃紧时第一个被驱逐的东西 —— 对用户会碰到的服务来说方向是反的
