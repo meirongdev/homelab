@@ -29,7 +29,15 @@
 >       ✅ 2026-12-02 另做：ZITADEL 默认登录策略开 `forceMfa` + `forceMfaLocalOnly`（`configure-login-policy.sh`）。
 >       🚧 阶段 3（homelab）：PG 侧 `vault` / `backup_reader` 已建（ADMIN 不 INHERIT/SET），Vault `database/` 引擎 20 个对象
 >          已 apply 并 rotate-root；直连实测机制成立：领到的 `v-blogstats-…` VALID UNTIL 7 天、登录后
->          `current_user = blogstats`、事务内建表属主是 `blogstats`、吊销后 PG 角色消失。试点 blog-stats-rollup 推送中。
+>          `current_user = blogstats`、事务内建表属主是 `blogstats`、吊销后 PG 角色消失。
+>       ✅ 阶段 3 已切换（全部经 pg_stat_activity 核实会话来自 `v-<role>-…`、属主不变、日志无报错）：
+>          blog-stats-rollup（试点，另做了完整的泄漏演练：吊销 → force-sync → 新用户 → 作业成功）、nakama、multica、
+>          LiteLLM（readiness `db: connected`）、homelab 夜备（手动跑一轮：四个库 pg_dump + restic 快照成功）。
+>          Reloader 改为按 Secret 标签触发（multica 的 chart 加不了注解）。⚠️ 首次打标签的那次更新不会触发重启
+>          （见 `k8s/helm/values/reloader.yaml`），LiteLLM 是靠一次 force-sync 换上的。
+>       🚧 Grafana：kube-prometheus-stack 的同步被 Kyverno 拦了两个月（hook Job 缺 resources，`000b281` 已修），
+>          第一步（数据源移出 values）待这次同步落地，第二步（sidecar 读 ESO 渲染的数据源）随后。
+>       ⏳ 各租户属主组改 NOLOGIN、删 KV 旧口令：等一个刷新周期（48h）后再做。
 > 关联: [vault-human-access-oidc](../decisions/vault-human-access-oidc.md) ·
 >       [vault-dynamic-db-credentials](../decisions/vault-dynamic-db-credentials.md) · ROADMAP #23
 

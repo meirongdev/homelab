@@ -6,6 +6,10 @@
 # 为什么不用工作负载注解：chart 管的 Deployment 往往加不了注解（multica 0.7.0 的 backend 就没有这个口子），
 # 而标签打在 ESO 渲染的 Secret 上（ExternalSecret 的 target.template.metadata.labels），哪种消费方都一样。
 # 这也是边界：没打标签的 Secret 变了，Reloader 一概不管。
+# ⚠️ 首次给一个已存在的 Secret 打上这个标签的那次更新，Reloader 看到的是 Add 事件（它只 list/watch 带标签的对象，
+#    打标签 = 对象「新出现」），而 reloadOnCreate=false 不处理 Add —— 所以**切换当次不会重启**。2026-12-02 LiteLLM
+#    就是这样（nakama / multica 碰巧被 ESO 连写了两次才触发）。切换后给 ExternalSecret 打一次 force-sync 注解，
+#    之后每次 48h 的刷新都是 Update 事件，正常触发。
 
 image:
   repository: ghcr.io/stakater/reloader
