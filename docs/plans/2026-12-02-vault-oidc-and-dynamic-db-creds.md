@@ -1,7 +1,7 @@
 # Vault 人员 OIDC 接入与应用数据库动态凭据：执行方案
 
 > 日期: 2026-12-02
-> 状态: 🚧 实施中（阶段 0–1 ✅；阶段 2 已切换，观察期到 2026-12-09；阶段 3 进行中）
+> 状态: 🚧 实施中（阶段 0–1 ✅；阶段 2 已切换，观察期到 2026-12-09；阶段 3–4 已上线，收尾待一个刷新周期）
 > 结论: 两份 ADR 的执行顺序。阶段 0–2 处理人员访问：开 audit、建 `vault/terraform/` → 人员 OIDC（ZITADEL）
 >       → 两边 ESO 不再用 root token → 吊销 root。阶段 3–4 处理数据库：先 homelab 后 oracle，
 >       接入 Vault database 引擎 + ESO `VaultDynamicSecret` + Reloader。每个阶段都能单独回滚；
@@ -35,9 +35,14 @@
 >          LiteLLM（readiness `db: connected`）、homelab 夜备（手动跑一轮：四个库 pg_dump + restic 快照成功）。
 >          Reloader 改为按 Secret 标签触发（multica 的 chart 加不了注解）。⚠️ 首次打标签的那次更新不会触发重启
 >          （见 `k8s/helm/values/reloader.yaml`），LiteLLM 是靠一次 force-sync 换上的。
->       🚧 Grafana：kube-prometheus-stack 的同步被 Kyverno 拦了两个月（hook Job 缺 resources，`000b281` 已修），
->          第一步（数据源移出 values）待这次同步落地，第二步（sidecar 读 ESO 渲染的数据源）随后。
->       ⏳ 各租户属主组改 NOLOGIN、删 KV 旧口令：等一个刷新周期（48h）后再做。
+>       ✅ Grafana：数据源移出 chart values（顺带修了 kube-prometheus-stack 被 Kyverno 拦了两个月的同步：
+>          hook Job 缺 resources，`000b281`），再由 sidecar 热加载 ESO 渲染的动态凭据数据源；health OK，Grafana 没重启。
+>       ✅ 阶段 4（oracle）：Reloader；ClusterMesh global service `apps-pg-vault`（vault-0 → oracle apps-pg 可达）；
+>          `oracle-apps-pg` 连接已 rotate-root、直连实测通过；miniflux 已切换（会话只剩 `v-miniflux-…`，14 张表属主不变）；
+>          oracle 夜备 miniflux 段已切换（手动跑一轮验证中）。
+>       ✅ 泄漏处置 `just vault db-revoke` + [runbook](../runbooks/db-credential-leak.md)；`ExternalSecretNotReadyLong`（24h critical）+ promtool 单测。
+>       ⏳ 2026-12-04 之后（一个 48h 刷新周期）：各租户属主组改 NOLOGIN、删 Vault KV 里的旧口令、
+>          initdb 脚本改建 NOLOGIN 属主；oracle 的 miniflux 先确认 CNPG 是否还按 `apps-pg-miniflux-app` 调和口令。
 > 关联: [vault-human-access-oidc](../decisions/vault-human-access-oidc.md) ·
 >       [vault-dynamic-db-credentials](../decisions/vault-dynamic-db-credentials.md) · ROADMAP #23
 
@@ -66,8 +71,8 @@
 | 0 | `vault/terraform/` 骨架，导入现有配置；开 audit | 新增 audit 设备 | `vault audit disable stdout/` | ✅ |
 | 1 | 人员 OIDC | ZITADEL `Vault` 项目 / 角色 / 应用；Vault `oidc/` 挂载与两档 policy | `vault auth disable oidc` | ✅ |
 | 2 | ESO 不再用 root → 吊销 root | 两边 ClusterSecretStore（git push）；`jwt-oracle/` 挂载；吊销 root | ClusterSecretStore 改回 token 认证（用 generate-root 新生成的 token） | 🚧 已切换，待吊销 root |
-| 3 | homelab 动态凭据 | Reloader、`database/` 引擎、逐租户切换 | 该租户切回 KV 口令，属主组恢复 LOGIN | 🚧 |
-| 4 | oracle 动态凭据 | global service、miniflux、oracle 备份 | 同上 | ⏳ |
+| 3 | homelab 动态凭据 | Reloader、`database/` 引擎、逐租户切换 | 该租户切回 KV 口令，属主组恢复 LOGIN | 🚧 已切换，待 NOLOGIN |
+| 4 | oracle 动态凭据 | global service、miniflux、oracle 备份 | 同上 | 🚧 已切换，待 NOLOGIN |
 
 ## 3. 阶段 0：audit + Terraform 骨架
 

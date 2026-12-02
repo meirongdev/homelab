@@ -1,6 +1,6 @@
 # Storage & Backup — 存储与备份
 
-> Last updated: 2026-11-09
+> Last updated: 2026-12-02
 > Status: 生效事实
 >
 > 双集群存储布局（可写卷全 `local-path` + 媒体只读 NFS）、NFS 退役的确切范围、
@@ -106,9 +106,9 @@ CI 的 H4（`scripts/check-manifests.py`，见 [manifest-safety-checks.md](manif
 
 | 数据 | 来源 | 备份归属靠什么 |
 |---|---|---|
-| `apps-pg-1` · `zitadel-pg-1` | CNPG operator 按 `Cluster` CR 生成 | `backup/overlays/oracle/backup-script.yaml` 的逐库 `pg_dump`，加租户必须手工加一行 |
+| `apps-pg-1` · `zitadel-pg-1` | CNPG operator 按 `Cluster` CR 生成 | `backup/overlays/oracle/backup-script.yaml` 的逐库 `pg_dump`，加租户必须手工加一行。miniflux 那段用 Vault 动态凭据（`backup_reader` 属主组，`backup-pg` ExternalSecret）；zitadel 那段仍用静态口令 |
 | `multica-backend-uploads` | 上游 OCI chart `multica` 生成 | `backup/overlays/homelab/backup-script.yaml` 整目录纳入；失败只 warn 不中断夜备，要定期核 `restic ls` 里真有它 |
-| homelab `apps-pg` 的 `litellm`/`multica`/`nakama`/`blogstats` 四个库 | 清单里的 `apps-pg-data-local`（走 `BACKUP_EXEMPT`） | 同一脚本 2c)–2f) 逐库 `pg_dump`，加库必须手工加一行。`nakama`、`blogstats` 没有 PVC，那两行是唯一备份；`blogstats` 丢了不能重算（上游 Cloudflare 按 path 只留 8 天） |
+| homelab `apps-pg` 的 `litellm`/`multica`/`nakama`/`blogstats` 四个库 | 清单里的 `apps-pg-data-local`（走 `BACKUP_EXEMPT`） | 同一脚本 2c)–2f) 逐库 `pg_dump`，加库必须手工加一行（并给 `backup_reader` 授 CONNECT）。凭据是一个 Vault 动态用户（`backup_reader` 属主组，`/creds-pg`）。`nakama`、`blogstats` 没有 PVC，那两行是唯一备份；`blogstats` 丢了不能重算（上游 Cloudflare 按 path 只留 8 天） |
 | `aiven/terraform` 的 free-tier PostgreSQL | 外部托管，不在任何集群 | 无，默认可丢弃；真要存东西之前先在本表登记归属 → [aiven/README.md](../../aiven/README.md) |
 | 全部 terraform root 的 state | R2 私有桶 `homelab-tfstate`，不在任何集群 | 不进 restic；R2 没有对象版本，只有执行机本地的改动前快照 `.tfstate-snapshots/`。丢了就是逐资源 import → [terraform-state.md](terraform-state.md) |
 

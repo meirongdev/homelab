@@ -1,7 +1,7 @@
 # 应用数据库凭据：Vault 动态凭据 + ESO `VaultDynamicSecret`，泄漏处置不再手工轮换
 
 > 日期: 2026-12-02
-> 状态: 📐 已定，待实施（[plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md) 阶段 3–4；前置是同一 plan 的阶段 2：ESO 不再用 root token）
+> 状态: 🚧 已上线（2026-12-02：两边全部租户与夜备已切换并逐个核实；各租户属主组改 NOLOGIN、删 KV 旧口令待一个刷新周期后做，进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)）
 > 关联：[shared-postgres-platform](shared-postgres-platform.md) · [vault-human-access-oidc](vault-human-access-oidc.md) ·
 > [storage.md](../reference/storage.md)（备份）
 

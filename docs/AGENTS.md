@@ -74,6 +74,7 @@ TF state `terraform-state.md`（走 `just tf`）。
   轻量无状态 → oracle）。⚠️ 两边都不宽裕，requests 按实测填，别照搬上游。
 - 新服务的硬性要求（错了通常静默失效）：arm64 先确认镜像有 `linux/arm64` 并钉**多架构 index digest** ·
   同 ns 后端**不需要** ReferenceGrant（真跨 ns 才要，写 `v1beta1`）· 可写 PVC 一律 `local-path` ·
+  要 apps-pg 的库：凭据走 Vault 动态凭据（`vault/terraform/database.tf` 加 role/消费方 + `VaultDynamicSecret`，Secret 打 `reloader.stakater.com/watch` 标签），别往 KV 写口令 ·
   oracle 密钥放 `secret/oracle-k3s/<service>` · 非核心挂 `priorityClassName: bulk`。
 - ⚠️ **判断内存余量看 `free -m` 的 available 或 `rssBytes`，别信 `kubectl top node`**（requests 只是申报）。
   → [k8s-qos-resource-management.md](reference/k8s-qos-resource-management.md)

@@ -63,6 +63,7 @@
 - 本地 `.env` 仅用于 bootstrap token（gitignore）。
 - **Vault 的结构性配置在 `vault/terraform/`**（认证方式、policy、audit；KV 的值不在里面）。人员走 ZITADEL OIDC 两档 policy（[identity.md](identity.md)）；
   root token 的退场进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)。
+- **应用数据库凭据是 Vault 动态凭据**（2026-12-02 起，两边 `apps-pg` 的全部租户与夜备；`zitadel-pg` 刻意除外）：ESO `VaultDynamicSecret` 每 48h 领一个 7 天过期的新 PG 用户，Reloader 按 Secret 标签重启消费方。泄漏处置 `just vault db-revoke`（[runbook](../runbooks/db-credential-leak.md)）。
 - **audit**（2026-12-02 起）：`stdout/` 设备 → otel filelog → Loki，密钥值是 HMAC。⚠️ 这是「fail-open」约束的有意例外：
   Vault 的 audit 是 fail-closed，所有设备都写不进时拒绝一切请求（理由见 [ADR](../decisions/vault-human-access-oidc.md)）。
 - **Terraform state 是 Vault 之外另一处成规模的明文密钥**（两台 VM 的 cloud-init 用户密码、Tailscale 预授权 key、Aiven 服务的连接信息与密码；Cloudflare/Oracle 那三个 root 没有）：

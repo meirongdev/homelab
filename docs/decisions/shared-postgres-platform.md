@@ -186,6 +186,8 @@ bookworm(glibc)，跨 libc 搬 PGDATA 的排序规则不安全。逻辑恢复顺
 
 - 新增数据库租户的流程变成：`Database` CR + `DatabaseRole` CR（都在 `databases` ns）
   + 应用侧一条 ESO 模板 + 备份脚本加一行。
+  ⚠️ 2026-12-02 起凭据改为 Vault 动态凭据，流程多了「属主组 + `vault/terraform/database.tf` 的 role 与消费方 +
+  `VaultDynamicSecret` + 给 `backup_reader` 授 CONNECT」，不再往 Vault KV 写口令：见 [vault-dynamic-db-credentials](vault-dynamic-db-credentials.md)。
 - 内存基本持平：少一个 exporter sidecar，多一个 CNPG instance manager。本次不是为省内存做的
   （省内存的真正大头是应用侧，例如 stirling-pdf 实测 633Mi）。
 
