@@ -30,6 +30,9 @@ variable "homelab_pg_vault_bootstrap_password" {
 
 locals {
   db_cred_ttl = 7 * 24 * 3600 # ESO 每 48h 换一次，最坏情况能扛 5 天的 Vault 宕机
+  # ESO 拿来领凭据的登录 token 的寿命。☠️ 必须比 db_cred_ttl 长：租约挂在领它的 token 上，
+  # token 过期时 Vault 会连带吊销它名下的全部租约（不管租约自己还剩多久）。多给 1 天余量。
+  db_login_token_ttl = 8 * 24 * 3600
 
   # homelab apps-pg：Vault role → PG 里的属主组。属主组都要先 GRANT <属主> TO vault
   # WITH ADMIN TRUE, INHERIT FALSE, SET FALSE（apps-pg.yaml 的 initdb 里有同样的 SQL）。
@@ -114,7 +117,10 @@ resource "vault_kubernetes_auth_backend_role" "db" {
   bound_service_account_names      = ["vault-db-${each.key}"]
   bound_service_account_namespaces = [each.value.namespace]
   token_policies                   = [vault_policy.db[each.key].name]
-  token_ttl                        = 600
+  # ☠️ 必须 ≥ 凭据 TTL：Vault 的租约挂在「领它的那个 token」上，token 过期 = 名下租约全部吊销。
+  #    2026-12-02 首版写的 600s，结果每个凭据领到 10 分钟就被吊销、会话被断，所有消费方一起掉线。
+  token_ttl     = local.db_login_token_ttl
+  token_max_ttl = local.db_login_token_ttl
 }
 
 # ── oracle-k3s 的 apps-pg（CNPG）────────────────────────────────────────────
@@ -202,6 +208,7 @@ resource "vault_jwt_auth_backend_role" "db_oracle" {
   bound_subject   = "system:serviceaccount:${each.value.namespace}:vault-db-${each.key}"
   bound_audiences = ["vault"]
   token_policies  = [vault_policy.db_oracle[each.key].name]
-  token_ttl       = 600
-  token_max_ttl   = 600
+  # ☠️ 同上：必须 ≥ 凭据 TTL，否则 token 一过期，它领的凭据就被吊销。
+  token_ttl     = local.db_login_token_ttl
+  token_max_ttl = local.db_login_token_ttl
 }
