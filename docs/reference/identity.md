@@ -112,6 +112,13 @@ Vault 侧配置全在 `vault/terraform/`（`oidc.tf`、`policies/`），入口 `
 `configure-oidc-app.sh` 注册、creds 进 Vault）→ 应用。仓库里没有现成模板，上一份配置脚本随旧 LLM 网关
 退役删在 `2380d6a`，可从 git 取回参考。
 
+## MFA
+
+2026-12-02 起 instance 默认登录策略 `forceMfa` + `forceMfaLocalOnly`：**用户名/密码登录必须有第二因子**
+（OTP 或 U2F，首次登录时引导注册，不能跳过）；经 GitHub 这类外部 IdP 登录的不要求，靠 GitHub 自己的 2FA。
+由 `zitadel/scripts/configure-login-policy.sh` 幂等下发（只改这两个字段，其余原样回写）。
+起因是 Vault 的人员登录改走 ZITADEL 后，`vault-admin` 几乎等于 root，而 Vault 在公网。
+
 ## GitHub 社交登录（联邦 IdP）
 
 - GitHub 是 ZITADEL **instance 级外部 IdP**，所有 ZITADEL-OIDC 应用自动有 "Sign in with GitHub"，

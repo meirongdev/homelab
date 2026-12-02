@@ -53,6 +53,7 @@
 - **单一 IdP** `auth.meirong.dev`（oracle-k3s），无共享入口层 SSO：每个服务要么公开、要么原生 ZITADEL OIDC（Grafana / Miniflux / ArgoCD / Vault，client 由 `zitadel/scripts/*.sh` 幂等下发，creds 经 Vault→ESO，本地账号保留为后备；Vault 的后备是 token 登录）、要么自带认证。
 - **刻意公开无认证**：`pdf.meirong.dev`(BentoPDF，纯客户端 WASM，文件不出浏览器)、`draw.meirong.dev`(Excalidraw)。
 - **GitHub 联邦锁定注册**：`isCreationAllowed/isAutoCreation=false` + `autoLinking=EMAIL`，GitHub 身份只能按已验证邮箱链接到既有用户。
+- **MFA**（2026-12-02 起）：密码登录强制第二因子（`forceMfaLocalOnly`），GitHub 登录靠 GitHub 自己的 2FA（[identity.md](identity.md)）。
 - 部署形态与各 app 接入的唯一真相源是 [identity.md](identity.md)。
 
 ## 4. 密钥管理 (Secrets) — Vault + ESO
