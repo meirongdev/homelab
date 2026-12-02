@@ -1,9 +1,9 @@
 ---
-# Reloader — homelab 实例：Secret 内容一变，就滚动重启**声明了注解**的 Deployment。
+# Reloader — homelab 实例：带 `reloader.stakater.com/watch: "true"` 标签的 Secret 内容一变，
+# 就滚动重启引用它的 Deployment / StatefulSet。
 # 为什么要它：应用数据库的动态凭据每 48h 换一次（docs/decisions/vault-dynamic-db-credentials.md），
 # 而口令在环境变量 / 启动时读一次的配置文件里，不会热更新；Secret 换了 pod 不重启，旧凭据 7 天后
-# 到期应用就断。只认显式注解 `secret.reloader.stakater.com/reload: <secret 名>`
-# （autoReloadAll=false、不看 ConfigMap），不会去碰没打注解的工作负载。
+# 到期应用就断。没打标签的 Secret、ConfigMap、CronJob / Job 一概不管（取舍见 values 文件头）。
 # Chart: stakater/reloader · Values: k8s/helm/values/reloader.yaml · ns: k8s/helm/manifests/reloader/
 apiVersion: argoproj.io/v1alpha1
 kind: Application

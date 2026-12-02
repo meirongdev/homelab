@@ -67,6 +67,8 @@ v2.6.0 的 `generators/v1/vault/vault.go` 里 `Cleanup` 是空函数，生成器
 1. **TTL 7d，ESO `refreshInterval: 48h`**。最坏情况（Vault 恰好在一次刷新之前挂掉）下，能扛 5 天的 Vault 宕机。
    今天 Vault 挂了只是 Secret 不更新；以后挂的时间超过「TTL − 刷新间隔」，所有纳入的库都会认证失败。
 2. **两个集群都装 Stakater Reloader**：口令在环境变量里不会热更新，Secret 换了而应用不重启，旧凭据一到期应用就断。
+   触发方式按 **Secret 的标签**（`reloader.stakater.com/watch: "true"`，由 ExternalSecret 的模板打上），
+   不按工作负载注解：chart 管的 Deployment 常常没有加注解的口子（multica 0.7.0 就没有）。
    代价是每个用库的 Deployment 每 48h 重启一次。CronJob 每次运行本来就读最新的 Secret，不需要它。
    Grafana 不重启：改由 ESO 渲染一个带 `grafana_datasource: "1"` 标签的数据源 Secret，交给已启用的 datasource sidecar 热加载。
 3. **泄漏处置**：`vault lease revoke -prefix database/creds/<role>`（断开连接、删掉该应用全部临时用户）

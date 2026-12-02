@@ -1,4 +1,11 @@
-# Reloader（homelab）。为什么要它、只认哪种注解：argocd/applications/reloader.yaml 文件头。
+# Reloader（homelab）。为什么要它：argocd/applications/reloader.yaml 文件头。
+#
+# 触发方式：**按 Secret 的标签，不按工作负载的注解**。只 watch 带
+# `reloader.stakater.com/watch: "true"` 标签的 Secret；它的内容一变，就重启所有引用它的
+# Deployment / StatefulSet（env、envFrom、volume 都算）。
+# 为什么不用工作负载注解：chart 管的 Deployment 往往加不了注解（multica 0.7.0 的 backend 就没有这个口子），
+# 而标签打在 ESO 渲染的 Secret 上（ExternalSecret 的 target.template.metadata.labels），哪种消费方都一样。
+# 这也是边界：没打标签的 Secret 变了，Reloader 一概不管。
 
 image:
   repository: ghcr.io/stakater/reloader
@@ -7,11 +14,15 @@ image:
   digest: sha256:3ab43d3eb96c59798644bf826b0444a846c0197d22ab4b6c101c4da3e1d6ef23
 
 reloader:
+  autoReloadAll: true
+  resourceLabelSelector: "reloader.stakater.com/watch=true"
+  ignoreConfigMaps: true
+  # CronJob / Job 每次运行都新建 pod，天然读到最新的 Secret，不需要重启。
+  ignoreCronJobs: true
+  ignoreJobs: true
   # annotations：重启时只改 pod 模板的一个注解，不往容器里塞 env。默认的 env-vars 策略会给
   # Deployment 加一个 ArgoCD 不认识的 env，selfHeal 又把它删掉 = 来回拉扯、多一次滚动重启。
   reloadStrategy: annotations
-  autoReloadAll: false
-  ignoreConfigMaps: true
   watchGlobally: true
   readOnlyRootFileSystem: true
   deployment:

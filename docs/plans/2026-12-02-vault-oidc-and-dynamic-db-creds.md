@@ -161,8 +161,9 @@ oracle ESO 读取的路径以现网全部 ExternalSecret 的 `remoteRef` 为准�
 
 ## 6. 阶段 3：homelab 数据库动态凭据
 
-1. **Reloader**：新建 ArgoCD App（chart `stakater/reloader`，钉版本），requests 按实测填。
-   只认显式注解 `secret.reloader.stakater.com/reload: <secret>`，不开全局 auto。
+1. **Reloader**：ArgoCD App `reloader`（chart `stakater/reloader` 2.2.20），requests 按实测回填。
+   只 watch 带 `reloader.stakater.com/watch: "true"` 标签的 Secret（`autoReloadAll` + `resourceLabelSelector`），
+   引用它的 Deployment / StatefulSet 都会被重启；CronJob / Job 不管。按标签而不按注解，是因为 multica 的 chart 加不了注解。
 2. **PG 侧**（容器内本地 socket，超管 `postgres`）。`PW` 是一次性 bootstrap 口令：同一个值交给 Vault 的连接配置，
    apply 之后立刻 rotate-root，它就作废了。☠️ 口令只走 stdin（下面的 heredoc 不加引号，由本机 shell 展开），
    别用 `psql -v pw=…`：argv 会被 Tetragon 送进 Loki（[security.md](../reference/security.md) §8.5）。
