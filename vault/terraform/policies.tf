@@ -1,4 +1,5 @@
 # policy 正文放 policies/<policy 名>.hcl，一个文件一个 policy。
+# 例外：每个数据库消费方一份的 db-<name>（只有一条 path）由 database.tf 按清单生成。
 # ⚠️ 导入进来的两份（eso-policy、backup）文件内容必须与现网逐字节一致，包括末尾换行：
 #    多一行注释也会让 plan 出现一次 in-place 改写。要加说明就写在这里。
 

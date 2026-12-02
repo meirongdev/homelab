@@ -1,7 +1,7 @@
 # Vault 人员 OIDC 接入与应用数据库动态凭据：执行方案
 
 > 日期: 2026-12-02
-> 状态: 🚧 实施中（阶段 0–1 ✅；阶段 2 已切换，观察期到 2026-12-09，之后演练 break-glass、吊销 root）
+> 状态: 🚧 实施中（阶段 0–1 ✅；阶段 2 已切换，观察期到 2026-12-09；阶段 3 进行中）
 > 结论: 两份 ADR 的执行顺序。阶段 0–2 处理人员访问：开 audit、建 `vault/terraform/` → 人员 OIDC（ZITADEL）
 >       → 两边 ESO 不再用 root token → 吊销 root。阶段 3–4 处理数据库：先 homelab 后 oracle，
 >       接入 Vault database 引擎 + ESO `VaultDynamicSecret` + Reloader。每个阶段都能单独回滚；
@@ -25,6 +25,11 @@
 >          ⚠️ 这也证实了切换前 **oracle（公网集群）的 ESO 拿的是 root token**。两边各 force-sync 一条后仍 Ready，
 >          全部 ExternalSecret（homelab 24、oracle 19）Ready。
 >       ⏳ 第 5 步：audit 观察到 2026-12-09；然后第 6 步 break-glass 演练、第 7 步吊销 root 并删掉旧 `vault-token` Secret。
+>          ⚠️ 删 oracle 上 `rss-system/vault-token` 被 auto-mode 分类器拦了，要你本人执行（见 §5 第 7 步）。
+>       ✅ 2026-12-02 另做：ZITADEL 默认登录策略开 `forceMfa` + `forceMfaLocalOnly`（`configure-login-policy.sh`）。
+>       🚧 阶段 3（homelab）：PG 侧 `vault` / `backup_reader` 已建（ADMIN 不 INHERIT/SET），Vault `database/` 引擎 20 个对象
+>          已 apply 并 rotate-root；直连实测机制成立：领到的 `v-blogstats-…` VALID UNTIL 7 天、登录后
+>          `current_user = blogstats`、事务内建表属主是 `blogstats`、吊销后 PG 角色消失。试点 blog-stats-rollup 推送中。
 > 关联: [vault-human-access-oidc](../decisions/vault-human-access-oidc.md) ·
 >       [vault-dynamic-db-credentials](../decisions/vault-dynamic-db-credentials.md) · ROADMAP #23
 
@@ -53,7 +58,7 @@
 | 0 | `vault/terraform/` 骨架，导入现有配置；开 audit | 新增 audit 设备 | `vault audit disable stdout/` | ✅ |
 | 1 | 人员 OIDC | ZITADEL `Vault` 项目 / 角色 / 应用；Vault `oidc/` 挂载与两档 policy | `vault auth disable oidc` | ✅ |
 | 2 | ESO 不再用 root → 吊销 root | 两边 ClusterSecretStore（git push）；`jwt-oracle/` 挂载；吊销 root | ClusterSecretStore 改回 token 认证（用 generate-root 新生成的 token） | 🚧 已切换，待吊销 root |
-| 3 | homelab 动态凭据 | Reloader、`database/` 引擎、逐租户切换 | 该租户切回 KV 口令，属主组恢复 LOGIN | ⏳ |
+| 3 | homelab 动态凭据 | Reloader、`database/` 引擎、逐租户切换 | 该租户切回 KV 口令，属主组恢复 LOGIN | 🚧 |
 | 4 | oracle 动态凭据 | global service、miniflux、oracle 备份 | 同上 | ⏳ |
 
 ## 3. 阶段 0：audit + Terraform 骨架

@@ -49,6 +49,56 @@ spec:
     - secretKey: readonly-password
       remoteRef: { key: homelab/blogstats, property: readonly_password }
 ---
+# 写库用的**动态凭据**（2026-12-02 起，本 CronJob 不再用上面的 owner-password）。
+# 每次 ESO 刷新都向 Vault 领一个新的 PG 用户（v-blogstats-…，VALID UNTIL 7 天后），它属于
+# blogstats 属主组、登录即 SET ROLE blogstats，所以建表 / UPSERT 的对象仍归 blogstats。
+# 旧用户到期由 Vault 删除；CronJob 每轮都是新 pod，天然读到最新的 Secret，不需要 Reloader。
+# 泄漏处置：vault lease revoke -prefix database/creds/blogstats，再给下面的 ExternalSecret 打 force-sync 注解。
+# Vault 侧（k8s 认证 role db-blogstats-rollup → 只能读 database/creds/blogstats）在 vault/terraform/database.tf。
+# 决策：docs/decisions/vault-dynamic-db-credentials.md
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-db-blogstats-rollup
+  namespace: monitoring
+# 只给 ESO 拿来换 Vault token；不挂进任何 pod。
+automountServiceAccountToken: false
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: VaultDynamicSecret
+metadata:
+  name: blogstats-db-rw
+  namespace: monitoring
+spec:
+  path: database/creds/blogstats
+  method: GET
+  provider:
+    server: http://vault.vault.svc.cluster.local:8200
+    auth:
+      kubernetes:
+        mountPath: kubernetes
+        role: db-blogstats-rollup
+        serviceAccountRef:
+          name: vault-db-blogstats-rollup
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: blogstats-db-rw
+  namespace: monitoring
+spec:
+  # 凭据 TTL 7 天、48h 换一次：Vault 最坏能宕 5 天而不影响写库。
+  refreshInterval: 48h
+  target:
+    name: blogstats-db-rw
+    creationPolicy: Owner
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: VaultDynamicSecret
+          name: blogstats-db-rw
+---
 # rollup 的 SQL。☠️ **必须留在 ConfigMap 里，不能内联回 `args`** —— 这不是风格问题：
 # kubelet 对 command/args 做 `$(VAR)` 展开，而 `$$` 是「字面 $」的转义，所以内联时
 # `DO $$ ... END $$;` 到了容器里会变成 `DO $ ... END $;`，psql 报
@@ -173,13 +223,15 @@ spec:
               env:
                 - name: PGHOST
                   value: apps-pg.databases.svc.cluster.local
+                # 动态凭据（见文件上方 blogstats-db-rw）：用户名每次都不一样，两项都从 Secret 取。
                 - name: PGUSER
-                  value: blogstats
+                  valueFrom:
+                    secretKeyRef: { name: blogstats-db-rw, key: username }
                 - name: PGDATABASE
                   value: blogstats
                 - name: PGPASSWORD
                   valueFrom:
-                    secretKeyRef: { name: blogstats-db, key: owner-password }
+                    secretKeyRef: { name: blogstats-db-rw, key: password }
                 # path 里有 URL 编码过的中文 tag，显式定 client encoding，别赌容器 locale
                 - name: PGCLIENTENCODING
                   value: UTF8

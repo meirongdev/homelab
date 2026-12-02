@@ -44,6 +44,9 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: backup
             app: restic-backup                  # 每晚 03:00 pg_dump（backup/overlays/homelab/backup-script.yaml）
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: vault
+            app.kubernetes.io/name: vault       # database 引擎建 / 删临时用户（vault/terraform/database.tf）
       toPorts:
         - ports:
             - port: "5432"

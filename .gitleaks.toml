@@ -24,6 +24,15 @@ description = "文档里的 <占位符>（如 root:<pw>、<ORACLE_PUBLIC_IP>）�
 regexTarget = "secret"
 regexes = ['''<[A-Za-z][A-Za-z0-9_-]*>''']
 
+# vault provider 的 postgresql 块有个 `password_authentication` 字段，值是口令的**发送方式**
+# （"password" / "scram-sha-256"），不是口令；默认规则 hashicorp-tf-password 只看字段名，
+# 2026-12-02 在 vault/terraform/database.tf 上误报。只放行这一条规则里的这两个枚举值。
+[[allowlists]]
+description = "vault provider 的 password_authentication 枚举值，不是口令"
+targetRules = ["hashicorp-tf-password"]
+regexTarget = "match"
+regexes = ['''password_authentication\s*=\s*"(password|scram-sha-256)"''']
+
 # 默认规则集认不出 LiteLLM 虚拟 key（`sk-` + 22 位 base64url）：它没有 OpenAI key 那种固定
 # 标记，generic-api-key 又要求同一行出现 key/token 一类的词，而 YAML 写成
 # `mbp-m2-pro: "sk-…"` 整行都没有。2026-10-26 两把这样的 key 明文推上了公开仓库，本地与

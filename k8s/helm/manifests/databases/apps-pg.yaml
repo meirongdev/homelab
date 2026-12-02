@@ -90,6 +90,23 @@ data:
     # 症状是 initContainer 的 migrate 失败而不是一句"缺权限"。
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname nakama \
          -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm'
+
+    # Vault database 引擎（2026-12-02）：`vault` 角色替各租户建 / 删临时用户（vault/terraform/database.tf）。
+    # ADMIN 但不 INHERIT / SET：它能管属主组的成员关系，自己却用不了属主的权限。
+    # backup_reader：夜备 pg_dump 的属主组（只读全部数据 + 各租户库 CONNECT）。
+    # ☠️ 这里刻意**不设口令**。现网实例是 2026-12-02 手工执行同样的 SQL 建的，口令随后被
+    #    rotate-root 换掉、只有 Vault 知道。重建后：ALTER ROLE vault PASSWORD '<一次性口令>' →
+    #    database.tf 的 password_wo_version 加 1，TF_VAR_homelab_pg_vault_bootstrap_password=<同一个值>
+    #    just vault plan / apply → vault write -f database/rotate-root/homelab-apps-pg。
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<'SQL'
+    CREATE ROLE vault LOGIN CREATEROLE;
+    GRANT pg_signal_backend TO vault;
+    GRANT blogstats, blogstats_ro, litellm, multica, nakama TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+    CREATE ROLE backup_reader NOLOGIN;
+    GRANT pg_read_all_data TO backup_reader;
+    GRANT CONNECT ON DATABASE blogstats, litellm, multica, nakama TO backup_reader;
+    GRANT backup_reader TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+    SQL
 ---
 # homelab local-path（全集群唯一 SC）。
 # H4：本 PVC 在 scripts/check-manifests.py 的 BACKUP_EXEMPT 里带理由豁免 ——

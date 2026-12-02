@@ -1,0 +1,118 @@
+# 应用数据库的动态凭据（ESO 的 VaultDynamicSecret 生成器来领）。决策与机制：
+# docs/decisions/vault-dynamic-db-credentials.md；执行顺序：docs/plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md。
+#
+# 每次领取都会新建一个带 VALID UNTIL 的 PG 用户，它属于该租户的「属主组」，登录即 SET ROLE 成属主，
+# 所以建出来的对象仍归属主，换用户不影响权限，到期 DROP ROLE 也不会被属主依赖卡住。
+# ESO 不续租也不吊销（每次刷新领新的），旧用户等 TTL 到期由 Vault 删除。
+
+# 删掉这个挂载 = 吊销全部租约 = 所有用动态凭据的应用同时断库。
+resource "vault_mount" "database" {
+  path        = "database"
+  type        = "database"
+  description = "Dynamic PostgreSQL credentials for apps-pg"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# `vault` 角色的一次性 bootstrap 口令。只在首次建连接时用：apply 之后立刻
+# `vault write -f database/rotate-root/homelab-apps-pg`，此后只有 Vault 知道真口令。
+# ephemeral + write-only：不进 state，也不进 vault.plan。没设时为 null，只要不动下面的
+# password_wo_version，后续 apply 就不会碰口令（重建库时才需要：设新口令 + 版本号加 1）。
+variable "homelab_pg_vault_bootstrap_password" {
+  description = "One-shot bootstrap password of the `vault` role in homelab apps-pg (rotated away right after)."
+  type        = string
+  default     = null
+  sensitive   = true
+  ephemeral   = true
+}
+
+locals {
+  db_cred_ttl = 7 * 24 * 3600 # ESO 每 48h 换一次，最坏情况能扛 5 天的 Vault 宕机
+
+  # homelab apps-pg：Vault role → PG 里的属主组。属主组都要先 GRANT <属主> TO vault
+  # WITH ADMIN TRUE, INHERIT FALSE, SET FALSE（apps-pg.yaml 的 initdb 里有同样的 SQL）。
+  homelab_pg_roles = {
+    "blogstats"      = "blogstats"
+    "blogstats-ro"   = "blogstats_ro"
+    "litellm"        = "litellm"
+    "multica"        = "multica"
+    "nakama"         = "nakama"
+    "backup-homelab" = "backup_reader" # NOLOGIN，pg_read_all_data + 各租户库 CONNECT
+  }
+
+  # 谁能领哪个 role。key 同时是 k8s 认证 role 名（db-<key>）与 policy 名（db-<key>）；
+  # ServiceAccount 一律叫 vault-db-<key>，建在消费方自己的 namespace 里。
+  homelab_db_consumers = {
+    "blogstats-rollup" = { namespace = "monitoring", db_role = "blogstats" }
+    "grafana"          = { namespace = "monitoring", db_role = "blogstats-ro" }
+    "litellm"          = { namespace = "litellm", db_role = "litellm" }
+    "multica"          = { namespace = "personal-services", db_role = "multica" }
+    "nakama"           = { namespace = "personal-services", db_role = "nakama" }
+    "backup"           = { namespace = "backup", db_role = "backup-homelab" }
+  }
+}
+
+resource "vault_database_secret_backend_connection" "homelab_apps_pg" {
+  backend           = vault_mount.database.path
+  name              = "homelab-apps-pg"
+  plugin_name       = "postgresql-database-plugin"
+  allowed_roles     = keys(local.homelab_pg_roles)
+  verify_connection = true
+
+  postgresql {
+    connection_url      = "postgresql://{{username}}:{{password}}@apps-pg.databases.svc.cluster.local:5432/postgres?sslmode=disable"
+    username            = "vault"
+    password_wo         = var.homelab_pg_vault_bootstrap_password
+    password_wo_version = 1
+    # 口令先在 Vault 侧算成 SCRAM 再发给 PG：CREATE ROLE 语句里不出现明文。
+    password_authentication = "scram-sha-256"
+    max_open_connections    = 2
+    # 例：v-blogstats-Ab3dE9xQ-1764662400。pg_stat_activity 里一眼看出是哪个 role 领的。
+    username_template = "{{ printf \"v-%s-%s-%s\" (.RoleName | truncate 20) (random 8) (unix_time) | truncate 63 }}"
+  }
+}
+
+resource "vault_database_secret_backend_role" "homelab" {
+  for_each = local.homelab_pg_roles
+
+  backend     = vault_mount.database.path
+  name        = each.key
+  db_name     = vault_database_secret_backend_connection.homelab_apps_pg.name
+  default_ttl = local.db_cred_ttl
+  max_ttl     = local.db_cred_ttl
+
+  creation_statements = [
+    "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' IN ROLE \"${each.value}\";",
+    "ALTER ROLE \"{{name}}\" SET role = '${each.value}';",
+  ]
+  # 先断开会话：只 DROP ROLE 的话，已建立的连接（已 SET ROLE 成属主）还能继续用。
+  revocation_statements = [
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '{{name}}';",
+    "DROP ROLE IF EXISTS \"{{name}}\";",
+  ]
+}
+
+# 每个消费方：自己 namespace 里的 SA → 只能读自己那一条 database/creds/<role>。
+resource "vault_policy" "db" {
+  for_each = local.homelab_db_consumers
+
+  name   = "db-${each.key}"
+  policy = <<-EOT
+    path "database/creds/${each.value.db_role}" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "vault_kubernetes_auth_backend_role" "db" {
+  for_each = local.homelab_db_consumers
+
+  backend                          = vault_auth_backend.kubernetes.path
+  role_name                        = "db-${each.key}"
+  bound_service_account_names      = ["vault-db-${each.key}"]
+  bound_service_account_namespaces = [each.value.namespace]
+  token_policies                   = [vault_policy.db[each.key].name]
+  token_ttl                        = 600
+}
