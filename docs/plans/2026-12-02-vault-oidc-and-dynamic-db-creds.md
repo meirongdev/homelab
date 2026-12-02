@@ -1,7 +1,7 @@
 # Vault 人员 OIDC 接入与应用数据库动态凭据：执行方案
 
 > 日期: 2026-12-02
-> 状态: 🚧 实施中（阶段 0–1 ✅；阶段 2 切换中）
+> 状态: 🚧 实施中（阶段 0–1 ✅；阶段 2 已切换，观察期到 2026-12-09，之后演练 break-glass、吊销 root）
 > 结论: 两份 ADR 的执行顺序。阶段 0–2 处理人员访问：开 audit、建 `vault/terraform/` → 人员 OIDC（ZITADEL）
 >       → 两边 ESO 不再用 root token → 吊销 root。阶段 3–4 处理数据库：先 homelab 后 oracle，
 >       接入 Vault database 引擎 + ESO `VaultDynamicSecret` + Reloader。每个阶段都能单独回滚；
@@ -19,7 +19,12 @@
 >       ✅ 阶段 2 第 1–2 步：`jwt-oracle/` 等 3 个对象已 apply；push 前用真 SA token 试登录两边都通过：
 >          homelab `kubernetes-external-secrets-external-secrets` → `eso-policy`（`kubernetes/` 挂载此前从没被用过）；
 >          oracle `jwt-oracle-system:serviceaccount:external-secrets:external-secrets` → `eso-oracle`，读 `homelab/grafana` 被拒。
->       ⏳ 阶段 2 第 3 步：push 切换两个 ClusterSecretStore。
+>       ✅ 阶段 2 第 3–4 步：`2da363d` 推上 main，ArgoCD 同步后两边 ClusterSecretStore 都 Ready。audit 对照：
+>          homelab ESO 最后一次 root 读取 04:27:31Z → 04:28:30Z 起是 `kubernetes-external-secrets-external-secrets`；
+>          oracle ESO 最后一次 root 读取 04:27:47Z → 04:28:47Z 起是 `jwt-oracle-system:serviceaccount:…`。
+>          ⚠️ 这也证实了切换前 **oracle（公网集群）的 ESO 拿的是 root token**。两边各 force-sync 一条后仍 Ready，
+>          全部 ExternalSecret（homelab 24、oracle 19）Ready。
+>       ⏳ 第 5 步：audit 观察到 2026-12-09；然后第 6 步 break-glass 演练、第 7 步吊销 root 并删掉旧 `vault-token` Secret。
 > 关联: [vault-human-access-oidc](../decisions/vault-human-access-oidc.md) ·
 >       [vault-dynamic-db-credentials](../decisions/vault-dynamic-db-credentials.md) · ROADMAP #23
 
@@ -35,7 +40,7 @@
 | audit | 无 |
 | 本机 `~/.vault-token` | root（`auth/token/root`，TTL 0） |
 | homelab ESO | ClusterSecretStore `vault-backend`（`vault-eso` App），token 认证；token 来自 `setup-vault-eso`，即 `vault-keys.json` 的 `root_token` |
-| oracle ESO | 同名 ClusterSecretStore（`oracle-k3s` App），token 在 `rss-system/vault-token`（bootstrap 时手填，policy 未核实），经 Tailscale `http://100.94.186.7:31952` |
+| oracle ESO | 同名 ClusterSecretStore（`oracle-k3s` App），token 在 `rss-system/vault-token`（bootstrap 时手填；切换时 audit 证实是 root），经 Tailscale `http://100.94.186.7:31952` |
 | oracle ESO 读取的 homelab 路径 | `argocd-homelab-cluster`、`argocd-oidc`、`external-dns`、`open-notebook`、`restic`、`telegram`、`zitadel` |
 | ESO | 两边 2.6.0，带 `VaultDynamicSecret` / `ClusterGenerator` CRD |
 | ZITADEL | v4.13.1（chart 9.34.1），在 oracle |
@@ -47,7 +52,7 @@
 |---|---|---|---|---|
 | 0 | `vault/terraform/` 骨架，导入现有配置；开 audit | 新增 audit 设备 | `vault audit disable stdout/` | ✅ |
 | 1 | 人员 OIDC | ZITADEL `Vault` 项目 / 角色 / 应用；Vault `oidc/` 挂载与两档 policy | `vault auth disable oidc` | ✅ |
-| 2 | ESO 不再用 root → 吊销 root | 两边 ClusterSecretStore（git push）；`jwt-oracle/` 挂载；吊销 root | ClusterSecretStore 改回 token 认证（用 generate-root 新生成的 token） | 🚧 |
+| 2 | ESO 不再用 root → 吊销 root | 两边 ClusterSecretStore（git push）；`jwt-oracle/` 挂载；吊销 root | ClusterSecretStore 改回 token 认证（用 generate-root 新生成的 token） | 🚧 已切换，待吊销 root |
 | 3 | homelab 动态凭据 | Reloader、`database/` 引擎、逐租户切换 | 该租户切回 KV 口令，属主组恢复 LOGIN | ⏳ |
 | 4 | oracle 动态凭据 | global service、miniflux、oracle 备份 | 同上 | ⏳ |
 

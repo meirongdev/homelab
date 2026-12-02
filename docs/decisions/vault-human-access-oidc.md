@@ -11,7 +11,7 @@
 
 - 本机 `~/.vault-token` 是 root token（`auth/token/root`，TTL 0，永不过期）。
 - homelab ESO 的 ClusterSecretStore 用 token 认证，token 由 `setup-vault-eso` 配方取自 `vault-keys.json` 的 `root_token`。
-  oracle ESO 用 bootstrap 时手填的 `VAULT_TOKEN`（放在公网集群的 `rss-system/vault-token`，policy 未核实）。
+  oracle ESO 用 bootstrap 时手填的 `VAULT_TOKEN`（放在公网集群的 `rss-system/vault-token`；切换时 audit 证实也是 root）。
 - 认证方式只有 `token/` 与 `kubernetes/`。后者早已配好 `eso-role`，但没有任何 SecretStore 在用。
 - **没有 audit 设备**：谁读写了什么，事后无从查起。
 - `vault.meirong.dev` 经 Cloudflare Tunnel 公网可达（WAF 的限速规则覆盖登录端点）。
