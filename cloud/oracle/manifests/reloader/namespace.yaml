@@ -1,0 +1,14 @@
+# ⚠️ Namespace 单独成文件（2026-08-03 的 prune 级联事故，见 docs/records/2026-08-03-namespace-prune-cascade.md）。
+# Reloader（oracle）：只 watch Secret + patch Deployment，非 root、只读根文件系统、不要任何特权 → 三档 restricted。
+# 工作负载由独立的 reloader-oracle Helm App 部署（同 tetragon / opencost 的模式：ns 在这里，chart 在 App 里）。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: reloader
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest

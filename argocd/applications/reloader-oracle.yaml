@@ -1,0 +1,41 @@
+---
+# Reloader — oracle-k3s 实例。作用、触发方式与取舍同 homelab 那份（argocd/applications/reloader.yaml、
+# k8s/helm/values/reloader.yaml 文件头）：只 watch 带 `reloader.stakater.com/watch: "true"` 标签的 Secret，
+# 它一变就重启引用它的 Deployment / StatefulSet。
+# Chart: stakater/reloader · Values: cloud/oracle/values/reloader.yaml · ns: cloud/oracle/manifests/reloader/（oracle-k3s App 同步）
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: reloader-oracle
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: oracle-k3s
+
+  sources:
+    # 版本与 homelab 那份保持一致。
+    - repoURL: https://stakater.github.io/stakater-charts
+      chart: reloader
+      targetRevision: "2.2.20"
+      helm:
+        # 跨集群同一个 chart：release 名统一成 reloader（对象名与 homelab 一致），App 名靠后缀区分。
+        # 依据 docs/decisions/manual-helm-to-argocd-adoption.md：用 releaseName，不用 fullnameOverride。
+        releaseName: reloader
+        valueFiles:
+          - $values/cloud/oracle/values/reloader.yaml
+    - repoURL: https://github.com/meirongdev/homelab
+      targetRevision: main
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: reloader
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

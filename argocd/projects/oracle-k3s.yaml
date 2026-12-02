@@ -30,6 +30,7 @@ spec:
     - ghcr.io/cloudnative-pg/charts
     - https://opencost.github.io/opencost-helm-chart        # opencost-oracle
     - https://kubernetes-sigs.github.io/external-dns/       # external-dns-oracle
+    - https://stakater.github.io/stakater-charts            # reloader-oracle（动态凭据换了就重启）
 
   clusterResourceWhitelist:
     - group: "*"
