@@ -1,0 +1,70 @@
+# promtool 单元测试：k8s/helm/manifests/monitoring/alerts/eso-alerts.yaml
+# 跑法：`uv run --with pyyaml python scripts/test-alert-rules.py`（source 是本仓库加的键，见该脚本文件头）。
+#
+# 2026-12-02 随 ExternalSecretNotReadyLong 加入，只覆盖 ExternalSecret 的两档：
+#   · 一直 Ready → 两条都不报；
+#   · 失败 15m 以上 → 先报 warning；不到 24h → 不报 critical（for: 的边界）；满 24h → critical；
+#   · 只报失败的那一个，cluster / namespace / name 标签原样带出；
+#   · 中途恢复一次，for: 计时清零（不会因为累计失败满 24h 而报）。
+source: k8s/helm/manifests/monitoring/alerts/eso-alerts.yaml
+rule_files:
+- eso-alerts.rules.yaml
+evaluation_interval: 1m
+tests:
+- name: all ExternalSecrets ready -> nothing
+  interval: 10m
+  input_series:
+  - series: externalsecret_status_condition{cluster="homelab",namespace="litellm",name="litellm-db-secret",condition="Ready",status="False"}
+    values: 0x200
+  - series: externalsecret_status_condition{cluster="homelab",namespace="litellm",name="litellm-db-secret",condition="Ready",status="True"}
+    values: 1x200
+  alert_rule_test:
+  - eval_time: 30h
+    alertname: ExternalSecretNotReady
+    exp_alerts: []
+  - eval_time: 30h
+    alertname: ExternalSecretNotReadyLong
+    exp_alerts: []
+
+- name: one dynamic-credential ExternalSecret failing -> warning first, critical only after 24h
+  interval: 10m
+  input_series:
+  - series: externalsecret_status_condition{cluster="oracle-k3s",namespace="rss-system",name="miniflux-db-secret",condition="Ready",status="False"}
+    values: 1x200
+  - series: externalsecret_status_condition{cluster="homelab",namespace="litellm",name="litellm-db-secret",condition="Ready",status="False"}
+    values: 0x200
+  alert_rule_test:
+  - eval_time: 1h
+    alertname: ExternalSecretNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        cluster: oracle-k3s
+        namespace: rss-system
+        name: miniflux-db-secret
+        condition: Ready
+        status: "False"
+  - eval_time: 23h
+    alertname: ExternalSecretNotReadyLong
+    exp_alerts: []
+  - eval_time: 25h
+    alertname: ExternalSecretNotReadyLong
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        cluster: oracle-k3s
+        namespace: rss-system
+        name: miniflux-db-secret
+        condition: Ready
+        status: "False"
+
+- name: a recovery in between resets the 24h clock
+  interval: 10m
+  input_series:
+  # 20h 失败（120 个点）→ 恢复 10m → 再失败 20h：累计 40h，但没有连续 24h。
+  - series: externalsecret_status_condition{cluster="homelab",namespace="backup",name="backup-pg",condition="Ready",status="False"}
+    values: 1x120 0 1x120
+  alert_rule_test:
+  - eval_time: 40h
+    alertname: ExternalSecretNotReadyLong
+    exp_alerts: []

@@ -40,6 +40,23 @@ spec:
             summary: "ExternalSecret {{ $labels.namespace }}/{{ $labels.name }} not syncing on {{ $labels.cluster }}"
             description: "Ready=False for >15m. The K8s Secret is stale; the consuming app keeps the last-synced value with no error. Inspect with `kubectl describe externalsecret {{ $labels.name }} -n {{ $labels.namespace }}`."
 
+        # Same signal, held for a day → critical. Added 2026-12-02 for the Vault *dynamic*
+        # database credentials (docs/decisions/vault-dynamic-db-credentials.md): those
+        # ExternalSecrets refresh every 48h and the credential they hold expires after 7d, so
+        # a failure is no longer "stale but harmless" — 5 days later the app cannot connect.
+        # At 24h of Ready=False there are still >= 3 days left to fix Vault / ESO.
+        # Deliberately NOT filtered by name: any ExternalSecret that has not synced for a whole
+        # day deserves a human anyway (7d replay on 2026-12-02: no ExternalSecret was NotReady
+        # at all, so this does not page on existing noise).
+        - alert: ExternalSecretNotReadyLong
+          expr: externalsecret_status_condition{condition="Ready",status="False"} == 1
+          for: 24h
+          labels:
+            severity: critical
+          annotations:
+            summary: "ExternalSecret {{ $labels.namespace }}/{{ $labels.name }} has not synced for 24h on {{ $labels.cluster }}"
+            description: "Ready=False for >24h. If this ExternalSecret uses a VaultDynamicSecret generator, its database credential expires 7 days after the last successful sync — fix Vault/ESO before then or the app loses its DB connection. Inspect with `kubectl describe externalsecret {{ $labels.name }} -n {{ $labels.namespace }}`."
+
         # Backing store unreachable — Vault sealed, or the auth token expired / was
         # revoked. Usually trips many ExternalSecrets at once. This is exactly the
         # "Vault sealed / oracle static vault-token expired" blind spot.
