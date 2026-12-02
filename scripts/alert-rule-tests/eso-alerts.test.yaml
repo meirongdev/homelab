@@ -6,18 +6,20 @@
 #   · 失败 15m 以上 → 先报 warning；不到 24h → 不报 critical（for: 的边界）；满 24h → critical；
 #   · 只报失败的那一个，cluster / namespace / name 标签原样带出；
 #   · 中途恢复一次，for: 计时清零（不会因为累计失败满 24h 而报）。
+# ☠️ 输入序列的 interval 必须 ≤ 5m：PromQL 的 lookback 是 5 分钟，样本隔 10 分钟时，两个样本之间的
+#    评估点看不到数据 = 表达式为空 = for: 计时被清零，于是什么都不会报。第一版就是 10m，CI 才抓到。
 source: k8s/helm/manifests/monitoring/alerts/eso-alerts.yaml
 rule_files:
 - eso-alerts.rules.yaml
 evaluation_interval: 1m
 tests:
 - name: all ExternalSecrets ready -> nothing
-  interval: 10m
+  interval: 1m
   input_series:
   - series: externalsecret_status_condition{cluster="homelab",namespace="litellm",name="litellm-db-secret",condition="Ready",status="False"}
-    values: 0x200
+    values: 0x2000
   - series: externalsecret_status_condition{cluster="homelab",namespace="litellm",name="litellm-db-secret",condition="Ready",status="True"}
-    values: 1x200
+    values: 1x2000
   alert_rule_test:
   - eval_time: 30h
     alertname: ExternalSecretNotReady
@@ -27,12 +29,12 @@ tests:
     exp_alerts: []
 
 - name: one dynamic-credential ExternalSecret failing -> warning first, critical only after 24h
-  interval: 10m
+  interval: 1m
   input_series:
   - series: externalsecret_status_condition{cluster="oracle-k3s",namespace="rss-system",name="miniflux-db-secret",condition="Ready",status="False"}
-    values: 1x200
+    values: 1x2000
   - series: externalsecret_status_condition{cluster="homelab",namespace="litellm",name="litellm-db-secret",condition="Ready",status="False"}
-    values: 0x200
+    values: 0x2000
   alert_rule_test:
   - eval_time: 1h
     alertname: ExternalSecretNotReady
@@ -59,11 +61,11 @@ tests:
         status: "False"
 
 - name: a recovery in between resets the 24h clock
-  interval: 10m
+  interval: 1m
   input_series:
-  # 20h 失败（120 个点）→ 恢复 10m → 再失败 20h：累计 40h，但没有连续 24h。
+  # 20h 失败（1200 个点）→ 恢复 1 分钟 → 再失败 20h：累计 40h，但没有连续 24h。
   - series: externalsecret_status_condition{cluster="homelab",namespace="backup",name="backup-pg",condition="Ready",status="False"}
-    values: 1x120 0 1x120
+    values: 1x1200 0 1x1200
   alert_rule_test:
   - eval_time: 40h
     alertname: ExternalSecretNotReadyLong
