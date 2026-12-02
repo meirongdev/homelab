@@ -33,6 +33,18 @@ spec:
         - ports:
             - port: "5432"
               protocol: TCP
+    # homelab 上的 Vault（经 ClusterMesh global service apps-pg-vault 过来）：database 引擎为 miniflux
+    # 和夜备建 / 删临时用户（vault/terraform/database.tf）。必须写集群标签：本集群开着
+    # policy-default-local-cluster，不写的话 fromEndpoints 只匹配本集群的 pod。
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: vault
+            app.kubernetes.io/name: vault
+            io.cilium.k8s.policy.cluster: homelab
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
     # CNPG operator 查实例状态。kubelet 探针也打 :8000，来自本机 host，默认放行。
     - fromEndpoints:
         - matchLabels:

@@ -1,0 +1,27 @@
+# apps-pg 的主库，以 ClusterMesh **global service** 的形式共享给 homelab —— 唯一的消费方是 homelab 上的
+# Vault（database 引擎在这里为 miniflux / 夜备建、删临时用户，vault/terraform/database.tf 的 oracle-apps-pg 连接）。
+# homelab 侧有一个同名同 ns、没有 selector 的 Service（k8s/helm/manifests/databases/apps-pg-vault-remote-service.yaml），
+# Cilium 把它的 ClusterIP 负载到这里的 endpoint 上。
+# 刻意**不**直接给 CNPG 的 apps-pg-rw 加 global 注解：那个 Service 归 CNPG operator 管，注解会被调和掉；
+# 而且只为 Vault 开一个单独的口子，读这个文件就知道跨集群放出去的是什么。selector 与 apps-pg-rw 相同（只指主库）。
+# 入站在 network-policy.yaml 里只放行 homelab 集群的 Vault pod。
+# ⚠️ 这条路依赖 ClusterMesh：mesh 断了 Vault 就领不到 miniflux 的新凭据；凭据 TTL 7 天、48h 换一次，
+#    所以 mesh 断 5 天以内不影响 miniflux（docs/decisions/vault-dynamic-db-credentials.md）。
+apiVersion: v1
+kind: Service
+metadata:
+  name: apps-pg-vault
+  namespace: databases
+  annotations:
+    service.cilium.io/global: "true"
+    service.cilium.io/shared: "true"
+spec:
+  type: ClusterIP
+  selector:
+    cnpg.io/cluster: apps-pg
+    cnpg.io/instanceRole: primary
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+      protocol: TCP

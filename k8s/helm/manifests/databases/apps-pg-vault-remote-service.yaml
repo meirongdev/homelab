@@ -1,0 +1,21 @@
+# oracle-k3s 上 apps-pg 主库在 homelab 这一侧的「入口」：ClusterMesh global service 的本地半边。
+# 没有 selector、本地没有 endpoint；Cilium 把这个 ClusterIP 负载到 oracle 那边同名同 ns 的 Service
+# （cloud/oracle/manifests/databases/apps-pg-vault-service.yaml）的 endpoint 上。
+# 唯一的使用者是本集群的 Vault（vault/terraform/database.tf 的 oracle-apps-pg 连接）。
+# ⚠️ 名字和 namespace 必须与 oracle 那份完全一致，global service 就是按这两者配对的。
+apiVersion: v1
+kind: Service
+metadata:
+  name: apps-pg-vault
+  namespace: databases
+  annotations:
+    service.cilium.io/global: "true"
+    # 本地没有 endpoint 可共享。
+    service.cilium.io/shared: "false"
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+      protocol: TCP
