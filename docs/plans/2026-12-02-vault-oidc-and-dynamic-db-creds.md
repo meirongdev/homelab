@@ -209,9 +209,10 @@ oracle ESO 读取的路径以现网全部 ExternalSecret 的 `remoteRef` 为准�
    LiteLLM 放最后，它的库挂了整个 LLM 网关就挂了。每个租户的步骤：ExternalSecret 改用生成器 + 加 Reloader 注解
    → 观察一个刷新周期 → `ALTER ROLE <属主> NOLOGIN` → 删掉 KV 里的旧口令 → initdb 脚本改成建 NOLOGIN 属主
    → 备份脚本改用 backup 凭据。
-7. **泄漏处置配方**：`just helm db-revoke <role> <ns> <externalsecret>`（吊销前缀 + force-sync）。<!-- just-ok: 阶段 3 新增 -->
-8. **告警**：`ExternalSecretNotReady`（15m，warning）已经覆盖「刷新失败」。对生成器型 ExternalSecret 再加一档：
-   持续 24h 即 critical，此时距凭据过期至少还有 3 天。
+7. **泄漏处置配方**：`just vault db-revoke <role> <context> <namespace> <externalsecret>`（吊销前缀 + force-sync），
+   对照表与验收见 [db-credential-leak](../runbooks/db-credential-leak.md)。✅ 2026-12-02
+8. **告警**：`ExternalSecretNotReady`（15m，warning）已经覆盖「刷新失败」；新增 `ExternalSecretNotReadyLong`：
+   持续 24h 即 critical，此时距凭据过期至少还有 3 天（不按名字筛，7 天回放无噪音，附 promtool 单测）。✅ 2026-12-02
 
 ## 7. 阶段 4：oracle 数据库动态凭据
 

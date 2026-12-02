@@ -26,6 +26,15 @@ oracle-sa-pubkey:
         | uv run --quiet --with cryptography python -I jwks_to_pem.py > keys/oracle-k3s-sa.pub.pem
     @echo "wrote keys/oracle-k3s-sa.pub.pem — next: just vault plan"
 
+# 数据库凭据泄漏处置：吊销该 role 的全部临时用户（Vault 的 revocation 语句先断开它们的会话），
+# 再让对应的 ExternalSecret 立刻领新的；Deployment 由 Reloader 自动重启，CronJob 下次运行即用新凭据。
+# 对照表（role → 集群 / ns / ExternalSecret）：docs/runbooks/db-credential-leak.md
+# 例：just vault db-revoke litellm k3s-homelab litellm litellm-db-secret
+db-revoke role context namespace externalsecret:
+    vault lease revoke -prefix "database/creds/{{role}}"
+    kubectl --context {{context}} -n {{namespace}} annotate externalsecret {{externalsecret}} force-sync="$(date +%s)" --overwrite
+    @echo "revoked database/creds/{{role}}; {{namespace}}/{{externalsecret}} re-syncs now and its consumers restart"
+
 # 任意 terraform 子命令，带上 R2 后端凭据：如 `tf state list`、`tf output`
 [positional-arguments]
 tf *args:

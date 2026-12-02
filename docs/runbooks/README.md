@@ -6,6 +6,7 @@
 | Runbook | 什么时候用 |
 |---------|-----------|
 | [backup-recovery.md](backup-recovery.md) | 备份运维与恢复（数据分级、restore SOP、检查清单） |
+| [db-credential-leak.md](db-credential-leak.md) | 应用数据库凭据可能泄漏：`just vault db-revoke` 吊销该 role 的全部临时用户并立即换新（role 对照表在内） |
 | [vault-break-glass.md](vault-break-glass.md) | 人员 OIDC 登录用不了却需要 Vault 管理权限：用 unseal key 临时生成 root token，用完即吊销 |
 | [open-notebook-ingest.md](open-notebook-ingest.md) | 把 Calibre 书库的某批书灌进 Open Notebook（按需摄取，非全量同步） |
 | [multica-install.md](multica-install.md) | 安装/重建 Multica（AI 编码 agent 协作台）：Vault 先行、AppProject 手工 apply、首次引导两阶段、M2 daemon 走 PAT |
