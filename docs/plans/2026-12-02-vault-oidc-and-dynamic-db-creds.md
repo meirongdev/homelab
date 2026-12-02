@@ -140,7 +140,7 @@ oracle ESO 读取的路径以现网全部 ExternalSecret 的 `remoteRef` 为准�
    `cloud/oracle/manifests/personal-services/readlist.yaml` 注释里「要用 root token」的写法。
 5. **观察 ≥ 7 天 audit**：确认除了有意为之的操作，没有 `"display_name":"root"` 的请求。
 6. **break-glass 演练**：`vault operator generate-root -init` → 输入 unseal key → 解码得到 token → 验证 → `vault token revoke -self`。
-   过程写成 runbook `docs/runbooks/vault-break-glass.md`。
+   步骤已写成 [vault-break-glass](../runbooks/vault-break-glass.md)（2026-12-02），⏳ 待你本人演练一次（要输入 unseal key）。
 7. **吊销全部 root token**，并删掉装着它的 Secret：`external-secrets/vault-token`（homelab）、`rss-system/vault-token`（oracle），
    以及本机 `cloud/oracle/.env`（gitignored，旧配方用的 `VAULT_TOKEN`）：
 

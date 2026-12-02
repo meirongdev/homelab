@@ -1,11 +1,12 @@
 # Runbooks
 
 > 可直接执行的运维操作手册（SOP）。**只收针对本 homelab 基础设施、可照抄执行的流程。**
-> Last updated: 2026-11-10
+> Last updated: 2026-12-02
 
 | Runbook | 什么时候用 |
 |---------|-----------|
 | [backup-recovery.md](backup-recovery.md) | 备份运维与恢复（数据分级、restore SOP、检查清单） |
+| [vault-break-glass.md](vault-break-glass.md) | 人员 OIDC 登录用不了却需要 Vault 管理权限：用 unseal key 临时生成 root token，用完即吊销 |
 | [open-notebook-ingest.md](open-notebook-ingest.md) | 把 Calibre 书库的某批书灌进 Open Notebook（按需摄取，非全量同步） |
 | [multica-install.md](multica-install.md) | 安装/重建 Multica（AI 编码 agent 协作台）：Vault 先行、AppProject 手工 apply、首次引导两阶段、M2 daemon 走 PAT |
 | [readlist-bootstrap.md](readlist-bootstrap.md) | readlist 空库引导（首次上线 / `readlist-data` 丢失后）：snapshot→score→核对→ingest→score |
