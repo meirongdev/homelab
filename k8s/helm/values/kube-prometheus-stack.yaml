@@ -875,6 +875,19 @@ prometheusOperator:
     limits:
       cpu: 500m
       memory: 256Mi
+  # ☠️ admission webhook 证书的两个 Helm hook Job（kube-webhook-certgen 的 create / patch）默认
+  #    `resources: {}`，被 Kyverno 的 require-requests-limits（Deny）拒掉 → ArgoCD 同步卡在
+  #    「waiting for completion of hook」反复重试。2026-12-02 改 values 时才发现：本 App 上一次
+  #    成功同步是 2026-10-05，之后它一直显示 Synced 只是因为 values 没变过 —— 期间任何 values
+  #    改动都会卡在这里。certgen 是秒级跑完的小 Go 程序，下面的量只为满足策略、留足余量。
+  admissionWebhooks:
+    patch:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 64Mi
   # config-reloader 由 **operator 在运行时注入**，不经 Helm 渲染 —— 本段实际转成
   # operator 的 `--config-reloader-*` 启动参数（默认全是 0 = 无 request/limit，
   # 这就是 Prometheus/Alertmanager 那两个 config-reloader 容器缺 request 的原因）。
