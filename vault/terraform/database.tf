@@ -116,3 +116,92 @@ resource "vault_kubernetes_auth_backend_role" "db" {
   token_policies                   = [vault_policy.db[each.key].name]
   token_ttl                        = 600
 }
+
+# ── oracle-k3s 的 apps-pg（CNPG）────────────────────────────────────────────
+# 跨集群：连的是 ClusterMesh global service apps-pg-vault（homelab 侧那一半在
+# k8s/helm/manifests/databases/apps-pg-vault-remote-service.yaml）。消费方用 oracle 的 SA 经
+# jwt-oracle 挂载登录（oracle-jwt-auth.tf）。PG 侧的 vault / backup_reader 是 2026-12-02 手工建的，
+# ⚠️ 别把 vault 放进 CNPG 的 spec.managed.roles 并配 passwordSecret，否则 rotate-root 改的口令会被改回去。
+
+variable "oracle_pg_vault_bootstrap_password" {
+  description = "One-shot bootstrap password of the `vault` role in oracle apps-pg (rotated away right after)."
+  type        = string
+  default     = null
+  sensitive   = true
+  ephemeral   = true
+}
+
+locals {
+  oracle_pg_roles = {
+    "miniflux"      = "miniflux"
+    "backup-oracle" = "backup_reader" # NOLOGIN，pg_read_all_data + miniflux 库 CONNECT
+  }
+
+  # key = jwt-oracle 下的 role 名（db-<key>）；policy 名加 oracle 前缀，避免与 homelab 的同名消费方撞名。
+  oracle_db_consumers = {
+    "miniflux" = { namespace = "rss-system", db_role = "miniflux" }
+    "backup"   = { namespace = "backup", db_role = "backup-oracle" }
+  }
+}
+
+resource "vault_database_secret_backend_connection" "oracle_apps_pg" {
+  backend           = vault_mount.database.path
+  name              = "oracle-apps-pg"
+  plugin_name       = "postgresql-database-plugin"
+  allowed_roles     = keys(local.oracle_pg_roles)
+  verify_connection = true
+
+  postgresql {
+    connection_url          = "postgresql://{{username}}:{{password}}@apps-pg-vault.databases.svc.cluster.local:5432/postgres?sslmode=disable"
+    username                = "vault"
+    password_wo             = var.oracle_pg_vault_bootstrap_password
+    password_wo_version     = 1
+    password_authentication = "scram-sha-256"
+    max_open_connections    = 2
+    username_template       = "{{ printf \"v-%s-%s-%s\" (.RoleName | truncate 20) (random 8) (unix_time) | truncate 63 }}"
+  }
+}
+
+resource "vault_database_secret_backend_role" "oracle" {
+  for_each = local.oracle_pg_roles
+
+  backend     = vault_mount.database.path
+  name        = each.key
+  db_name     = vault_database_secret_backend_connection.oracle_apps_pg.name
+  default_ttl = local.db_cred_ttl
+  max_ttl     = local.db_cred_ttl
+
+  creation_statements = [
+    "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' IN ROLE \"${each.value}\";",
+    "ALTER ROLE \"{{name}}\" SET role = '${each.value}';",
+  ]
+  revocation_statements = [
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '{{name}}';",
+    "DROP ROLE IF EXISTS \"{{name}}\";",
+  ]
+}
+
+resource "vault_policy" "db_oracle" {
+  for_each = local.oracle_db_consumers
+
+  name   = "db-oracle-${each.key}"
+  policy = <<-EOT
+    path "database/creds/${each.value.db_role}" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "vault_jwt_auth_backend_role" "db_oracle" {
+  for_each = local.oracle_db_consumers
+
+  backend         = vault_jwt_auth_backend.oracle.path
+  role_name       = "db-${each.key}"
+  role_type       = "jwt"
+  user_claim      = "sub"
+  bound_subject   = "system:serviceaccount:${each.value.namespace}:vault-db-${each.key}"
+  bound_audiences = ["vault"]
+  token_policies  = [vault_policy.db_oracle[each.key].name]
+  token_ttl       = 600
+  token_max_ttl   = 600
+}
