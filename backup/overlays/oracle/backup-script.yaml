@@ -41,9 +41,14 @@ data:
     # 用户，pg_dumpall 才跑得通；apps-pg 是 CNPG 且 enableSuperuserAccess: false，
     # 应用用户只能 dump 自己的库。角色/权限已由 git 里的 Database/DatabaseRole CR 声明，
     # 不再需要 pg_dumpall 的 globals。
+    # 凭据（2026-12-02 起）：Vault 动态凭据 v-backup-oracle-…（backup_reader 属主组，只读），
+    # ESO 每 48h 换一次（pg-dynamic-creds.yaml）。读不到就让整条夜备失败（set -eu），同以前读 PG_PASSWORD。
     echo "[backup] miniflux pg_dump (apps-pg)..."
-    PGPASSWORD="$(cat /creds/PG_PASSWORD)" pg_dump \
-      -h apps-pg-rw.databases.svc -p 5432 -U miniflux -d miniflux --no-owner --no-privileges -f /work/miniflux.sql
+    PGUSER="$(cat /creds-pg/username)"
+    PGPASSWORD="$(cat /creds-pg/password)"
+    export PGUSER PGPASSWORD
+    pg_dump -h apps-pg-rw.databases.svc -p 5432 -U "$PGUSER" -d miniflux --no-owner --no-privileges -f /work/miniflux.sql
+    unset PGUSER PGPASSWORD
     echo "[backup]   miniflux.sql = $(wc -c < /work/miniflux.sql) bytes"
     # ZITADEL PG（CNPG 集群 zitadel-pg，2026-07-18 起；旧 bitnami zitadel-db 已退役）
     echo "[backup] zitadel pg_dump..."

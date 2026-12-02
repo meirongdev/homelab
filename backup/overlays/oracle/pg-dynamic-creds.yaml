@@ -1,0 +1,54 @@
+# oracle 夜备 miniflux pg_dump 的数据库凭据（2026-12-02 起）：Vault 动态凭据。
+# 领到的用户（v-backup-oracle-…，VALID UNTIL 7 天后）属于 backup_reader 属主组：pg_read_all_data +
+# miniflux 库 CONNECT，只读，登录即 SET ROLE backup_reader。此前用的是 miniflux 自己的静态口令
+# （external-secret.yaml 的 PG_PASSWORD），miniflux 属主组改 NOLOGIN 之后就不能再用了。
+# zitadel-pg 不在此列：ZITADEL 的库刻意不用动态凭据（Vault 的人员登录依赖 ZITADEL，见
+# docs/decisions/vault-dynamic-db-credentials.md），它那段仍用 ZITADEL_PG_PASSWORD。
+# 本集群的 SA 经 homelab Vault 的 jwt-oracle 挂载登录（role db-backup → 只能读 database/creds/backup-oracle）。
+# ESO 每 48h 换一次；CronJob 每晚新起 pod，读最新的 Secret，不需要 Reloader。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-db-backup
+  namespace: backup
+# 只给 ESO 拿来换 Vault token；不挂进任何 pod。
+automountServiceAccountToken: false
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: VaultDynamicSecret
+metadata:
+  name: backup-pg
+  namespace: backup
+spec:
+  path: database/creds/backup-oracle
+  method: GET
+  provider:
+    # 同 cloud/oracle/manifests/base/vault-store.yaml：homelab Vault 的 Tailscale NodePort。
+    server: "http://100.94.186.7:31952"
+    auth:
+      jwt:
+        path: jwt-oracle
+        role: db-backup
+        kubernetesServiceAccountToken:
+          serviceAccountRef:
+            name: vault-db-backup
+          audiences:
+            - vault
+          expirationSeconds: 600
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: backup-pg
+  namespace: backup
+spec:
+  refreshInterval: 48h
+  target:
+    name: backup-pg
+    creationPolicy: Owner
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: VaultDynamicSecret
+          name: backup-pg

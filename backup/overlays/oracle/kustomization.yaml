@@ -5,6 +5,7 @@ kind: Kustomization
 resources:
   - ../../base
   - external-secret.yaml
+  - pg-dynamic-creds.yaml
   - backup-script.yaml
 patches:
   - path: cronjob-patch.yaml

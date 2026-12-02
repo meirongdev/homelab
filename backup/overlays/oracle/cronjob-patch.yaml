@@ -49,3 +49,13 @@ spec:
               #   又变了，先查根因，别机械抬 2Gi。
               resources:
                 limits: { cpu: "1", memory: "1.5Gi" }
+              volumeMounts:
+                # miniflux pg_dump 的 Vault 动态凭据（pg-dynamic-creds.yaml）
+                - { name: creds-pg, mountPath: /creds-pg, readOnly: true }
+          volumes:
+            - name: creds-pg
+              secret:
+                secretName: backup-pg
+                defaultMode: 0400
+                # optional 只是让 pod 能起来；脚本里读不到照样 set -eu 失败（同以前读 PG_PASSWORD）。
+                optional: true
