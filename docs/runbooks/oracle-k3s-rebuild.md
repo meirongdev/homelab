@@ -10,7 +10,7 @@
 > 数据一律从 restic 恢复（见 [backup-recovery.md](backup-recovery.md)），
 > 无更早状态可退。注豁免。
 >
-> Last updated: 2026-11-25
+> Last updated: 2026-12-02
 > Status: 生效 SOP
 
 ## 现状（一句话）
@@ -90,21 +90,25 @@ just deploy-cilium
 just cilium-status    # Cilium ready
 ```
 
-## 5. ESO + Vault token + 全量 manifests（bootstrap）
+## 5. ESO + Vault 信任 + 全量 manifests（bootstrap）
+
+新集群换了 ServiceAccount 签名密钥。ESO 登录 Vault 靠的是 Vault `jwt-oracle/` 挂载里登记的这把公钥
+（2026-12-02 起；此前是手工建的 `rss-system/vault-token`），所以 manifests 之前先更新 Vault 侧：
 
 ```bash
-cd cloud/oracle
-just install-eso
-VAULT_TOKEN=<homelab 侧 token> just create-vault-token
-just deploy-manifests    # kubectl apply -k manifests/
+cd cloud/oracle && just install-eso
+just vault oracle-sa-pubkey      # 仓库根：导出新集群的 SA 公钥到 vault/terraform/keys/
+just vault plan                  # 期望只有 vault_jwt_auth_backend.oracle 一处 in-place 变更
+just vault apply                 # 要 vault-admin 的 token（vault login -method=oidc role=admin）
+cd cloud/oracle && just deploy-manifests    # kubectl apply -k manifests/
 ```
+
+改了公钥要提交 `vault/terraform/keys/oracle-k3s-sa.pub.pem`，否则下一个人 apply 会把它改回旧值。
 
 `deploy-manifests` 会整树 apply（base/gateway/cloudflare-tunnel/vault-store/external-dns +
 全部应用 + `argocd/` 的 ns 与 homelab-cluster ESO 凭据）。
 
 - ⚠️ **bootstrap 依赖不入 git**：
-  - `vault-token` Secret（`rss-system`）：从 homelab Vault 手工取（Vault 在 homelab，
-    不受这次重建影响）。
   - ZITADEL `login-client` Secret（`zitadel` ns，Login V2 PAT）：从 homelab 备份拷入，
     否则已恢复的 DB 上 setup job 不会重建它。见 `cloud/oracle/manifests/kustomization.yaml`
     头注。

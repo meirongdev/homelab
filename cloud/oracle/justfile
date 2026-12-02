@@ -4,7 +4,6 @@
 set dotenv-load
 
 ctx := "oracle-k3s"
-vault_token := env_var_or_default("VAULT_TOKEN", "")
 
 # ── 版本钉扎 ────────────────────────────────────────────────────────────────
 # cilium_version / gateway_api_version 来自仓库根的 versions.just（两集群共享的同一个事实，
@@ -125,7 +124,9 @@ hubble-ui:
 # ─── Cluster Bootstrap ─────────────────────────────────────────
 
 # Full cluster bootstrap (run after fresh K3s install)
-bootstrap: deploy-cilium install-eso create-vault-token deploy-manifests deploy-cloudflare-tunnel
+# ESO 登录 Vault 靠本集群 SA token + Vault 的 jwt-oracle 挂载（2026-12-02 起），不再有 token Secret 要建；
+# 但新集群换了 SA 签名密钥：deploy-manifests 之前先 `just vault oracle-sa-pubkey` + plan / apply。
+bootstrap: deploy-cilium install-eso deploy-manifests deploy-cloudflare-tunnel
     @echo "✅ Oracle K3s cluster fully bootstrapped"
 
 # Install External Secrets Operator via Helm
@@ -141,14 +142,6 @@ install-eso:
         --version {{eso_version}} \
         --values values/external-secrets.yaml \
         --wait --timeout 5m
-
-# Create Vault token secret (needed by ClusterSecretStore)
-create-vault-token:
-    kubectl --context {{ctx}} create namespace rss-system --dry-run=client -o yaml | kubectl --context {{ctx}} apply -f -
-    kubectl --context {{ctx}} create secret generic vault-token \
-        -n rss-system \
-        --from-literal=token={{vault_token}} \
-        --dry-run=client -o yaml | kubectl --context {{ctx}} apply -f -
 
 # ─── Bootstrap-only apply ──────────────────────────────────────
 # 日常部署不在这里：manifests/ 由 ArgoCD `oracle-k3s` App 同步，改文件 → git push 即生效，

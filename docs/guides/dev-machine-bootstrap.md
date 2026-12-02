@@ -1,6 +1,6 @@
 # 新机器开发环境 bootstrap（配到能改 homelab repo）
 
-> Last updated: 2026-11-09
+> Last updated: 2026-12-02
 > 面向「换了一台 Mac，要把本机环境配到能 clone、改、验证这个 repo」的流程。
 > 排障/恢复类走 [runbooks/](../runbooks/README.md)；AI 助手上下文见 [../AGENTS.md](../AGENTS.md)（唯一上下文文件，细节按域在 [reference/](../reference/README.md)）。
 
@@ -119,8 +119,9 @@ git config core.hooksPath .githooks
 
 ## 6. 可选：Vault 操作
 
-需要动 Vault（解封、写 secret、`create-vault-token`）时，从已解封的 homelab Vault 拿
-token（`just vault-init` / `just vault-unseal` 只在 homelab 上跑）。日常 GitOps 不需要。
+需要动 Vault（写 secret、改配置）时，用 ZITADEL 登录：`vault login -method=oidc role=operator`
+（改认证方式 / policy 要 `role=admin`，见 [identity.md](../reference/identity.md)），token 8h 过期。
+解封只在 homelab 上做（`cd k8s/helm && just vault-unseal`）。日常 GitOps 不需要。
 
 ## 7. 就绪自查
 

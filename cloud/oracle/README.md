@@ -28,8 +28,7 @@ cloud/oracle/
 ├── terraform/      # OCI 基础设施（VCN、实例）。全仓库唯一用 make 的 terraform root
 ├── values/         # **oracle 集群**全部 helm values：ArgoCD App 的 <app>.yaml + manual-helm 的
 │                   # cilium.yaml、external-secrets.yaml。一棵集群一棵树（CI H2 ②）
-├── justfile        # 节点 / CNI / bootstrap / 巡检。日常部署不走这里
-└── .env.example    # VAULT_TOKEN（`just create-vault-token` 用）
+└── justfile        # 节点 / CNI / bootstrap / 巡检。日常部署不走这里
 ```
 
 ## 部署方式（先读这段再动手）

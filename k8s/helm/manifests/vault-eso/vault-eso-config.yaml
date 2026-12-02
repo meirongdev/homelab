@@ -9,9 +9,12 @@ spec:
       path: "secret"
       version: "v2"
       auth:
-        # 初始阶段使用 Token 认证，后期建议迁移到 Kubernetes Auth
-        tokenSecretRef:
-          name: vault-token
-          key: token
-          namespace: external-secrets
-
+        # 2026-12-02 起用本集群 ESO 的 ServiceAccount 登录 Vault 的 `kubernetes/` 挂载（role eso-role →
+        # eso-policy，配置在 vault/terraform/kubernetes-auth.tf）。此前是 external-secrets/vault-token 里的
+        # root token，见 docs/plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md。
+        kubernetes:
+          mountPath: kubernetes
+          role: eso-role
+          serviceAccountRef:
+            name: external-secrets
+            namespace: external-secrets

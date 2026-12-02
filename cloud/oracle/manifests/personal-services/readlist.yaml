@@ -138,9 +138,9 @@ data:
 # 一次探测请求就直接 429 → A 维(读者评分)与 F 维(时效)基本拿不到数据，而 ingest 拿到的
 # publishedDate 又是**修 pubdate 污染的唯一来源**（snapshot 那三种来源一律记 unknown）。
 # Vault: secret/oracle-k3s/readlist，key GOOGLE_BOOKS_KEY（2026-08-05 已写入）。
-#   kubectl --context k3s-homelab exec -n vault vault-0 -- \
-#     sh -c 'VAULT_TOKEN=<root> vault kv put secret/oracle-k3s/readlist GOOGLE_BOOKS_KEY=xxx'
-#   ⚠️ `VAULT_TOKEN=$VAULT_TOKEN` 那种写法在本集群 403（pod 内该变量是空的），要用 root token。
+#   本机：vault login -method=oidc role=operator
+#         vault kv patch secret/oracle-k3s/readlist GOOGLE_BOOKS_KEY=-   # 值从 stdin 读，不进 argv / shell 历史
+#   ☠️ 别再 kubectl exec 进 vault-0 带着值跑 `vault kv put`：节点上的 argv 会被 Tetragon 送进 Loki。
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:

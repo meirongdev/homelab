@@ -1,8 +1,4 @@
 ---
-# Vault token secret - must be created manually:
-# kubectl --context oracle-k3s create secret generic vault-token -n rss-system \
-#   --from-literal=token=<VAULT_TOKEN>
----
 apiVersion: external-secrets.io/v1
 kind: ClusterSecretStore
 metadata:
@@ -16,7 +12,17 @@ spec:
       path: "secret"
       version: "v2"
       auth:
-        tokenSecretRef:
-          name: "vault-token"
-          namespace: "rss-system"
-          key: "token"
+        # 2026-12-02 起：本集群 ESO 的 ServiceAccount token（audience vault），由 Vault 的 `jwt-oracle/` 挂载
+        # 用 oracle 的 SA 签名公钥离线验签（vault/terraform/oracle-jwt-auth.tf），policy eso-oracle 只放行
+        # 本集群实际读取的路径。此前是手工建的 rss-system/vault-token（root token），已不再需要。
+        # ⚠️ 重建 oracle 会换签名密钥：`just vault oracle-sa-pubkey` 后 plan / apply，否则这里登录全部失败。
+        jwt:
+          path: jwt-oracle
+          role: eso
+          kubernetesServiceAccountToken:
+            serviceAccountRef:
+              name: external-secrets
+              namespace: external-secrets
+            audiences:
+              - vault
+            expirationSeconds: 600

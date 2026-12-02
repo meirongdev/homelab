@@ -394,15 +394,11 @@ deploy-eso:
         --version {{eso_version}} \
         --values values/external-secrets.yaml
 
-# 配置 Vault 与 ESO 的连接 (需要先 init)
+# 配置 Vault 与 ESO 的连接。ClusterSecretStore 用 ESO 自己的 ServiceAccount 登录 Vault 的 kubernetes/ 挂载，
+# 不再需要 token Secret（2026-12-02 前这里把 vault-keys.json 的 root token 塞进 external-secrets/vault-token）。
+# Vault 侧的 kubernetes/ 认证与 eso-role 由 vault/terraform 管：Vault 没有它们时先 `just vault apply`。
+# 日常由 ArgoCD `vault-eso` App 同步；本配方只在 ArgoCD 还不存在的 bootstrap 期用。
 setup-vault-eso:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    token=$(jq -r ".root_token" vault-keys.json)
-    kubectl --context {{ctx}} create secret generic vault-token \
-        --namespace external-secrets \
-        --from-literal=token=$token \
-        --dry-run=client -o yaml | kubectl --context {{ctx}} apply -f -
     kubectl --context {{ctx}} apply -f manifests/vault-eso/vault-eso-config.yaml
 
 # 备份 vault-keys.json 为 K8s Secret（防止丢失）
