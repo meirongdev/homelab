@@ -40,6 +40,24 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
 `uv run --with pyyaml python scripts/render-manifests.py --app <app> --out <dir>` 后 diff
 （CI 的渲染检查只证明结构合法，见 [manifest-safety-checks.md](manifest-safety-checks.md)）。
 
+### 推了修复却没生效的另外几种
+
+- **失败的同步钉着旧 revision 重试**：auto-sync 失败后按 `retry.limit`（默认 5）重试的是**开始时那个 revision**，
+  期间推上去的修复不会被带上。`.status.sync.revision` 已是新提交时，真正在 apply 的看
+  `.status.operationState.operation.sync.revision`。等重试耗尽，或按[这份记录](../records/2026-08-03-namespace-prune-cascade.md)
+  手工终止（Application 没有 status 子资源，patch 别加 `--subresource=status`）。常见诱因是 Deployment 卡在 progress deadline。
+- **push 前用 `kubectl apply` 验证会被换回**：apply 当场报成功，几分钟内 selfHeal 换回 git 版本，接着跑的测试用的是旧副本，
+  症状还会伪装成别的错（2026-08-29 一个 401 查了一圈凭据，真凶是 ConfigMap 被换回）。要在 push 前验证，就用 ArgoCD
+  不跟踪的新名字建一次性副本；手动 apply 的**新**对象不会被清掉，验证完要说清哪些留在了集群里。
+- **已有 Deployment 改成 `strategy.type: Recreate`**：API 默认填的 `rollingUpdate` 合并时删不掉，同步报
+  `rollingUpdate: Forbidden` 并无限重试，手动 patch 也没用。加注解 `argocd.argoproj.io/sync-options: Replace=true`
+  让 ArgoCD 整体替换（pod 模板没变，不重启）；生来就是 Recreate 的不受影响。
+- **多源 App 跨文件挪 values**：`$values` 源跟着 `main` 立刻读到新内容，Application 里新增的 valueFiles 却要等 root
+  下一轮同步，中间态缺一半配置（2026-11-24 tetragon 的 redaction 过滤因此被写空，[详情](tetragon-runtime-detection.md)）。
+  拆两次提交：先加新文件并引用它（内容与旧文件重复），App Synced 后再删旧的。本地 `helm template` 看不出中间态。
+- **镜像 tag 最新 ≠ 修复已上线**：上游说修好了，先在**应用仓库**跑 `git status` 和 `git log origin/main..HEAD`，
+  确认修复已提交、进了 CI 构建；`git merge-base --is-ancestor` 只证明 commit 在历史里，不证明改动在制品里。
+
 ### 跨集群
 
 一个 ArgoCD 实例（在 oracle-k3s）管两个集群，每集群一个 AppProject（[决策](../decisions/argocd-project-per-cluster.md)）：

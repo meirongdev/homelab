@@ -1,6 +1,6 @@
 # Networking & Ingress — 入口链路与 DNS 自动化
 
-> Last updated: 2026-11-09
+> Last updated: 2026-12-02
 > Status: 生效事实
 >
 > 南北向入口（Cloudflare → Cilium Gateway）与 DNS 自动化（external-dns）。
@@ -26,6 +26,10 @@ Security List 另有 3 条管理入站，见 [security.md §2](security.md)（WA
   （values `k8s/cilium/values.yaml` + 同目录 README），oracle `cd cloud/oracle && just deploy-cilium`
   （values `cloud/oracle/values/cilium.yaml`）。版本 pin 在根 `versions.just` 的 `cilium_version`。
   homelab 配方会恢复 live `cilium-ca`；fresh install 会自签 CA，装完要重跑 `just connect-clustermesh …`。
+  ⚠️ connect 要等**两侧** deploy 都结束：它会对两边各做一次 helm upgrade，另一侧还在 `--wait` 时报
+  `another operation (install/upgrade/rollback) is in progress`。拿不准先看
+  `helm --kube-context oracle-k3s -n kube-system status cilium -o json | jq -r .info.status` 是 `deployed`；失败了等锁释放重跑即可。
+  connect 会再滚一次 oracle 的 agent，跑完核 `1/1 remote clusters ready` 与 `PolicyAuditMode` 没变。
 - ☠️ **Gateway API CRD 与 Cilium 版本是一对**（`versions.just` 的 `gateway_api_version`，CI V3 查兼容表）。
   CRD 不齐时 Gateway API 控制器整个不初始化：旧路由照常 200，新路由静默 503。升 Cilium 必跑
   `just deploy-gateway-api-crds`（两个 justfile 各一份）。验收只认新建的 HTTPRoute 能拿到 `.status`；

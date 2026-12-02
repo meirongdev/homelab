@@ -131,7 +131,10 @@ StatefulSet 模板与 Deployment 的 claim 都适用：
    否则 injector rollout 在单节点上死锁。
 
 operator 管的 StatefulSet 改 SC（`volumeClaimTemplate` 不可变），以 Prometheus 为例：CR
-`spec.paused: true` → 强删卡住的 pod → 删 STS + 旧 PVC → unpause → operator 用新 SC 重建，旧数据丢弃。
+`spec.paused: true` → 删 pod 并等它自然退出 → 删 STS + 旧 PVC → unpause → operator 用新 SC 重建，旧数据丢弃。
+☠️ 有状态 pod 别 `--force`：force-delete 只把 pod 从 API 摘掉，容器进程还在节点上持有 data-dir 锁，新 pod 一起来就
+CrashLoop（Prometheus 报 `lock DB directory: resource temporarily unavailable`）。已经中招就到 pod 所在节点找到那个
+孤儿进程 kill 掉，锁一放，下一次重启就好。与后端存储无关，graceful shutdown 慢的都会这样。
 跨集群搬家（两遍 rsync、域名两步切换）见
 [../runbooks/stateful-service-cross-cluster-migration.md](../runbooks/stateful-service-cross-cluster-migration.md)。
 
@@ -180,6 +183,12 @@ operator 管的 StatefulSet 改 SC（`volumeClaimTemplate` 不可变），以 Pr
   just node-exporter` 部署）写 `vzdump_*` 指标，`storage-alerts.yaml` 的 `vzdump-backups` 组四条
   （Overdue >8 天 / Failed / NeverSucceeded / CollectorFailed）。PVE 自身没有通知出口
   （无 `notifications.cfg`、宿主无邮件），这是 vzdump 失败唯一的监控面。
+- ☠️ 挂 `local-path` 卷的 pod 写了 `fsGroup` 就要配 `fsGroupChangePolicy: OnRootMismatch`：默认 `Always` 每次 pod 重启
+  都由 kubelet 递归 chown 整卷（没有任何容器日志），文件 ctime 全刷新，restic 下一晚把整卷当 changed 重读，
+  内存和时长暴涨。指纹：`0 new, <全部> changed`、Added 与平常一样、恰好跟在重启之后。改权限的 init 脚本别剥掉
+  setgid（kubelet 判断要不要扫时会看它），例见 `cloud/oracle/manifests/personal-services/calibre-web.yaml`。
+- 从 pod 往外拉二进制（数据库、备份文件）别用 `kubectl exec … cat > 本地` 或 `kubectl cp`：都可能静默截断且退出码 0
+  （实测丢过 21%）。用 base64 传出再解码，两端比 sha256，再解析一遍（`PRAGMA integrity_check`、`unzip -t`）。
 
 ## 月度恢复演练（2026-08-13 上线）
 

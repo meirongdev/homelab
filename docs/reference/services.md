@@ -1,6 +1,6 @@
 # Services — 服务清单
 
-> Last updated: 2026-11-15
+> Last updated: 2026-12-02
 > Status: 生效事实
 >
 > **这张表是服务清单的唯一真相源**：`docs/README.md`、`docs/ARCHITECTURE.md` 与各 runbook
@@ -86,6 +86,11 @@ kubectl --context oracle-k3s exec -n homepage deploy/homepage -- grep -ri <关�
 homelab 服务用公网 URL）。`git push` → ArgoCD PostSync hook 自动重跑 provisioner Job。
 幂等 + **声明式 prune**：从列表摘掉一条就是退役它，不会留永久红的孤儿。Admin 凭据 Vault
 `secret/oracle-k3s/uptime-kuma`（keys: `admin_username`/`admin_password`）→ ESO `uptime-kuma-admin`（`personal-services` ns）。
+
+⚠️ 已经 DOWN 的监控不会再告警（只在翻转时发一次）：homepage 加 Host 白名单后，Kuma 那条按 Service URL 探测的监控
+红了 20 天没人知道。巡检看每条监控的当前状态，别只看页面上的红色数。升级镜像引入 Host / Origin 白名单
+（`ALLOWED_HOSTS` 一类）时，kubelet 探针和 Kuma 监控都要带白名单里的 Host 头（探针写 `httpGet.httpHeaders`，
+监控用 `headers`），别把白名单放宽成 `*`；push 前用 `curl -H "Host: <podIP>:<port>"` 试一次。
 
 ⚠️ `add_monitor()` 之后 `get_monitors()` 看不见刚建的监控，所以 provisioner 要等所有声明的监控都出现在
 服务端返回里才存状态页的 `publicGroupList`，否则状态页**落后一次运行**而日志与 hook 全绿。等不到只响亮

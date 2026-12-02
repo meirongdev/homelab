@@ -1,6 +1,6 @@
 # Multi-Cluster Observability Architecture
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-02
 > Status: 生效事实
 >
 > 遥测的**采集与汇聚侧**：三条管线怎么跨集群流动、应用怎么接日志/追踪、坏了怎么查。
@@ -251,6 +251,12 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 | `smartctl-storage-106` / `smartctl-proxmox-pve` / `smartctl-dgx-spark` | `:9633`，120s | `nodename` 与 node-exporter job 对齐 |
 | `dgx-inference` | DGX 推理引擎 `/metrics`；target、端口、引擎以 values 里该 job 的注释为准 | `cluster=dgx-spark`。☠️ 端口与指标前缀（`vllm:*` / `sglang:*`）随上游换栈而变，过期不报错，只是 target 掉线、规则恒空；告警/面板对两个前缀取 `or` 并集。job 名刻意中性（原 `vllm-dgx-spark`），换引擎不用改 |
 
+改抓取 / relabel（`values/kube-prometheus-stack.yaml`）只能经 GitOps 生效，push 前在本机验证：从 values 里取出**真实的 job 块**，
+起一个一次性 Prometheus 去抓一份**事先抓下来**的 `/metrics`，再比 `/api/v1/label/__name__/values`。两个坑都会产出
+「规则什么也没匹配」一样的空结果：① Docker Desktop 的 VM 到不了 Tailscale 的 `100.64/10`，先经 ssh 把 `/metrics` 抓回本机、
+目标写 `host.docker.internal:<port>`；② Prometheus 3.x 拒收 `application/octet-stream`（`python3 -m http.server` 发的就是它），
+只在测试配置里加 `fallback_scrape_protocol: PrometheusText0.0.4`。target 健康状态第一次抓取前是 `unknown`，要轮询到 `up`。
+
 ### 外部主机（非 K8s，metrics-only）
 
 - **dgx-spark**（2× GB10）：node_exporter 在 `nv-dgx-spark` 仓库用 `make node-exporter-deploy` 部署（docker
@@ -378,6 +384,13 @@ LogQL（Grafana Explore → Loki）：某 ns 全部日志、按容器名过滤�
 {k8s_namespace_name="personal-services"}
 {k8s_namespace_name="personal-services", k8s_container_name="permission-fixer"}
 {k8s_namespace_name=~".+"} |~ "(?i)(error|exception|fatal|panic)"
+```
+
+命令行查 Loki：它在 oracle，镜像里没有 shell，`kubectl exec` 会失败；把 stderr 吞掉时空输出看起来就像「没数据」。走 port-forward：
+
+```bash
+kubectl --context oracle-k3s -n monitoring port-forward svc/loki 33100:3100 >/dev/null 2>&1 &
+curl -s --retry 15 --retry-delay 1 --retry-connrefused http://localhost:33100/loki/api/v1/labels
 ```
 
 ### oracle 日志在 Loki 里是 `unknown_service`

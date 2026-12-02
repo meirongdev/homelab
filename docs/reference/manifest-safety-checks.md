@@ -1,6 +1,6 @@
 # 清单安全规则 (Manifest Safety Checks)
 
-> Last updated: 2026-11-24
+> Last updated: 2026-12-02
 > Status: 生效事实
 > Scope: CI 强制的仓库规则，本文是 source of truth。四个检查器：
 > `scripts/check-manifests.py` 的 **H1-H5**（清单结构）、
@@ -228,6 +228,7 @@ terraform -chdir=<root> providers lock -platform=linux_amd64 -platform=darwin_ar
 | 改了配置但 Pod 不重启 | 清单没错，错在下发机制 | oracle otel-collector（已改 `configMapGenerator`）、litellm（已由 `STAMP_ONLY` 覆盖）都踩过；podcast 仍无保护，见 E1 |
 | ReferenceGrant 寄生在别人的文件里 | 语法与作用都对，错在位置 | 不限定 Service 名的 grant 住在另一个服务的 route 文件里，删那条路由会断掉同 ns 的其它域名（[records](../records/2026-08-03-namespace-prune-cascade.md)）。现每个 route 文件各带自己的 grant（累加式授权） |
 | 文档与集群漂移 | 格式可以完美而内容全错 | 改了架构就手动核对，用 `kubectl` 照 |
+| `command` / `args` 里的 `$$` | kubelet 容器启动时把 `$$` 展开成 `$`，git、live 对象、`just check`、渲染检查看到的都还是对的 | `blog-stats-rollup` 的 PL/pgSQL `DO $$` 收到 `DO $` 而语法错（[ADR](../decisions/blog-pageview-rollup-store.md)）。含 `$$` 的脚本 / SQL 放 ConfigMap 挂进去；shell 的 `$$`（PID）同理 |
 | operator 动态创建的 PVC 逃出 H4 | CNPG 的卷由 operator 按 `instances` 生成，仓库里没有 PVC 对象 | `apps-pg-1` / `zitadel-pg-1` 的备份全靠 `backup/overlays/oracle/backup-script.yaml` 的逐库 `pg_dump` 行，**apps-pg 加租户必须手工加一行**（[ADR](../decisions/shared-postgres-platform.md)） |
 | 清单外创建的 ns 逃出 H5 | Helm chart 自带、`CreateNamespace=true`、operator 自建的 ns 在仓库里没有对象 | oracle 的 `external-secrets` / `cnpg-system` / `trivy-system` / `default` / `cilium-secrets` 至今无 PSA 标签。只能 `kubectl --context <ctx> get ns -L pod-security.kubernetes.io/enforce` 眼看（`just psa-status` 固定 `k3s-homelab` context）。无开放项跟踪；逐层状态见 [security.md](security.md) |
 | CRD 字段放错层级 | `--validate=strict` 对 CRD 照样放行，到 ArgoCD SSA 建 typed patch 才报 `field not declared in schema`，且重试会钉住 revision | 如 CNPG `postImportApplicationSQL`（[ADR](../decisions/shared-postgres-platform.md)）。预检 `kubectl --context <ctx> apply --server-side --dry-run=server -f <file>`，字段位置以 `kubectl explain` 为准 |

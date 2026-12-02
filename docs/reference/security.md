@@ -61,6 +61,10 @@
 
 - **Vault 是所有 app 密钥的唯一真相源**，ESO 同步到 K8s Secret。路径约定：homelab `secret/homelab/<svc>`，oracle `secret/oracle-k3s/<svc>`。
 - **静默陈旧防护**：`externalsecret`/`(cluster)secretstore` `Ready=False` 经 Telegram 告警（`manifests/monitoring/alerts/eso-alerts.yaml`），防 Vault 封印/token 过期后 app 静默用旧值。
+- ⚠️ **Secret 后到时，用 env 读它的 pod 要重启**：`secretKeyRef` 写了 `optional: true` 的 env 在 Secret 不存在时**整个缺失**（不是空串），
+  Secret 后来同步出来也不会刷新（只有挂载的卷会）。于是 ExternalSecret 绿、数据在、pod Running，消费方手里却没有凭据。
+  Reloader 也帮不上：它把 Secret 第一次出现当作新增，不触发重启（`k8s/helm/values/reloader.yaml`）。写了新 Vault 路径后
+  手动 `rollout restart` 这类消费方，验收看容器里变量的长度，不看 ExternalSecret 状态。
 - 本地 `.env` 仅用于 bootstrap token（gitignore）。
 - **Vault 的结构性配置在 `vault/terraform/`**（认证方式、policy、audit；KV 的值不在里面）。人员走 ZITADEL OIDC 两档 policy（[identity.md](identity.md)）；
   root token 的退场进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)。

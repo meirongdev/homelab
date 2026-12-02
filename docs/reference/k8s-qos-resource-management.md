@@ -1,6 +1,6 @@
 # K8s 资源管理与 QoS 策略
 
-> Last updated: 2026-11-10
+> Last updated: 2026-12-02
 > Status: 生效事实（本文只定原则，不存具体数值）
 
 本文定 CPU/Memory requests & limits 与 Pod Priority 的原则和判据。**具体数值不在本文维护**，
@@ -154,6 +154,9 @@ kubectl --context k3s-homelab get pods -A -o custom-columns=\
 然后开 `http://localhost:19090`。
 
 ## 检测 CPU Throttling
+
+⚠️ 判断有没有被节流只认节流比（下面的 PromQL / cgroup `cpu.stat`），别看 `kubectl top pod`：它是几十秒的均值，会把秒级的
+突发抹平。2026-08-08 `jobs-sg-web` 在 `top` 里只有 25m（limit 200m），实际 61% 的 CFS 周期被掐，请求全部超时。
 
 ```bash
 # 节点上（ssh 到 pod 所在节点）。三台节点都是纯 cgroup v2，没有 v1 的 cpu,cpuacct 目录；
