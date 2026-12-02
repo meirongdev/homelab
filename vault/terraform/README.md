@@ -10,6 +10,7 @@ Vault 的**结构性配置**：认证方式、policy、audit 设备、secrets �
 just vault plan     # 生成 vault.plan（gitignored，可能含密钥）
 just vault apply    # 只执行刚才那份 plan，成功后删掉它
 just vault tf state list
+just vault db-revoke litellm k3s-homelab litellm litellm-db-secret   # 库凭据泄漏处置，见 docs/runbooks/db-credential-leak.md
 ```
 
 - state 在 R2（`vault/terraform/terraform.tfstate`），凭据经 `scripts/tf-r2.sh` 从 Vault 现取，见
@@ -25,6 +26,7 @@ just vault tf state list
 | `kubernetes-auth.tf` | homelab 集群的 ServiceAccount 认证与 `eso-role` |
 | `oracle-jwt-auth.tf` + `keys/` | oracle-k3s 的 ServiceAccount 认证（`jwt-oracle/`，用 `keys/` 里的签名公钥离线验签）与 oracle ESO 的 role。重建 oracle 后先 `just vault oracle-sa-pubkey`（`jwks_to_pem.py` 做格式转换） |
 | `oidc.tf` | 人员登录：ZITADEL OIDC，`admin` / `operator` 两个 role；client secret 走 ephemeral + write-only，不进 state |
+| `database.tf` | 应用数据库动态凭据：`database/` 引擎（`prevent_destroy`）、两个 apps-pg 连接（oracle 那个经 ClusterMesh）、每租户一个 role、每个消费方一个只能读自己那条 creds 的登录 role + policy。bootstrap 口令是 ephemeral 变量，apply 后立刻 rotate-root |
 | `policies.tf` + `policies/` | policy；`.hcl` 正文必须与现网逐字节一致（导入的两份尤其如此），说明写在 `policies.tf` |
 | `audit.tf` | `stdout/` audit 设备（fail-closed，理由见 ADR） |
 
