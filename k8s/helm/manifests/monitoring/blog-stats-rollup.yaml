@@ -99,6 +99,83 @@ spec:
           kind: VaultDynamicSecret
           name: blogstats-db-rw
 ---
+# Grafana 的 blogstats 只读数据源（2026-12-02 起）：整段 provisioning 由 ESO 渲染成 Secret，
+# 带 grafana_datasource=1 标签，Grafana 的 datasource sidecar 发现后写进 provisioning 目录并调
+# reload API 热加载 —— 凭据每 48h 换一次，Grafana 不用重启。用户属于 blogstats_ro 属主组
+# （只有 SELECT + DEFAULT PRIVILEGES），面板里的 SQL 改不了库。
+# ⚠️ name / uid 必须保持 blogstats：面板 blog-pageviews 按 uid 引用它；而且 chart values 里不能再有
+#    同 name / uid 的定义（k8s/helm/values/kube-prometheus-stack.yaml 里那段已移走，两处同时定义会让 reload 报错）。
+# ⚠️ `database` 顶层键与 `jsonData.database` 都写：Grafana 11 起读后者，前者是向后兼容的旧位置。
+# Vault 侧（k8s 认证 role db-grafana → 只能读 database/creds/blogstats-ro）：vault/terraform/database.tf。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-db-grafana
+  namespace: monitoring
+automountServiceAccountToken: false
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: VaultDynamicSecret
+metadata:
+  name: blogstats-db-ro
+  namespace: monitoring
+spec:
+  path: database/creds/blogstats-ro
+  method: GET
+  provider:
+    server: http://vault.vault.svc.cluster.local:8200
+    auth:
+      kubernetes:
+        mountPath: kubernetes
+        role: db-grafana
+        serviceAccountRef:
+          name: vault-db-grafana
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: grafana-datasource-blogstats
+  namespace: monitoring
+spec:
+  refreshInterval: 48h
+  target:
+    name: grafana-datasource-blogstats
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      metadata:
+        labels:
+          grafana_datasource: "1"
+      data:
+        blogstats.yaml: |
+          apiVersion: 1
+          datasources:
+            - name: blogstats
+              type: postgres
+              uid: blogstats
+              url: apps-pg.databases.svc.cluster.local:5432
+              access: proxy
+              isDefault: false
+              user: "{{ .username }}"
+              database: blogstats
+              secureJsonData:
+                password: "{{ .password }}"
+              jsonData:
+                database: blogstats
+                # 集群内明文，与各应用连同一个实例的方式一致（apps-pg 没有服务端 TLS）
+                sslmode: disable
+                postgresVersion: 1700
+                timescaledb: false
+                # 只有一个 rollup 作业在写，连接池给到 2 足够（Grafana 默认 100，纯浪费）
+                maxOpenConns: 2
+                maxIdleConns: 1
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: VaultDynamicSecret
+          name: blogstats-db-ro
+---
 # rollup 的 SQL。☠️ **必须留在 ConfigMap 里，不能内联回 `args`** —— 这不是风格问题：
 # kubelet 对 command/args 做 `$(VAR)` 展开，而 `$$` 是「字面 $」的转义，所以内联时
 # `DO $$ ... END $$;` 到了容器里会变成 `DO $ ... END $;`，psql 报
