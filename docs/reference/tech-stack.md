@@ -1,6 +1,6 @@
 # Tech Stack — 技术栈全景
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-02
 > Status: 生效事实
 >
 > 这套系统由哪些技术组成、每个是干什么的、为什么是它、配置和版本钉在哪。
@@ -104,8 +104,9 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 
 | 组件 | 是什么 · 在这里的特殊之处 |
 |------|------|
-| **HashiCorp Vault** | 集中存密钥，带版本与审计。单实例（刻意不做 HA）；oracle 跨 Tailscale 读它 |
-| **External Secrets Operator (ESO)** | 把外部密钥库同步成 K8s Secret。两集群各装一份，版本刻意不耦合；`ExternalSecret` 是 Git 里唯一提到密钥的地方 |
+| **HashiCorp Vault** | 集中存密钥，带版本与审计。单实例（刻意不做 HA）；oracle 跨 Tailscale 读它。人员经 ZITADEL OIDC 登录、机器用 ServiceAccount 认证，不再共用 root；应用库凭据是 `database/` 引擎签发的动态凭据。认证方式 / policy / 引擎在 `vault/terraform/` → [ADR](../decisions/vault-dynamic-db-credentials.md) · [identity.md](identity.md) |
+| **External Secrets Operator (ESO)** | 把外部密钥库同步成 K8s Secret。两集群各装一份，版本刻意不耦合；`ExternalSecret` 是 Git 里唯一提到密钥的地方。数据库凭据走 `VaultDynamicSecret` 生成器，每次刷新领一个新 PG 用户 |
+| **Stakater Reloader** | Secret 变了就滚动重启引用它的 Deployment / StatefulSet。两集群各一份，只看带 `reloader.stakater.com/watch: "true"` 标签的 Secret；动态凭据每 48h 换一次就靠它让应用换上新口令 |
 | **ZITADEL** | 自托管 IdP（OIDC/OAuth2），库是 CNPG 独立实例。应用走原生 OIDC，不做入口层统一 SSO → [ADR](../decisions/app-native-oidc-sso.md) · [identity.md](identity.md) |
 | **oauth2-proxy** | 给不会 OIDC 的应用套一层。只作兜底，per-app 部署 → [identity.md](identity.md) |
 
@@ -190,6 +191,7 @@ Cert-Manager（TLS 在边缘终结）· Crossplane · Vault HA · Thanos/Mimir �
 | 资源 requests/limits | values 文件与集群本身；文档只写原则与判据 |
 | 命令清单 | `just --list` |
 | 密钥 | Vault（`secret/homelab/*` · `secret/oracle-k3s/*`），Git 里只有 `ExternalSecret` |
+| Vault 的认证方式、policy、audit、数据库引擎 | `vault/terraform/`（`just vault plan` → `just vault apply`；KV 的值不在里面） |
 
 ⚠️ LiteLLM 网关的真相源是分裂的：模型/路由在 Git，虚拟 key 的模型白名单在 Postgres。
 改别名不同步改 key 就是「清单正确 + ArgoCD Synced + 调用全挂」→ [litellm-gateway.md](litellm-gateway.md)。

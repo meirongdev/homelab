@@ -5,6 +5,8 @@
 > **本文件只放三类东西**：①一句话讲不清就会出事的陷阱 ②去哪查的指针 ③跨域硬约束。
 > 细节、实测数值、事故经过都在 `docs/reference/`（唯一真相源，索引 [reference/README.md](reference/README.md)，
 > 总门户 [docs/README.md](README.md)）；别往这里搬命令清单（`just --list`）和目录树（`ls`）。
+> 找「某组件的配置在哪个文件」查 [tech-stack.md §6](reference/tech-stack.md#6-真相源地图配置和版本钉在哪)；
+> 动手前看 [ROADMAP.md](ROADMAP.md) 和 `plans/` 里有没有同一块的在办方案（🚧），别跟它撞车。
 
 ## Project Structure
 
@@ -62,9 +64,9 @@ docs/                          # 见下方「Documentation Rules」
 **按域查细节（`docs/reference/`）**：术语 `terminology.md`（写文档/注释前对一眼）· 服务清单 `services.md` ·
 ☠️ LLM 网关 `litellm-gateway.md`（**虚拟 key 的模型白名单在 Postgres 不在 git**，改别名不同步改 key 就「Synced 但调用全挂」）·
 GitOps/App `argocd-app-patterns.md` · 入口/DNS `networking-ingress.md` · 跨集群 `tailscale-network.md` · 存储/备份 `storage.md` ·
-身份 `identity.md` · 安全 `security.md` · 可观测 `observability-multicluster.md` · 告警/SLO `observability-alerting-slo.md` ·
+身份与 Vault 登录 `identity.md` · 安全 `security.md` · 可观测 `observability-multicluster.md` · 告警/SLO `observability-alerting-slo.md` ·
 公网访问 `public-traffic-analysis.md` · 成本 `cost-and-rightsizing.md` · 资源/QoS `k8s-qos-resource-management.md` ·
-TF state `terraform-state.md`（走 `just tf`）。
+TF state `terraform-state.md`（走 `just tf`）。出事先查 [runbooks/](runbooks/README.md)（SOP）和 [records/](records/README.md)（同类事故）。
 
 ## Working Conventions
 
@@ -79,13 +81,26 @@ TF state `terraform-state.md`（走 `just tf`）。
 - ⚠️ **判断内存余量看 `free -m` 的 available 或 `rssBytes`，别信 `kubectl top node`**（requests 只是申报）。
   → [k8s-qos-resource-management.md](reference/k8s-qos-resource-management.md)
 
+## 操作、验收与提交
+
+- kubectl context：homelab `k3s-homelab`、oracle `oracle-k3s`，命令一律显式带 `--context`。
+  ArgoCD 状态在 oracle 上查：`kubectl --context oracle-k3s -n argocd get applications`。
+- Vault：`export VAULT_ADDR=https://vault.meirong.dev`，人员 token 靠 `vault login -method=oidc role=admin`（或 `operator`），
+  走浏览器回调、CLI 只等 2 分钟，别放后台跑。认证方式 / policy / 引擎改 `vault/terraform/`，走 `just vault plan` → `just vault apply`。
+- 验收逐层走，前一层绿不代表后一层：`just check`（就是 pre-push 钩子；缺 promtool / gitleaks 只提示跳过）→
+  CI（另跑 shellcheck、全量渲染、告警单测）→ ArgoCD 同步到新 revision → 线上实测。
+  ☠️ 带时效的改动（token、租约、证书、刷新间隔）要跨过第一个过期边界再验一次，切换当下的绿灯只证明「领得到」。
+- 提交：Conventional Commits，正文写为什么，不加 `Co-Authored-By`；没被要求就不 push，别用 `--no-verify` 绕钩子。
+
 ## Documentation Rules
 
-写文档前读 [docs/RULES.md](RULES.md)（R1–R8，CI 的 `check-docs.py` 强制，含链接锚点与 `just` 配方存在性）。最常踩的三条：
+写文档前读 [docs/RULES.md](RULES.md)（R1–R8，CI 的 `check-docs.py` 强制，含链接锚点与 `just` 配方存在性）。最常踩的几条：
 
 - 架构事实进 `reference/`（唯一真相源）· 决策进 `decisions/` · 可重复 SOP 进 `runbooks/` · 故障复盘进 `records/`。
 - `plans/` 只放没做完的方案，**做完即删**：先把结论回写 reference/decisions、`git grep` 改掉指向它的链接，再删。
 - 命令必须可执行；过期内容挪走有用部分后删除，不留 `Deprecated` 墓碑。
+- 改了带 `Last updated` 行的文档就把它改成当天：检查比的是提交日期，提交前 `just check` 是绿的，pre-push 才拦。
+- 做完的事进 `CHANGELOG.md`（一条一行 ≤ 300 字符），`ROADMAP.md` 只留没做完的。
 
 ## Manifest Safety (CI 强制)
 
@@ -103,9 +118,12 @@ TF state `terraform-state.md`（走 `just tf`）。
 纵深防御 11 层（WAF → OIDC → Vault+ESO → PSA → Kyverno → Trivy → kube-bench → 节点 CIS → 网络 → Tetragon → restic），
 逐层状态见 [security.md](reference/security.md)。
 
-- ⚠️ **第 9 层网络只到「可见性」**：集群级默认拒绝刻意延后，别当已生效。oracle 的 IMDS CCNP 只拦
+- ⚠️ **第 9 层网络只到「可见性」**：两集群全部网络策略（CNP、拦 IMDS 的 CCNP、readlist 的零出口 NetworkPolicy）都在全局 audit 下只记录不拦截（ROADMAP #24），
+  集群级默认拒绝刻意延后，别当已生效；audit 下「连得上」不证明规则对，看 `just helm netpol-audit`。IMDS 那条只写
   `169.254.169.254:80`（☠️ 同址 `:53` 是 VCN DNS，整址封掉 = CoreDNS 转发断）。
 - 🚫 **不提交密钥**（gitleaks 全量扫）：放 Vault，配方现取经 env 传入（范例 `just omlx`）。
+- ☠️ **密钥别进命令行参数**：Tetragon 把进程 argv 送进 Loki。口令走 stdin / 文件 / heredoc，curl 用 `--variable` +
+  `--expand-header`；别写 `psql -v pw=…`、`env TOKEN=… cmd`、`-H "X-Vault-Token: $T"`。→ [tetragon-runtime-detection.md](reference/tetragon-runtime-detection.md)
 - 🚫 **不提交公网 IP**（`check-public-ips.py`）：用 Tailscale 或内网地址；文档写 `<ORACLE_PUBLIC_IP>`，真值现取
   `cd cloud/oracle/terraform && just tf output -raw instance_public_ip`；第三方 anycast DNS 写行内 `public-ip-ok: <理由>`。
 - **硬约束**：homelab 控制面是会发热的 5600H 笔记本（→ [homelab-host-power-thermal.md](reference/homelab-host-power-thermal.md)），

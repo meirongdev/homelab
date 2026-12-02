@@ -18,6 +18,7 @@
 >          ⚠️ 那次 `just oracle deploy-cilium` 卡在 hubble 证书上（配方漏删旧 certgen Job），已修。
 >          oracle 翻 enforce 仍排在 homelab 之后。
 >       §11 的 4 条按默认处理：tailnet 例外照表开，2b 和阶段 4 不做。
+>       ⏳ 2026-12-02 核对：两集群仍是全局 audit，已过最早翻 enforce 日，等拍板；近 7 天的判决都已解释（§7.3）。
 > 关联: [security.md §8 / §11-2](../reference/security.md) · [security-hardening 末节](../runbooks/security-hardening.md) ·
 >       [tailscale-network.md](../reference/tailscale-network.md) · [networking-ingress.md](../reference/networking-ingress.md)
 
@@ -460,6 +461,10 @@ enforce 后行为与以前一致）。翻 enforce 后第一次计划内重启时
 - open-notebook 的出口白名单：surrealdb、DNS、DGX、M2 都有命中，私网 deny 条目全是 0。
 - conntrack 扫描里唯一「会被拒」的是 vault-agent-injector → `10.10.10.10:6443`，是误报：节点 IP 是 host 身份（identity 1），CIDR 选择器选不到它。
 所以上面「滚动重启长连接客户端」可以省掉大半；ESO 重启被权限拦了，但上面的命中计数已经给出同样的答案。
+2026-12-02 新增 2 条 audit：`vault/vault → databases/apps-pg`（ingress），记于 13:14（UTC+8）。那是 Vault 数据库引擎第一次连库，
+比放行它的规则（`aa224e2`，13:15）早一步。之后 Vault 一直复用这条连接，规则没被新连接走过，所以 15:39 从 vault-0 另开一次
+TCP 连接核实：计入 `forwarded`（`match=l3-l4`），audit 计数不变。⚠️ audit 模式下「连得上」不能证明规则对，要看判决。
+oracle 那条跨集群连接（13:50）建在规则之后，没有 audit。
 
 **oracle soak 记录**：2026-11-11 00:14（UTC+8）12 条 CNP 同步完成（6 个 App 在 `67471ea` 上 Synced / Healthy，全部 `Valid=True`，
 目标 ns 的 21 个 endpoint 都处于 audit），soak 从这时算起，**最早 2026-11-19 可翻，且排在 homelab 翻 enforce 之后**。

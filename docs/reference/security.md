@@ -9,7 +9,8 @@
 
 - **11 层纵深防御**：WAF → OIDC → Vault+ESO → PSA → Kyverno → Trivy → CIS →
   节点加固 → 网络 → 运行时 → restic。
-- **第 9 层（网络）只到"可见性"**：自建的 Cilium 策略只有 oracle 一条拦 IMDS 的 CCNP（§8），集群级默认拒绝刻意延后。
+- **第 9 层（网络）只到"可见性"**：两集群 22 条定向 CNP 与 oracle 拦 IMDS 的 CCNP 都在，但 2026-11-10 起开着全局 audit，
+  只记录不拦截，翻 enforce 待定（ROADMAP #24，§8）；集群级默认拒绝刻意延后。
 - **硬约束**：热笔记本 fail-open + 控 CPU；GitOps 优先（PSA 标签 / Vault / ESO / argocd 例外）。
 - 威胁覆盖矩阵见 § 10，已知缺口与路线图见 § 11。
 
@@ -101,7 +102,11 @@
 
 - **数据面**：双集群 Cilium（eBPF + VXLAN），具备 `CiliumNetworkPolicy` L3/L4/L7 能力；ClusterMesh 经 Tailscale 互联。
 - **当前态：默认放行 + Hubble 可见性**（relay 开，`hubble observe` 回答「谁在跟谁通信」，是日后默认拒绝的前置）。默认拒绝刻意延后（§11）；argocd chart 自带 4 条 NetworkPolicy 提供部分隔离。
-- **自建网络管控之一：readlist Job 零出口**（oracle）：`readlist-snapshot-no-egress` / `readlist-score-no-egress`，标准 `networking.k8s.io/v1` NetworkPolicy（Cilium 照常执行，不需要 CNP），`egress: []` 即全拒（含 DNS）。按数据敏感度切分：能读 calibre 书库与 `app.db`（含密码 hash/OIDC 凭据）的 snapshot/score 零出口，能出网的 ingest 挂不到 calibre 卷。可复用到其它碰敏感卷的 Job，但**只覆盖这两个短命 Job**，不代表有 ns 级或集群级默认拒绝。
+- **定向收口的 CNP 已上线但只记录**（2026-11-10）：homelab 10 条、oracle 12 条（私网出口护栏、Vault / Postgres 等入口白名单、抓取类出口白名单），
+  两集群 `policy-audit-mode: true`，判决进 Hubble 指标与 Loki，`just helm netpol-audit` 列出。audit 是按 endpoint 生效的，所以下面 readlist 的零出口 NetworkPolicy、
+  IMDS 那条 CCNP、argocd chart 的 4 条 NetworkPolicy 现在**同样只记录**（2026-12-02 实测 oracle 上所有带策略的 endpoint 都是 `Disabled (Audit)`）；
+  方案当初按「audit 窗口约 8 天」接受了这个代价，实际已持续 3 周。IMDS 仍有第①层（关 IMDSv1）挡 SSRF。⚠️ audit 下「连得上」不能证明规则写对，要看判决。翻 enforce 见 [方案](../plans/2026-11-10-cilium-network-policy.md)（ROADMAP #24）。
+- **自建网络管控之一：readlist Job 零出口**（oracle）：`readlist-snapshot-no-egress` / `readlist-score-no-egress`，标准 `networking.k8s.io/v1` NetworkPolicy（Cilium 照常执行，不需要 CNP；⚠️ 但全局 audit 期间它和 argocd chart 的 4 条一样只记录不拦截，见上条），`egress: []` 即全拒（含 DNS）。按数据敏感度切分：能读 calibre 书库与 `app.db`（含密码 hash/OIDC 凭据）的 snapshot/score 零出口，能出网的 ingest 挂不到 calibre 卷。可复用到其它碰敏感卷的 Job，但**只覆盖这两个短命 Job**，不代表有 ns 级或集群级默认拒绝。
 - **自建网络管控之二：oracle 的 IMDS**（2026-11-10）。pod 的出口经节点 SNAT，IMDS 分不出请求来自 pod 还是节点；此前任何 pod 发一个不带头的 GET，就能取到实例主体的证书和私钥。现在有两层：①实例关了 IMDSv1（`cloud/oracle/terraform/main.tf` 的 `instance_options`），v2 必须带 `Authorization: Bearer Oracle` 头，SSRF 带不上；②CCNP `deny-oci-imds` 拦所有 pod 到 `169.254.169.254:80`，防 pod 被拿下 RCE 后自己加头。hostNetwork 进程（oracle-cloud-agent）不受影响。☠️ 只拦 80：同一地址的 `:53` 是 VCN DNS，CoreDNS 的 `oraclevcn.com` 块只转发给它，误拦会重演 2026-08-13 的 musl SERVFAIL 故障。2026-11-10 在控制台核对过，没有 dynamic group 匹配这台实例，实例主体凭据当前没有任何权限；以后要用实例主体授权，先确认这两层都还在。
 
 ## 8.5 运行时检测 (Runtime detection) — 两集群统一 Tetragon

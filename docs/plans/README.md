@@ -13,7 +13,7 @@ plan 文件，不再归档。旧方案在 git 历史里：
 |------|------|------|
 | 2026-12-02 | [Vault 人员 OIDC 接入与应用数据库动态凭据](2026-12-02-vault-oidc-and-dynamic-db-creds.md) | 🚧 阶段 0–1 ✅（audit 已开、人员 OIDC 已验收）；ESO 已改 SA 认证（12-09 后吊销 root）；两边动态凭据已上线，12-04 后收尾 NOLOGIN；ROADMAP #23 |
 | 2026-11-11 | [Tailscale ACL 收紧：服务器节点从 `*:*` 收到按需端口](2026-11-11-tailscale-acl-tightening.md) | 📐 设计（7 条 grant + policy tests；k8s-node 不能打 tag，按 IP 点名） |
-| 2026-11-10 | [Cilium 网络策略：双集群定向收口](2026-11-10-cilium-network-policy.md) | 🚧 两集群 audit soak 中（最早 11-18 / 11-19 翻 enforce） |
+| 2026-11-10 | [Cilium 网络策略：双集群定向收口](2026-11-10-cilium-network-policy.md) | 🚧 两集群仍在 audit，已过最早翻 enforce 日（11-18 / 11-19），等拍板（ROADMAP #24） |
 | 2026-10-02 | [Ubuntu 26.04 LTS 升级与 IaC 适配](2026-10-02-ubuntu-26-04-upgrade-plan.md) | 📐 设计（待生态成熟与 IaC 适配；ROADMAP #20） |
 | 2026-09-03 | [DGX 换模型提速：事故式切换 → 改一个值 + 跑两条命令](2026-09-03-dgx-model-swap-optimizations.md) | 📐 设计（未实施；[换栈 SOP §8](../runbooks/dgx-model-swap-homelab-followup.md) 的展开） |
 | 2026-08-03 | [离站备份（restic copy → 云）](2026-08-03-offsite-backup.md) | 📐 设计（等开云桶；ROADMAP #1） |

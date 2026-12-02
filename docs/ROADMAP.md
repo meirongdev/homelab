@@ -34,6 +34,8 @@
 | 20 | **Ubuntu 26.04 LTS 节点升级与 IaC 适配** | 评估 26.04 LTS 生态成熟度；补齐 Terraform/Ansible 对新镜像与源的支持；在 PVE 独立实验 VM 沙盒验证 Cilium 1.20+ eBPF、Tetragon 与 K3s；严禁生产节点裸机 `do-release-upgrade`，按快照与滚动重建流程替换节点。（[方案](plans/2026-10-02-ubuntu-26-04-upgrade-plan.md)） |
 | 21 | **Trivy 自动化收尾**（2026-11-06，[决策](decisions/trivy-cve-automation.md)） | 项目 skill `/trivy-triage`（runbook §7 的入口壳）待用户确认后加。告警自动触发 agent 已于 2026-11-06 接上；原计划的 Renovate 两项（配 token、改 `tag@sha256` 写法）随 Renovate 于 2026-11-25 撤销 |
 | 23 | **Vault 去 root 与动态凭据的收尾**（2026-12-02 上线，见 CHANGELOG 同日条） | 剩下的都要等时间：① 12-04 后（跨过第一个 48h 刷新）清掉静态口令：属主组改 NOLOGIN、initdb 改建 NOLOGIN 属主、删没人读的 ExternalSecret 与 KV 旧口令；② 12-09 后（audit 观察满 7 天）：break-glass 演练 → 吊销唯一的 root token → 删 `external-secrets/vault-token`；③ 待定：凭据节奏是否放宽到 TTL 30d / 刷新 20d。逐项清单见 [方案](plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md) §9（[人员访问](decisions/vault-human-access-oidc.md) · [动态凭据](decisions/vault-dynamic-db-credentials.md)） |
+| 24 | **Cilium 网络策略翻 enforce**（2026-11-10 起 audit） | 两集群 22 条 CNP 已上线，仍是全局 audit（只记录不拦截），已过最早翻 enforce 日（homelab 11-18、oracle 11-19）。2026-12-02 核对：近 7 天的 audit 判决都有解释。⚠️ audit 期间 readlist 的零出口与 argocd 的 4 条 NetworkPolicy 也只记录，方案按「约 8 天」接受了这个代价，实际已 3 周。翻之前按方案 §7.4 逐项核，先 homelab 后 oracle；不变的结论是**不做集群级默认拒绝**（[方案](plans/2026-11-10-cilium-network-policy.md)） |
+| 25 | **Tailscale ACL 收紧**（2026-11-11 设计，未实施） | 现行 ACL 是服务器节点 `*:*`。改成 7 条 grant + policy tests，`k8s-node` 不能打 tag 所以按 IP 点名；与 #24 互补，管节点本身和没进护栏的 ns（[方案](plans/2026-11-11-tailscale-acl-tightening.md)） |
 
 ### 已知问题（不阻塞，无人认领）
 
