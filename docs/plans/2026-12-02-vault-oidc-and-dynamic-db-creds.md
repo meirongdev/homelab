@@ -302,7 +302,7 @@ oracle：
 3. 吊销 root，命令见 §5 第 7 步。2026-12-02 核实全库只有 1 枚 root token（`auth/token/root`，2026-03-08 建）；
    夜备的 `backup` token 是 orphan（periodic 30d），按 accessor 吊销 root 不会连带吊销它。
 4. 删 homelab 的 `external-secrets/vault-token` 与本机 `cloud/oracle/.env`。本机 `~/.vault-token` 之后靠
-   `vault login -method=oidc role=admin` 拿（8h），`just vault plan` / `apply` 要 admin。
+   `just vault login` 拿（8h），`just vault plan` / `apply` 要 admin。
 
 ### 9.3 待定
 

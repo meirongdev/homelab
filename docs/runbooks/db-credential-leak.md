@@ -14,7 +14,7 @@
 
 ## 步骤
 
-先 `vault login -method=oidc role=operator`（或 `admin`），然后在仓库根执行：
+先 `just vault login operator`（或 `admin`），然后在仓库根执行：
 
 ```bash
 just vault db-revoke <role> <context> <namespace> <externalsecret>

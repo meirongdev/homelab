@@ -16,7 +16,7 @@ just vault db-revoke litellm k3s-homelab litellm litellm-db-secret   # 库凭据
 - state 在 R2（`vault/terraform/terraform.tfstate`），凭据经 `scripts/tf-r2.sh` 从 Vault 现取，见
   [terraform-state.md](../../docs/reference/terraform-state.md)。
 - provider 的 token 取 `VAULT_TOKEN` 或 `~/.vault-token`；地址取 `VAULT_ADDR`，justfile 默认 `https://vault.meirong.dev`。
-  人员 OIDC 上线后，先 `vault login -method=oidc role=admin`，用自己的 token 跑。
+  人员 OIDC 上线后，先 `just vault login`，用自己的 token 跑（ssh 到别的机器时见配方注释）。
 
 ## 管什么、不管什么
 

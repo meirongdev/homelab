@@ -1,11 +1,39 @@
 # Vault 的结构性配置：认证方式 / policy / audit / secrets 引擎。KV 里的密钥值不在这里。
 # state 在 R2（docs/reference/terraform-state.md），所有 terraform 调用都经 tf-r2.sh 取后端凭据。
 # provider 的 token 取 VAULT_TOKEN 或 ~/.vault-token：人员 OIDC 上线后应是
-# `vault login -method=oidc role=admin` 拿到的个人 token，root 只在 break-glass 时临时生成。
+# `just vault login` 拿到的个人 token，root 只在 break-glass 时临时生成。
 
 terraform := source_directory() / "../../scripts/tf-r2.sh"
 
 export VAULT_ADDR := env_var_or_default("VAULT_ADDR", "https://vault.meirong.dev")
+
+# 人员登录（ZITADEL OIDC，role = admin | operator），token 存进 ~/.vault-token，8h 有效。
+# ☠️ 回调固定是「跑 CLI 的那台机器」的 http://localhost:8250：浏览器必须打得到它，而且 CLI 只等 2 分钟。
+#   · 浏览器就在本机：直接跑，CLI 自己开浏览器。
+#   · ssh 到别的机器上跑（Studio / M2）：配方检测到 ssh 会话就不开浏览器、只打印 URL。先在有浏览器的那台
+#     另开 `ssh -N -L 8250:localhost:8250 <这台>`，再打开 URL，回调经隧道回到这里。
+#   · 都不方便（或 2 分钟不够）：浏览器登 https://vault.meirong.dev/ui → 用户菜单 Copy token → `just vault login-token`。
+# token 本身不打印（-no-print），只显示身份、policy 和剩余时间。
+# 人员登录 Vault（OIDC）；ssh 会话里提示端口转发，回调打不开就改用 login-token
+login role="admin":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    skip=""
+    if [ -n "${SSH_CONNECTION:-}" ]; then
+        h=$(hostname -s)
+        echo "ssh 会话：登录完浏览器会跳回 ${h} 的 localhost:8250。"
+        echo "先在有浏览器的那台机器另开一个终端：ssh -N -L 8250:localhost:8250 ${h}"
+        echo "然后在那台机器的浏览器里打开下面的 URL，2 分钟内完成登录。"
+        skip="skip_browser=true"
+    fi
+    vault login -method=oidc -no-print role="{{role}}" ${skip}
+    vault token lookup -format=json | jq -r '.data | "已登录：\(.display_name)  policies=\(.policies | join(","))  剩余 \(.ttl / 3600 | floor)h\(.ttl % 3600 / 60 | floor)m"'
+
+# 浏览器登 https://vault.meirong.dev/ui，用户菜单里 Copy token，在这里粘贴（输入不回显）。
+# 不经 localhost 回调的登录：粘贴 Vault UI 里复制的 token
+login-token:
+    @vault login -no-print
+    @vault token lookup -format=json | jq -r '.data | "已登录：\(.display_name)  policies=\(.policies | join(","))  剩余 \(.ttl / 3600 | floor)h\(.ttl % 3600 / 60 | floor)m"'
 
 init:
     {{terraform}} init

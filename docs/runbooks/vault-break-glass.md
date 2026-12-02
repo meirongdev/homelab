@@ -11,7 +11,7 @@
 > Last updated: 2026-12-02
 > Status: 生效 SOP（⚠️ 尚未实际演练，演练记录见文末）
 
-日常不需要 root：人员走 `vault login -method=oidc role=admin`（[identity.md](../reference/identity.md)），
+日常不需要 root：人员走 `just vault login`（[identity.md](../reference/identity.md)），
 机器身份各有自己的认证方式。root token 在 2026-12-09 观察期之后会全部吊销
 （[plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)），此后**这是唯一**拿 root 的路。
 
@@ -57,7 +57,7 @@ vault token revoke -self && unset VAULT_TOKEN
 
 - audit 里会留下 `sys/generate-root/*` 和这枚 token 的全部请求（`display_name: root`），这就是这次 break-glass 的记录。
 - 如果起因是 OIDC 坏了：修好它（配置在 `vault/terraform/oidc.tf`，`just vault plan` / `just vault apply`），
-  再用 `vault login -method=oidc role=admin` 验证，别留着 root 继续干活。
+  再用 `just vault login` 验证，别留着 root 继续干活。
 
 ## Vault 是封着的
 

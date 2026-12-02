@@ -119,7 +119,7 @@ git config core.hooksPath .githooks
 
 ## 6. 可选：Vault 操作
 
-需要动 Vault（写 secret、改配置）时，用 ZITADEL 登录：`vault login -method=oidc role=operator`
+需要动 Vault（写 secret、改配置）时，用 ZITADEL 登录：`just vault login operator`
 （改认证方式 / policy 要 `role=admin`，见 [identity.md](../reference/identity.md)），token 8h 过期。
 解封只在 homelab 上做（`cd k8s/helm && just vault-unseal`）。日常 GitOps 不需要。
 

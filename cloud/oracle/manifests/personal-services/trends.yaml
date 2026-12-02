@@ -25,7 +25,7 @@ spec:
 ---
 # 采集用的 GitHub PAT(逗号分隔可多 token 轮询)。
 # Vault: secret/oracle-k3s/trends,key: GITHUB_TOKENS
-#   本机：vault login -method=oidc role=operator
+#   本机：just vault login operator
 #         vault kv patch secret/oracle-k3s/trends GITHUB_TOKENS=-   # 值从 stdin 读，不进 argv / shell 历史
 #   ☠️ 别再 kubectl exec 进 vault-0 带着值跑 `vault kv put`：节点上的 argv 会被 Tetragon 送进 Loki。
 apiVersion: external-secrets.io/v1

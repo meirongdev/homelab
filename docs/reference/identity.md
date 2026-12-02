@@ -99,7 +99,10 @@ Vault 侧配置全在 `vault/terraform/`（`oidc.tf`、`policies/`），入口 `
   `user_claim = sub`。授权靠 `bound_claims` 的 JSON pointer `/urn:zitadel:iam:org:project:roles/<角色>/<orgId>`：
   ZITADEL 的角色 claim 是嵌套对象，不能当 `groups_claim` 用。
 - **怎么登录**：UI 走 `https://vault.meirong.dev/ui` → Method 选 OIDC → Role 填 `admin` 或 `operator`；
-  CLI 用 `vault login -method=oidc role=admin`（本地回调 `localhost:8250`，CLI 只等 2 分钟）。
+  CLI 用 `just vault login`（默认 `admin`，可写 `operator`）。☠️ 回调是**跑 CLI 那台机器**的 `http://localhost:8250`，
+  这是 Vault CLI 的设计，不是 ZITADEL 配错：浏览器在另一台机器上（ssh 到 Studio / M2 跑）就打不开回调页。配方在 ssh 会话里
+  会提示先开 `ssh -N -L 8250:localhost:8250 <那台机器>`；CLI 只等 2 分钟，来不及就在 UI 登录后 Copy token，
+  跑 `just vault login-token` 粘贴。
   Tailscale NodePort 上的 UI 不在回调白名单里，只能用 token 登录。
 - **加人 / 撤人**：在 ZITADEL 的 `Vault` 项目里授予或收回角色。已签出的 token 最长还能用 8h。
 - 2026-12-02 实测：GitHub 登录落到 `zitadel-admin@zitadel.auth.meirong.dev`，拿到 `default` + `vault-admin`，

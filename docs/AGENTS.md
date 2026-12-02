@@ -85,8 +85,8 @@ TF state `terraform-state.md`（走 `just tf`）。出事先查 [runbooks/](runb
 
 - kubectl context：homelab `k3s-homelab`、oracle `oracle-k3s`，命令一律显式带 `--context`。
   ArgoCD 状态在 oracle 上查：`kubectl --context oracle-k3s -n argocd get applications`。
-- Vault：`export VAULT_ADDR=https://vault.meirong.dev`，人员 token 靠 `vault login -method=oidc role=admin`（或 `operator`），
-  走浏览器回调、CLI 只等 2 分钟，别放后台跑。认证方式 / policy / 引擎改 `vault/terraform/`，走 `just vault plan` → `just vault apply`。
+- Vault：`export VAULT_ADDR=https://vault.meirong.dev`，人员 token 靠 `just vault login`（默认 `admin`，或 `operator`），
+  回调是跑 CLI 那台机器的 `localhost:8250`、CLI 只等 2 分钟，别放后台跑；ssh 到别的机器或回调打不开用 `just vault login-token`。认证方式 / policy / 引擎改 `vault/terraform/`，走 `just vault plan` → `just vault apply`。
 - 验收逐层走，前一层绿不代表后一层：`just check`（就是 pre-push 钩子；缺 promtool / gitleaks 只提示跳过）→
   CI（另跑 shellcheck、全量渲染、告警单测）→ ArgoCD 同步到新 revision → 线上实测。
   ☠️ 带时效的改动（token、租约、证书、刷新间隔）要跨过第一个过期边界再验一次，切换当下的绿灯只证明「领得到」。

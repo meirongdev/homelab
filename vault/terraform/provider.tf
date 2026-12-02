@@ -26,6 +26,6 @@ terraform {
 }
 
 # 地址取 VAULT_ADDR（justfile 默认 https://vault.meirong.dev），token 取 VAULT_TOKEN 或 ~/.vault-token。
-# 人员 OIDC 上线后应是 `vault login -method=oidc role=admin` 拿到的个人 token，不再是 root。
+# 人员 OIDC 上线后应是 `just vault login` 拿到的个人 token，不再是 root。
 # provider 默认用这枚 token 派生一枚 20 分钟的子 token 干活，audit 里记的是子 token。
 provider "vault" {}

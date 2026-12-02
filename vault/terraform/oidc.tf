@@ -14,7 +14,7 @@ locals {
   # UI 只能走公网域名；Tailscale NodePort 上的 UI 不在白名单里，只能用 token 登录。
   oidc_redirect_uris = [
     "https://vault.meirong.dev/ui/vault/auth/oidc/oidc/callback",
-    "http://localhost:8250/oidc/callback", # vault login -method=oidc 的本地回调
+    "http://localhost:8250/oidc/callback", # CLI 登录（just vault login）的回调，指跑 CLI 那台机器自己
   ]
 
   oidc_roles = {

@@ -63,7 +63,7 @@ kubectl --context k3s-homelab apply -f <上述三件套>
 
 # 2. 取出并写进 Vault。先以 operator 或 admin 登录（ZITADEL OIDC，浏览器回调，见 reference/identity.md）
 export VAULT_ADDR=https://vault.meirong.dev
-vault login -method=oidc role=operator
+just vault login operator
 BEARER=$(kubectl --context k3s-homelab -n kube-system get secret argocd-manager-token -o jsonpath='{.data.token}' | base64 -d)
 CADATA=$(kubectl --context k3s-homelab -n kube-system get secret argocd-manager-token -o jsonpath='{.data.ca\.crt}')
 printf '{"bearerToken":"%s","caData":"%s"}' "$BEARER" "$CADATA" \

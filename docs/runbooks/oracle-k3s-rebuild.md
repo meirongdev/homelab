@@ -99,7 +99,7 @@ just cilium-status    # Cilium ready
 cd cloud/oracle && just install-eso
 just vault oracle-sa-pubkey      # 仓库根：导出新集群的 SA 公钥到 vault/terraform/keys/
 just vault plan                  # 期望只有 vault_jwt_auth_backend.oracle 一处 in-place 变更
-just vault apply                 # 要 vault-admin 的 token（vault login -method=oidc role=admin）
+just vault apply                 # 要 vault-admin 的 token（just vault login）
 cd cloud/oracle && just deploy-manifests    # kubectl apply -k manifests/
 ```
 
