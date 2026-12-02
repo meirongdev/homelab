@@ -1,6 +1,6 @@
 # ArgoCD 控制面运行在 oracle-k3s
 
-> Last updated: 2026-11-10
+> Last updated: 2026-12-02
 > Status: 生效事实 + 迁移 SOP
 > 触发条件：重装/升级 ArgoCD、集群凭据过期、需要回滚到 homelab 控制面、
 > 或要完成 2026-08-02 迁移的收尾步骤。
@@ -61,13 +61,13 @@ homelab 侧的 `kube-system/argocd-manager` SA + ClusterRoleBinding(cluster-admi
 # 1. 建 SA/CRB/token（内容见 cloud/oracle/manifests/argocd/homelab-cluster-external-secret.yaml 头注）
 kubectl --context k3s-homelab apply -f <上述三件套>
 
-# 2. 取出并写进 Vault
+# 2. 取出并写进 Vault。先以 operator 或 admin 登录（ZITADEL OIDC，浏览器回调，见 reference/identity.md）
+export VAULT_ADDR=https://vault.meirong.dev
+vault login -method=oidc role=operator
 BEARER=$(kubectl --context k3s-homelab -n kube-system get secret argocd-manager-token -o jsonpath='{.data.token}' | base64 -d)
 CADATA=$(kubectl --context k3s-homelab -n kube-system get secret argocd-manager-token -o jsonpath='{.data.ca\.crt}')
-VT=$(kubectl --context k3s-homelab -n external-secrets get secret vault-token -o jsonpath='{.data.token}' | base64 -d)
 printf '{"bearerToken":"%s","caData":"%s"}' "$BEARER" "$CADATA" \
-  | kubectl --context k3s-homelab exec -i -n vault vault-0 -- \
-      env VAULT_TOKEN="$VT" vault kv put secret/homelab/argocd-homelab-cluster -
+  | vault kv put secret/homelab/argocd-homelab-cluster -
 
 # 3. ESO 1 小时内物化；要立刻生效就删 Secret 让它重建
 kubectl --context oracle-k3s -n argocd delete secret homelab-cluster

@@ -17,8 +17,8 @@ postgres:
   #    `databases/apps-pg`（租户 multica，见 decisions/shared-postgres-platform.md 决策四）。
   #    external.enabled=true 会让 chart 不渲染 postgres 的 Deployment/PVC/Service，
   #    **也不再注入 env DATABASE_URL**（templates/backend.yaml 里那段有守卫）——
-  #    连接串改由 existingSecret 的 DATABASE_URL 经 envFrom 进来，
-  #    真相源是 Vault `secret/homelab/multica` 的 `database_url`
+  #    连接串改由 existingSecret 的 DATABASE_URL 经 envFrom 进来。2026-12-02 起它由 ESO 用
+  #    Vault 动态凭据拼出（每 48h 换一个 v-multica-… 用户），不再取 KV 的 `database_url`
   #    （清单：manifests/personal-services/multica-secret.yaml）。
   #
   # ⚠️ 下面刻意**不留** database/user/persistence/resources 那几项：

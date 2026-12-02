@@ -54,8 +54,9 @@ VXLAN 而非原生路由：两个集群的节点不在同一个二层，且跨�
 
 - ✅ Hubble 成为第 9 层安全的现役能力（也是仅有的那一层：至今**没有自建
   CiliumNetworkPolicy**，集群级默认拒绝是刻意延后的，见 [security.md](../reference/security.md)）。
-- ✅ ClusterMesh 后来真的用上了（2026-03-08 双集群 connected）。但它至今是**纯待命能力**：
-  两集群 `service.cilium.io/global` Service 都是 0，见 ROADMAP 的已知问题。
+- ✅ ClusterMesh 后来真的用上了（2026-03-08 双集群 connected），但长期只是待命能力；2026-12-02 起承载
+  唯一一条常驻 global Service `apps-pg-vault`（Vault → oracle `apps-pg`，见
+  [vault-dynamic-db-credentials](vault-dynamic-db-credentials.md)）。缺自愈见 ROADMAP 的已知问题。
 - ⚠️ **上面第 1、3、4 条后来都被推翻了**，这正是补写 ADR 的价值 —— 保守选择是当次变更的
   作用域边界，不是永久结论：
   - Traefik 已被 Cilium Gateway API 取代（[gateway-controller-evaluation](gateway-controller-evaluation.md)）。

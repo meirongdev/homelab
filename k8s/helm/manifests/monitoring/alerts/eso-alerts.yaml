@@ -57,9 +57,9 @@ spec:
             summary: "ExternalSecret {{ $labels.namespace }}/{{ $labels.name }} has not synced for 24h on {{ $labels.cluster }}"
             description: "Ready=False for >24h. If this ExternalSecret uses a VaultDynamicSecret generator, its database credential expires 7 days after the last successful sync — fix Vault/ESO before then or the app loses its DB connection. Inspect with `kubectl describe externalsecret {{ $labels.name }} -n {{ $labels.namespace }}`."
 
-        # Backing store unreachable — Vault sealed, or the auth token expired / was
-        # revoked. Usually trips many ExternalSecrets at once. This is exactly the
-        # "Vault sealed / oracle static vault-token expired" blind spot.
+        # Backing store unreachable — Vault sealed, or ESO can no longer log in (k8s / jwt
+        # auth role changed, oracle SA signing key rotated without updating jwt-oracle).
+        # Usually trips many ExternalSecrets at once.
         - alert: ClusterSecretStoreNotReady
           expr: clustersecretstore_status_condition{condition="Ready",status="False"} == 1
           for: 10m

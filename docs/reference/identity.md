@@ -104,7 +104,9 @@ Vault 侧配置全在 `vault/terraform/`（`oidc.tf`、`policies/`），入口 `
 - **加人 / 撤人**：在 ZITADEL 的 `Vault` 项目里授予或收回角色。已签出的 token 最长还能用 8h。
 - 2026-12-02 实测：GitHub 登录落到 `zitadel-admin@zitadel.auth.meirong.dev`，拿到 `default` + `vault-admin`，
   audit 里的 `display_name` 是 `oidc-<ZITADEL 用户 ID>`，元数据带 username。
-- root token 仍在用（ESO 等机器身份），迁走与吊销的进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)。
+- 机器身份已经不用 root：两边 ESO 走 ServiceAccount 认证（homelab `kubernetes/`、oracle `jwt-oracle/`），
+  夜备的 raft 快照用一枚只带 `backup` policy 的 orphan token。root token 只剩一枚（2026-12-02 核实），
+  audit 观察期满后吊销，进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)。
 
 ## 无法直连 OIDC 的应用：per-app oauth2-proxy
 

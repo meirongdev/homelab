@@ -27,6 +27,7 @@
 >       ⏳ 第 5 步：audit 观察到 2026-12-09；然后第 6 步 break-glass 演练、第 7 步吊销 root 并删掉旧 `vault-token` Secret。
 >          ✅ oracle 上的 `rss-system/vault-token`（root token 的副本）已于 2026-12-02 提前删除（用户授权执行），
 >          ClusterSecretStore 仍 Ready。root token 本身要到第 7 步吊销才失效；homelab 的 `external-secrets/vault-token` 届时一起删。
+>          2026-12-02 核实：全库只有 1 枚 root token；夜备的 `backup` token 是 orphan，吊销 root 不会连带吊销它。
 >       ✅ 2026-12-02 另做：ZITADEL 默认登录策略开 `forceMfa` + `forceMfaLocalOnly`（`configure-login-policy.sh`）。
 >       🚧 阶段 3（homelab）：PG 侧 `vault` / `backup_reader` 已建（ADMIN 不 INHERIT/SET），Vault `database/` 引擎 20 个对象
 >          已 apply 并 rotate-root；直连实测机制成立：领到的 `v-blogstats-…` VALID UNTIL 7 天、登录后
@@ -45,8 +46,8 @@
 >          已改为 8 天并全部重领（`0507cdb`，[记录](../records/2026-12-02-vault-dynamic-creds-revoked-by-token-ttl.md)）。
 >          ⚠️ 此前各项「已验收」都做在那 10 分钟里，以 T+12 分钟的复核为准。
 >       ✅ 泄漏处置 `just vault db-revoke` + [runbook](../runbooks/db-credential-leak.md)；`ExternalSecretNotReadyLong`（24h critical）+ promtool 单测。
->       ⏳ 2026-12-04 之后（一个 48h 刷新周期）：各租户属主组改 NOLOGIN、删 Vault KV 里的旧口令、
->          initdb 脚本改建 NOLOGIN 属主；oracle 的 miniflux 先确认 CNPG 是否还按 `apps-pg-miniflux-app` 调和口令。
+>       ✅ 收尾巡检（2026-12-02）：受影响的文档与清单注释已改（ClusterMesh 不再是纯待命、`vault-token` 的引用等）。
+>       ⏳ 2026-12-04 之后（跨过第一个 48h 刷新）清掉静态口令；2026-12-09 之后吊销 root。逐项清单见 §9。
 > 关联: [vault-human-access-oidc](../decisions/vault-human-access-oidc.md) ·
 >       [vault-dynamic-db-credentials](../decisions/vault-dynamic-db-credentials.md) · ROADMAP #23
 
@@ -239,8 +240,71 @@ oracle ESO 读取的路径以现网全部 ExternalSecret 的 `remoteRef` 为准�
 
 ## 8. 完成后回写（删掉本 plan 之前）
 
-- reference：`identity.md`（新增 Vault OIDC 一节）、`security.md`（第 3 层与已知风险）、`storage.md`（备份凭据）、
-  `services.md`（Reloader）。
-- decisions：两份 ADR 的状态改为 ✅；`shared-postgres-platform.md` 的加租户流程。
-- runbooks：新增 `vault-break-glass.md` 与数据库凭据泄漏处置；更新 `oracle-k3s-rebuild.md` 与 homelab 重建里 vault-token 的步骤。
-- ROADMAP #23 关闭，写进 CHANGELOG。
+- ✅ 已回写（2026-12-02）：reference 的 `identity.md`（Vault OIDC 与 MFA）、`security.md`（第 3、4 层）、`storage.md`
+  （备份凭据）、`observability-alerting-slo.md`（`ExternalSecretNotReadyLong`）；`shared-postgres-platform.md` 的加租户流程；
+  runbooks `vault-break-glass.md`、`db-credential-leak.md`、`oracle-k3s-rebuild.md`（homelab 重建不涉及 vault-token，
+  `setup-vault-eso` 已不建它）；CHANGELOG 记了已上线的部分。Reloader 是平台组件，不进 `services.md`（那里只列服务）。
+- 剩下：§9 做完后两份 ADR 的状态改为 ✅、ROADMAP #23 关闭，然后删掉本 plan 并改掉指向它的链接。
+
+## 9. 按时间排队的收尾清单
+
+### 9.1 2026-12-04 之后：清掉静态口令
+
+先确认第一轮**自然**刷新（不靠 force-sync）都成功：8 个动态凭据 ExternalSecret 的 `status.refreshTime` 都晚于
+2026-12-04 06:05Z，消费方 pod 被 Reloader 重启过且就绪，会话来自新领的 `v-<role>-…`。然后一次提交做完下面这些；
+删任何清单文件前先 `grep '^kind:' <file>`。
+
+homelab：
+
+1. PG（`kubectl --context k3s-homelab -n databases exec -i deploy/apps-pg -- psql -U postgres`）：
+   `ALTER ROLE litellm NOLOGIN PASSWORD NULL;`，`multica`、`nakama`、`blogstats`、`blogstats_ro` 各一句。
+   动态用户登录后 `SET ROLE` 到属主组，不需要属主有 LOGIN。
+2. initdb（`k8s/helm/manifests/databases/apps-pg.yaml` 的 `10-tenants.sh`）改建 NOLOGIN 属主；Deployment 去掉
+   `LITELLM_PASSWORD` `MULTICA_PASSWORD` `NAKAMA_PASSWORD` `BLOGSTATS_PASSWORD` `BLOGSTATS_RO_PASSWORD` 五个 env；
+   `databases/externalsecret.yaml` 只留 `postgres_password`，`databases/blogstats-externalsecret.yaml` 整个删。
+3. 删没人读的 ExternalSecret 与键（各处已用 ⏳ 注释标出）：`monitoring/blogstats-db`（`blog-stats-rollup.yaml`）；
+   `backup/blogstats-pg`（`backup/overlays/homelab/blogstats-external-secret.yaml`，连同 kustomization 里那一行和
+   `cronjob-patch.yaml` 的 `creds-blogstats` 卷）；`backup/restic-backup` 的 `LITELLM_DB_PASSWORD` `MULTICA_DB_PASSWORD`
+   `NAKAMA_DB_PASSWORD`；`multica-secrets` 的 `POSTGRES_PASSWORD`（先确认 backend 不读），以及
+   `multica-secret.yaml` 文件头里写 KV 的示例。
+4. Vault KV（operator 即可）：`secret/homelab/blogstats` 与 `secret/homelab/litellm-db` 先 `vault kv get` 确认没有别的键，
+   再 `vault kv metadata delete <path>` 整条删；单个键用「读出 → 删键 → 写回」，值只走管道：
+
+   ```bash
+   vault kv get -format=json secret/homelab/multica | jq '.data.data | del(.postgres_password, .database_url)' \
+     | vault kv put secret/homelab/multica -
+   vault kv get -format=json secret/homelab/nakama | jq '.data.data | del(.db_password)' \
+     | vault kv put secret/homelab/nakama -
+   ```
+
+   旧版本里还留着这些口令，但 PG 侧已经 NOLOGIN + PASSWORD NULL，留着也登不上。
+5. 文档：[multica-install](../runbooks/multica-install.md) 第 1 步去掉 `postgres_password`；
+   [blog-pageview-rollup-store](../decisions/blog-pageview-rollup-store.md) 的激活步骤注明现行流程见 shared-postgres-platform。
+
+oracle：
+
+6. miniflux：`ALTER ROLE miniflux NOLOGIN PASSWORD NULL;`（`kubectl --context oracle-k3s -n databases exec -i apps-pg-1 -- psql`）。
+   ⚠️ 先确认 CNPG 会不会按 `apps-pg-miniflux-app` 把口令或 LOGIN 改回去（Cluster 的 `bootstrap.initdb.secret` 引用它）：
+   改完等一轮 ESO 刷新（1h）再查 `pg_roles`。这个 Secret 与 KV 里的 `db_password` 还被 Cluster 的 `externalClusters`
+   引用，删之前先在一次性的测试 Cluster 上验证（同 `apps-pg-cluster.yaml` 注释），否则保留：NOLOGIN 之后它没用了。
+7. 夜备：`backup/overlays/oracle/external-secret.yaml` 去掉 `PG_PASSWORD`。
+
+两边：
+
+8. Reloader 的 requests 按 rssBytes 回填，两份 values 一起改（2026-12-02 首测：homelab 11Mi、oracle 9Mi，
+   其间经历过一次 8 个 Secret 同时刷新的重启；现在填的是 32Mi）。
+9. 跨过下一个刷新边界（2026-12-06 前后）再验一次：消费方就绪、会话来自新用户、当晚夜备成功。
+
+### 9.2 2026-12-09 之后：吊销 root
+
+1. 查 audit（Loki 里 `vault-0` 的日志）：观察期内除了有意的操作，没有 `"display_name":"root"` 的请求。
+2. break-glass 演练（[vault-break-glass](../runbooks/vault-break-glass.md)），要输入 unseal key，由你本人做。
+3. 吊销 root，命令见 §5 第 7 步。2026-12-02 核实全库只有 1 枚 root token（`auth/token/root`，2026-03-08 建）；
+   夜备的 `backup` token 是 orphan（periodic 30d），按 accessor 吊销 root 不会连带吊销它。
+4. 删 homelab 的 `external-secrets/vault-token` 与本机 `cloud/oracle/.env`。本机 `~/.vault-token` 之后靠
+   `vault login -method=oidc role=admin` 拿（8h），`just vault plan` / `apply` 要 admin。
+
+### 9.3 待定
+
+- 凭据节奏要不要放宽到 TTL 30d / 刷新 20d（登录 token 31d）：消费方从每 48h 重启一次变成每 20 天一次，
+  代价是凭据泄漏而没人处置时，它能用的时间从最多 7 天变成最多 30 天。

@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-11-26
+> Last updated: 2026-12-02
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -153,6 +153,9 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-11-25 | **撤掉 Renovate**：用户确认没在用（从没配过 `RENOVATE_TOKEN`，workflow 每天跳过）。删 workflow 与 `.github/renovate.json5`，文档改为「镜像与 digest 手动更新」 ([决策](decisions/trivy-cve-automation.md)) |
 | 2026-11-26 | **补完 LiteLLM 按 key 分首选**：11-15 只上线了改道组，7 把内部 key 的 `aliases` 一直没写，内部流量 10 天都是 DGX 首选。先把 `upstream_compat` 改为按 deployment 改写（aliases 先于 pre_call_hook 套用，组级声明顾此失彼），再写 aliases；线上实测改道到 Studio、发往 DGX 的请求照样改写 ([坑 E](reference/litellm-upstreams.md)) |
 | 2026-11-26 | **LiteLLM 放行 Responses / messages 的推理档位**：LiteLLM 按自带模型表查 `supports_reasoning`，自托管模型不在表里，带档位的 `/v1/responses` 与 Claude Code 的 `thinking` 在网关就 400。14 条自托管 deployment 声明它，`upstream_compat` 补上 Responses 格式的 system；线上 4 条实测全 200 ([推理档位经网关](reference/litellm-upstreams.md)) |
+| 2026-12-02 | **Vault 人员走 ZITADEL OIDC，ESO 不再用 root token**：`vault/terraform/` 纳管认证、policy 与 audit；人员分 admin / operator 两档，密码登录强制 MFA；两边 ESO 改用 ServiceAccount 认证。audit 证实 oracle 的 ESO 此前拿的是 root ([ADR](decisions/vault-human-access-oidc.md)) |
+| 2026-12-02 | **应用库凭据改 Vault 动态凭据**：两边 `apps-pg` 的租户与夜备由 ESO 每 48h 领一个 7 天过期的 PG 用户，Reloader 重启消费方。☠️ 首版登录 token TTL 600s，凭据 10 分钟就随 token 被吊销 ([ADR](decisions/vault-dynamic-db-credentials.md) · [记录](records/2026-12-02-vault-dynamic-creds-revoked-by-token-ttl.md)) |
+| 2026-12-02 | **kube-prometheus-stack 同步失败两个月**：Kyverno 拦下 admission webhook 的 hook Job（没写 resources），10-05 起每次同步都失败；补 `admissionWebhooks.patch.resources` |
 
 ### 审计与清理（历史）
 

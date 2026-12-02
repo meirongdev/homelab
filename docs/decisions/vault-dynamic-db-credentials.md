@@ -86,7 +86,8 @@ oracle 上的 `vault` 角色**不能**交给 CNPG managed roles 的 `passwordSec
 
 - **Vault 成了数据库访问的运行时依赖**，容忍上限 5 天（见上）。单副本 Vault 宕机超过这个窗口，所有纳入的应用都连不上库。
 - **用库的 Deployment 每 48h 重启一次**（LiteLLM、multica、nakama、miniflux）。
-- **ClusterMesh 重新承载实际流量**（两边 global service 此前都是 0）：mesh 断开超过 5 天，miniflux 就拿不到新凭据。
+- **ClusterMesh 重新承载实际流量**（两边 global service 此前都是 0）：mesh 断开期间 oracle 侧凭据停止轮换，
+  最坏断开 5 天（7 天 TTL − 48h 刷新），miniflux 与 oracle 夜备手里的凭据就过期。
 - 租户上线流程变了：属主组 + Vault role/policy + 生成器 + CNP + 备份授权，取代「建 LOGIN 角色 + KV 口令」。
   [shared-postgres-platform](shared-postgres-platform.md) 的流程描述要随实施更新。
 - 每个应用同时会有约 TTL ÷ 刷新间隔 ≈ 4 个临时用户，`pg_roles` 里看到一批 `v-` 前缀的角色属于正常。

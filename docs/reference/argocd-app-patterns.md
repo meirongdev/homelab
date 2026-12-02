@@ -1,6 +1,6 @@
 # ArgoCD Application Patterns
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-02
 > Status: 生效事实
 >
 > GitOps 现状：App 结构与源写法、控制面形态、Application 清单、新增 App 的坑；文末是未采用的备选 pattern。
@@ -127,7 +127,9 @@ Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[�
   （[storage.md](storage.md) 有现存例子）。
 - CNPG 的卷（`apps-pg-1`、`zitadel-pg-1`）由 operator 按 `Cluster` 生成，不是清单对象，prune 看不到，
   不需要这个注解；删 `Cluster` 才会连带删卷。
-- 不入 git 的 bootstrap 依赖：`vault-token` Secret（`rss-system`），手工前置（见 `cloud/oracle/manifests/base/vault-store.yaml`）。
+- 不入 git 的 bootstrap 依赖清单在 [orphaned-resources](../decisions/orphaned-resources.md)。oracle 的 ESO 2026-12-02 起
+  用自己的 SA 经 Vault `jwt-oracle/` 认证，不再要手工建 Secret，但 Vault 里要存着 oracle 当前的 SA 签名公钥
+  （重建后先换，见下方「整节点重建」）。
 - 相关: [控制面迁移/重装](../runbooks/argocd-control-plane-on-oracle.md) · [整节点重建](../runbooks/oracle-k3s-rebuild.md)。
 
 ## 不由 ArgoCD 管理的组件

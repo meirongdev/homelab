@@ -91,7 +91,7 @@ tailscale ping 100.94.186.7 → pong via DERP(sin) 64ms  # ← 通，但这不�
 homelab=1、oracle=2，DGX 也是 1。ClusterMesh 要求全网唯一，撞 id 不是"性能差"而是
 **身份空间重叠**。要改就改 DGX 到 `id: 3`：homelab 是三者中唯一同时挂着 Gateway、
 跑有状态负载、且已与 oracle 建好跨集群 CA 互信的一侧
-（那份互信被 `--reset-values` 冲掉过，静默失守约一个月，见 [ROADMAP](../ROADMAP.md) 的 ClusterMesh 待命说明）。
+（那份互信被 `--reset-values` 冲掉过，见 [ROADMAP](../ROADMAP.md) 的 ClusterMesh 已知问题）。
 
 ### 阻塞项 3：Cilium 差一个 minor
 
@@ -146,8 +146,9 @@ oracle 侧若要消费 DGX，仍需 homelab 上的代理（历史方案 `dgx-pro
   端点，这不是损失。
 - DGX 集群保持 `cluster.id=1` / `--node-ip 192.168.200.x` 不变，**其设计文档 §4.2 声称的
   "ClusterMesh-ready" 实际不成立**，接口约定里只有 CIDR 规划有长期价值。
-- homelab↔oracle 的既有 ClusterMesh 不受影响，仍是[纯待命能力](../ROADMAP.md)。
-  本决策**顺带削弱了保留它的理由**：第三个集群不会加入，global Service 计数仍为 0。
+- homelab↔oracle 的既有 ClusterMesh 不受影响。本决策当时**顺带削弱了保留它的理由**：第三个集群
+  不会加入，global Service 计数仍为 0。2026-12-02 起它承载 Vault → oracle `apps-pg` 的 global Service
+  （[vault-dynamic-db-credentials](vault-dynamic-db-credentials.md)），又有了保留的理由。
 - ROADMAP #5「DGX Spark 入编」的网络部分到此有答案：**走 Tailscale + Endpoints，不走 mesh**。
   该项剩余内容（推理服务 IaC、dcgm 指标、双机 fallback、SLO）与本决策无关，继续开放。
 

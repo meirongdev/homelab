@@ -33,16 +33,17 @@
 | 19 | **对标 Mafyuh/iac 余下的三件（2026-09-26 评估，需拍板）** | 同批已落地 ArgoCD 告警 / gitleaks（见 CHANGELOG 同日条）。剩下的都改变既有边界：① **manual-helm 四件套建「只对账不同步」的 ArgoCD App**（无 `automated`）：「提交≠部署」从靠记忆变成 UI 上的 OutOfSync，部署变成点一次 Sync；`ArgoCDAppOutOfSync` 已按 autosync 过滤，不会因此误报。先按 [采纳方法](decisions/manual-helm-to-argocd-adoption.md) 做渲染等价性核对（justfile 里的 `--set` 要搬进 values），顺序 ESO → ArgoCD 自管 → Vault → Cilium 最后（oracle 的 Cilium 同步出错会切断 ArgoCD 自己的网络）；② **k3s 升级交 system-upgrade-controller**（Plan CR：版本改一处，执行交给控制器），先试 oracle 与 worker，控制面单节点仍有 API 停机；③ **PR 贴渲染 diff**（`render-manifests.py --out` 跑 base/head 两遍再 diff，同 Mafyuh 的 flux-diff）：当前直接推 main、几乎没有 PR，等改走 PR 流程再做，否则没有读者。 |
 | 20 | **Ubuntu 26.04 LTS 节点升级与 IaC 适配** | 评估 26.04 LTS 生态成熟度；补齐 Terraform/Ansible 对新镜像与源的支持；在 PVE 独立实验 VM 沙盒验证 Cilium 1.20+ eBPF、Tetragon 与 K3s；严禁生产节点裸机 `do-release-upgrade`，按快照与滚动重建流程替换节点。（[方案](plans/2026-10-02-ubuntu-26-04-upgrade-plan.md)） |
 | 21 | **Trivy 自动化收尾**（2026-11-06，[决策](decisions/trivy-cve-automation.md)） | 项目 skill `/trivy-triage`（runbook §7 的入口壳）待用户确认后加。告警自动触发 agent 已于 2026-11-06 接上；原计划的 Renovate 两项（配 token、改 `tag@sha256` 写法）随 Renovate 于 2026-11-25 撤销 |
-| 23 | **Vault 不再共用 root token + 应用库动态凭据**（2026-12-02） | 人员走 ZITADEL OIDC（两档 policy），两边 ESO 改用 ServiceAccount 认证后吊销全部 root；应用库凭据改 Vault 动态凭据（TTL 7d / 刷新 48h + Reloader），泄漏处置变成「吊销租约 + force-sync」。（[方案](plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md) · [人员访问](decisions/vault-human-access-oidc.md) · [动态凭据](decisions/vault-dynamic-db-credentials.md)） |
+| 23 | **Vault 去 root 与动态凭据的收尾**（2026-12-02 上线，见 CHANGELOG 同日条） | 剩下的都要等时间：① 12-04 后（跨过第一个 48h 刷新）清掉静态口令：属主组改 NOLOGIN、initdb 改建 NOLOGIN 属主、删没人读的 ExternalSecret 与 KV 旧口令；② 12-09 后（audit 观察满 7 天）：break-glass 演练 → 吊销唯一的 root token → 删 `external-secrets/vault-token`；③ 待定：凭据节奏是否放宽到 TTL 30d / 刷新 20d。逐项清单见 [方案](plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md) §9（[人员访问](decisions/vault-human-access-oidc.md) · [动态凭据](decisions/vault-dynamic-db-credentials.md)） |
 
 ### 已知问题（不阻塞，无人认领）
 
-- **ClusterMesh 是纯待命能力，缺自愈**（监测缺口已闭环）。2026-08-05 曾静默断开（可证窗口约 2 天，早先「约一个月」是误判），
+- **ClusterMesh 缺自愈**（监测缺口已闭环）。2026-08-05 曾静默断开（可证窗口约 2 天，早先「约一个月」是误判），
   根因是 apiserver up-but-stuck 且不自愈，配置从未丢过；重建靠
   `just connect-clustermesh <homelab-ts>:32379 <oracle-ts>:32379`。告警兜底与 oracle 侧 peer
-  固化均已补齐。仍未做的是自愈：两集群 `service.cilium.io/global` Service 都是 0，
-  ClusterMesh 纯待命，加自愈探针不划算；另一条路是明确退役它、跨集群一律走 NodePort。
-  机制与判据见 [reference/tailscale-network.md](reference/tailscale-network.md)。
+  固化均已补齐，仍未做的是自愈。2026-12-02 起它不再是纯待命：唯一的 global Service `apps-pg-vault`
+  让 homelab 的 Vault 到 oracle 的 `apps-pg` 签发 / 吊销动态凭据。断开只会让 oracle 侧凭据停止轮换，
+  刷新失败 24 小时 `ExternalSecretNotReadyLong` 会响，那时离凭据过期还有约 4 天，所以自愈探针仍不划算；
+  要退役 mesh，得先把这条链路改走 NodePort。机制与判据见 [reference/tailscale-network.md](reference/tailscale-network.md)。
 
 - **DGX 再换模型时值得先做掉的优化**（这次的成本：16 处 git 字面值人肉搜替 + 8 把虚拟 key
   + 3 条阈值 + 7 项现场采集，全靠记忆串联）。四件事：① CI 字面值门禁（漏改一处从静默 404

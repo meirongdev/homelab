@@ -1,6 +1,6 @@
 # Observability — 告警、看板组织与 SLO
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-02
 > Status: 生效事实
 >
 > 遥测的消费侧：告警路由与覆盖盲区、Grafana 看板组织约定、SLI/SLO 体系。
@@ -108,7 +108,9 @@ yq '.spec' k8s/helm/manifests/monitoring/alerts/<file>.yaml \
   已用它自己上线后 9.5 小时的数据复核：慢请求占比最大 0.21%（p99 0.11%）、5xx 全程为 0、流量 p50 约 4.1 req/s，余量约 23 倍；
   样本仍只有半天，遇到升级重启或长时间负载后再看一次。
 - `eso-alerts.yaml`：`externalsecret`/`(cluster)secretstore` `Ready=False` 即报，堵「Vault 封印或
-  token 过期 → Secret 停刷而 app 还在用旧值」。前置的一次性 metrics 开关：homelab
+  token 过期 → Secret 停刷而 app 还在用旧值」。持续 24h 另升一条 critical 的 `ExternalSecretNotReadyLong`
+  （2026-12-02 起）：数据库动态凭据 7 天过期、48h 刷新，刷新失败满一天时离过期还有约 4 天，
+  这时必须处理（单测 `scripts/alert-rule-tests/eso-alerts.test.yaml`）。前置的一次性 metrics 开关：homelab
   `cd k8s/helm && just deploy-eso`（`serviceMonitor.enabled`）、oracle
   `cd cloud/oracle && just install-eso`（`--set metrics.service.enabled=true`）。
 - `clustermesh-alerts.yaml`：抓 clustermesh-apiserver 的 kvstoremesh 容器 `:9964`（homelab

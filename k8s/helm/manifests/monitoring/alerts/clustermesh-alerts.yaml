@@ -35,6 +35,13 @@
 # removed), the global-Service count is back to 0 on both clusters, so these drop back to
 # `warning` — an outage now only degrades a standby capability, not live traffic.
 #
+# **2026-12-02: one global Service again, severity stays `warning`.** `databases/apps-pg-vault`
+# lets Vault (homelab) reach oracle's apps-pg to issue/revoke dynamic DB credentials
+# (docs/decisions/vault-dynamic-db-credentials.md). Unlike dgx-proxy, a break does not fail
+# anything right away: it only stops oracle-side credential rotation. Creds live 7d and refresh
+# every 48h, so ExternalSecretNotReadyLong (eso-alerts.yaml, 24h, critical) fires with ~4 days
+# left before the miniflux / oracle-backup credentials expire.
+#
 # Deployed via the ArgoCD `monitoring-dashboards` Application (git push → 3-min sync).
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule

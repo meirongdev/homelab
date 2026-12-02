@@ -37,7 +37,8 @@ ConfigMap，平时一切正常，只在**从 Git 重建集群**时暴露成缺�
 否决的决定性理由不是噪音量，而是**它判错的恰恰是最不能删的东西**：
 
 - `argocd/argocd-secret`（server signature key）、`argocd/oracle-k3s-cluster`（oracle 外部集群凭据）
-- `external-secrets/vault-token`（删了全部 ESO 停摆）
+- `external-secrets/vault-token`（当时删了全部 ESO 停摆；2026-12-02 起 ESO 改用 ServiceAccount 认证，
+  它已没人读，随 root token 吊销一起删）
 - `monitoring/alertmanager-kube-prometheus-stack-alertmanager`（Alertmanager 配置源）
 - `monitoring/alertmanager-telegram`：它正被 `k8s/helm/manifests/monitoring/krr.yaml` 的 CronJob 以
   `secretKeyRef` 引用；kor 不遍历 CronJob 的 podTemplate
@@ -122,17 +123,20 @@ manual-helm，设计如此，见 [`external-dns-adoption.md`](external-dns-adopt
 
 ### 永久孤儿：不入 Git 的 bootstrap 依赖（**不要清理**）
 
-剩下 4 条是**刻意不进 Git** 的手工前置。它们会永远显示为孤儿，而这恰恰有用：
+剩下 3 条是**刻意不进 Git** 的手工前置。它们会永远显示为孤儿，而这恰恰有用：
 **这份清单就是「从 Git 重建集群时会缺什么」**。此前它散落在 8 个文件的注释里，汇总于此：
 
 | 对象 | 作用 | 删掉的后果 |
 |---|---|---|
-| `rss-system/Secret/vault-token` | `ClusterSecretStore vault-backend` 的 token（`base/vault-store.yaml`） | oracle 全部 ESO 停摆 |
 | `zitadel/Secret/login-client` | Login V2 PAT，从 homelab 拷入（setup job 在已恢复的 DB 上会跳过创建） | 实测正被 `zitadel-login` pod 挂载 → SSO 登录页挂 |
 | `vault/Secret/vault-auto-unseal` | `just vault-setup-auto-unseal` 建；Vault 的 lifecycle hook 读它自动解封 | Vault 重启后保持 sealed，需人工解封 |
 | `vault/Secret/vault-backup-keys` | unseal keys 备份 | 灾难恢复时无法解封 |
 
-⚠️ **这 4 条刻意不进 ignore 列表**：让它们持续可见，比让列表"干净"更有价值。
+⚠️ **这 3 条刻意不进 ignore 列表**：让它们持续可见，比让列表"干净"更有价值。
+
+oracle 的 ESO 不再依赖手工建的 Secret（2026-12-02 起用自己的 ServiceAccount 经 Vault 的 `jwt-oracle/` 认证），
+这条依赖挪到了集群外：Vault 里要存着 oracle 当前的 SA 签名公钥，重建 oracle 后要先换掉它，见
+[oracle-k3s-rebuild](../runbooks/oracle-k3s-rebuild.md)。
 
 ## 后果
 

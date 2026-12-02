@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-11-09
+> Last updated: 2026-12-02
 > Status: 生效事实
 
 ## 速览
@@ -222,8 +222,8 @@ homelab k8s-node → curl 100.97.87.120:8888/v1/models   → 200
   **180 天 key 过期**，必须到控制台关掉，漏了就是几个月后静默掉线。autoApprovers 不受影响
   （`10.0.0.26/32` 同时列了 `tag:oracle` 与用户账号），真正的风险是 key 过期。
 - **采用的绕法是代理能力，不搬节点**：oracle 要用 DGX 只能经 homelab 上的代理。原跨集群 global Service
-  `dgx-proxy` 已于 2026-08-08 随旧 LLM 网关退役，接替者是 homelab 的 LiteLLM（[litellm-gateway.md](litellm-gateway.md)），
-  两集群 global Service 计数为 0。oracle 侧 `calibre-metadata-llm` 的接法与现状以
+  `dgx-proxy` 已于 2026-08-08 随旧 LLM 网关退役，接替者是 homelab 的 LiteLLM（[litellm-gateway.md](litellm-gateway.md)）。
+  oracle 侧 `calibre-metadata-llm` 的接法与现状以
   `cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml` 文件头为准。
 - ⚠️ **Cilium global Service 要两个集群都有 Service 对象**：只注解一侧时对端 `cilium-dbg status --all-clusters`
   能看到 `1 services`，pod 却 `Could not resolve host`。backend 合并进的是本地 Service，`*.svc.cluster.local`
@@ -346,7 +346,10 @@ kubectl --context <ctx> -n kube-system rollout restart deploy/clustermesh-apiser
 ```
 
 告警兜底：`ClusterMeshRemoteClusterNotReady` 等 5 条（[observability-alerting-slo.md](observability-alerting-slo.md)）。
-**没有做自愈**：两集群 global Service 都是 0，纯待命能力不值得加探针。经过：
+**没有做自愈**。2026-12-02 起 mesh 上有了唯一一条常驻 global Service `databases/apps-pg-vault`
+（homelab 的 Vault → oracle 的 `apps-pg`，签发 / 吊销动态凭据，[ADR](../decisions/vault-dynamic-db-credentials.md)），
+但它能扛几天断开：断开只让 oracle 侧凭据停止轮换，刷新失败 24 小时 ESO 告警就会响，那时离凭据过期还有约 4 天，
+所以仍不值得加探针。经过：
 [records/2026-08-05-clustermesh-up-but-stuck.md](../records/2026-08-05-clustermesh-up-but-stuck.md)。
 
 ## Pre-auth Key Renewal
