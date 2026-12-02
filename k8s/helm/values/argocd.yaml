@@ -20,16 +20,18 @@ configs:
     controller.status.processors: "8"
     controller.operation.processors: "4"
     controller.kubectl.parallelism.limit: "8"
-  # Authz for SSO logins. policy.default grants every authenticated ZITADEL identity
-  # full admin — acceptable here because ZITADEL is a single-user, locked-down IdP
-  # (no self-registration; GitHub federation email-linked to one pre-existing user).
-  # The local `admin` account is unaffected. To tighten later: drop policy.default
-  # and map a specific subject, e.g.
-  #   policy.csv: |
-  #     g, <zitadel-sub-or-email>, role:admin
-  #   scopes: '[email]'
+  # SSO 授权分两层（2026-12-02 收紧；此前 policy.default 是 role:admin，ZITADEL 里任何人登录即管理员）：
+  #   ① 谁能登录：ZITADEL 项目「ArgoCD」开了 roleCheck，没被授予 argocd-user 角色的用户在 ZITADEL 就被拒。
+  #   ② 登录后能做什么：默认只读；管理员按 ZITADEL 用户 ID（OIDC sub）在下面点名。
+  #      ArgoCD 读不了 ZITADEL 的角色 claim（嵌套对象，ArgoCD 只认字符串数组），所以不按 groups 映射。
+  #      用 sub 不用 email：仓库是公开的。
+  # 加一个管理员：ZITADEL「ArgoCD」项目授予 argocd-user → 下面加一行 → `cd k8s/helm && just deploy-argocd`
+  # （ArgoCD 本体是 manual-helm，提交 ≠ 生效）。本地 `admin` 账号不受影响，SSO 坏了时用它（内置 g, admin, role:admin）。
   rbac:
-    policy.default: role:admin
+    policy.default: role:readonly
+    policy.csv: |
+      # zitadel-admin@zitadel.auth.meirong.dev（GitHub 登录落到这个用户）
+      g, 363176129404338208, role:admin
   # 允许通过 cm.url 让 OAuth/回调走外部 URL（即使没用 SSO 也保留 URL 自洽）
   cm:
     url: https://argocd.meirong.dev

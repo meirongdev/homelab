@@ -59,11 +59,17 @@
   ArgoCD 本体是 manual-helm → 写完 Vault 后 `cd k8s/helm && just deploy-argocd`；Miniflux（`oracle-rss` App）
   与 `argocd-oidc` ExternalSecret（`cloud/oracle/manifests/argocd/`，`oracle-k3s` App）随 git push 由 ArgoCD 调和。
 - **Grafana**：`role_attribute_path: "'Admin'"`，任何 ZITADEL 认证过的身份都是 Admin（单用户 + 注册锁死的 IdP 下安全）。
+  ⚠️ 往 ZITADEL 加人之前先看这里：Grafana / Miniflux / Jellyfin 所在的 `Homelab` 项目没开 roleCheck，新用户能直接登录它们，
+  Grafana 还是 Admin。ArgoCD 与 Vault 已各自用独立项目 + roleCheck 挡住。
 - **Miniflux**：`OAUTH2_USER_CREATION=1` 首次 SSO 登录自动建号；要保住 admin 权限，先用本地 admin 登录、
   在 Settings 里链接 OIDC 身份。
 - **ArgoCD**：dex 保持禁用，用原生 `configs.cm.oidc.config`，`clientID/clientSecret: $argocd-oidc:oidc.client*`
   从带 `app.kubernetes.io/part-of=argocd` label 的 ESO secret 解析（与 chart 管的 `argocd-secret` 分开）。
-  `rbac.policy.default: role:admin`。
+  授权分两层（2026-12-02 起）：① ZITADEL 项目 `ArgoCD`（只装这一个应用）开了 roleCheck，没被授予 `argocd-user`
+  的用户在 ZITADEL 就被拒；② 登录后 `rbac.policy.default: role:readonly`，管理员在 `policy.csv` 里按 ZITADEL 用户 ID
+  （OIDC `sub`）点名。不按 groups 映射：ZITADEL 的角色 claim 是嵌套对象，ArgoCD 只认字符串数组。
+  加管理员：`ArgoCD` 项目授予 `argocd-user` → `k8s/helm/values/argocd.yaml` 加一行 `g, <用户 ID>, role:admin` →
+  `just deploy-argocd`（RBAC 热加载，不重启 pod）。只授角色不加行 = 只读。
   - ⚠️ 改 `oidc.config` 只热更 ConfigMap，必须 `rollout restart` `argocd-server`，否则首次 SSO 登录 500
     `Initializing OIDC provider (issuer: )`。
   - `just deploy-argocd` 报 SSA 字段冲突（如被 `kubectl-patch` 占着）时加 `--force-conflicts` 重跑，见 `k8s/helm/justfile` 注释。

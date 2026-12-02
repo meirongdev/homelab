@@ -8,14 +8,15 @@
 #     projectRoleCheck     = ROLE_CHECK     ("Check authorization on Authentication":
 #                                            a user with no grant in the project is refused at login)
 #   - every role key in ROLES exists (display name = key)
-#   - optional: user GRANT_USER (userName) holds exactly GRANT_ROLES in this project
+#   - optional: user GRANT_USER (exact userName, e.g. zitadel-admin@zitadel.auth.meirong.dev) holds exactly
+#     GRANT_ROLES in this project
 #
 # Prints the org id + primary domain at the end. Vault's OIDC roles match the roles claim with
 # a JSON pointer that needs the org id: /urn:zitadel:iam:org:project:roles/<role>/<orgId>
 #
 # Usage (repo root; ZITADEL_TOKEN comes from zitadel/terraform/.env):
 #   PROJECT_NAME=Vault ROLES=vault-admin,vault-operator ROLE_ASSERTION=true ROLE_CHECK=true \
-#   GRANT_USER=zitadel-admin GRANT_ROLES=vault-admin \
+#   GRANT_USER=zitadel-admin@zitadel.auth.meirong.dev GRANT_ROLES=vault-admin \
 #     ./zitadel/scripts/configure-project-roles.sh
 #
 # Context: docs/plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md

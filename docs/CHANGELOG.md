@@ -156,6 +156,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-02 | **Vault 人员走 ZITADEL OIDC，ESO 不再用 root token**：`vault/terraform/` 纳管认证、policy 与 audit；人员分 admin / operator 两档，密码登录强制 MFA；两边 ESO 改用 ServiceAccount 认证。audit 证实 oracle 的 ESO 此前拿的是 root ([ADR](decisions/vault-human-access-oidc.md)) |
 | 2026-12-02 | **应用库凭据改 Vault 动态凭据**：两边 `apps-pg` 的租户与夜备由 ESO 每 48h 领一个 7 天过期的 PG 用户，Reloader 重启消费方。☠️ 首版登录 token TTL 600s，凭据 10 分钟就随 token 被吊销 ([ADR](decisions/vault-dynamic-db-credentials.md) · [记录](records/2026-12-02-vault-dynamic-creds-revoked-by-token-ttl.md)) |
 | 2026-12-02 | **kube-prometheus-stack 同步失败两个月**：Kyverno 拦下 admission webhook 的 hook Job（没写 resources），10-05 起每次同步都失败；补 `admissionWebhooks.patch.resources` |
+| 2026-12-02 | **ArgoCD SSO 收紧**：此前 ZITADEL 里任何人登录即管理员。改为独立 ZITADEL 项目 `ArgoCD` + roleCheck（只有授予 `argocd-user` 的人能登录），ArgoCD 默认只读、管理员按 ZITADEL 用户 ID 点名；client 随新项目重建 ([identity.md](reference/identity.md)) |
 
 ### 审计与清理（历史）
 
