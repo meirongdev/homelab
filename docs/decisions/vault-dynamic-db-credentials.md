@@ -56,6 +56,8 @@
   `GRANT <属主> TO vault WITH ADMIN OPTION`（两边都是 PG17）。
 - 吊销时先 `pg_terminate_backend`：只 `DROP ROLE` 的话，已经建立的连接（已经 SET ROLE 成属主）还能继续用。
 - 备份：每个实例一个 `backup_reader`（NOLOGIN，`pg_read_all_data` + 各租户库的 CONNECT），备份 job 同样拿临时用户。
+- ☠️ **ESO 用来领凭据的登录 token，TTL 必须 ≥ 凭据 TTL**（现为 8 天）：Vault 的租约挂在领它的 token 上，token 过期
+  会连带吊销名下全部租约。首版写了 600s，所有凭据领到 10 分钟就被吊销（[事故记录](../records/2026-12-02-vault-dynamic-creds-revoked-by-token-ttl.md)）。
 - 隔离：Vault 侧每个消费方一个 role，配一个只能读自己那条 `database/creds/<role>` 的 policy；ESO 用该应用命名空间里
   专用的 ServiceAccount 登录（homelab 走 `kubernetes/`，oracle 走 `jwt` 挂载）。一个应用拿不到别的应用的库凭据。
 

@@ -41,6 +41,9 @@
 >       ✅ 阶段 4（oracle）：Reloader；ClusterMesh global service `apps-pg-vault`（vault-0 → oracle apps-pg 可达）；
 >          `oracle-apps-pg` 连接已 rotate-root、直连实测通过；miniflux 已切换（会话只剩 `v-miniflux-…`，14 张表属主不变）；
 >          oracle 夜备 miniflux 段已切换（手动跑一轮通过：miniflux 用动态凭据 dump 成功、zitadel 段照旧、restic 快照已存）。
+>       ☠️ 05:39–06:05Z 事故：登录 role 的 token_ttl 写了 600s，凭据随 token 过期被吊销，各应用切换后 10 分钟掉线；
+>          已改为 8 天并全部重领（`0507cdb`，[记录](../records/2026-12-02-vault-dynamic-creds-revoked-by-token-ttl.md)）。
+>          ⚠️ 此前各项「已验收」都做在那 10 分钟里，以 T+12 分钟的复核为准。
 >       ✅ 泄漏处置 `just vault db-revoke` + [runbook](../runbooks/db-credential-leak.md)；`ExternalSecretNotReadyLong`（24h critical）+ promtool 单测。
 >       ⏳ 2026-12-04 之后（一个 48h 刷新周期）：各租户属主组改 NOLOGIN、删 Vault KV 里的旧口令、
 >          initdb 脚本改建 NOLOGIN 属主；oracle 的 miniflux 先确认 CNPG 是否还按 `apps-pg-miniflux-app` 调和口令。
