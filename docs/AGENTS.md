@@ -15,6 +15,7 @@ cloud/oracle/                  # Oracle K3s (terraform|ansible|manifests|values|
 argocd/                        # GitOps (install|projects|applications/)
 cloudflare/terraform/          # Tunnel + DNS + WAF          tailscale/{terraform,ansible}/  # ACL · 节点 tailscale
 zitadel/                       # 身份/SSO                     backup/               # restic (kustomize)
+vault/terraform/               # Vault 认证方式·policy·audit·引擎（KV 的值不进 git）
 macbook/ansible/               # 无头M2+Studio · M5开发环境  images/               # 自研镜像(各一条 build workflow)
 scripts/                       # just check 的检查器 · tf-r2.sh · 运维脚本
 docs/                          # 见下方「Documentation Rules」

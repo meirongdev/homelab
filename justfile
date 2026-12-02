@@ -19,6 +19,7 @@ mod oracle-cloudflare 'cloud/oracle/cloudflare/justfile'  # oracle 侧 Tunnel te
 mod cloudflare 'cloudflare/terraform/justfile'        # homelab 侧 DNS + Tunnel + WAF terraform
 mod tailscale 'tailscale/terraform/justfile'          # ACL + 预授权密钥
 mod zitadel 'zitadel/terraform/justfile'              # 身份 / SSO terraform
+mod vault 'vault/terraform/justfile'                  # Vault 认证方式 / policy / audit / 引擎（KV 的值不在这里）
 mod proxmox 'proxmox/terraform/justfile'              # pve 上的 VM 预配
 mod proxmox-storage 'proxmox/terraform-storage/justfile'  # 106 上的 worker VM 预配
 mod proxmox-ansible 'proxmox/ansible/justfile'        # pve / 106 宿主机配置

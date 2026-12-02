@@ -1,0 +1,32 @@
+# Vault 的结构性配置：认证方式 / policy / audit / secrets 引擎。KV 里的密钥值不在这里。
+# state 在 R2（docs/reference/terraform-state.md），所有 terraform 调用都经 tf-r2.sh 取后端凭据。
+# provider 的 token 取 VAULT_TOKEN 或 ~/.vault-token：人员 OIDC 上线后应是
+# `vault login -method=oidc role=admin` 拿到的个人 token，root 只在 break-glass 时临时生成。
+
+terraform := source_directory() / "../../scripts/tf-r2.sh"
+
+export VAULT_ADDR := env_var_or_default("VAULT_ADDR", "https://vault.meirong.dev")
+
+init:
+    {{terraform}} init
+
+# 生成并保存 plan 到 vault.plan（*.plan 已 gitignore；可能含密钥，apply 后删除）。
+plan:
+    {{terraform}} plan -out=vault.plan
+
+# 只执行上一次 `just plan` 保存的那份：执行的就是看过的。之后 state 变过会被 terraform 拒绝，重新 plan 即可。
+apply:
+    {{terraform}} apply vault.plan
+    rm -f vault.plan
+
+# 导出 oracle-k3s 的 ServiceAccount 签名公钥，写进 keys/（jwt-oracle 挂载用它离线验签）。
+# 重建 oracle 后必跑，然后 plan / apply；否则 oracle 的 ESO 全部登录失败。
+oracle-sa-pubkey:
+    kubectl --context oracle-k3s get --raw /openid/v1/jwks \
+        | uv run --quiet --with cryptography python -I jwks_to_pem.py > keys/oracle-k3s-sa.pub.pem
+    @echo "wrote keys/oracle-k3s-sa.pub.pem — next: just vault plan"
+
+# 任意 terraform 子命令，带上 R2 后端凭据：如 `tf state list`、`tf output`
+[positional-arguments]
+tf *args:
+    @{{terraform}} "$@"

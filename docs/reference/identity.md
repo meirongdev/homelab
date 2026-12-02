@@ -1,6 +1,6 @@
 # Identity — ZITADEL / OIDC 接入
 
-> Last updated: 2026-11-10
+> Last updated: 2026-12-02
 > Status: 生效事实
 >
 > 身份面的部署形态与各应用接入细节。安全视角的摘要在 [security.md §3](security.md)；
@@ -10,7 +10,7 @@
 
 - **单一 IdP**：ZITADEL `auth.meirong.dev`（oracle-k3s）。**没有共享入口层 SSO**（省掉每个请求的第二跳认证），
   `HTTPRoute` 保持 controller-neutral，认证放应用层。每个服务三选一：公开、原生 ZITADEL OIDC、
-  自带认证（如 Vault、LiteLLM `/ui`、Timeslot admin Basic Auth）。不会说 OIDC 的应用才用
+  自带认证（如 LiteLLM `/ui`、Timeslot admin Basic Auth）。不会说 OIDC 的应用才用
   [per-app oauth2-proxy](#无法直连-oidc-的应用per-app-oauth2-proxy)（当前无实例）。
 - **刻意公开**：BentoPDF（`pdf`，纯客户端）与 Excalidraw（`draw`，画布只存浏览器 localStorage，
   套 SSO 保护不了任何东西，只添登录摩擦）。
@@ -85,6 +85,26 @@
   authority/client/scopes/claims → Test Connection（端点 pinning）→ Role Mapping
   （单用户可映射 ZITADEL 角色 → admin）→ 登录按钮 BrandingSnippet。
   **保留至少一个本地密码 Jellyfin admin 作为 SSO 故障恢复路径。**
+
+## Vault
+
+人员登录走 ZITADEL OIDC（2026-12-02 起），取舍见 [decisions/vault-human-access-oidc.md](../decisions/vault-human-access-oidc.md)。
+Vault 侧配置全在 `vault/terraform/`（`oidc.tf`、`policies/`），入口 `just vault plan` / `just vault apply`。
+
+- **ZITADEL 侧**：独立项目 `Vault`，开 Assert Roles on Authentication 与 Check authorization on Authentication
+  （在项目里没有角色的用户在 ZITADEL 这一步就被拒）；角色 `vault-admin` / `vault-operator`，授权由
+  `zitadel/scripts/configure-project-roles.sh` 幂等下发。应用 `vault` 开 User roles inside ID Token，
+  creds 在 `secret/homelab/vault-oidc`。
+- **Vault 侧**：`oidc/` 挂载，role `admin` → policy `vault-admin`、`operator` → `vault-operator`，token 8h，
+  `user_claim = sub`。授权靠 `bound_claims` 的 JSON pointer `/urn:zitadel:iam:org:project:roles/<角色>/<orgId>`：
+  ZITADEL 的角色 claim 是嵌套对象，不能当 `groups_claim` 用。
+- **怎么登录**：UI 走 `https://vault.meirong.dev/ui` → Method 选 OIDC → Role 填 `admin` 或 `operator`；
+  CLI 用 `vault login -method=oidc role=admin`（本地回调 `localhost:8250`，CLI 只等 2 分钟）。
+  Tailscale NodePort 上的 UI 不在回调白名单里，只能用 token 登录。
+- **加人 / 撤人**：在 ZITADEL 的 `Vault` 项目里授予或收回角色。已签出的 token 最长还能用 8h。
+- 2026-12-02 实测：GitHub 登录落到 `zitadel-admin@zitadel.auth.meirong.dev`，拿到 `default` + `vault-admin`，
+  audit 里的 `display_name` 是 `oidc-<ZITADEL 用户 ID>`，元数据带 username。
+- root token 仍在用（ESO 等机器身份），迁走与吊销的进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)。
 
 ## 无法直连 OIDC 的应用：per-app oauth2-proxy
 

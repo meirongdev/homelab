@@ -25,8 +25,17 @@
 #   VAULT_PATH=secret/oracle-k3s/stirling-pdf \
 #   ./configure-oidc-app.sh
 #
-# REDIRECT_URIS / POST_LOGOUT_URIS are comma-separated. VAULT_PATH only shapes
-# the printed helper command; it writes nothing.
+# REDIRECT_URIS / POST_LOGOUT_URIS are comma-separated. By default VAULT_PATH only
+# shapes the printed helper command and nothing is written.
+#
+# Optional (all default off; existing callers behave exactly as before):
+#   ID_TOKEN_ROLE_ASSERTION=true  put the user's project roles into the ID token
+#                                 (needed when the RP authorizes on roles, e.g. Vault)
+#   DEV_MODE=true                 ZITADEL "development mode": relaxes the https-only rule
+#                                 for redirect URIs (only if ZITADEL flags an http://localhost one)
+#   WRITE_VAULT=1                 store the new client id/secret in Vault at VAULT_PATH instead
+#                                 of printing the secret (secret goes in via stdin). Checked up
+#                                 front: refuses to run if Vault is unreachable or VAULT_PATH exists.
 
 set -euo pipefail
 
@@ -37,6 +46,9 @@ PROJECT_NAME="${ZITADEL_PROJECT_NAME:-Homelab}"
 : "${REDIRECT_URIS:?set REDIRECT_URIS (comma-separated)}"
 POST_LOGOUT_URIS="${POST_LOGOUT_URIS:-}"
 VAULT_PATH="${VAULT_PATH:-secret/homelab/${APP_NAME}-oidc}"
+ID_TOKEN_ROLE_ASSERTION="${ID_TOKEN_ROLE_ASSERTION:-false}"
+DEV_MODE="${DEV_MODE:-false}"
+WRITE_VAULT="${WRITE_VAULT:-}"
 
 # Load .env next to the terraform module if the vars aren't already exported.
 ENV_FILE="$(cd "$(dirname "$0")/../terraform" && pwd)/.env"
@@ -44,6 +56,17 @@ ENV_FILE="$(cd "$(dirname "$0")/../terraform" && pwd)/.env"
 if [[ -f "$ENV_FILE" ]]; then set -a; source "$ENV_FILE"; set +a; fi
 
 : "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT) or provide zitadel/terraform/.env}"
+
+# The client secret is shown exactly once, at creation. Check the Vault side before creating
+# anything, so a failure here never leaves an app whose secret has nowhere to go.
+if [[ -n "$WRITE_VAULT" ]]; then
+  export VAULT_ADDR="${VAULT_ADDR:-https://vault.meirong.dev}"
+  vault token lookup >/dev/null
+  if vault kv get "$VAULT_PATH" >/dev/null 2>&1; then
+    echo "WRITE_VAULT: ${VAULT_PATH} already exists; refusing to overwrite it" >&2
+    exit 1
+  fi
+fi
 
 BASE="https://${DOMAIN}/management/v1"
 AUTH=(-H "Authorization: Bearer ${ZITADEL_TOKEN}" -H "Content-Type: application/json")
@@ -94,9 +117,9 @@ for a in (d.get('result') or []):
 fi
 
 echo "==> creating OIDC web app '${APP_NAME}' ..."
-BODY=$(python3 - "$APP_NAME" "$REDIRECT_URIS" "$POST_LOGOUT_URIS" <<'PY'
+BODY=$(python3 - "$APP_NAME" "$REDIRECT_URIS" "$POST_LOGOUT_URIS" "$ID_TOKEN_ROLE_ASSERTION" "$DEV_MODE" <<'PY'
 import json,sys
-_, name, redirects, logouts = sys.argv
+_, name, redirects, logouts, id_token_roles, dev_mode = sys.argv
 def split(s): return [x.strip() for x in s.split(',') if x.strip()]
 print(json.dumps({
   "name": name,
@@ -107,13 +130,33 @@ print(json.dumps({
   "appType": "OIDC_APP_TYPE_WEB",
   "authMethodType": "OIDC_AUTH_METHOD_TYPE_BASIC",
   "accessTokenType": "OIDC_TOKEN_TYPE_BEARER",
-  "devMode": False,
+  "idTokenRoleAssertion": id_token_roles == "true",
+  "devMode": dev_mode == "true",
 }))
 PY
 )
 RESP=$(curl -fsS -X POST "${BASE}/projects/${PROJECT_ID}/apps/oidc" "${AUTH[@]}" -d "$BODY")
 CLIENT_ID=$(printf '%s' "$RESP" | python3 -c "import json,sys; print(json.load(sys.stdin).get('clientId',''))")
 CLIENT_SECRET=$(printf '%s' "$RESP" | python3 -c "import json,sys; print(json.load(sys.stdin).get('clientSecret',''))")
+
+# e.g. an http:// redirect URI on a non-dev-mode web app. The app is created anyway; whether
+# ZITADEL then rejects that URI at login time is what decides if DEV_MODE=true is needed.
+printf '%s' "$RESP" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("noneCompliant"):
+    print("    WARNING: ZITADEL reports compliance problems for this app:")
+    for p in d.get("complianceProblems") or []:
+        print("      -", p.get("key", ""), p.get("localizedMessage", ""))
+'
+
+if [[ -n "$WRITE_VAULT" ]]; then
+  printf '%s' "$CLIENT_SECRET" | vault kv put "$VAULT_PATH" oauth_client_id="$CLIENT_ID" oauth_client_secret=- >/dev/null
+  echo ""
+  echo "    created OIDC app '${APP_NAME}' (clientId=${CLIENT_ID})"
+  echo "    credentials stored in Vault ${VAULT_PATH} (oauth_client_id / oauth_client_secret); the secret was not printed"
+  exit 0
+fi
 
 cat <<EOF
 

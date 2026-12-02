@@ -11,6 +11,7 @@ plan 文件，不再归档。旧方案在 git 历史里：
 
 | 日期 | 方案 | 状态 |
 |------|------|------|
+| 2026-12-02 | [Vault 人员 OIDC 接入与应用数据库动态凭据](2026-12-02-vault-oidc-and-dynamic-db-creds.md) | 🚧 阶段 0–1 ✅（audit 已开、人员 OIDC 已验收）；阶段 2（ESO 不再用 root）切换中；ROADMAP #23 |
 | 2026-11-11 | [Tailscale ACL 收紧：服务器节点从 `*:*` 收到按需端口](2026-11-11-tailscale-acl-tightening.md) | 📐 设计（7 条 grant + policy tests；k8s-node 不能打 tag，按 IP 点名） |
 | 2026-11-10 | [Cilium 网络策略：双集群定向收口](2026-11-10-cilium-network-policy.md) | 🚧 两集群 audit soak 中（最早 11-18 / 11-19 翻 enforce） |
 | 2026-10-02 | [Ubuntu 26.04 LTS 升级与 IaC 适配](2026-10-02-ubuntu-26-04-upgrade-plan.md) | 📐 设计（待生态成熟与 IaC 适配；ROADMAP #20） |
