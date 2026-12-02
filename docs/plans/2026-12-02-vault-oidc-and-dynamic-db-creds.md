@@ -25,7 +25,8 @@
 >          ⚠️ 这也证实了切换前 **oracle（公网集群）的 ESO 拿的是 root token**。两边各 force-sync 一条后仍 Ready，
 >          全部 ExternalSecret（homelab 24、oracle 19）Ready。
 >       ⏳ 第 5 步：audit 观察到 2026-12-09；然后第 6 步 break-glass 演练、第 7 步吊销 root 并删掉旧 `vault-token` Secret。
->          ⚠️ 删 oracle 上 `rss-system/vault-token` 被 auto-mode 分类器拦了，要你本人执行（见 §5 第 7 步）。
+>          ✅ oracle 上的 `rss-system/vault-token`（root token 的副本）已于 2026-12-02 提前删除（用户授权执行），
+>          ClusterSecretStore 仍 Ready。root token 本身要到第 7 步吊销才失效；homelab 的 `external-secrets/vault-token` 届时一起删。
 >       ✅ 2026-12-02 另做：ZITADEL 默认登录策略开 `forceMfa` + `forceMfaLocalOnly`（`configure-login-policy.sh`）。
 >       🚧 阶段 3（homelab）：PG 侧 `vault` / `backup_reader` 已建（ADMIN 不 INHERIT/SET），Vault `database/` 引擎 20 个对象
 >          已 apply 并 rotate-root；直连实测机制成立：领到的 `v-blogstats-…` VALID UNTIL 7 天、登录后
