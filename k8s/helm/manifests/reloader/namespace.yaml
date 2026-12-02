@@ -1,0 +1,16 @@
+# ⚠️ Namespace 单独成文件，不要塞进别的清单（2026-08-03 的 prune 级联事故，见
+#    docs/records/2026-08-03-namespace-prune-cascade.md）。
+# Reloader 只是 watch Secret + patch Deployment 的控制器：非 root、只读根文件系统、
+# 不要任何特权，所以三档都是 restricted（values/reloader.yaml 里补齐了 restricted 要求的 securityContext）。
+# 本 ns 的标签只由这个文件决定（ArgoCD `reloader` App 同步），不进 `just harden-psa` 的列表。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: reloader
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest

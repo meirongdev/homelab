@@ -1,0 +1,31 @@
+# Reloader（homelab）。为什么要它、只认哪种注解：argocd/applications/reloader.yaml 文件头。
+
+image:
+  repository: ghcr.io/stakater/reloader
+  tag: v1.4.24
+  # 多架构 index（linux/amd64 + linux/arm64），oracle 那份用同一个 digest。
+  digest: sha256:3ab43d3eb96c59798644bf826b0444a846c0197d22ab4b6c101c4da3e1d6ef23
+
+reloader:
+  # annotations：重启时只改 pod 模板的一个注解，不往容器里塞 env。默认的 env-vars 策略会给
+  # Deployment 加一个 ArgoCD 不认识的 env，selfHeal 又把它删掉 = 来回拉扯、多一次滚动重启。
+  reloadStrategy: annotations
+  autoReloadAll: false
+  ignoreConfigMaps: true
+  watchGlobally: true
+  readOnlyRootFileSystem: true
+  deployment:
+    # restricted PSA 要求的另外三项（pod 级的 runAsNonRoot / seccomp 是 chart 默认值）。
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: ["ALL"]
+      readOnlyRootFilesystem: true
+    # 2026-12-02 首次上线的估值，跑稳后按 rssBytes 实测回填（K8s 资源口径见
+    # docs/reference/k8s-qos-resource-management.md）。
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi

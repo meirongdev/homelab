@@ -1,0 +1,42 @@
+---
+# Reloader — homelab 实例：Secret 内容一变，就滚动重启**声明了注解**的 Deployment。
+# 为什么要它：应用数据库的动态凭据每 48h 换一次（docs/decisions/vault-dynamic-db-credentials.md），
+# 而口令在环境变量 / 启动时读一次的配置文件里，不会热更新；Secret 换了 pod 不重启，旧凭据 7 天后
+# 到期应用就断。只认显式注解 `secret.reloader.stakater.com/reload: <secret 名>`
+# （autoReloadAll=false、不看 ConfigMap），不会去碰没打注解的工作负载。
+# Chart: stakater/reloader · Values: k8s/helm/values/reloader.yaml · ns: k8s/helm/manifests/reloader/
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: reloader
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: homelab
+
+  sources:
+    # 升级前对照 https://stakater.github.io/stakater-charts/index.yaml；钉的版本要发布满两周。
+    # ⚠️ App 名就是 Helm release 名，进 Deployment 的 selector（不可变），别改名。
+    - repoURL: https://stakater.github.io/stakater-charts
+      chart: reloader
+      targetRevision: "2.2.20"
+      helm:
+        valueFiles:
+          - $values/k8s/helm/values/reloader.yaml
+    - repoURL: https://github.com/meirongdev/homelab
+      targetRevision: main
+      # 目录即清单：只有 Namespace（PSA 等级由它声明）。
+      path: k8s/helm/manifests/reloader
+      ref: values
+
+  destination:
+    server: https://100.94.186.7:6443
+    namespace: reloader
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

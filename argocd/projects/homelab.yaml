@@ -32,6 +32,7 @@ spec:
     - https://open-telemetry.github.io/opentelemetry-helm-charts  # otel-collector
     - https://opencost.github.io/opencost-helm-chart        # opencost
     - https://slok.github.io/sloth                          # sloth
+    - https://stakater.github.io/stakater-charts            # reloader（动态凭据换了就重启）
     # multica：全仓库第一个 OCI chart 源。ArgoCD 要求 repoURL **不带 `oci://` 前缀**
     # （官方文档原话 "note: the oci:// syntax is not included."）。公开 registry 无需
     # repository Secret —— 私有的才需要 enableOCI。
