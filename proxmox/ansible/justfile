@@ -14,7 +14,7 @@ install-updates:
 download-cloud-image:
     ansible-playbook playbooks/download-cloud-image.yaml
 
-# 优化电源和散热（禁用 turbo boost、ASPM 省电、powertop 自动调优）
+# 两台宿主的电源 / 散热：共用 lm-sensors + powertop auto-tune + fstrim；pve-1 另关 turbo、ASPM、KSM（106 是 Intel，不跑这部分）
 power-optimize:
     ansible-playbook playbooks/power-optimize.yaml
 

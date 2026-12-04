@@ -1,13 +1,25 @@
 ---
-# Power optimization playbook for Proxmox host (AMD Ryzen 5 5600H)
-# Reduces CPU temperature and power consumption
-- name: Power & thermal optimization
+# 两台 Proxmox 宿主的电源与散热调优，分两个 play：
+#   1. 两台共用（pve-1 + storage-106）：lm-sensors、powertop auto-tune、fstrim。
+#   2. 只给 pve-1（AMD Ryzen 5 5600H 笔记本）：关 Turbo、ASPM powersupersave、KSM、dirty_writeback。
+# 为什么拆（2026-12-04）：此前整份都是 hosts: proxmox，可 106 是 Intel J4105（intel_cpufreq），没有
+# /sys/devices/system/cpu/cpufreq/boost，第一个改写步骤「关 Turbo」就失败，106 从来没跑完过本 playbook。
+# 106 实际生效的 powertop / lm-sensors 来自 k8s/ansible 的 nas-power-optimize.yaml，那份已删
+# （106 的宿主 OS 只归 proxmox/ansible），它在 106 上真正起作用的部分搬进了 play 1。
+# 106 刻意不跑 play 2：ASPM / KSM 这些从没在 106 上验证过，对 NAS 的网卡和 SATA 链路是新改动。
+# pve-1 专属的 USB 网卡 / 电池 / EPP 微调在 power-tune-pve1.yaml；106 的 ZFS ARC 在 storage-playbook.yaml。
+# 只读的检查步骤带 check_mode: false，`--check --diff` 能完整预演。
+
+- name: Power & thermal baseline (both Proxmox hosts)
   hosts: proxmox
   tasks:
-    # ── 诊断：安装 lm-sensors 并采集温度 ──
-    - name: Install lm-sensors
+    # ── 诊断：安装 lm-sensors / powertop 并采集温度 ──
+    # powertop 必须显式装：下面的 auto-tune 服务直接调 /usr/sbin/powertop，包不在服务就起不来。
+    - name: Install lm-sensors and powertop
       apt:
-        name: lm-sensors
+        name:
+          - lm-sensors
+          - powertop
         state: present
         update_cache: true
 
@@ -19,12 +31,63 @@
       command: sensors
       register: sensors_output
       changed_when: false
+      check_mode: false
 
     - name: Show temperatures
       debug:
         var: sensors_output.stdout_lines
 
-    # ── 优化1：禁用 Turbo Boost（降温效果最明显）──
+    # ── powertop auto-tune（持久化）──
+    # ⚠️ 它会把所有 USB 设备翻成 autosuspend：pve-1 唯一的上行网卡是 USB 的，
+    #    例外规则在 power-tune-pve1.yaml（udev + 开机后再翻回 on）。
+    - name: Create powertop auto-tune service
+      copy:
+        dest: /etc/systemd/system/powertop-autotune.service
+        content: |
+          [Unit]
+          Description=PowerTOP auto-tune
+          After=multi-user.target
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/sbin/powertop --auto-tune
+          RemainAfterExit=yes
+
+          [Install]
+          WantedBy=multi-user.target
+        mode: "0644"
+
+    - name: Enable and start powertop auto-tune
+      systemd:
+        name: powertop-autotune
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # ── SSD/NVMe fstrim timer ──
+    # fstrim.service + fstrim.timer 由 util-linux 提供（Proxmox 默认已安装、默认启用）；
+    # pve-1 的 NVMe 与 storage-106 的 OS SSD 都要。ZFS 池的盘由 zpool trim 管，fstrim -a 会跳过。
+    - name: Enable weekly fstrim timer for SSD/NVMe OS disks
+      systemd:
+        name: fstrim.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Read temperatures after optimization
+      command: sensors
+      register: sensors_after
+      changed_when: false
+      check_mode: false
+
+    - name: Show temperatures after optimization
+      debug:
+        var: sensors_after.stdout_lines
+
+- name: CPU / PCIe / KSM tuning (pve-1, AMD Ryzen 5 5600H only)
+  hosts: pve-1
+  tasks:
+    # ── 禁用 Turbo Boost（降温效果最明显）──
     - name: Disable AMD Turbo Boost
       shell: echo 0 > /sys/devices/system/cpu/cpufreq/boost
       changed_when: true
@@ -52,18 +115,20 @@
         enabled: true
         daemon_reload: true
 
-    # ── 优化2：PCIe ASPM 省电模式 ──
+    # ── PCIe ASPM 省电模式 ──
     - name: Check current ASPM policy
       command: cat /sys/module/pcie_aspm/parameters/policy
       register: aspm_current
       changed_when: false
+      check_mode: false
 
     - name: Show current ASPM
       debug:
         var: aspm_current.stdout
 
     # 注意:参数必须是 pcie_aspm.policy=,裸 pcie_aspm= 只接受 off/force,
-    # 其他值内核静默忽略(2026-07-12 发现 pve-1 因此 ASPM 从未生效)
+    # 其他值内核静默忽略(2026-07-12 发现 pve-1 因此 ASPM 从未生效)。
+    # power-tune-pve1.yaml 写的是同一行同一个值，两边改要一起改。
     - name: Set ASPM to powersupersave in GRUB
       lineinfile:
         path: /etc/default/grub
@@ -76,32 +141,7 @@
       command: update-grub
       when: grub_updated.changed
 
-    # ── 优化3：powertop auto-tune（持久化）──
-    - name: Create powertop auto-tune service
-      copy:
-        dest: /etc/systemd/system/powertop-autotune.service
-        content: |
-          [Unit]
-          Description=PowerTOP auto-tune
-          After=multi-user.target
-
-          [Service]
-          Type=oneshot
-          ExecStart=/usr/sbin/powertop --auto-tune
-          RemainAfterExit=yes
-
-          [Install]
-          WantedBy=multi-user.target
-        mode: "0644"
-
-    - name: Enable and start powertop auto-tune
-      systemd:
-        name: powertop-autotune
-        enabled: true
-        state: started
-        daemon_reload: true
-
-    # ── 优化4：降低 KSM 扫描频率（减少 CPU 开销）──
+    # ── 降低 KSM 扫描频率（减少 CPU 开销）──
     - name: Reduce KSM scan frequency (sleep_millisecs)
       sysctl:
         name: vm.dirty_writeback_centisecs
@@ -136,38 +176,24 @@
         enabled: true
         daemon_reload: true
 
-    # ── 优化5：启用 SSD/NVMe fstrim timer ──
-    # fstrim.service + fstrim.timer 由 util-linux 提供（Proxmox 默认已安装）。
-    # host 的 NVMe + storage-106 的 OS SSD 都在 proxmox 组中，统一启用。
-    - name: Enable weekly fstrim timer for SSD/NVMe OS disks
-      systemd:
-        name: fstrim.timer
-        enabled: true
-        state: started
-        daemon_reload: true
-
     # ── 验证 ──
     - name: Verify turbo boost disabled
       command: cat /sys/devices/system/cpu/cpufreq/boost
       register: turbo_status
       changed_when: false
+      check_mode: false
 
     - name: Verify CPU frequencies (should be lower now)
       shell: cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq | sort -n
       register: freq_status
       changed_when: false
-
-    - name: Read temperatures after optimization
-      command: sensors
-      register: sensors_after
-      changed_when: false
+      check_mode: false
 
     - name: "=== Optimization Results ==="
       debug:
         msg:
           - "Turbo Boost: {{ 'DISABLED ✓' if turbo_status.stdout == '0' else 'STILL ENABLED ✗' }}"
           - "CPU frequencies (KHz): {{ freq_status.stdout_lines }}"
-          - "Temperatures: {{ sensors_after.stdout_lines }}"
           - ""
           - "NOTE: ASPM powersupersave requires reboot to take effect"
           # 曾经这里建议把 k8s-node 从 15GB 降到 10-11GB；VM 已是 13312MB 且宿主 PSI 为 0，
