@@ -1,6 +1,6 @@
 # Homelab Roadmap
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 > 本文只回答两件事：**还剩什么没做**，和**为什么不做**。做过什么在
 > [CHANGELOG.md](CHANGELOG.md)（2026-09-02 拆出，原因见那里）。
 > **实施细节不写在这里**：每条压到一句话，展开看链接指向的 `reference/`（事实）、
@@ -36,6 +36,7 @@
 | 23 | **Vault 去 root 与动态凭据的收尾**（2026-12-02 上线，见 CHANGELOG 同日条） | 剩下的都要等时间：① 12-04 后（跨过第一个 48h 刷新）清掉静态口令：属主组改 NOLOGIN、initdb 改建 NOLOGIN 属主、删没人读的 ExternalSecret 与 KV 旧口令；② 12-09 后（audit 观察满 7 天）：break-glass 演练 → 吊销唯一的 root token → 删 `external-secrets/vault-token`；③ 待定：凭据节奏是否放宽到 TTL 30d / 刷新 20d。逐项清单见 [方案](plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md) §9（[人员访问](decisions/vault-human-access-oidc.md) · [动态凭据](decisions/vault-dynamic-db-credentials.md)） |
 | 24 | **Cilium 网络策略翻 enforce**（2026-11-10 起 audit） | 两集群 22 条 CNP 已上线，仍是全局 audit（只记录不拦截），已过最早翻 enforce 日（homelab 11-18、oracle 11-19）。2026-12-02 核对：近 7 天的 audit 判决都有解释。⚠️ audit 期间 readlist 的零出口与 argocd 的 4 条 NetworkPolicy 也只记录，方案按「约 8 天」接受了这个代价，实际已 3 周。翻之前按方案 §7.4 逐项核，先 homelab 后 oracle；不变的结论是**不做集群级默认拒绝**（[方案](plans/2026-11-10-cilium-network-policy.md)） |
 | 25 | **Tailscale ACL 收紧**（2026-11-11 设计，未实施） | 现行 ACL 是服务器节点 `*:*`。改成 7 条 grant + policy tests，`k8s-node` 不能打 tag 所以按 IP 点名；与 #24 互补，管节点本身和没进护栏的 ns（[方案](plans/2026-11-11-tailscale-acl-tightening.md)） |
+| 26 | **平台凭据动态化**（2026-12-04 起） | apps-pg 之外还有几把高权限、永不过期的平台凭据：夜备 SSH key 实际能登 106 的 root shell、夜备的 periodic Vault token、oracle 上 ArgoCD 持有的 homelab cluster-admin token。先做 A 106 收口为 sftp-only 的 `restic` 用户、B 快照 token 改 SA 登录、C ArgoCD token 改 Vault 每 24h 签发；之后是 D 夜备 SSH 证书、E k3s 引导 token、F 人员 kubectl OIDC、G 零散项（[方案](plans/2026-12-04-dynamic-platform-credentials.md)） |
 
 ### 已知问题（不阻塞，无人认领）
 
