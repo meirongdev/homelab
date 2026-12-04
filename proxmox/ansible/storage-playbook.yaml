@@ -16,8 +16,9 @@
       # flag demands — otherwise fresh mounts fail with "Operation not permitted".
       # See docs/runbooks + git log 2026-07-06.
       # 2026-12-04 删掉了 M2（100.89.15.120）那一行：06-13 初版加的，之后从没人挂过。
-      # ⚠️ pve 的 NFS 流量到 106 时源地址已被路由器改写成 192.168.50.1（pve 那头是 .4:1007，106 看到 .1:1007），
-      #    所以想把这条收窄到「只给 pve」，按 IP 是收不准的。
+      # ⚠️ 别只认 pve 的 .4：家里路由器的出站伪装没限定出口，经它转发的局域网连接源地址都会变成 192.168.50.1。
+      #    2026-12-04 在路由器上手工补了 RETURN 规则，之后 pve 显示为 .4，但路由器重启就丢（不归仓库管）。
+      #    见 docs/reference/storage.md 的 NFS 导出条目。
       - path: /storage
         clients:
           - "192.168.50.0/24(rw,insecure,sync,no_subtree_check,no_root_squash)"
@@ -28,8 +29,8 @@
       # --- 多媒体仓库 serving 用的只读 export（2026-08-16 multimedia-repository plan）---
       # 只读 + all_squash：homelab 的 k8s serving 层（Jellyfin/Navidrome/静态 RSS）只能读，
       # 永远没有 106 的写权（所有写路径走非 k8s 侧）。媒体是顺序读，NFS 安全兜住的那类。
-      # 授权 192.168.50.0/24 覆盖两个节点：k8s-node 无 LAN 接口，经 pve NAT 源 IP 落在
-      # 192.168.50.1 / 192.168.50.0/24 内；worker = 192.168.50.107。
+      # 授权 192.168.50.0/24 覆盖两个节点：k8s-node 无 LAN 接口，经 pve NAT 后是 .4，再经路由器
+      # 可能变成 .1（见上面 /storage 的注释），都在 /24 内；worker = 192.168.50.107。
       # anonuid/anongid=1000（mr）与现有 /storage/calibre 的 all_squash 同规格，媒体属主兼容。
       # 复用现有目录（movie/tv/anime/music），不迁移不动原数据；podcast 为新建。
       - path: /storage/movie

@@ -45,7 +45,13 @@
   ⚠️ 只读靠服务端 export 的 `ro` 保证，PV 上的 `readOnly: true` 只是给 kubelet 的提示。
   ☠️ 导出只许走 `nfs_exports` 这一处。ZFS 的 `sharenfs` 是绕过 `/etc/exports` 的第二条通道：2026-12-04 查到
   `mrstorage` 被手工设成 `sharenfs=rw`，等于把 `/storage/restic` 等读写导出给任意地址。playbook 现在强制它为 `off`，
-  核对用 `exportfs -s`，那里不该出现 `*`。- 将来再引入 NFS 时的故障签名：服务端挂起时节点 load 飙到数千、containerd 报
+  核对用 `exportfs -s`，那里不该出现 `*`。
+  ⚠️ 106 看到的局域网源地址不一定真实：家里路由器（`192.168.50.1`）的出站伪装规则 `-s 192.168.50.0/24 -j MASQUERADE`
+  没限定出口，经它转发的局域网连接（pve 插在路由器的另一个口上，Wi-Fi 设备也一样）都被改成 `.1`。2026-12-04 在路由器上手工插了
+  `-s 192.168.50.0/24 -d 192.168.50.0/24 -j RETURN`，之后 pve 显示为 `.4`。这条规则不归仓库管，路由器重启就没了，所以导出规则别只认 `.4`。
+  worker VM（`.107`）挂在 106 自己的网桥上，不经路由器，一直是真实地址。核对：106 上 `tcpdump -nn -c1 -i vmbr0 'tcp dst port 9'`，
+  同时在 pve 上 `timeout 3 bash -c 'echo > /dev/tcp/192.168.50.106/9'`，源地址是 `.1` 就说明规则没了。
+- 将来再引入 NFS 时的故障签名：服务端挂起时节点 load 飙到数千、containerd 报
   `failed to reserve container name`。修 NFS，不是修 containerd。
 
 ## sqlite 应用必须用 `local-path`，绝不能回 NFS

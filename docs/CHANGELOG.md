@@ -191,3 +191,4 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-04 | **pve-1 删掉闲置的 `mr` 账号**：手工建的，不归任何 playbook；带舰队公钥、无 sudo，7 月后没人登录过，但它的 uid 1000 经 NFS（`no_all_squash`）就是 106 上 `/storage/backups` 的属主。106 上的同名账号归 `storage-playbook`，没动 |
 | 2026-12-04 | **`secret/homelab/restic` 删掉 5 个无消费方的键**（v4）：`repo_url_*` / `repo_host_*` 四个，外加 `ssh_private_key`，它和在用的 `ssh_private_key_b64` 是同一把 key 的未编码副本。两集群 ESO 重同步后 Secret 哈希不变 |
 | 2026-12-04 | **106 的 NFS 不再对 tailnet 开放**：ZFS 上手工设的 `sharenfs=rw` 把 `/storage/restic` 等导出给任意地址，oracle 经 tailnet 就能挂上备份仓库。已关掉并由 playbook 强制，同时删掉 M2 那一行、calibre 从 `*` 收到局域网。oracle 挂载一律 `access denied`，pve 备份与 5 个媒体挂载不受影响 |
+| 2026-12-04 | **106 能看到局域网设备的真实地址了**：家里路由器的出站伪装规则没限定出口，经它转发的局域网连接源地址都被改成 `.1`，106 上按 IP 分不清是 pve 还是 Wi-Fi 设备。在路由器上手工插了一条「局域网互访不伪装」的规则，不持久，重启即失效（[storage.md](reference/storage.md)） |
