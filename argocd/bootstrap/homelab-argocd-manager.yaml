@@ -5,7 +5,7 @@
 #      kubectl --context k3s-homelab apply -f argocd/bootstrap/homelab-argocd-manager.yaml
 #
 # token 从 2026-12-04 起不再是旧式的不过期 Secret（argocd-manager-token），而是 Vault 的 Kubernetes secrets
-# 引擎（k8s-homelab/，vault/terraform/kubernetes-secrets.tf）按需给这个 SA 签的 24h 绑定 token，oracle 的 ESO
+# 引擎（kubernetes-homelab/，vault/terraform/kubernetes-secrets.tf）按需给这个 SA 签的 24h 绑定 token，oracle 的 ESO
 # 每 8h 领一次（cloud/oracle/manifests/argocd/homelab-cluster-external-secret.yaml）。
 # 下面最后两个对象就是 Vault 签 token 需要的全部权限：只能给 argocd-manager 这一个 SA 建 token，
 # 不能建 SA、不能建绑定。为什么选这种模式：docs/plans/2026-12-04-dynamic-platform-credentials.md 阶段 C。

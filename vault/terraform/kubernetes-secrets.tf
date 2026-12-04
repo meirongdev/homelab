@@ -10,7 +10,7 @@
 # 建 SA、建 ClusterRoleBinding、bind cluster-admin 的权限，Vault 被拿下就能造任意多个 cluster-admin 身份。
 # 代价：`vault lease revoke` 吊销不了已签出的 token，泄漏处置改为删掉 SA 再重建（命令见 bootstrap 文件头）。
 resource "vault_kubernetes_secret_backend" "homelab" {
-  path            = "k8s-homelab"
+  path            = "kubernetes-homelab"
   description     = "Short-lived ServiceAccount tokens for the homelab cluster (ArgoCD on oracle-k3s)"
   kubernetes_host = "https://10.43.0.1:443"
 }

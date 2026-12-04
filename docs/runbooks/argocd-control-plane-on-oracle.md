@@ -18,7 +18,7 @@
 | 部署命令 | `cd k8s/helm && just deploy-argocd`（`argocd_ctx := "oracle-k3s"`） |
 | values | `values/argocd.yaml` + `values/argocd-oracle.yaml`（后者只覆盖 `crds.install=true`） |
 | 被纳管的外部集群 | homelab `https://100.94.186.7:6443`（Tailscale） |
-| 集群凭据 | ESO 经 `VaultDynamicSecret` 每 8h 领一枚 Vault 现签的 24h token（`k8s-homelab/creds/argocd-manager`），CA 取 KV `secret/homelab/argocd-homelab-cluster`，见 `cloud/oracle/manifests/argocd/homelab-cluster-external-secret.yaml` |
+| 集群凭据 | ESO 经 `VaultDynamicSecret` 每 8h 领一枚 Vault 现签的 24h token（`kubernetes-homelab/creds/argocd-manager`），CA 取 KV `secret/homelab/argocd-homelab-cluster`，见 `cloud/oracle/manifests/argocd/homelab-cluster-external-secret.yaml` |
 | 入口 | `argocd.meirong.dev` → oracle 隧道 → `oracle-gateway` → `argocd-server:80` |
 
 ### ☠️ 最容易踩的一条
@@ -57,7 +57,7 @@ homelab 侧的 `kube-system/argocd-manager` SA + ClusterRoleBinding(cluster-admi
 签 token 的 Role/RoleBinding，都在 `argocd/bootstrap/homelab-argocd-manager.yaml`。刻意不进 GitOps：
 否则 ArgoCD 要靠自己创建它纳管 homelab 所需的凭据，成环。
 
-token 自 2026-12-04 起不再存进 Vault KV：Vault 的 Kubernetes secrets 引擎（`k8s-homelab/`）现签 24h 的绑定 token，
+token 自 2026-12-04 起不再存进 Vault KV：Vault 的 Kubernetes secrets 引擎（`kubernetes-homelab/`）现签 24h 的绑定 token，
 oracle 的 ESO 每 8h 经 `VaultDynamicSecret` 领一枚（[方案](../plans/2026-12-04-dynamic-platform-credentials.md) 阶段 C）。
 KV `secret/homelab/argocd-homelab-cluster` 只剩 `caData`（homelab 集群 CA，不是密钥）。重建：
 

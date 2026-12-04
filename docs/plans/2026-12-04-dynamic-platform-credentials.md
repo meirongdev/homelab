@@ -96,7 +96,7 @@
 
 ### 设计
 
-- Vault 开 Kubernetes secrets 引擎，挂在 `k8s-homelab/`。Vault 本身跑在 homelab，用自己 pod 的 SA 调 TokenRequest。
+- Vault 开 Kubernetes secrets 引擎，挂在 `kubernetes-homelab/`。Vault 本身跑在 homelab，用自己 pod 的 SA 调 TokenRequest。
 - **模式选「给现成 SA 签 token」**（role 的 `service_account_name = argocd-manager`），
   不选「每个租约新建 SA 并绑定 cluster-admin」：
   - 后者要给 Vault 建 SA、建 ClusterRoleBinding、bind cluster-admin 的权限。Vault 一旦被拿下，就能造任意多个 cluster-admin 身份。
@@ -108,7 +108,7 @@
 - bootstrap RBAC 不进 GitOps，原因同 `argocd-manager`：ArgoCD 不能靠自己去建它纳管 homelab 所需的凭据。
   落成 `argocd/bootstrap/homelab-argocd-manager.yaml`（SA、ClusterRoleBinding、Vault 签 token 用的 Role/RoleBinding），
   用 `kubectl apply` 手工应用。此前这三件套不在 git 里，runbook 只写了 `<上述三件套>`。
-- oracle：`argocd` ns 加 SA `vault-argocd-homelab`、`VaultDynamicSecret`（POST `k8s-homelab/creds/argocd-manager`，
+- oracle：`argocd` ns 加 SA `vault-argocd-homelab`、`VaultDynamicSecret`（POST `kubernetes-homelab/creds/argocd-manager`，
   `kubernetes_namespace: kube-system`），`homelab-cluster` ExternalSecret 改由生成器出 token，`caData` 仍取 KV。
 - Vault：policy `argocd-homelab-cluster`（只能 update 那一条 creds 路径），加 jwt-oracle role。
   `token_ttl` 给 25h：「现成 SA」模式下吊销租约是空操作，本来不受 12-02 那个坑影响，
@@ -118,7 +118,7 @@
 
 1. `kubectl --context k3s-homelab apply -f argocd/bootstrap/homelab-argocd-manager.yaml`（SA 与 CRB 已存在，apply 只新增 Role/RoleBinding）。
 2. `just vault plan` → `just vault apply`。
-3. 本机先领一枚验证：`vault write k8s-homelab/creds/argocd-manager kubernetes_namespace=kube-system`，
+3. 本机先领一枚验证：`vault write kubernetes-homelab/creds/argocd-manager kubernetes_namespace=kube-system`，
    确认 Vault 签得出来（token 不打印）。
 4. 提交 oracle 侧清单，等 ArgoCD 同步（它改的是自己的集群凭据：新 Secret 有效之前，旧的仍在）。
 5. 确认 homelab 集群连接 `Successful`，有 homelab App 完成 sync。
