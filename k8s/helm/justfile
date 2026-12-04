@@ -37,8 +37,10 @@ personal_ns := "personal-services"
 
 # ⬇️ 备份 (serverless restic → storage-106 ZFS 仓库) ⬇️
 # 设计/运维见 docs/reference/storage.md + docs/runbooks/backup-recovery.md
-# 前置(一次性 bootstrap，不在 git): 106 建 mrstorage/restic dataset + restic init + 授权 restic SSH key；
-#   Vault 写 secret/homelab/restic (repo_password / ssh_private_key_b64 / vault_token) + backup policy。
+# 前置(一次性 bootstrap): 106 建 mrstorage/restic dataset + restic init（不在 git）；
+#   106 上 sftp-only 的 restic 用户与公钥：cd proxmox/ansible && just restic-sftp-user；
+#   Vault 写 secret/homelab/restic (repo_password / ssh_private_key_b64)。快照 token 不用写：
+#   CronJob 用 SA 现登录（vault/terraform/kubernetes-auth.tf 的 role backup-snapshot）。
 # CronJob 由 ArgoCD `backup` App 管理（backup/overlays/homelab）：改配置 → git push → 自动同步。
 
 # 立即手动触发一次备份

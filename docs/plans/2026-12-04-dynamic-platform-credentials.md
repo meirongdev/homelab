@@ -34,7 +34,7 @@
 | 阶段 | 内容 | 依赖 | 状态 |
 |---|---|---|---|
 | A | 106 上的夜备改用非 root、只许 sftp、chroot 的 `restic` 用户 | — | 已切换，root 那行 key 已删；⏳ 12-05 三条夜备、01-01 恢复演练 |
-| B | 夜备的 Vault 快照 token 改为每次用 SA 登录（15 分钟） | — | 已切换，旧 periodic token 已吊销；⏳ 12-05 夜备；推送后删 KV 的 `vault_token` |
+| B | 夜备的 Vault 快照 token 改为每次用 SA 登录（15 分钟） | — | 已切换，旧 periodic token 已吊销，KV 的 `vault_token` 已删；⏳ 12-05 夜备 |
 | C | ArgoCD 纳管 homelab 的 token 改由 Vault Kubernetes secrets 引擎签发（24h） | — | 已切换，旧 token Secret 已删（实测 401）；⏳ 12-05 05:40Z 后复验 |
 | D | 夜备 SSH 改用 Vault SSH CA 签的短期证书 | A、B | 📐 |
 | E | k3s worker 入网改用短期引导 token，token 不进 argv | 下次重装 worker | 📐 |
