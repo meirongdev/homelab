@@ -56,14 +56,18 @@
 
     - name: chroot root (must be root-owned, not group/other writable)
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: /srv/restic
         state: directory
         owner: root
         group: root
         mode: "0755"
-      loop:
-        - /srv/restic
-        - /srv/restic/repo
+
+    # 只建目录、不管属主：挂上之后这里就是仓库根目录（/storage/restic，归 restic）。给它写 owner/mode
+    # 会每次先改回 root、再被下面的递归 chown 改回去，中间那一瞬 restic 写不了仓库根目录。
+    - name: mount point for the repo
+      ansible.builtin.file:
+        path: /srv/restic/repo
+        state: directory
 
     - name: bind mount /storage/restic into the chroot
       ansible.builtin.copy:
