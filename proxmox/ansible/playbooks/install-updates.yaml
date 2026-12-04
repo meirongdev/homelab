@@ -1,5 +1,8 @@
+# 两台 Proxmox 宿主的日常 apt 升级。⚠️ 要升内核或 PVE 本体走 docs/runbooks/proxmox-host-upgrade.md
+# （ZFS userland/kmod 对齐、eBPF 组件闸门这些检查这里都没有）。k3s 节点 VM 不归这里：它们开着
+# unattended-upgrades，重启前要先 drain（同一 runbook §7）。
 - name: Install upgrades and reboot if needed
-  hosts: all
+  hosts: proxmox
   # Do one host at a time to reduce blast radius.
   serial: 1
   become: true # Most apt operations require root privileges

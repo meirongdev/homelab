@@ -1,14 +1,9 @@
+# 只放两台物理宿主。宿主 OS 的配置只归本目录管；跑在上面的 VM（k8s-node、106 上的
+# k8s-worker-106，VM 名 k3s-exp）是 k3s 节点，归 k8s/ansible，不在这里重复登记：
+# 2026-12-04 前 worker VM 也挂在这里，install-updates 会顺带升级它并在不 drain 的情况下重启。
 proxmox:
   hosts:
     pve-1:
       ansible_host: 192.168.50.4
     storage:
       ansible_host: 192.168.50.106
-
-# storage-106 上的 VM（proxmox/terraform-storage 预配）。VM 名仍是 k3s-exp（改名要
-# destroy/recreate），但它自 2026-08-13 起是 homelab 集群的 worker k8s-worker-106。
-exp:
-  hosts:
-    k3s-exp:
-      ansible_host: 192.168.50.107
-      ansible_user: ubuntu # cloud-init 用户，非 root（ansible.cfg 默认 root 只适用裸金属）

@@ -1,6 +1,6 @@
 # Terminology — 术语与命名正典
 
-> Last updated: 2026-10-28
+> Last updated: 2026-12-04
 > Status: 生效事实
 >
 > **全仓库技术用语的唯一真相源。** 写文档、注释、commit message 前对一下这里。
@@ -46,7 +46,7 @@
 | `pve` | Proxmox VE **宿主**（Ryzen 5600H 笔记本），不是 k8s 节点 | — | `192.168.50.4` |
 | `storage-106` | NAS **宿主**（Celeron J4105）：备份目标 + 承载 worker VM + 媒体只读 NFS 源 | — | `192.168.50.106` · TS `100.110.27.111` |
 
-⚠️ **`k8s-worker-106` 的 VM / Ansible inventory 名是 `k3s-exp`**（改名要 destroy/recreate，不值得）。
+⚠️ **`k8s-worker-106` 的 VM 名是 `k3s-exp`**（改名要 destroy/recreate，不值得）。Ansible 里它只在 `k8s/ansible` 登记为 `k8s-worker-106`。
 节点叫 `k8s-worker-106`、VM 叫 `k3s-exp`，两个都是有效标识符，按层用。
 → [decisions/storage106-as-homelab-worker.md](../decisions/storage106-as-homelab-worker.md)
 
