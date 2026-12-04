@@ -15,7 +15,7 @@ resource "vault_policy" "eso_oracle" {
   policy = file("${path.module}/policies/eso-oracle.hcl")
 }
 
-# restic 夜备：raft 快照 + 给自己续期。token 存在 secret/homelab/restic 的 vault_token。
+# restic 夜备拍 raft 快照。token 由 CronJob 的 SA 每晚现登录换取（kubernetes-auth.tf 的 role backup-snapshot）。
 resource "vault_policy" "backup" {
   name   = "backup"
   policy = file("${path.module}/policies/backup.hcl")

@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -157,6 +157,9 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-02 | **应用库凭据改 Vault 动态凭据**：两边 `apps-pg` 的租户与夜备由 ESO 每 48h 领一个 7 天过期的 PG 用户，Reloader 重启消费方。☠️ 首版登录 token TTL 600s，凭据 10 分钟就随 token 被吊销 ([ADR](decisions/vault-dynamic-db-credentials.md) · [记录](records/2026-12-02-vault-dynamic-creds-revoked-by-token-ttl.md)) |
 | 2026-12-02 | **kube-prometheus-stack 同步失败两个月**：Kyverno 拦下 admission webhook 的 hook Job（没写 resources），10-05 起每次同步都失败；补 `admissionWebhooks.patch.resources` |
 | 2026-12-02 | **ArgoCD SSO 收紧**：此前 ZITADEL 里任何人登录即管理员。改为独立 ZITADEL 项目 `ArgoCD` + roleCheck（只有授予 `argocd-user` 的人能登录），ArgoCD 默认只读、管理员按 ZITADEL 用户 ID 点名；client 随新项目重建 ([identity.md](reference/identity.md)) |
+| 2026-12-04 | **夜备 key 不再能登 106 的 root shell**：106 新建只许 sftp、chroot 在 `/srv/restic`（bind mount 仓库）的 `restic` 用户，四份夜备脚本改用它，root 的 `authorized_keys` 删掉夜备 key。key 泄漏最坏是删仓库，有 sanoid 快照兜底 ([方案](plans/2026-12-04-dynamic-platform-credentials.md)) |
+| 2026-12-04 | **夜备 Vault 快照 token 改为 SA 现登录**：CronJob 用 audience `vault` 的 projected token 登 `kubernetes/` 换 15 分钟 token，拍完 revoke-self；KV 里那枚 period 720h、等于永不过期的 orphan token 已吊销 ([方案](plans/2026-12-04-dynamic-platform-credentials.md)) |
+| 2026-12-04 | **ArgoCD 纳管 homelab 的 token 改由 Vault 现签**：Kubernetes secrets 引擎给 `argocd-manager` 签 24h 绑定 token，oracle 的 ESO 每 8h 领一枚；旧的不过期 token Secret 已删（实测 401）。只给现成 SA 签，Vault 没有造 cluster-admin 的权限 ([方案](plans/2026-12-04-dynamic-platform-credentials.md)) |
 
 ### 审计与清理（历史）
 

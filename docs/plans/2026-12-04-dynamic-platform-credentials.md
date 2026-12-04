@@ -1,7 +1,7 @@
 # 平台凭据动态化：夜备 SSH key 与 Vault token、ArgoCD 纳管 token 及其余长期凭据
 
 > 日期: 2026-12-04
-> 状态: 🚧 阶段 A–C 实施中；D–G 未开始（ROADMAP #26）
+> 状态: 🚧 阶段 A–C 已于 2026-12-04 切换，待跨过期边界复验（见下表）；D–G 未开始（ROADMAP #26）
 > 结论: apps-pg 之外，还有几把高权限、永不过期的平台凭据。按「先收权限，再缩寿命」的顺序处理：
 > ① 夜备的 SSH key 实际上能登 106 的 root shell，先改成非 root、只许 sftp、chroot 的专用用户；
 > ② 夜备拍 Vault 快照用的 periodic token 改为每次用 SA 登录；
@@ -33,9 +33,9 @@
 
 | 阶段 | 内容 | 依赖 | 状态 |
 |---|---|---|---|
-| A | 106 上的夜备改用非 root、只许 sftp、chroot 的 `restic` 用户 | — | 🚧 |
-| B | 夜备的 Vault 快照 token 改为每次用 SA 登录（15 分钟） | — | 🚧 |
-| C | ArgoCD 纳管 homelab 的 token 改由 Vault Kubernetes secrets 引擎签发（24h） | — | 🚧 |
+| A | 106 上的夜备改用非 root、只许 sftp、chroot 的 `restic` 用户 | — | 已切换，root 那行 key 已删；⏳ 12-05 三条夜备、01-01 恢复演练 |
+| B | 夜备的 Vault 快照 token 改为每次用 SA 登录（15 分钟） | — | 已切换，旧 periodic token 已吊销；⏳ 12-05 夜备；推送后删 KV 的 `vault_token` |
+| C | ArgoCD 纳管 homelab 的 token 改由 Vault Kubernetes secrets 引擎签发（24h） | — | 已切换，旧 token Secret 已删（实测 401）；⏳ 12-05 05:40Z 后复验 |
 | D | 夜备 SSH 改用 Vault SSH CA 签的短期证书 | A、B | 📐 |
 | E | k3s worker 入网改用短期引导 token，token 不进 argv | 下次重装 worker | 📐 |
 | F | 人员 kubectl 改走 ZITADEL OIDC | 先立 ADR | 📐 |
