@@ -29,7 +29,7 @@ spec:
           annotations:
             summary: "Backup target 192.168.50.106 is unreachable"
             description: |
-              node-exporter on storage-node-1 (192.168.50.106) has been down for more than 15 minutes.
+              node-exporter on storage-106 (192.168.50.106) has been down for more than 15 minutes.
               该机是 worker k8s-worker-106 的宿主、media 只读 NFS（jellyfin/navidrome/podcast）的来源，
               也是 restic 夜备与 pve vzdump 周备的目标：worker 上的 pod 会掉、媒体库无数据、备份失败。
               Check: `ping 192.168.50.106` from k8s-node, then SSH and ZFS pool on the storage host.

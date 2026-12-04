@@ -43,5 +43,4 @@ just join-worker        # playbooks/setup-k3s-worker.yaml
 just fetch-kubeconfig   # 取 kubeconfig（context 名 k3s-homelab）
 just fix-dns            # 节点 DNS 回退（playbooks/fix-dns-fallback.yaml）
 just update-firewall
-just install-node-exporter
 ```

@@ -454,12 +454,12 @@ prometheus:
         scrape_interval: 15s
         static_configs:
           - targets:
-              - 192.168.50.106:9100  # storage-node-1
+              - 192.168.50.106:9100  # storage-106（宿主机 node_exporter，proxmox/ansible 的 node-exporter-deploy.yaml）
             labels:
               cluster: homelab
               nodename: storage-106
           - targets:
-              - 192.168.50.4:9100    # proxmox-node-1
+              - 192.168.50.4:9100    # pve
             labels:
               cluster: homelab
               nodename: proxmox-pve
