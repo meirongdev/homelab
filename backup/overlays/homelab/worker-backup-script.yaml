@@ -39,9 +39,11 @@ data:
     install -d -m 700 /root/.ssh
     base64 -d /creds/SSH_KEY_B64 > /root/.ssh/id_ed25519   # b64 存储，保尾部换行
     chmod 600 /root/.ssh/id_ed25519
+    # 以非 root 的 restic 用户登录：106 上只许 sftp、chroot 到 /srv/restic，仓库在 chroot 里的 /repo
+    # （proxmox/ansible/playbooks/restic-sftp-user.yaml）。ssh_config 不支持行尾注释，说明只能写在这里。
     cat > /root/.ssh/config <<EOF
     Host 192.168.50.106 100.110.27.111
-      User root
+      User restic
       IdentityFile /root/.ssh/id_ed25519
       StrictHostKeyChecking accept-new
       UserKnownHostsFile /root/.ssh/known_hosts
@@ -50,7 +52,7 @@ data:
 
     export RESTIC_PASSWORD="$(cat /creds/RESTIC_PASSWORD)"
     # worker 与 106 同在 192.168.50.0/24（它就是 106 上的 VM），这一跳不出宿主机。
-    export RESTIC_REPOSITORY="sftp:root@192.168.50.106:/storage/restic"
+    export RESTIC_REPOSITORY="sftp:restic@192.168.50.106:/repo"
 
     rm -rf /work/* 2>/dev/null || true
     mkdir -p /work/pvc

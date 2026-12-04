@@ -34,6 +34,15 @@ power-tune-pve1:
 sshd-harden:
     ansible-playbook playbooks/sshd-harden.yaml
 
+# 106 上 restic 仓库的专用用户：非 root、只许 sftp、chroot 到 /srv/restic（仓库 bind 在 /repo）。
+# 终态：同时从 root 的 authorized_keys 删掉 restic-backup@homelab。首次切换先跑下面那条过渡配方。
+restic-sftp-user:
+    ansible-playbook playbooks/restic-sftp-user.yaml
+
+# 同上，但保留 root 那行 key：首次切换时新旧两条路并存，四份夜备脚本改完、跑通之后再跑上面那条
+restic-sftp-user-transition:
+    ansible-playbook playbooks/restic-sftp-user.yaml -e keep_root_key=true
+
 # 部署 node_exporter (+ smartctl_exporter on storage) + vzdump 周备 textfile 采集器到两台宿主（106 + pve-1）
 node-exporter:
     ansible-playbook playbooks/node-exporter-deploy.yaml

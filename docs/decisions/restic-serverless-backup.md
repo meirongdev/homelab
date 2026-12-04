@@ -37,7 +37,8 @@ restic 的仓库锁天然支持多主机错峰写，所以两个集群可以共�
 
 ## Decision
 
-- **restic，无常驻 server**；每集群一个 CronJob 直推 `sftp:root@<106>:/storage/restic`。
+- **restic，无常驻 server**；每集群一个 CronJob 直推 106 的 sftp（2026-12-04 起是非 root、chroot 的 `restic` 用户，
+  地址 `sftp:restic@<106>:/repo`，见 [storage.md](../reference/storage.md#备份restic)）。
   homelab 走 LAN（<1ms），oracle 走 106 的 Tailscale IP。单一加密仓库，错峰跑。
 - **备份的是逻辑 dump 不是数据目录**：Postgres 逐库 `pg_dump`、Vault raft snapshot、
   sqlite 单独拷。数据目录原样拷贝对有 WAL 的库不可靠。

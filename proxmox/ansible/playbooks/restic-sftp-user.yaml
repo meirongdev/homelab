@@ -1,0 +1,187 @@
+---
+# 106 上 restic 仓库的专用 sftp 用户（docs/plans/2026-12-04-dynamic-platform-credentials.md 阶段 A）。
+#
+# 为什么：三条夜备（homelab 控制面 / worker / oracle）和月度恢复演练此前都用 restic-backup@homelab 那把
+# ed25519 以 **root** 登 106，authorized_keys 那行不带任何选项 = 完整 root shell。那把私钥同步在两个集群的
+# backup ns 里，oracle 被拿下就等于 106 被拿下：zfs destroy 掉仓库连同 sanoid 快照、控制 worker VM。
+# 换成非 root、只许 sftp、chroot 的 restic 用户后，key 泄漏最多能删仓库文件，而 sanoid 的递归快照
+# （mrstorage，hourly 24 / daily 14 / weekly 4 / monthly 3）restic 用户删不掉，能找回。
+#
+# ☠️ chroot 为什么要绕一道 bind mount：sshd 要求 ChrootDirectory 的**每一级**路径都归 root、且组和其他用户
+#    不可写。/storage 是 nobody:nogroup 777（NFS 共享根），所以不能直接 chroot 到 /storage/restic。
+#    这里 chroot 到 /srv/restic（root 0755），再把 /storage/restic bind 到 /srv/restic/repo，仓库地址
+#    变成 sftp:restic@<106>:/repo。不 chroot 不行：/storage 下 family-photos、obsidian、vzdump 对其他用户可读。
+#    ZFS 没挂上时 bind 过去的是根盘上的空目录，restic 打不开 config 会直接报错，不会把备份写进根盘。
+#
+# ⚠️ 切换顺序（首次）：
+#   1. just restic-sftp-user-transition   # 建用户 + chroot + sshd，root 那行 key 先留着，两条路并存
+#   2. 改四份脚本的 User / RESTIC_REPOSITORY（backup/overlays/{homelab,oracle}/），push，等 ArgoCD 同步，跑通一次
+#   3. just restic-sftp-user               # 终态：从 root 的 authorized_keys 删掉 restic-backup@homelab
+#   第 2 步必须在下一次夜备（02:00）之前完成：root 写进仓库的新文件归 root、mode 0400，restic 用户读不了。
+#   第 3 步会再递归 chown 一遍，收掉过渡期 root 写入的文件。
+#
+# 验收（play 末尾自动做）：sshd -T 对 restic 生效 chroot + internal-sftp，对 root 不变；bind mount 在、能看到 config。
+- name: restic sftp-only user on storage-106
+  hosts: storage
+  gather_facts: false
+  vars:
+    keep_root_key: false
+    restic_pubkey: >-
+      ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMyVBHse9yzQlw5WyGJpm8F5yU4sGrAn4o/aqwZU8WUf restic-backup@homelab
+  tasks:
+    - name: restic system user (no shell, no home)
+      ansible.builtin.user:
+        name: restic
+        system: true
+        shell: /usr/sbin/nologin
+        home: /nonexistent
+        create_home: false
+
+    # 公钥放 root 所有的位置，restic 用户自己改不了；restrict = 关 pty / 转发 / X11 / agent / rc。
+    - name: authorized_keys directory
+      ansible.builtin.file:
+        path: /etc/ssh/authorized_keys
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: restic authorized key
+      ansible.builtin.copy:
+        dest: /etc/ssh/authorized_keys/restic
+        content: "restrict {{ restic_pubkey }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: chroot root (must be root-owned, not group/other writable)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /srv/restic
+        - /srv/restic/repo
+
+    - name: bind mount /storage/restic into the chroot
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/srv-restic-repo.mount
+        content: |
+          # Managed by homelab proxmox/ansible/playbooks/restic-sftp-user.yaml — do not edit by hand.
+          [Unit]
+          Description=restic repo (ZFS mrstorage/restic) bound into the sftp chroot
+          Requires=zfs-mount.service
+          After=zfs-mount.service
+
+          [Mount]
+          What=/storage/restic
+          Where=/srv/restic/repo
+          Type=none
+          Options=bind
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+      register: mount_unit
+
+    - name: enable and start the bind mount
+      ansible.builtin.systemd:
+        name: srv-restic-repo.mount
+        enabled: true
+        state: started
+        daemon_reload: "{{ mount_unit.changed }}"
+
+    - name: repo owned by restic (recursive; also picks up files root wrote during cutover)
+      ansible.builtin.file:
+        path: /storage/restic
+        owner: restic
+        group: restic
+        recurse: true
+
+    - name: sshd drop-in for restic
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-restic-sftp.conf
+        content: |
+          # Managed by homelab proxmox/ansible/playbooks/restic-sftp-user.yaml — do not edit by hand.
+          # Match 写在 drop-in 里只作用到本文件末尾（2026-12-04 用临时配置 sshd -T 验证过，主文件后面的
+          # Subsystem / PermitRootLogin 不受影响）。
+          Match User restic
+              ChrootDirectory /srv/restic
+              ForceCommand internal-sftp
+              AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+              PermitTTY no
+              AllowTcpForwarding no
+              AllowAgentForwarding no
+              AllowStreamLocalForwarding no
+              X11Forwarding no
+              PermitTunnel no
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload sshd
+
+    - name: validate full sshd config before reloading
+      ansible.builtin.command: sshd -t
+      changed_when: false
+      check_mode: false
+
+    # ☠️ /root/.ssh/authorized_keys 是指向 /etc/pve/priv/authorized_keys 的软链，那里是 pmxcfs（FUSE），
+    #    由 PVE 维护。不用 lineinfile：它的「临时文件 + rename + 复制属主」在 pmxcfs 上不可靠。这里原地重写。
+    #    同文件里另外两把要留着：vg-gitlab 就是 ~/.ssh/vgio（本 playbook 自己就靠它以 root 登录），
+    #    root@storage 是 106 自己的 key，PVE 的 `pvecm updatecerts` 会把它加回来（2026-12-04 核对）。
+    - name: drop the old root login for the restic key
+      ansible.builtin.shell: |
+        f=$(readlink -f /root/.ssh/authorized_keys)
+        grep -q ' restic-backup@homelab$' "$f" || exit 0
+        grep -v ' restic-backup@homelab$' "$f" > /root/.authorized_keys.new
+        cat /root/.authorized_keys.new > "$f"
+        rm -f /root/.authorized_keys.new
+        echo removed
+      register: drop_root_key
+      changed_when: "'removed' in drop_root_key.stdout"
+      when: not keep_root_key
+
+  handlers:
+    - name: Reload sshd
+      ansible.builtin.systemd:
+        name: ssh
+        state: reloaded
+
+- name: Assert restic sftp setup
+  hosts: storage
+  gather_facts: false
+  tasks:
+    - name: effective sshd config for restic and root
+      ansible.builtin.command: "sshd -T -C user={{ item }},host=check,addr=192.168.50.10"
+      register: eff
+      changed_when: false
+      loop: [restic, root]
+      when: not ansible_check_mode
+
+    - name: restic is chrooted to internal-sftp, root is untouched
+      ansible.builtin.assert:
+        that:
+          - "'chrootdirectory /srv/restic' in eff.results[0].stdout_lines"
+          - "'forcecommand internal-sftp' in eff.results[0].stdout_lines"
+          - "'permittty no' in eff.results[0].stdout_lines"
+          - "'chrootdirectory none' in eff.results[1].stdout_lines"
+          - "'forcecommand none' in eff.results[1].stdout_lines"
+        fail_msg: "sshd 生效值不对：查 /etc/ssh/sshd_config.d/10-restic-sftp.conf 的 Match 是否漏到别的用户"
+        quiet: true
+      when: not ansible_check_mode
+
+    - name: repo visible through the bind mount
+      ansible.builtin.stat:
+        path: /srv/restic/repo/config
+      register: repo_config
+
+    - name: config must exist inside the chroot
+      ansible.builtin.assert:
+        that: [repo_config.stat.exists]
+        fail_msg: "/srv/restic/repo 下没有 config：bind mount 没挂上，或 mrstorage/restic 没挂载"
+        quiet: true
+      when: not ansible_check_mode

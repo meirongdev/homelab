@@ -10,7 +10,7 @@
 
 ## 背景
 
-现网 restic 仓库只有一份：`sftp:root@192.168.50.106:/storage/restic`（106 ZFS）。
+现网 restic 仓库只有一份：106 ZFS 上的 `/storage/restic`，Job 经 `sftp:restic@192.168.50.106:/repo` 访问。
 它和 homelab 在同一物理地点 —— 火灾/失窃/106 整机故障 = 备份全灭，真数据全丢。
 本计划不换主仓库（106 仍是主副本，恢复快），只加一块**异地只读副本**。
 
@@ -68,7 +68,7 @@ if [ -z "$RCLONE_CONF" ]; then
   echo "[warn] offsite restic creds absent — skipping offsite copy (local backup intact)"
 else
   restic snapshots >/dev/null 2>&1 || restic init   # 首次建云仓库
-  restic copy --from-repo "sftp:root@192.168.50.106:/storage/restic" \
+  restic copy --from-repo "sftp:restic@192.168.50.106:/repo" \
       --host homelab --tag nightly \
       --keep-daily 14 --keep-weekly 8 --keep-monthly 12
 fi

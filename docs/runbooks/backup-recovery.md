@@ -1,6 +1,6 @@
 # Backup & Recovery Runbook
 
-> Last updated: 2026-11-10
+> Last updated: 2026-12-04
 > 设计: [../reference/storage.md](../reference/storage.md) · [../decisions/restic-serverless-backup.md](../decisions/restic-serverless-backup.md)
 >
 > **触发条件**：备份/恢复运维（含月度恢复演练）、或数据丢失/损坏后需要从 restic 恢复。
@@ -49,8 +49,10 @@
 > 去掉配额等于那两条告警对这个仓库永远不会响。
 
 **接入**（106 已在 tailnet：`storage` / `100.110.27.111` / `tag:homelab`）:
-- homelab CronJob → `sftp:root@192.168.50.106:/storage/restic`（LAN）
-- oracle-k3s CronJob → `sftp:root@100.110.27.111:/storage/restic`（Tailscale）
+- homelab CronJob → `sftp:restic@192.168.50.106:/repo`（LAN）
+- oracle-k3s CronJob → `sftp:restic@100.110.27.111:/repo`（Tailscale）
+- `restic` 是只许 sftp 的非 root 用户，chroot 到 `/srv/restic`，`/repo` 是 `/storage/restic` 的 bind mount
+  （`cd proxmox/ansible && just restic-sftp-user`）。人在 106 上以 root 操作时直接用本地路径 `/storage/restic`。
 
 **备份内容与机制**:
 | 数据 | 集群 | 机制（一致性）|
@@ -76,8 +78,8 @@
 ## 恢复（restore）
 
 ```bash
-# 列快照
-restic -r sftp:root@192.168.50.106:/storage/restic snapshots
+# 列快照（在 106 上以 root 执行；集群里的 Job 用的是 sftp:restic@<106>:/repo）
+restic -r /storage/restic snapshots
 
 # 恢复到临时目录（⚠️ --host 有三个值，worker 上的数据在 homelab-worker 里）
 restic -r <repo> restore latest --target /tmp/restore --host <homelab|homelab-worker|oracle-k3s>

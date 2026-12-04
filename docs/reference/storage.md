@@ -1,6 +1,6 @@
 # Storage & Backup — 存储与备份
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 > Status: 生效事实
 >
 > 双集群存储布局（可写卷全 `local-path` + 媒体只读 NFS）、NFS 退役的确切范围、
@@ -142,8 +142,10 @@ CrashLoop（Prometheus 报 `lock DB directory: resource temporarily unavailable`
 
 - 状态：🟢 双集群每夜 → 106 ZFS 加密仓库 `881fb124bf`，每月自动恢复演练（下节）。⚠️ 离站副本仍
   待做（[ROADMAP](../ROADMAP.md) #1 · [方案](../plans/2026-08-03-offsite-backup.md)），屋内灾难即全损。
-- 设计：无 server，每个 Job 直推单一加密仓库 `mrstorage/restic`（`sftp:root@…:/storage/restic`；
-  homelab 走 LAN `192.168.50.106`，oracle 走 Tailscale `100.110.27.111`）。为什么不是 Kopia →
+- 设计：无 server，每个 Job 直推单一加密仓库 `mrstorage/restic`（`sftp:restic@…:/repo`；
+  homelab 走 LAN `192.168.50.106`，oracle 走 Tailscale `100.110.27.111`）。
+  2026-12-04 起登录用户是非 root 的 `restic`：只许 sftp，chroot 到 `/srv/restic`，仓库经 bind mount 出现在 chroot 里的 `/repo`
+  （[playbook](../../proxmox/ansible/playbooks/restic-sftp-user.yaml)）。夜备的 key 泄漏最多能删仓库文件，删不掉 sanoid 快照。为什么不是 Kopia →
   [decisions/restic-serverless-backup.md](../decisions/restic-serverless-backup.md)。
 - 一致性靠逻辑 dump：Vault = raft snapshot，PG = `pg_dump`，SurrealDB = HTTP `/export`；sqlite =
   特权 CronJob 用 hostPath 读 `local-path` 根、按文件名模式原样拷贝（RWO 卷旁路 Pod 挂不上；

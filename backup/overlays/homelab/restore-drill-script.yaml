@@ -45,9 +45,11 @@ data:
     install -d -m 700 /root/.ssh
     base64 -d /creds/SSH_KEY_B64 > /root/.ssh/id_ed25519
     chmod 600 /root/.ssh/id_ed25519
+    # 以非 root 的 restic 用户登录：106 上只许 sftp、chroot 到 /srv/restic，仓库在 chroot 里的 /repo
+    # （proxmox/ansible/playbooks/restic-sftp-user.yaml）。ssh_config 不支持行尾注释，说明只能写在这里。
     cat > /root/.ssh/config <<EOF
     Host 192.168.50.106 100.110.27.111
-      User root
+      User restic
       IdentityFile /root/.ssh/id_ed25519
       StrictHostKeyChecking accept-new
       UserKnownHostsFile /root/.ssh/known_hosts
@@ -55,7 +57,7 @@ data:
     chmod 600 /root/.ssh/config
 
     export RESTIC_PASSWORD="$(cat /creds/RESTIC_PASSWORD)"
-    export RESTIC_REPOSITORY="sftp:root@192.168.50.106:/storage/restic"
+    export RESTIC_REPOSITORY="sftp:restic@192.168.50.106:/repo"
 
     FAILED=0
     fail() { echo "[DRILL-FAIL] $*"; FAILED=$((FAILED + 1)); }
