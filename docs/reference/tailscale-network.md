@@ -111,8 +111,8 @@ kubectl --context <ctx> -n <ns> label pod <p> x=1
 ```
 
 ☠️ **别去 grep Tailscale 的 netfilter 规则找「谁打的 mark」**：两个节点的 tailscaled 都是 netfilter off
-（`tailscale debug prefs` 的 `NetfilterMode: 0`），一条 netfilter 规则都不装，但照样装 ip rule。⚠️ 只有 homelab
-在 playbook 里写死了 `--netfilter-mode=off`；oracle 的 playbook 没写，重建 oracle 时会拿到默认的 on。
+（`tailscale debug prefs` 的 `NetfilterMode: 0`），一条 netfilter 规则都不装，但照样装 ip rule。两边的 playbook 都写死了
+`--accept-dns=false --netfilter-mode=off --snat-subnet-routes=false`（oracle 那份 2026-12-04 才补上，此前重建会拿到默认的 on）。
 
 **修法**：5200（早于 5210）把 `100.64.0.0/10` 钉死到 table 52，对所有 pod 一次性免疫。安全：
 `netfilter-mode=off` 下没有任何东西会合法设置 `0x80000`，5210–5250 在这里只会误伤。⚠️ 别改用「给中签的

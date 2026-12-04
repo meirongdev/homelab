@@ -10,7 +10,7 @@ ping:
 install-updates:
     ansible-playbook playbooks/install-updates.yaml
 
-# Download Ubuntu 24.04 LTS cloud image to Proxmox hosts
+# 下载 Ubuntu 24.04 cloud image 到 pve-1（k8s-node VM 用；106 的镜像由 proxmox/terraform-storage 管）
 download-cloud-image:
     ansible-playbook playbooks/download-cloud-image.yaml
 

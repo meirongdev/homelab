@@ -1,5 +1,9 @@
-- name: Download Ubuntu 24.04 LTS cloud image to Proxmox
-  hosts: proxmox
+# 只给 pve-1：proxmox/terraform 的 k8s-node VM 引用这份文件（cloud_image_id =
+# local:iso/ubuntu-24.04-cloudimg-amd64.img）。106 上 worker VM 的镜像归 proxmox/terraform-storage 的
+# proxmox_virtual_environment_download_file 资源管（文件名 noble-server-cloudimg-amd64.img）；
+# 2026-12-04 前这里是 hosts: proxmox，在 106 上会再下一份 629MB、没人引用的副本。
+- name: Download Ubuntu 24.04 LTS cloud image to pve-1
+  hosts: pve-1
   become: true
   tasks:
     - name: Download Ubuntu 24.04 LTS cloud image

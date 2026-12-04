@@ -12,6 +12,15 @@
     dest: /etc/apt/keyrings/tailscale-archive-keyring.gpg
     mode: "0644"
 
+# 官方安装脚本（curl | sh）写的源：同一个仓库，keyring 却是 /usr/share/keyrings 下那份。它和下面
+# 带 signed-by=/etc/apt/keyrings/… 的条目并存时，apt 报 "Conflicting values set for option Signed-By"，
+# 整机 apt update / unattended-upgrades 全停。oracle 至今还留着它（2026-12-04 实测），本 role 只认自己那一份，
+# 先删它再写自己的。
+- name: Remove installer-created Tailscale apt source (conflicts with the managed one)
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/tailscale.list
+    state: absent
+
 # 清理旧的无 signed-by 源条目（oracle 曾用已废弃的 apt_key 方式），避免 apt 重复源告警
 - name: Remove legacy Tailscale apt repository entry
   ansible.builtin.apt_repository:
@@ -133,6 +142,7 @@
         --advertise-routes={{ tailscale_advertise_routes }}
         --accept-routes
         {{ tailscale_up_extra_args }}
+        {{ ('--hostname=' ~ tailscale_hostname) if tailscale_hostname else '' }}
         --auth-key=file:{{ tailscale_authkey_file }}
       changed_when: true
   always:

@@ -10,11 +10,17 @@
     # removed — cross-cluster pod traffic rides Cilium ClusterMesh VXLAN, not Tailscale
     # subnet routes. See docs/reference/tailscale-network.md.
     tailscale_advertise_routes: "10.0.0.26/32"
+    # 与 homelab 同一组（k8s/ansible/playbooks/setup-tailscale.yaml）。2026-12-04 前这里没写，可线上
+    # `tailscale debug prefs` 早就是 CorpDNS=false / NetfilterMode=0(off) / NoSNAT=true：重跑时
+    # `tailscale up` 因「没列出全部非默认参数」整条拒绝，重建时则会拿到默认的 netfilter on + SNAT on。
+    tailscale_up_extra_args: "--accept-dns=false --netfilter-mode=off --snat-subnet-routes=false"
     # No static peer-CIDR routes (they blackhole host traffic when the peer stops
     # advertising); firewalld keeps trusting tailscale0 itself via the role.
     tailscale_peer_routes: []
     tailscale_fix_udp_gro: true # A1 虚拟网卡 UDP GRO 转发修复
     tailscale_firewalld_trusted: true # Oracle 镜像默认启用 firewalld，需信任 tailscale0
+    # ☠️ firewalld 没在运行时（2026-11-24 起就是，开机依赖环，ROADMAP #27），role 的 firewalld 任务会
+    #    离线改配置，随后 `Reload firewalld`（state: reloaded）会把它直接 start。环解开之前别重跑本 playbook。
   roles:
     - tailscale_node
   tasks:

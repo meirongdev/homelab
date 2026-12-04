@@ -11,7 +11,13 @@ tailscale_advertise_routes: ""
 tailscale_peer_routes: []
 
 # 追加到 tailscale up 的额外参数（如 homelab 的 SNAT/netfilter 修复）
+# ⚠️ 必须覆盖节点上所有非默认的 prefs：`tailscale up` 在已入网的节点上重跑时，只要有一项非默认设置
+# 没在命令里出现，就整条拒绝执行（"requires mentioning all non-default flags"），role 在这一步失败，
+# 调用方 playbook 后面的 tasks（ip rule 收敛器等）也就跑不到。核对：`sudo tailscale debug prefs`。
 tailscale_up_extra_args: ""
+
+# 节点 prefs 里显式设过 Hostname 的，要在 inventory 里按主机给出同一个值（理由同上）；空 = 不传，用系统 hostname
+tailscale_hostname: ""
 
 # 云上虚拟网卡 UDP GRO 转发修复（Oracle A1 需要，提升吞吐）
 tailscale_fix_udp_gro: false

@@ -7,6 +7,9 @@ all:
             k8s-node:
               ansible_host: 10.10.10.10
               tailscale_ip: 100.94.186.7
+              # prefs 里显式设过 Hostname（2026-12-04 `tailscale debug prefs` 实测）；不传的话
+              # 重跑 setup-tailscale 时 `tailscale up` 整条拒绝执行（见 role defaults 注释）
+              tailscale_hostname: k8s-node
               ansible_ssh_common_args: '-o ProxyCommand="ssh -W %h:%p -i ~/.ssh/vgio root@192.168.50.4"'
         # 2026-08-13 入编：storage-106 上的 VM 以 worker 身份加入本集群。
         # 与控制面不同，它直挂 LAN（192.168.50.0/24），无需经 pve 的 ProxyCommand。
