@@ -1,0 +1,61 @@
+# oracle 上的 ArgoCD 纳管 homelab 所需的身份，homelab 侧的 bootstrap 资源。
+#
+# ☠️ 刻意不进 GitOps（本目录不被任何 Application 引用）：ArgoCD 不能靠自己去建它纳管 homelab 所需的凭据，
+#    否则重建时成环。手工应用：
+#      kubectl --context k3s-homelab apply -f argocd/bootstrap/homelab-argocd-manager.yaml
+#
+# token 从 2026-12-04 起不再是旧式的不过期 Secret（argocd-manager-token），而是 Vault 的 Kubernetes secrets
+# 引擎（k8s-homelab/，vault/terraform/kubernetes-secrets.tf）按需给这个 SA 签的 24h 绑定 token，oracle 的 ESO
+# 每 8h 领一次（cloud/oracle/manifests/argocd/homelab-cluster-external-secret.yaml）。
+# 下面最后两个对象就是 Vault 签 token 需要的全部权限：只能给 argocd-manager 这一个 SA 建 token，
+# 不能建 SA、不能建绑定。为什么选这种模式：docs/plans/2026-12-04-dynamic-platform-credentials.md 阶段 C。
+#
+# 泄漏处置（Vault 的 lease revoke 吊销不了已签出的 token）：删掉 SA 再重建，绑定 token 校验 SA 的 UID，
+# 已签出的全部作废；再给 oracle 的 ExternalSecret 打 force-sync 注解立刻领新的。
+#   kubectl --context k3s-homelab -n kube-system delete sa argocd-manager
+#   kubectl --context k3s-homelab apply -f argocd/bootstrap/homelab-argocd-manager.yaml
+#   kubectl --context oracle-k3s -n argocd annotate externalsecret homelab-cluster force-sync="$(date +%s)" --overwrite
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argocd-manager
+  namespace: kube-system
+---
+# cluster-admin 是有意接受的（docs/reference/security.md §11 第 9 条）；2026-12-04 只缩了 token 寿命，没降权。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: argocd-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: argocd-manager
+    namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: vault-mint-argocd-manager-token
+  namespace: kube-system
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["argocd-manager"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: vault-mint-argocd-manager-token
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: vault-mint-argocd-manager-token
+subjects:
+  - kind: ServiceAccount
+    name: vault
+    namespace: vault

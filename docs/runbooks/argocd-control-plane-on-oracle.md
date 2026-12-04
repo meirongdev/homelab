@@ -1,6 +1,6 @@
 # ArgoCD 控制面运行在 oracle-k3s
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 > Status: 生效事实 + 迁移 SOP
 > 触发条件：重装/升级 ArgoCD、集群凭据过期、需要回滚到 homelab 控制面、
 > 或要完成 2026-08-02 迁移的收尾步骤。
@@ -18,7 +18,7 @@
 | 部署命令 | `cd k8s/helm && just deploy-argocd`（`argocd_ctx := "oracle-k3s"`） |
 | values | `values/argocd.yaml` + `values/argocd-oracle.yaml`（后者只覆盖 `crds.install=true`） |
 | 被纳管的外部集群 | homelab `https://100.94.186.7:6443`（Tailscale） |
-| 集群凭据 | ESO ← Vault `secret/homelab/argocd-homelab-cluster`，见 `cloud/oracle/manifests/argocd/homelab-cluster-external-secret.yaml` |
+| 集群凭据 | ESO 经 `VaultDynamicSecret` 每 8h 领一枚 Vault 现签的 24h token（`k8s-homelab/creds/argocd-manager`），CA 取 KV `secret/homelab/argocd-homelab-cluster`，见 `cloud/oracle/manifests/argocd/homelab-cluster-external-secret.yaml` |
 | 入口 | `argocd.meirong.dev` → oracle 隧道 → `oracle-gateway` → `argocd-server:80` |
 
 ### ☠️ 最容易踩的一条
@@ -51,27 +51,35 @@ just deploy-argocd        # 重装/升级 chart（幂等）
 改配置仍然是 `git push` → 3 分钟轮询。`root` App 自管 Application 对象，
 新增 App 只需往 `argocd/applications/` 放文件。
 
-### bootstrap 依赖（不在 Git，重建时要手工做）
+### bootstrap 依赖（不进 GitOps，重建时要手工应用）
 
-homelab 侧的 `kube-system/argocd-manager` SA + ClusterRoleBinding(cluster-admin) +
-`argocd-manager-token` Secret。刻意不进 GitOps：否则 ArgoCD 要靠自己创建
-自己纳管 homelab 所需的凭据，成环。重建：
+homelab 侧的 `kube-system/argocd-manager` SA + ClusterRoleBinding(cluster-admin)，以及让 Vault 能给这个 SA
+签 token 的 Role/RoleBinding，都在 `argocd/bootstrap/homelab-argocd-manager.yaml`。刻意不进 GitOps：
+否则 ArgoCD 要靠自己创建它纳管 homelab 所需的凭据，成环。
+
+token 自 2026-12-04 起不再存进 Vault KV：Vault 的 Kubernetes secrets 引擎（`k8s-homelab/`）现签 24h 的绑定 token，
+oracle 的 ESO 每 8h 经 `VaultDynamicSecret` 领一枚（[方案](../plans/2026-12-04-dynamic-platform-credentials.md) 阶段 C）。
+KV `secret/homelab/argocd-homelab-cluster` 只剩 `caData`（homelab 集群 CA，不是密钥）。重建：
 
 ```bash
-# 1. 建 SA/CRB/token（内容见 cloud/oracle/manifests/argocd/homelab-cluster-external-secret.yaml 头注）
-kubectl --context k3s-homelab apply -f <上述三件套>
+# 1. homelab 侧身份与 Vault 的签发权限
+kubectl --context k3s-homelab apply -f argocd/bootstrap/homelab-argocd-manager.yaml
 
-# 2. 取出并写进 Vault。先以 operator 或 admin 登录（ZITADEL OIDC，浏览器回调，见 reference/identity.md）
+# 2. 引擎与 oracle 侧的登录 role 在 vault/terraform/kubernetes-secrets.tf，Vault 重建后照常 plan / apply
+just vault plan && just vault apply
+
+# 3. 集群 CA 重建过才需要：写回 caData
 export VAULT_ADDR=https://vault.meirong.dev
 just vault login operator
-BEARER=$(kubectl --context k3s-homelab -n kube-system get secret argocd-manager-token -o jsonpath='{.data.token}' | base64 -d)
-CADATA=$(kubectl --context k3s-homelab -n kube-system get secret argocd-manager-token -o jsonpath='{.data.ca\.crt}')
-printf '{"bearerToken":"%s","caData":"%s"}' "$BEARER" "$CADATA" \
-  | vault kv put secret/homelab/argocd-homelab-cluster -
+kubectl --context k3s-homelab get configmap -n kube-system kube-root-ca.crt -o jsonpath='{.data.ca\.crt}' | base64 \
+  | tr -d '\n' | jq -Rs '{caData: .}' | vault kv put secret/homelab/argocd-homelab-cluster -
 
-# 3. ESO 1 小时内物化；要立刻生效就删 Secret 让它重建
-kubectl --context oracle-k3s -n argocd delete secret homelab-cluster
+# 4. 让 ESO 立刻领新 token（否则最多等 8h）
+kubectl --context oracle-k3s -n argocd annotate externalsecret homelab-cluster force-sync="$(date +%s)" --overwrite
 ```
+
+**token 泄漏**：`vault lease revoke` 吊销不了已签出的 token。删掉 SA 再重建，已签出的全部作废（绑定 token 校验
+SA 的 UID），然后照上面第 1、4 步。命令也写在 bootstrap 文件头。
 
 homelab k3s 的 apiserver 证书 SAN **已含** `100.94.186.7`（实测确认），故 `caData` 可正常校验，
 不需要 `insecure`。若日后重建节点导致 SAN 丢失，症状是 ArgoCD 报 x509 而非超时。

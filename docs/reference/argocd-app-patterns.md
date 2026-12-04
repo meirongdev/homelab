@@ -1,6 +1,6 @@
 # ArgoCD Application Patterns
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 > Status: 生效事实
 >
 > GitOps 现状：App 结构与源写法、控制面形态、Application 清单、新增 App 的坑；文末是未采用的备选 pattern。
@@ -87,9 +87,9 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
 - **孤儿资源**：两个 AppProject 的 `orphanedResources` 在资源树里标出「集群里有、Git 里没有」的对象。
   `warn: false` 是刻意的：`ignore` 没有 namespace 字段，manual-helm 的 ns 有大量永久无主对象
   （[决策](../decisions/orphaned-resources.md)）。
-- **homelab 集群凭据**：Vault `secret/homelab/argocd-homelab-cluster` → ESO
-  `cloud/oracle/manifests/argocd/homelab-cluster-external-secret.yaml` → cluster Secret `homelab-cluster`，
-  token 属于 homelab 的 `kube-system/argocd-manager` SA（不进 GitOps）。☠️ 它是 oracle 纳管 homelab 的活凭据，
+- **homelab 集群凭据**：Vault Kubernetes secrets 引擎 `k8s-homelab/` 现签的 24h token（2026-12-04 起）→ ESO 生成器每 8h 领一枚
+  （`cloud/oracle/manifests/argocd/homelab-cluster-external-secret.yaml`）→ cluster Secret `homelab-cluster`，
+  token 属于 homelab 的 `kube-system/argocd-manager` SA（bootstrap 资源，`argocd/bootstrap/`，不进 GitOps）。☠️ 它是 oracle 纳管 homelab 的活凭据，
   清理 RBAC 时别按前缀删。oracle 侧已没有 `argocd-manager`（[记录](../records/2026-10-24-intrusion-sweep-argv-secrets-in-loki.md)）。
 
 ## Application 清单（按 project 分组）
