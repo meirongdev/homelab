@@ -192,3 +192,4 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-04 | **`secret/homelab/restic` 删掉 5 个无消费方的键**（v4）：`repo_url_*` / `repo_host_*` 四个，外加 `ssh_private_key`，它和在用的 `ssh_private_key_b64` 是同一把 key 的未编码副本。两集群 ESO 重同步后 Secret 哈希不变 |
 | 2026-12-04 | **106 的 NFS 不再对 tailnet 开放**：ZFS 上手工设的 `sharenfs=rw` 把 `/storage/restic` 等导出给任意地址，oracle 经 tailnet 就能挂上备份仓库。已关掉并由 playbook 强制，同时删掉 M2 那一行、calibre 从 `*` 收到局域网。oracle 挂载一律 `access denied`，pve 备份与 5 个媒体挂载不受影响 |
 | 2026-12-04 | **106 能看到局域网设备的真实地址了**：家里路由器的出站伪装规则没限定出口，经它转发的局域网连接源地址都被改成 `.1`，106 上按 IP 分不清是 pve 还是 Wi-Fi 设备。在路由器上手工插了一条「局域网互访不伪装」的规则，不持久，重启即失效（[storage.md](reference/storage.md)） |
+| 2026-12-05 | **M2 / Studio 的 OMLX 升到 0.8.5**：M2 12-02 brew 升了没重启，向量模型加载失败三天（Open Notebook 的 embedding），已恢复；Studio 原来还在跑 0.7.3。`just omlx` 在 M2 上被它的 `~/.netrc` 弄坏，playbook 改为不读 netrc。0.8 起 `reasoning_effort: none/off` 在 Studio 上真能关思考（[litellm-upstreams.md](reference/litellm-upstreams.md)） |

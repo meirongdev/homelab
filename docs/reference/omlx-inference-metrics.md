@@ -1,6 +1,6 @@
 # Mac OMLX 推理指标（采集口径与陷阱）
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-05
 > Status: 生效事实
 
 ## 速览
@@ -182,7 +182,8 @@ rate(omlx_alltime_cached_prompt_tokens_total[30m]) / rate(omlx_alltime_prompt_to
 4. **`up{job="omlx-*"}` 分不清 exporter 挂了还是 Mac/OMLX 挂了**（probe 形态的固有代价）。这两个 job 与各
    Mac 的 node-exporter job 都在内置 `TargetDown` 的覆盖面里（没有排除项）；Mac `pmset disablesleep` 常开，
    响了就是真故障，**别为降噪去排除**。`omlx-*` 挂、`node-exporter-macbook` 活 = Mac 在、OMLX 不在：先看
-   `launchctl print gui/501/sh.brew.omlx` 的 `runs` / `last exit code` 与 `/opt/homebrew/var/log/omlx.log`。
+   `launchctl print gui/501/sh.brew.omlx` 的 `runs` / `last exit code`、`/opt/homebrew/var/log/omlx.log`（起不来的报错，
+   0.8 起只剩警告和错误）与 `~/.omlx/logs/server.log`（0.8 起的完整日志，含每个请求）。
 5. **两套计数器重启行为相反**：链路 A 的 `omlx_*_total` 随进程重启归零，链路 B 的 `omlx_alltime_*_total`
    跨重启累加。`rate()`/`increase()` 两边都能跨过重置；「总量」类面板别对链路 A 上 `max_over_time`，要真·总量用 `omlx_alltime_*`。
 6. **30s 抓一次，比一次换入换出还慢**（小模型装载 ~1s/GB），时间线可能整段错过；判断有没有换模型用

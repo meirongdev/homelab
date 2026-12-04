@@ -288,7 +288,8 @@ HF_HUB_DISABLE_XET=1 /opt/homebrew/opt/omlx/libexec/bin/hf download z-lab/Qwen3.
 #   "Qwen3.8-27B-MLX-4bit": {"dflash_enabled": true, "dflash_draft_model": "/Users/matstudio/.omlx/drafts/z-lab/Qwen3.8-27B-DFlash2"}
 ```
 
-生效判据是 `/opt/homebrew/var/log/omlx.log` 里的 `DFlash drafter attached to engine ... kind=dflash2`。
+生效判据是 `~/.omlx/logs/server.log`（OMLX 0.8 起；0.7 在 `/opt/homebrew/var/log/omlx.log`）里的
+`DFlash drafter attached to engine ... kind=dflash2`。
 `qwen3_5` 架构 + VLM 引擎走的是**批处理引擎内的 drafter**，视觉输入与并发都保留
 （其它架构会退到单流 DFlashEngine）。实测（同一组 prompt，512 token，关思考）：
 

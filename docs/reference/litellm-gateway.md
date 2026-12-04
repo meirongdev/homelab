@@ -1,6 +1,6 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-11-26
+> Last updated: 2026-12-05
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（Qwen3.6 → Ornith → Studio），见
@@ -99,7 +99,8 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 - ☠️ 超时要按「坏」和「忙」区分，别统一调小：上线当天统一 15s，DGX 宕机、全部流量压到 Studio 时，一个 2.8 万 token
   的预填充就让探测排队 10s 以上，Studio 两次被误判、请求被降到 M2（会话中途换模型，前缀缓存作废）。
   判据：`LiteLLM_HealthCheckTable`（只在状态变化时写一行）里 Studio 的 `Timeout exceeded`，对照 Studio 的
-  `/opt/homebrew/var/log/omlx.log` 同一时刻有没有大 `prompt:` 的请求。
+  `~/.omlx/logs/server.log` 同一时刻有没有大 `prompt:` 的请求（OMLX 0.8 起完整日志在这里，`brew services` 的
+  `/opt/homebrew/var/log/omlx.log` 只剩警告和错误）。
 - ☠️ `background_health_check_model_groups` 必须列明：不列就探全部模型，包括 `openrouter/*`（真花钱）和
   M2 的 TTS / ASR / embedding（会让 OMLX 换入换出）。列明后范围外的组 0 次探测（实测）。换栈时这里的名字要跟着换，
   漏了 = 不再探活，整机离线时退回每请求 406s。

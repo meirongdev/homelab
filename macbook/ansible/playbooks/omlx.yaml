@@ -33,12 +33,20 @@
 #     但**升级后没重启**这件事归这里管：运行版本 ≠ brew 已链接版本就重启。brew 不重启服务，
 #     旧进程一直跑到下次重启，期间旧 keg 被 cleanup 删掉，懒加载的模块就 import 失败。
 #     2026-10-28 两台都这样跑了几周（brew 0.7.2，进程 0.7.0rc1 / 0.7.0），M2 的 embedding/TTS/STT 全挂。
+#     2026-12-05 又撞一次：M2 12-02 brew 升到 0.8.4 没跑这里，向量模型加载失败三天（Open Notebook 的 embedding）。
+#     所以 `brew upgrade` 之后一定紧跟 `just omlx`。
 #   - 下载模型：admin 面板（http://<host>:8000/admin）。
 #
 # NO sudo。幂等：四个键都对、运行版本 = 已装版本时什么都不改、不重启。
 - name: OMLX inference server
   hosts: omlx
   gather_facts: true            # 需要 ansible_facts.user_dir / user_uid
+  # uri 默认读远端用户的 ~/.netrc 找凭据。M2 上那份（dotfiles 同步来的）有 Python netrc 解析不了的行，
+  # 每个 uri 任务都以 status -1「bad follower token」失败，连「进程落后就重启」也静默跳过
+  # （2026-12-05 升级 0.8.5 时撞上）。这里只打本机回环，用不着 .netrc。
+  module_defaults:
+    ansible.builtin.uri:
+      use_netrc: false
   vars:
     homebrew_prefix: /opt/homebrew
     # ☠️ formula 在 OMLX 主仓里。不带 URL 的 `brew tap jundot/omlx` 会去拉
