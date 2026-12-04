@@ -1,6 +1,6 @@
 # Identity — ZITADEL / OIDC 接入
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 > Status: 生效事实
 >
 > 身份面的部署形态与各应用接入细节。安全视角的摘要在 [security.md §3](security.md)；
@@ -145,6 +145,9 @@ Vault 侧配置全在 `vault/terraform/`（`oidc.tf`、`policies/`），入口 `
 
 ## 配置脚本为何走 REST 而非 Terraform
 
-`zitadel/scripts/*.sh`（`configure-oidc-app.sh` / `configure-github-idp.sh` / `configure-smtp.sh` /
-`bootstrap-terraform-user.sh`）统一用 REST API 幂等下发：**Terraform/gRPC 的写操作过 Cloudflare edge 会坏**，
-而这些脚本从任何机器经公网 `auth.meirong.dev` 都能跑。`zitadel/terraform/` 仅用于 bootstrap 期的用户/项目/客户端。
+`zitadel/scripts/*.sh`（`configure-project-roles.sh` / `configure-oidc-app.sh` / `configure-github-idp.sh` /
+`configure-login-policy.sh` / `configure-smtp.sh` / `bootstrap-service-user.sh`）统一用 REST API 幂等下发，
+是 ZITADEL 实例配置的唯一代码化入口：**Terraform/gRPC 的写操作过 Cloudflare edge 会坏**（丢 trailers；
+直连又过不了实例域名检查），而这些脚本从任何机器经公网 `auth.meirong.dev` 都能跑。
+配置（服务用户 PAT、SMTP、GitHub IdP 凭据）读 `zitadel/.env`，模板见 `zitadel/.env.example`。
+曾经的 `zitadel/terraform/` 只有一个 SMTP 资源、从未 apply 成功，2026-12-04 删除。

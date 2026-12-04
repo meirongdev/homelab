@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # One-time bootstrap: create the `terraform-smtp` ZITADEL service user, grant it
 # IAM_OWNER (instance manager), and generate a Personal Access Token (PAT) that
-# zitadel/terraform uses as ZITADEL_TOKEN.
+# zitadel/scripts/configure-*.sh use as ZITADEL_TOKEN (the user name is historical: it
+# was created for a Terraform module that never worked through the Cloudflare edge,
+# removed 2026-12-04).
 #
 # WHY a script and not the Console: nothing here is unauthenticated — it still
 # needs an existing admin token. You supply that ONCE, via env var, copied from
@@ -14,7 +16,7 @@
 #
 # Usage:
 #   export ZITADEL_ADMIN_TOKEN='paste-the-bearer-token'
-#   ./bootstrap-terraform-user.sh
+#   ./bootstrap-service-user.sh
 #
 # Optional overrides:
 #   ZITADEL_DOMAIN (default auth.meirong.dev)
@@ -57,7 +59,7 @@ u=sys.argv[1]
 print(json.dumps({
   "userName": u,
   "name": "Terraform SMTP",
-  "description": "Service user for zitadel/terraform (manages instance SMTP)",
+  "description": "Service user for zitadel/scripts (REST config: SMTP, OIDC apps, projects, IdP, login policy)",
   "accessTokenType": "ACCESS_TOKEN_TYPE_BEARER",
 }))
 PY
@@ -119,6 +121,7 @@ echo "============================================================"
 echo "ZITADEL_TOKEN=${TOKEN}"
 echo
 echo "Next:"
-echo "  # store in Vault for the record"
-echo "  vault kv patch secret/homelab/zitadel-terraform pat=\"${TOKEN}\""
-echo "  # and put it in zitadel/terraform/.env  (ZITADEL_TOKEN=...)"
+echo "  # store in Vault for the record — value from stdin, never on the command line"
+echo "  # (Tetragon ships argv to Loki): paste the token, Enter, then Ctrl-D"
+echo "  vault kv patch secret/homelab/zitadel-terraform pat=-"
+echo "  # and put it in zitadel/.env  (ZITADEL_TOKEN=...)"

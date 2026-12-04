@@ -1,6 +1,6 @@
 # 新机器开发环境 bootstrap（配到能改 homelab repo）
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 > 面向「换了一台 Mac，要把本机环境配到能 clone、改、验证这个 repo」的流程。
 > 排障/恢复类走 [runbooks/](../runbooks/README.md)；AI 助手上下文见 [../AGENTS.md](../AGENTS.md)（唯一上下文文件，细节按域在 [reference/](../reference/README.md)）。
 
@@ -36,11 +36,11 @@ cd macbook/ansible && just packages m5 && just mise m5 && just ai-clis m5   # m5
 - `uv`：`check-manifests.py` 用 `uv run --with pyyaml`。
 - `gitleaks`：`just check`（即 pre-push 钩子）的密钥扫描。没装只会打一行警告然后跳过，
   而 CI 的 `secret-scan.yml` 在 push **之后**才跑——公开仓库里那时密钥已经泄露，只能轮换。
-- `terraform`：8 个 root 都用它：`proxmox/terraform`、`proxmox/terraform-storage`
+- `terraform`：各 root 都用它：`proxmox/terraform`、`proxmox/terraform-storage`
   （106 上的 worker VM，2026-08-15 新增）、`cloudflare/terraform`、`tailscale/terraform`、
-  `zitadel/terraform`、`cloud/oracle/terraform`、`cloud/oracle/cloudflare`、
+  `vault/terraform`、`cloud/oracle/terraform`、`cloud/oracle/cloudflare`、
   `aiven/terraform`（Aiven free-tier PostgreSQL，2026-09-17 新增——唯一不在自己 VPC
-  里的一个，见 `aiven/README.md`）。清单会漂，以
+  里的一个，见 `aiven/README.md`）。ZITADEL 不走 Terraform（见 `zitadel/README.md`）。清单会漂，以
   `find . -name '*.tf' -not -path '*/.terraform/*' -exec dirname {} \; | sort -u` 为准。
   全部经 `just` 调用（state 在 R2，见 §5）。
 - `kubectl`：context 名固定为 `k3s-homelab` 与 `oracle-k3s`。

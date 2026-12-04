@@ -34,7 +34,7 @@
 # callback is /idps/callback — NOT the v1 /ui/login/login/externalidp/callback.
 # Verified ground truth via POST /v2/idp_intents (the authUrl's redirect_uri).
 #
-# Config from zitadel/terraform/.env (same file the other scripts use) or env.
+# Config from zitadel/.env (same file the other scripts use) or env.
 #
 # Usage:   ./configure-github-idp.sh
 
@@ -43,12 +43,12 @@ set -euo pipefail
 DOMAIN="${ZITADEL_DOMAIN:-auth.meirong.dev}"
 IDP_NAME="${IDP_NAME:-GitHub}"
 
-# Load .env next to the terraform module if the vars aren't already exported.
-ENV_FILE="$(cd "$(dirname "$0")/../terraform" && pwd)/.env"
+# Load zitadel/.env if the vars aren't already exported.
+ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/.env"
 # shellcheck source=/dev/null
 if [[ -f "$ENV_FILE" ]]; then set -a; source "$ENV_FILE"; set +a; fi
 
-: "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT, IAM_OWNER) or provide zitadel/terraform/.env}"
+: "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT, IAM_OWNER) or provide zitadel/.env}"
 : "${GITHUB_CLIENT_ID:?set GITHUB_CLIENT_ID (from the GitHub OAuth App)}"
 : "${GITHUB_CLIENT_SECRET:?set GITHUB_CLIENT_SECRET (from the GitHub OAuth App)}"
 

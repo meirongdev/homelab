@@ -8,7 +8,7 @@
 # HTTP/JSON — no trailers — and works through the gateway with the correct Host.
 # See docs/records/2026-06-07-zitadel-console-grpc-404.md.
 #
-# Config is read from zitadel/terraform/.env (ZITADEL_TOKEN = service-user PAT,
+# Config is read from zitadel/.env (ZITADEL_TOKEN = service-user PAT,
 # SMTP_USER, SMTP_PASSWORD, SMTP_FROM) or from the environment. Idempotent: skips
 # create if a provider with the same description exists, activates only if needed.
 #
@@ -23,12 +23,12 @@ SMTP_HOST_PORT="${SMTP_HOST:-smtp.gmail.com:587}"
 SMTP_NAME="${SMTP_FROM_NAME:-ZITADEL Homelab}"
 TEST_TO="${1:-}"
 
-# Load .env next to the terraform module if the vars aren't already exported.
-ENV_FILE="$(cd "$(dirname "$0")/../terraform" && pwd)/.env"
+# Load zitadel/.env if the vars aren't already exported.
+ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/.env"
 # shellcheck source=/dev/null
 if [[ -f "$ENV_FILE" ]]; then set -a; source "$ENV_FILE"; set +a; fi
 
-: "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT) or provide zitadel/terraform/.env}"
+: "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT) or provide zitadel/.env}"
 : "${SMTP_USER:?set SMTP_USER}"
 : "${SMTP_PASSWORD:?set SMTP_PASSWORD}"
 : "${SMTP_FROM:?set SMTP_FROM}"

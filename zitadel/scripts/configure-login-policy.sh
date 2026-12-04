@@ -11,7 +11,7 @@
 # anything left out would silently fall back to its default. Unchanged policy = no PUT
 # (ZITADEL answers a no-op update with an error).
 #
-# Usage (repo root; ZITADEL_TOKEN comes from zitadel/terraform/.env, needs IAM_OWNER):
+# Usage (repo root; ZITADEL_TOKEN comes from zitadel/.env, needs IAM_OWNER):
 #   FORCE_MFA=true FORCE_MFA_LOCAL_ONLY=true ./zitadel/scripts/configure-login-policy.sh
 #
 # Why: Vault's human login now goes through ZITADEL and vault-admin is nearly root
@@ -23,11 +23,11 @@ DOMAIN="${ZITADEL_DOMAIN:-auth.meirong.dev}"
 : "${FORCE_MFA:?set FORCE_MFA=true|false}"
 : "${FORCE_MFA_LOCAL_ONLY:?set FORCE_MFA_LOCAL_ONLY=true|false}"
 
-ENV_FILE="$(cd "$(dirname "$0")/../terraform" && pwd)/.env"
+ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/.env"
 # shellcheck source=/dev/null
 if [[ -f "$ENV_FILE" ]]; then set -a; source "$ENV_FILE"; set +a; fi
 
-: "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT) or provide zitadel/terraform/.env}"
+: "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT) or provide zitadel/.env}"
 
 BASE="https://${DOMAIN}/admin/v1"
 AUTH=(-H "Authorization: Bearer ${ZITADEL_TOKEN}" -H "Content-Type: application/json")

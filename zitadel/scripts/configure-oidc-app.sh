@@ -15,7 +15,7 @@
 # apps are confidential server-side clients (they hold the secret and exchange
 # the auth code themselves) — so WEB + BASIC, exactly like 旧网关的 oauth2-proxy admin.
 #
-# Config from zitadel/terraform/.env (ZITADEL_TOKEN = service-user PAT) or env.
+# Config from zitadel/.env (ZITADEL_TOKEN = service-user PAT) or env.
 # Optional ZITADEL_ORG_ID targets a specific org (else the token's default org).
 #
 # Usage:
@@ -50,12 +50,12 @@ ID_TOKEN_ROLE_ASSERTION="${ID_TOKEN_ROLE_ASSERTION:-false}"
 DEV_MODE="${DEV_MODE:-false}"
 WRITE_VAULT="${WRITE_VAULT:-}"
 
-# Load .env next to the terraform module if the vars aren't already exported.
-ENV_FILE="$(cd "$(dirname "$0")/../terraform" && pwd)/.env"
+# Load zitadel/.env if the vars aren't already exported.
+ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/.env"
 # shellcheck source=/dev/null
 if [[ -f "$ENV_FILE" ]]; then set -a; source "$ENV_FILE"; set +a; fi
 
-: "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT) or provide zitadel/terraform/.env}"
+: "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT) or provide zitadel/.env}"
 
 # The client secret is shown exactly once, at creation. Check the Vault side before creating
 # anything, so a failure here never leaves an app whose secret has nowhere to go.

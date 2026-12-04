@@ -1,6 +1,6 @@
 # Terraform state — R2 远程后端
 
-> Last updated: 2026-11-10
+> Last updated: 2026-12-04
 > Status: 生效事实（2026-11-09 起全部 root 的 state 在 R2）
 >
 > 全部 terraform root 的 state 放在 Cloudflare R2 的私有桶 `homelab-tfstate`，S3 backend +
@@ -87,8 +87,8 @@ eval "$(vault kv get -format=json secret/homelab/terraform-r2 | jq -r '.data.dat
   `serial 1` + 全新 lineage，但 `resources` / `outputs` 与迁移前逐字节相同（7 个 root 全部核对过）。
 - **本地 `terraform.tfstate` 迁完会被清空成 0 字节**（已删掉），`terraform.tfstate.backup` 是迁移前内容。
   每个 root 另留了 `terraform.tfstate.pre-r2.backup`（及更早一版 `pre-r2-prev.backup`），只在 M5 上。
-- **空 state 不会被迁移。**`zitadel/terraform` 迁移时是 0 个资源，R2 上至今没有它的对象，
-  第一次 apply 才会建。⚠️ 它的 plan 是 `1 to add`（SMTP provider），见 [zitadel/terraform/README.md](../../zitadel/terraform/README.md)。
+- **空 state 不会被迁移。**迁移时 `zitadel/terraform` 是 0 个资源，R2 上从来没有它的对象（该 root 从未 apply 成功，
+  2026-12-04 删除，见 [zitadel/README.md](../../zitadel/README.md)）。
 - **Terraform 1.17 平时不打印 `Acquiring state lock`**，所以 plan 日志里没有这句不代表没加锁。
   正向判据：手动放一个 `<key>.tflock` 对象，plan 应报 `Error acquiring the state lock` 并列出锁的 `ID` / `Who`；
   删掉对象后恢复。真遇到崩溃残留的锁用 `cd <root> && just tf force-unlock <ID>`。

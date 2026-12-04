@@ -14,7 +14,7 @@
 # Prints the org id + primary domain at the end. Vault's OIDC roles match the roles claim with
 # a JSON pointer that needs the org id: /urn:zitadel:iam:org:project:roles/<role>/<orgId>
 #
-# Usage (repo root; ZITADEL_TOKEN comes from zitadel/terraform/.env):
+# Usage (repo root; ZITADEL_TOKEN comes from zitadel/.env):
 #   PROJECT_NAME=Vault ROLES=vault-admin,vault-operator ROLE_ASSERTION=true ROLE_CHECK=true \
 #   GRANT_USER=zitadel-admin@zitadel.auth.meirong.dev GRANT_ROLES=vault-admin \
 #     ./zitadel/scripts/configure-project-roles.sh
@@ -31,11 +31,11 @@ ROLE_CHECK="${ROLE_CHECK:-false}"
 GRANT_USER="${GRANT_USER:-}"
 GRANT_ROLES="${GRANT_ROLES:-}"
 
-ENV_FILE="$(cd "$(dirname "$0")/../terraform" && pwd)/.env"
+ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/.env"
 # shellcheck source=/dev/null
 if [[ -f "$ENV_FILE" ]]; then set -a; source "$ENV_FILE"; set +a; fi
 
-: "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT) or provide zitadel/terraform/.env}"
+: "${ZITADEL_TOKEN:?set ZITADEL_TOKEN (service-user PAT) or provide zitadel/.env}"
 
 BASE="https://${DOMAIN}/management/v1"
 AUTH=(-H "Authorization: Bearer ${ZITADEL_TOKEN}" -H "Content-Type: application/json")
