@@ -157,6 +157,7 @@ Loki ruler（策略命中 / 应用起 shell / 无文件执行 / 攻击工具命�
 8. **git 历史里的旧对象**：公网 IP 与两个已失效的 ZITADEL 凭据已从全历史抹除并 force-push，但 GitHub 上重写前的悬空对象**仍可按 commit SHA 访问**，直到向 GitHub Support 申请 GC。替代手段是轮换 OCI 公网 IP，让旧值失去意义。
 9. **公网集群上的 ArgoCD 持有 homelab 的 cluster-admin**（有意接受）：控制面在暴露面最大的 oracle-k3s，经 ESO 从 Vault 拿 homelab 的 `argocd-manager` 凭据，ArgoCD 被攻破 = 两个集群一起丢。AppProject 按集群拆分（[决策](../decisions/argocd-project-per-cluster.md)）只收窄「误投」，不收窄凭据；真收窄要给 homelab 侧 SA 降权到实际需要的资源类型，另评。现有缓解：ArgoCD 在 ZITADEL OIDC 之后、oracle 节点有 firewalld；token 自 2026-12-04 起是 Vault 每 24h 现签的绑定 token（此前是不过期的旧式 SA token），oracle 失陷后最多再用 24h，处置是重建 SA（[runbook](../runbooks/argocd-control-plane-on-oracle.md#bootstrap-依赖不进-gitops重建时要手工应用)）。
 10. **Timeslot 管理面只有 Basic Auth**：`slot.meirong.dev/admin/` 无 OIDC（[app-native-oidc-sso](../decisions/app-native-oidc-sso.md) 的已知代价），口令是 Vault `secret/oracle-k3s/timeslot` 的 32 位随机值，经 ESO 下发（原为公开 chart 默认值，2026-09-03 已修，helm 遗留的 `timeslot-secrets` 已删）。☠️ 别用 `--set x=$(vault kv get …)` 给 helm 喂密钥：路径不存在时 shell 给空串，helm 照样成功、chart 用默认值兜底，零报错；这类配置只能读一次线上值来确认生效。
+11. **106 的 `/storage` 对整个局域网读写导出且不 squash root**（未处理，ROADMAP #28）：局域网里任何一台机器拿到 root，比如 worker VM 被容器逃逸，就能经 NFS 改写 `/storage` 下的一切，包括 restic 仓库和 vzdump 备份，绕过夜备的 SFTP chroot。现在唯一的消费方是 pve 的 `backups` 存储（`/storage/backups`）。按 IP 收窄到 pve 行不通：pve 的 NFS 流量到 106 时源地址已被路由器改写成 `192.168.50.1`。2026-12-04 已关掉另外两条更宽的通道：ZFS `sharenfs=rw`（把 `/storage`、`/storage/restic`、`/storage/vzdump` 导出给任意地址，oracle 经 tailnet 就能挂载）和 M2 那一行。现在从 tailnet 挂载一律 `access denied`。
 
 ## 12. 运维入口
 

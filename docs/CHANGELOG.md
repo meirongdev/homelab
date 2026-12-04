@@ -190,3 +190,4 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-02 | **Vault 孤儿路径再清两条**：`homelab/litellm-nvidia`（10-04 删 NVIDIA 路由时 Vault 里的 key 漏删了）与 `homelab/github`（03-08 写入的 PAT，无任何引用，疑为 image-updater 遗留）。全部 KV 路径逐条对过仓库引用，剩下的都有消费方。⚠️ 两把凭据还要在提供方吊销 |
 | 2026-12-04 | **pve-1 删掉闲置的 `mr` 账号**：手工建的，不归任何 playbook；带舰队公钥、无 sudo，7 月后没人登录过，但它的 uid 1000 经 NFS（`no_all_squash`）就是 106 上 `/storage/backups` 的属主。106 上的同名账号归 `storage-playbook`，没动 |
 | 2026-12-04 | **`secret/homelab/restic` 删掉 5 个无消费方的键**（v4）：`repo_url_*` / `repo_host_*` 四个，外加 `ssh_private_key`，它和在用的 `ssh_private_key_b64` 是同一把 key 的未编码副本。两集群 ESO 重同步后 Secret 哈希不变 |
+| 2026-12-04 | **106 的 NFS 不再对 tailnet 开放**：ZFS 上手工设的 `sharenfs=rw` 把 `/storage/restic` 等导出给任意地址，oracle 经 tailnet 就能挂上备份仓库。已关掉并由 playbook 强制，同时删掉 M2 那一行、calibre 从 `*` 收到局域网。oracle 挂载一律 `access denied`，pve 备份与 5 个媒体挂载不受影响 |

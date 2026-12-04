@@ -39,11 +39,13 @@
 - ☠️ 例外：`media` ns 的 5 个静态只读 NFS PV（`media-{movie,tv,anime,music,podcast}`，手写 PV/PVC，
   不经 provisioner、无 StorageClass）挂 106 的 ZFS，所以别写「运行时零依赖」。成立条件与边界 →
   [decisions/multimedia-repository-nfs-readonly.md](../decisions/multimedia-repository-nfs-readonly.md)（唯一解释处）。
-- NFS export 共 7 个，全由 `storage-playbook.yaml` 的 `nfs_exports` 管：`/storage`、`/storage/calibre`
-  是迁移前遗留、无人挂载；`/storage/{movie,tv,anime,music,podcast}` 是媒体的只读 export
+- NFS export 共 7 个，全由 `storage-playbook.yaml` 的 `nfs_exports` 管，客户端一律限定 `192.168.50.0/24`：
+  `/storage` 现在只有 pve 的 `backups` 存储在用，`/storage/calibre` 是迁移前遗留、无人挂载；`/storage/{movie,tv,anime,music,podcast}` 是媒体的只读 export
   （`ro` + `all_squash`）。旧数据（`/storage/calibre`、`/storage/nfs/k8s/`）原地保留作迁移前快照。
   ⚠️ 只读靠服务端 export 的 `ro` 保证，PV 上的 `readOnly: true` 只是给 kubelet 的提示。
-- 将来再引入 NFS 时的故障签名：服务端挂起时节点 load 飙到数千、containerd 报
+  ☠️ 导出只许走 `nfs_exports` 这一处。ZFS 的 `sharenfs` 是绕过 `/etc/exports` 的第二条通道：2026-12-04 查到
+  `mrstorage` 被手工设成 `sharenfs=rw`，等于把 `/storage/restic` 等读写导出给任意地址。playbook 现在强制它为 `off`，
+  核对用 `exportfs -s`，那里不该出现 `*`。- 将来再引入 NFS 时的故障签名：服务端挂起时节点 load 飙到数千、containerd 报
   `failed to reserve container name`。修 NFS，不是修 containerd。
 
 ## sqlite 应用必须用 `local-path`，绝不能回 NFS

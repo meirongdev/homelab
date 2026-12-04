@@ -15,13 +15,16 @@
       # source ports out of the privileged (<1024) range that the default `secure`
       # flag demands — otherwise fresh mounts fail with "Operation not permitted".
       # See docs/runbooks + git log 2026-07-06.
+      # 2026-12-04 删掉了 M2（100.89.15.120）那一行：06-13 初版加的，之后从没人挂过。
+      # ⚠️ pve 的 NFS 流量到 106 时源地址已被路由器改写成 192.168.50.1（pve 那头是 .4:1007，106 看到 .1:1007），
+      #    所以想把这条收窄到「只给 pve」，按 IP 是收不准的。
       - path: /storage
         clients:
           - "192.168.50.0/24(rw,insecure,sync,no_subtree_check,no_root_squash)"
-          - "100.89.15.120(rw,insecure,sync,no_subtree_check,no_root_squash)"
+      # 迁移前的书库快照，无人挂载。2026-12-04 从 `*` 收到局域网：`*` 连 tailnet 上的 oracle 都能写。
       - path: /storage/calibre
         clients:
-          - "*(rw,insecure,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)"
+          - "192.168.50.0/24(rw,insecure,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)"
       # --- 多媒体仓库 serving 用的只读 export（2026-08-16 multimedia-repository plan）---
       # 只读 + all_squash：homelab 的 k8s serving 层（Jellyfin/Navidrome/静态 RSS）只能读，
       # 永远没有 106 的写权（所有写路径走非 k8s 侧）。媒体是顺序读，NFS 安全兜住的那类。
@@ -85,6 +88,26 @@
         label: "{{ item.item.dataset }} {{ item.stdout }} -> {{ item.item.quota }}"
       when: item.stdout != item.item.quota
       tags: [zfs, quota]
+
+    # --- NFS 导出只许走下面的 nfs_exports（/etc/exports）这一处（2026-12-04）---
+    # ☠️ ZFS 的 sharenfs 是另一条导出通道，完全绕过 /etc/exports。当时查到 mrstorage 被手工设成
+    # sharenfs=rw，restic、vzdump 两个子数据集继承了它，等于把 /storage、/storage/restic、/storage/vzdump
+    # 读写导出给任意地址：只 squash root，其他 uid 照收。oracle 经 tailnet 就能挂上 restic 仓库，
+    # 冒用 uid 997（restic）改写备份，绕过夜备的 SFTP chroot。仓库和文档里都没有这个设置。
+    # 只处理 source=local 的：在池上关掉，子数据集继承 off；日后谁在子数据集上单独打开，这里也能抓到。
+    - name: Read sharenfs across the pool
+      ansible.builtin.command:
+        cmd: zfs get -H -o name,value,source -r -t filesystem sharenfs {{ zfs_pool_name }}
+      register: zfs_sharenfs_now
+      changed_when: false
+      tags: [zfs, nfs]
+
+    - name: Ensure sharenfs is off (exports only via /etc/exports)
+      ansible.builtin.command:
+        cmd: zfs set sharenfs=off {{ item.split()[0] }}
+      loop: "{{ zfs_sharenfs_now.stdout_lines }}"
+      when: item.split()[2] == 'local' and item.split()[1] != 'off'
+      tags: [zfs, nfs]
 
     - name: Create mr user
       ansible.builtin.user:
