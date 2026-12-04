@@ -19,8 +19,9 @@
     tailscale_peer_routes: []
     tailscale_fix_udp_gro: true # A1 虚拟网卡 UDP GRO 转发修复
     tailscale_firewalld_trusted: true # Oracle 镜像默认启用 firewalld，需信任 tailscale0
-    # ☠️ firewalld 没在运行时（2026-11-24 起就是，开机依赖环，ROADMAP #27），role 的 firewalld 任务会
-    #    离线改配置，随后 `Reload firewalld`（state: reloaded）会把它直接 start。环解开之前别重跑本 playbook。
+    # ⚠️ 前提是 firewalld 在运行（`just oracle verify-node` 会查）。它没在运行时，role 的 firewalld 任务
+    #    只离线改配置，随后 `Reload firewalld`（state: reloaded）会把它直接 start，等于顺手恢复了防火墙。
+    #    2026-11-24～12-04 它就停着，原因是开机依赖环，见 setup-k3s.yaml 的 firewalld-boot 任务。
   roles:
     - tailscale_node
   tasks:

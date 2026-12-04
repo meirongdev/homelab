@@ -163,6 +163,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-04 | **Ansible 按机器收拢归属**：106 和 pve 的宿主 OS 只归 `proxmox/ansible`。删掉 `k8s/ansible` 里三份重复 playbook：一份会把 106 的 ARC 从 1GiB 改回 4GB，一份会降级 node_exporter；`install-updates` 不再顺带重启 worker VM ([tech-stack.md](reference/tech-stack.md)) |
 | 2026-12-04 | **Tailscale 入网 key 移出 argv**：配方从 Terraform 现取、经环境变量交给 role，节点上走 `tailscale up --auth-key=file:`；此前 key 经节点 argv 进 Loki ([tailscale-network.md](reference/tailscale-network.md)) |
 | 2026-12-04 | **删掉 `zitadel/terraform`**：只有一个 SMTP 资源、从未 apply 成功，文档却说它管用户和项目。ZITADEL 配置的唯一入口是 `zitadel/scripts` 的 REST 脚本，配置文件挪到 `zitadel/.env` ([identity.md](reference/identity.md)) |
+| 2026-12-04 | **oracle 的 firewalld 恢复运行**：它和 cloud-init 的网络阶段构成开机依赖环，11-24 那次开机被 systemd 删掉，停了 10 天。`setup-k3s` 首启后停用 cloud-init（它每次开机本就报错退出），`verify-node` 加查 firewalld 在不在运行 ([记录](records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md)) |
 
 ### 审计与清理（历史）
 

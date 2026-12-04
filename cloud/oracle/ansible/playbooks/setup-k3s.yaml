@@ -15,6 +15,41 @@
   hosts: oracle_masters
   become: true
   tasks:
+    # ☠️ firewalld 与 cloud-init 在 Ubuntu 上会构成开机依赖环（2026-12-04 查明，
+    #    docs/records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md）：
+    #    firewalld.service 是 Before=network-pre.target，但它要 D-Bus、又带默认依赖，只能排在 basic.target 之后；
+    #    cloud-init.service（网络阶段）是 After=systemd-networkd-wait-online、Before=sysinit.target。
+    #    两者同在开机事务里就成环，systemd 每次开机随机删掉环上的一个 start job：多数时候删的是 cloud-init，
+    #    2026-11-24 那次删了 firewalld，它停了 10 天没人发现。
+    #    所以关掉 cloud-init。本机首启早已完成，之后每次开机它都报错退出（至少从 2026-08 起就是
+    #    FileNotFoundError /run/net-enp0s3.conf），关掉没有功能损失。从 firewalld 这边解只能整份覆盖它的
+    #    vendor unit（drop-in 删不掉依赖），还得让它排到联网之后。新建实例不受影响：本 playbook 在 cloud-init 首启之后才跑。
+    - name: Disable cloud-init after first boot (breaks the firewalld boot ordering cycle)
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud-init.disabled
+        content: "# managed by cloud/oracle/ansible/playbooks/setup-k3s.yaml (firewalld boot ordering cycle)\n"
+        owner: root
+        group: root
+        mode: "0644"
+      register: cloud_init_disabled
+      tags: [firewalld-boot]
+
+    # 让 generator 当场重跑，cloud-init.target 立刻退出 multi-user.target；不跑也行，开机时 generator 本来就会重跑
+    - name: Re-run systemd generators
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: cloud_init_disabled.changed
+      tags: [firewalld-boot]
+
+    # firewalld 停了不会有任何告警（11-24 那次就是这样），所以显式要求 started：
+    # 再停掉时，`just check-node-drift` 会把它报成 changed。
+    - name: Ensure firewalld is enabled and running
+      ansible.builtin.systemd:
+        name: firewalld
+        enabled: true
+        state: started
+      tags: [firewalld-boot]
+
     # OCI Ubuntu 24.04 uses firewalld (nftables backend) — not UFW.
     # OCI Security List handles external ingress at the cloud level;
     # firewalld handles it at the OS level. Both must allow K3s ports.

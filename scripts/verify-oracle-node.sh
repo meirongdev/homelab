@@ -52,7 +52,10 @@ echo "dispatcher=$(systemctl is-enabled networkd-dispatcher 2>/dev/null)"
 echo "gro_script=$([ -x /etc/networkd-dispatcher/routable.d/50-tailscale-ethtool ] && echo yes || echo no)"
 echo "ipfwd=$(sysctl -n net.ipv4.ip_forward 2>/dev/null)"
 echo "guard=$({ sudo iptables -S INPUT; sudo iptables -S OUTPUT; } 2>/dev/null | grep -c 41641)"
+echo "fw_state=$(systemctl is-active firewalld 2>/dev/null)"
 echo "fw_direct=$(for p in --direct "--permanent --direct"; do for k in rules chains passthroughs; do sudo firewall-cmd $p --get-all-$k 2>/dev/null; done; done | grep -c .)"
+echo "fw_direct_xml=$(sudo grep -cE "<(rule|chain|passthrough)[ >]" /etc/firewalld/direct.xml 2>/dev/null)"
+echo "cloudinit_disabled=$([ -f /etc/cloud/cloud-init.disabled ] && echo yes || echo no)"
 echo "fwdpolicy=$(sudo iptables -S FORWARD 2>/dev/null | awk "/^-P FORWARD/{print \$3}")"
 echo "resolv_extra=$(awk "/^nameserver/{print \$2}" /run/systemd/resolve/resolv.conf 2>/dev/null | grep -vFx 169.254.169.254 | tr "\n" " ")"
 echo "dropin_dns=$(sed -n "s/^DNS=//p" /etc/systemd/resolved.conf.d/*.conf 2>/dev/null | head -1)"
@@ -85,11 +88,21 @@ if [ -n "$HOST" ]; then
   [ "$(g ipfwd)" = "1" ] && ok "net.ipv4.ip_forward = 1" || bad "ip_forward = $(g ipfwd)"
   [ "$(g guard)" -ge 2 ] 2>/dev/null && ok "递归防护规则在（iptables $(g guard) 条 41641，tailscale-no-cni-endpoint.service）" \
     || bad "递归防护缺失（$(g guard) 条）—— 可能出现 WireGuard-over-VXLAN-over-WireGuard"
+  # firewalld 停了没有任何别的信号：2026-11-24 那次开机，systemd 为打破依赖环删掉了它的启动任务，
+  # 它停了 10 天，而下面那条 direct 检查一直是绿的（见 fw_direct 的注释）。
+  # 见 records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md
+  [ "$(g fw_state)" = "active" ] && ok "firewalld 在运行" \
+    || bad "firewalld 没在运行（$(g fw_state)）—— 主机层防火墙缺位；先看 journalctl -b 里有没有 ordering cycle"
+  [ "$(g cloudinit_disabled)" = "yes" ] && ok "cloud-init 已停用（不会再和 firewalld 构成开机依赖环）" \
+    || bad "/etc/cloud/cloud-init.disabled 不在 —— 下次开机 systemd 可能又删掉 firewalld 的启动任务（setup-k3s.yaml --tags firewalld-boot）"
   # ☠️ 有任意一条 direct 配置，firewalld 每次 start/stop/reload 都会 flush iptables 全部表，
   # 连 Cilium 的 masquerade 一起清 → pod 新建出站全断 ~30min。
   # 见 records/2026-10-01-oracle-firewalld-flushes-cilium-iptables.md
-  [ "$(g fw_direct)" = "0" ] && ok "firewalld 无 direct 配置（重启/reload 不会清空 Cilium 的 iptables）" \
-    || bad "firewalld 有 $(g fw_direct) 条 direct 配置 —— 下次 firewalld 重启（needrestart 会做）将清空 Cilium masquerade 链"
+  # firewalld 没在运行时 firewall-cmd 只报错，计数会是假的 0，所以改数永久配置 direct.xml。
+  fw_direct=$(g fw_direct)
+  [ "$(g fw_state)" = "active" ] || fw_direct=$(g fw_direct_xml)
+  [ "${fw_direct:-0}" = "0" ] && ok "firewalld 无 direct 配置（重启/reload 不会清空 Cilium 的 iptables）" \
+    || bad "firewalld 有 ${fw_direct} 条 direct 配置 —— 下次 firewalld 重启（needrestart 会做）将清空 Cilium masquerade 链"
   # pod↔pod 转发靠的是 policy ACCEPT（+ Cilium 自己的 CILIUM_FORWARD 链），不是显式
   # 的 -A FORWARD ACCEPT 规则 —— 那两条 2026-08-05 已从 playbook 删除：Cilium 重建
   # FORWARD 链时必然把它们丢掉，永远无法收敛。所以这里只查 policy。

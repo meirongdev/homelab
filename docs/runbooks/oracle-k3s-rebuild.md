@@ -70,6 +70,10 @@ kubectl --context oracle-k3s get nodes    # 应 Ready
 
 `setup-k3s.yaml` 会一并装好：firewalld 放行（K3s/Cilium 端口 + 10.52/10.53 CIDR 信任）、
 Gateway API CRD v1.2.1（standard channel）、`fs.inotify.max_user_instances=8192`（当年 falco 因默认 128 被占满而 CrashLoop，其它 inotify 重度 pod 同样需要）。
+它还会停用 cloud-init（建 `/etc/cloud/cloud-init.disabled`）并确保 firewalld 在运行：这两者在 Ubuntu 上会构成开机依赖环，
+systemd 每次开机随机删掉其中一个（[records/2026-12-04](../records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md)）。
+⚠️ 新镜像是否默认启用 firewalld 没核实过。如果首启后 SSH 进不去、或 user_data 没生效，先在串行控制台看
+`journalctl -b | grep -i 'ordering cycle'`：首启撞上这个环时，被删的可能是 cloud-init 的网络阶段。
 ⚠️ 不要改 playbook 里 `disable: traefik` 那段：Gateway API CRD 由 playbook 独立安装，
 让 traefik 托管会在 k3s 重启时级联删 CRD、路由全断（2026-06-04 踩过）。
 
