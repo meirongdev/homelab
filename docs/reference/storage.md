@@ -51,6 +51,8 @@
   `-s 192.168.50.0/24 -d 192.168.50.0/24 -j RETURN`，之后 pve 显示为 `.4`。这条规则不归仓库管，路由器重启就没了，所以导出规则别只认 `.4`。
   worker VM（`.107`）挂在 106 自己的网桥上，不经路由器，一直是真实地址。核对：106 上 `tcpdump -nn -c1 -i vmbr0 'tcp dst port 9'`，
   同时在 pve 上 `timeout 3 bash -c 'echo > /dev/tcp/192.168.50.106/9'`，源地址是 `.1` 就说明规则没了。
+  路由器的 SSH 平时关着（2026-12-04 起）。要重加规则：在路由器网页的访问控制页临时勾上 SSH 的 LAN，登进去执行
+  `iptables -t nat -I POSTROUTING 1 -s 192.168.50.0/24 -d 192.168.50.0/24 -j RETURN`，用完再取消勾选。
 - 将来再引入 NFS 时的故障签名：服务端挂起时节点 load 飙到数千、containerd 报
   `failed to reserve container name`。修 NFS，不是修 containerd。
 
