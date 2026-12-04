@@ -37,6 +37,7 @@
 | 24 | **Cilium 网络策略翻 enforce**（2026-11-10 起 audit） | 两集群 22 条 CNP 已上线，仍是全局 audit（只记录不拦截），已过最早翻 enforce 日（homelab 11-18、oracle 11-19）。2026-12-02 核对：近 7 天的 audit 判决都有解释。⚠️ audit 期间 readlist 的零出口与 argocd 的 4 条 NetworkPolicy 也只记录，方案按「约 8 天」接受了这个代价，实际已 3 周。翻之前按方案 §7.4 逐项核，先 homelab 后 oracle；不变的结论是**不做集群级默认拒绝**（[方案](plans/2026-11-10-cilium-network-policy.md)） |
 | 25 | **Tailscale ACL 收紧**（2026-11-11 设计，未实施） | 现行 ACL 是服务器节点 `*:*`。改成 7 条 grant + policy tests，`k8s-node` 不能打 tag 所以按 IP 点名；与 #24 互补，管节点本身和没进护栏的 ns（[方案](plans/2026-11-11-tailscale-acl-tightening.md)） |
 | 26 | **平台凭据动态化**（2026-12-04 起） | apps-pg 之外还有几把高权限、永不过期的平台凭据：夜备 SSH key 实际能登 106 的 root shell、夜备的 periodic Vault token、oracle 上 ArgoCD 持有的 homelab cluster-admin token。A 106 收口为 sftp-only 的 `restic` 用户、B 快照 token 改 SA 登录、C ArgoCD token 改 Vault 每 24h 签发，12-04 已切换，待 12-05 跨过期边界复验；之后是 D 夜备 SSH 证书、E k3s 引导 token、F 人员 kubectl OIDC、G 零散项（[方案](plans/2026-12-04-dynamic-platform-credentials.md)） |
+| 27 | **oracle 的 firewalld 自 2026-11-24 起没在运行**（2026-12-04 发现） | 11-24 重启时 systemd 报开机依赖环（`network-pre.target` → firewalld → polkit → basic → sysinit → cloud-init → networkd-wait-online → networkd → `network-pre.target`），删掉了 firewalld 的启动任务；11-10 那次开机还正常，是期间的包更新引入的，不解开每次重启都会丢。暴露面没变大（OCI Security List 对公网只放 22/tcp、41641/udp、ICMP），少的是主机这一层。☠️ 解开之前**别在 oracle 上重跑 `setup-tailscale`**：role 的 firewalld 任务会离线改完配置，再由 `state: reloaded` 把它直接 start。要定的：修环后是否恢复运行，恢复前要不要先按 [security.md](reference/security.md) 第 6 条收 `public` zone 的端口 |
 
 ### 已知问题（不阻塞，无人认领）
 
