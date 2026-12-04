@@ -12,6 +12,8 @@ resources:
   # 博客访问量长期表的 dump 凭据（2026-09-07，同样拆开 + optional，见文件头）
   - blogstats-external-secret.yaml
   - pg-dynamic-creds.yaml
+  # 拍 Vault 快照用的 SA：每晚现登录，取代 KV 里的 periodic token（2026-12-04）
+  - vault-snapshot-sa.yaml
   - backup-script.yaml
   # 月度恢复演练（2026-08-13）：真恢复 + 跑判据，把"备份在跑"升级成"备份被证明能恢复"。
   # 只在 homelab 侧有一份 —— 它读的是同一个 106 仓库，一次演练同时覆盖两个集群的快照。

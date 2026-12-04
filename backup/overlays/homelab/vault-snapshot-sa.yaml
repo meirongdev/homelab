@@ -1,0 +1,10 @@
+# homelab 夜备拍 Vault raft 快照用的身份（2026-12-04，docs/plans/2026-12-04-dynamic-platform-credentials.md 阶段 B）。
+# CronJob 以它的 projected token（audience vault，600s）登录 Vault 的 kubernetes/ 挂载，role backup-snapshot
+# （vault/terraform/kubernetes-auth.tf），拿到一枚 15 分钟的 token。此前用的是存在 KV 里、永不过期的 periodic token。
+# 不自动挂默认 token：Pod 只拿到 cronjob-patch.yaml 里那份 audience=vault 的 token。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: restic-backup
+  namespace: backup
+automountServiceAccountToken: false

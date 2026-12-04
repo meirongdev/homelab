@@ -23,3 +23,18 @@ resource "vault_kubernetes_auth_backend_role" "eso" {
   token_policies                   = [vault_policy.eso.name]
   token_ttl                        = 3600
 }
+
+# homelab 夜备拍 raft 快照（plan 2026-12-04 阶段 B）：CronJob 用自己的 SA 每晚现登录，token 15 分钟。
+# 取代 secret/homelab/restic 里那枚 period 720h、每晚 renew-self 的 orphan token（永不过期，吊销 root 也带不走它）。
+# audience `vault`：Pod 挂的 projected token 只对 Vault 有效，拿去打 apiserver 不认。
+# 不领租约，所以没有「登录 token TTL ≥ 凭据 TTL」那条约束；快照是脚本第 1 步，15 分钟足够。
+resource "vault_kubernetes_auth_backend_role" "backup_snapshot" {
+  backend                          = vault_auth_backend.kubernetes.path
+  role_name                        = "backup-snapshot"
+  bound_service_account_names      = ["restic-backup"]
+  bound_service_account_namespaces = ["backup"]
+  audience                         = "vault"
+  token_policies                   = [vault_policy.backup.name]
+  token_ttl                        = 900
+  token_max_ttl                    = 900
+}

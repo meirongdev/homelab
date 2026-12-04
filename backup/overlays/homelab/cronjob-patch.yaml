@@ -13,6 +13,9 @@ spec:
       activeDeadlineSeconds: 7200
       template:
         spec:
+          # 拍 Vault 快照用这个 SA 现登录（vault-snapshot-sa.yaml）。它不自动挂默认 token，
+          # 下面 vault-token 卷是唯一的一份，audience 只有 vault。
+          serviceAccountName: restic-backup
           containers:
             - name: backup
               resources:
@@ -24,7 +27,15 @@ spec:
                 - { name: creds-blogstats, mountPath: /creds-blogstats, readOnly: true }
                 # apps-pg 全部租户库的 pg_dump 凭据（Vault 动态凭据，2c–2f 段，pg-dynamic-creds.yaml）
                 - { name: creds-pg, mountPath: /creds-pg, readOnly: true }
+                - { name: vault-token, mountPath: /var/run/secrets/vault, readOnly: true }
           volumes:
+            - name: vault-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: vault
+                      expirationSeconds: 600
+                      path: token
             - name: creds-open-notebook
               secret:
                 secretName: open-notebook-surreal
