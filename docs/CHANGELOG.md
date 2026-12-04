@@ -188,3 +188,5 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-09-19 | **换栈收尾三件事**：① 网关兜底链从 08-01 落地起没生效过（`fallbacks` 放错位置，LiteLLM 只认顶层 `router_settings`）② key 白名单不约束兜底跳转，窄 key 不必为兜底放宽 ③ Open Notebook 删死条目，判据是直查 SurrealDB ([网关坑 A/A2](reference/litellm-gateway.md) · [决策修订](decisions/litellm-llm-gateway.md) · [Open Notebook](reference/open-notebook.md)) |
 | 2026-12-02 | **ZITADEL 孤儿 OIDC 应用 `bifrost-admin` 删除**：旧 LLM 网关的 oauth2-proxy 用的，网关 08-08 退役后还留着能用的 client 凭据。删前核实无人引用（仓库、两集群工作负载、Vault 都没有；回调页 404），删后 authorize 返回 `App.NotFound` ([identity.md](reference/identity.md)) |
 | 2026-12-02 | **Vault 孤儿路径再清两条**：`homelab/litellm-nvidia`（10-04 删 NVIDIA 路由时 Vault 里的 key 漏删了）与 `homelab/github`（03-08 写入的 PAT，无任何引用，疑为 image-updater 遗留）。全部 KV 路径逐条对过仓库引用，剩下的都有消费方。⚠️ 两把凭据还要在提供方吊销 |
+| 2026-12-04 | **pve-1 删掉闲置的 `mr` 账号**：手工建的，不归任何 playbook；带舰队公钥、无 sudo，7 月后没人登录过，但它的 uid 1000 经 NFS（`no_all_squash`）就是 106 上 `/storage/backups` 的属主。106 上的同名账号归 `storage-playbook`，没动 |
+| 2026-12-04 | **`secret/homelab/restic` 删掉 5 个无消费方的键**（v4）：`repo_url_*` / `repo_host_*` 四个，外加 `ssh_private_key`，它和在用的 `ssh_private_key_b64` 是同一把 key 的未编码副本。两集群 ESO 重同步后 Secret 哈希不变 |
