@@ -63,5 +63,5 @@ vzdump-worker:
 
 # ⛔ 实验田 k3s-exp 已退役（2026-08-13）：同一台 VM 改以 `k8s-worker-106` 入编
 #    homelab 集群，两者互斥。原 exp-k3s / exp-kubeconfig / exp-tunnel 三条配方随之删除。
-#    现在的入编流程在 k8s/ansible/：`just setup-tailscale-worker <key>` + `just join-worker`。
+#    现在的入编流程在 k8s/ansible/：`just setup-tailscale-worker` + `just join-worker`。
 #    决策：docs/decisions/storage106-as-homelab-worker.md

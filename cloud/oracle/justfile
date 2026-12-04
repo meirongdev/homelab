@@ -30,9 +30,9 @@ apply-panic-on-oops-guard *args:
 fetch-kubeconfig:
     cd ansible && just fetch-kubeconfig
 
-# Install Tailscale on the node (requires authkey)
-setup-tailscale authkey:
-    cd ansible && just setup-tailscale {{authkey}}
+# Install Tailscale on the node（入网 key 由配方现取，见 ansible/justfile）
+setup-tailscale reregister="false":
+    cd ansible && just setup-tailscale {{reregister}}
 
 # ─── Cilium CNI ─────────────────────────────────────────────────
 

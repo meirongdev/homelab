@@ -108,14 +108,38 @@
     state: reloaded
   when: tailscale_firewalld_trusted | bool
 
+# ☠️ 入网 key 不进 argv：节点上的 Tetragon 把进程 argv 送进 Loki。key 写进 /run 下只有 root 能读的
+# 临时文件，`tailscale up --auth-key=file:<路径>` 只看得到路径，用完即删（tmpfs，重启也不留）。
 - name: Join tailnet with subnet routes
-  ansible.builtin.command: >
-    tailscale up
-    --advertise-routes={{ tailscale_advertise_routes }}
-    --accept-routes
-    {{ tailscale_up_extra_args }}
-    --authkey={{ tailscale_authkey }}
-  changed_when: true
+  block:
+    - name: Require an auth key
+      ansible.builtin.assert:
+        that: tailscale_authkey | length > 0
+        fail_msg: "没有入网 key：用 just setup-tailscale 跑（配方从 tailscale/terraform 现取），或导出 TS_AUTHKEY"
+        quiet: true
+
+    - name: Stage the auth key in a root-only file
+      ansible.builtin.copy:
+        dest: "{{ tailscale_authkey_file }}"
+        content: "{{ tailscale_authkey }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: tailscale up
+      ansible.builtin.command: >
+        tailscale up
+        --advertise-routes={{ tailscale_advertise_routes }}
+        --accept-routes
+        {{ tailscale_up_extra_args }}
+        --auth-key=file:{{ tailscale_authkey_file }}
+      changed_when: true
+  always:
+    - name: Remove the staged auth key
+      ansible.builtin.file:
+        path: "{{ tailscale_authkey_file }}"
+        state: absent
 
 - name: Add static routes for peer cluster pod CIDRs via Tailscale
   ansible.builtin.command: >

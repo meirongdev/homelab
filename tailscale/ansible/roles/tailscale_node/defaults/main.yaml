@@ -23,3 +23,8 @@ tailscale_firewalld_trusted: false
 
 # 节点曾注册过导致 tailscale up 挂起时，置 true 清状态重注册
 tailscale_force_reregister: false
+
+# 入网 key 从控制机的环境变量 TS_AUTHKEY 读（just setup-tailscale 从 tailscale/terraform 现取后导出），
+# 不经 `-e` 传：那样 key 会出现在 ansible-playbook 的 argv 里。在节点上只落进下面这个临时文件，用完即删。
+tailscale_authkey: "{{ lookup('ansible.builtin.env', 'TS_AUTHKEY') }}"
+tailscale_authkey_file: /run/tailscale-authkey

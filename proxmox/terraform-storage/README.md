@@ -25,7 +25,7 @@ cd ../ansible && just storage-arc-limit    # 若 ARC 还没降到 2G（apply VM 
 
 # 以下在 k8s/ansible/ —— 原 proxmox/ansible 的 exp-k3s/exp-kubeconfig 已随实验田退役
 cd ../../k8s/ansible
-just setup-tailscale-worker "$(cd ../../tailscale/terraform && just homelab-worker-authkey)"
+just setup-tailscale-worker    # 入网 key 由配方从 tailscale/terraform 现取
 just join-worker
 ```
 

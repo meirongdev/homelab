@@ -4,7 +4,7 @@
 # 两者互斥：同一台机不能既跑 k3s server 又当别的集群的 agent。
 # 现行决策见 docs/decisions/storage106-as-homelab-worker.md。
 #
-# ⚠️ 前置：必须先跑 `just setup-tailscale-worker <key>`。不是为了连通性（LAN 路由
+# ⚠️ 前置：必须先跑 `just setup-tailscale-worker`。不是为了连通性（LAN 路由
 #    已够），而是为了 **MTU 一致性** —— 见下面 ③。
 #
 # ☠️ 与控制面（setup-k3s.yaml）不同、抄错会静默失效的四处：

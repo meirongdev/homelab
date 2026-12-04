@@ -10,7 +10,7 @@
 > 数据一律从 restic 恢复（见 [backup-recovery.md](backup-recovery.md)），
 > 无更早状态可退。注豁免。
 >
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 > Status: 生效 SOP
 
 ## 现状（一句话）
@@ -77,7 +77,7 @@ Gateway API CRD v1.2.1（standard channel）、`fs.inotify.max_user_instances=81
 
 ```bash
 cd cloud/oracle
-just setup-tailscale <authkey>    # 加入 tailnet + 只广播自身 VCN IP /32（10.0.0.26/32，VXLAN 外层目的；Pod CIDR 不广播）
+just setup-tailscale             # 入网 key 由配方从 tailscale/terraform 现取；加入 tailnet + 只广播自身 VCN IP /32（10.0.0.26/32，VXLAN 外层目的；Pod CIDR 不广播）
 ```
 
 验证：homelab 上 `tailscale status` 能看到 `100.107.166.37`。

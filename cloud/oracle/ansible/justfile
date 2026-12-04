@@ -19,8 +19,14 @@ cleanup-k3s:
       -a "k3s-uninstall.sh" --private-key ~/.ssh/vgio
 
 # 安装 Tailscale daemon 并加入 tailnet，只通告本节点 VCN IP 10.0.0.26/32（Pod CIDR 不通告）
-# 用法: just setup-tailscale <authkey>
-setup-tailscale authkey:
+# 入网 key 从 tailscale/terraform 现取、经环境变量 TS_AUTHKEY 交给 role，不进任何 argv（节点上的
+# Tetragon 把 argv 送进 Loki）。key 是一次性的，用过之后先在 tailscale/terraform 里换一枚新的。
+# 节点曾注册过、tailscale up 挂住时：just setup-tailscale true（清旧状态重注册）
+setup-tailscale reregister="false":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    TS_AUTHKEY="$(just --justfile ../../../tailscale/terraform/justfile oracle-authkey)"
+    export TS_AUTHKEY
     ansible-playbook playbooks/setup-tailscale.yaml \
-      -e "tailscale_authkey={{ authkey }}" \
+      -e "tailscale_force_reregister={{ reregister }}" \
       --private-key ~/.ssh/vgio

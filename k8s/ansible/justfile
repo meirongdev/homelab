@@ -30,20 +30,31 @@ remove-kubeconfig:
     kubectl config delete-context k3s-homelab || true
     @echo "✅ Removed k3s-homelab configuration from ~/.kube/config"
 
-# Install Tailscale daemon and join tailnet; advertises nothing (k8s-node must not advertise its own /32)
-# Usage: just setup-tailscale <authkey>
-setup-tailscale authkey:
+# 入网 key 由下面两条配方从 tailscale/terraform 现取、经环境变量 TS_AUTHKEY 交给 role，不进任何 argv
+# （此前是 `just setup-tailscale <key>` → `-e tailscale_authkey=…` → 节点上 `tailscale up --authkey=…`，
+# 最后一段进了 Tetragon → Loki）。key 是一次性的，用过之后要先在 tailscale/terraform 里换一枚新的。
+# 节点曾注册过、tailscale up 挂住时传 true：清掉旧状态重注册。
+
+# 给控制面 k8s-node 装 Tailscale 并入网；不通告任何路由（k8s-node 绝不能通告自己的 /32）
+setup-tailscale reregister="false":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    TS_AUTHKEY="$(just --justfile ../../tailscale/terraform/justfile homelab-authkey)"
+    export TS_AUTHKEY
     ansible-playbook playbooks/setup-tailscale.yaml \
-      -e "tailscale_authkey={{ authkey }}" \
+      --limit k8s_masters \
+      -e "tailscale_force_reregister={{ reregister }}" \
       --private-key ~/.ssh/vgio
 
-# 只给 106 上的 worker 装 Tailscale（控制面已装；本配方 --limit 到 worker 避免误动 prod）
-# 密钥: cd ../../tailscale/terraform && just homelab-worker-authkey
-# Usage: just setup-tailscale-worker <authkey>
-setup-tailscale-worker authkey:
+# 只给 106 上的 worker 装 Tailscale（--limit 到 worker，避免误动控制面）
+setup-tailscale-worker reregister="false":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    TS_AUTHKEY="$(just --justfile ../../tailscale/terraform/justfile homelab-worker-authkey)"
+    export TS_AUTHKEY
     ansible-playbook playbooks/setup-tailscale.yaml \
       --limit k8s_workers \
-      -e "tailscale_authkey={{ authkey }}" \
+      -e "tailscale_force_reregister={{ reregister }}" \
       --private-key ~/.ssh/vgio
 
 # 把 106 上的 VM 以 agent 身份加入本集群（先跑 setup-tailscale-worker，见剧本头 ③/③b）

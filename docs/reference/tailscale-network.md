@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 > Status: 生效事实
 
 ## 速览
@@ -360,15 +360,14 @@ kubectl --context <ctx> -n kube-system rollout restart deploy/clustermesh-apiser
 cd tailscale/terraform
 just apply   # 生成新密钥，已在线的节点不受影响
 
-# 只有节点被注销时才需要在节点上重跑
+# 只有节点被注销时才需要在节点上重跑。配方自己从 tailscale/terraform 取 key，经环境变量交给 role，
+# 节点上只落进 /run 下的临时文件（`tailscale up --auth-key=file:…`），任何一层的 argv 里都没有 key
 cd k8s/ansible
-just setup-tailscale $(cd ../../tailscale/terraform && just homelab-authkey)
-
-cd k8s/ansible   # worker 用单独一把 key
-just setup-tailscale-worker $(cd ../../tailscale/terraform && just homelab-worker-authkey)
+just setup-tailscale          # k8s-node
+just setup-tailscale-worker   # worker 用单独一把 key
 
 cd cloud/oracle/ansible
-just setup-tailscale $(cd ../../../tailscale/terraform && just oracle-authkey)
+just setup-tailscale
 ```
 
 ## Troubleshooting
@@ -380,10 +379,10 @@ just setup-tailscale $(cd ../../../tailscale/terraform && just oracle-authkey)
    just tf import -var="tailscale_oauth_client_id=$TAILSCALE_OAUTH_CLIENT_ID" \
      -var="tailscale_oauth_client_secret=$TAILSCALE_OAUTH_CLIENT_SECRET" tailscale_acl.main acl
    ```
-2. **`tailscale up --authkey=...` 无输出挂住**，`tailscale status` 报 `node nodekey:... already exists`：旧 key
+2. **`tailscale up` 无输出挂住**，`tailscale status` 报 `node nodekey:... already exists`：旧 key
    还注册在控制面上，新 auth key 盖不掉。清本地状态当新设备注册：
-   `cd k8s/ansible && ansible-playbook playbooks/setup-tailscale.yaml -e tailscale_authkey=<key> -e tailscale_force_reregister=true --private-key ~/.ssh/vgio`
-   （`just setup-tailscale` 只收一个参数，带不上 `-e`；oracle 在 `cloud/oracle/ansible` 下同样写法），等价于节点上
+   `cd k8s/ansible && just setup-tailscale true`（worker 是 `just setup-tailscale-worker true`；oracle 在
+   `cloud/oracle/ansible` 下同样写法），等价于节点上
    `systemctl stop tailscaled && rm -rf /var/lib/tailscale && systemctl start tailscaled` 后重跑 `tailscale up`。
 3. **`tailscale up` 被中断，`--accept-routes` 没生效**（`AllowedIPs` 有对端路由，`ip route show table 52` 没有）：
    在该节点上 `tailscale set --accept-routes`。

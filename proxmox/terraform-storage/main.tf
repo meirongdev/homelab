@@ -10,7 +10,7 @@
 # 定位与历史：
 #   · 内存分配的历次调整见 variables.tf 的 vm_memory 注释
 #   · 现行决策 docs/decisions/storage106-as-homelab-worker.md
-#   · 入编流程在 k8s/ansible/：`just setup-tailscale-worker <key>` + `just join-worker`
+#   · 入编流程在 k8s/ansible/：`just setup-tailscale-worker` + `just join-worker`
 #   · 备份：worker 侧 restic 夜备（backup/overlays/homelab/worker-cronjob.yaml）
 #     + 106 上的整机周备 vzdump（proxmox/ansible `just vzdump-worker`）
 #
