@@ -160,6 +160,9 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-04 | **夜备 key 不再能登 106 的 root shell**：106 新建只许 sftp、chroot 在 `/srv/restic`（bind mount 仓库）的 `restic` 用户，四份夜备脚本改用它，root 的 `authorized_keys` 删掉夜备 key。key 泄漏最坏是删仓库，有 sanoid 快照兜底 ([方案](plans/2026-12-04-dynamic-platform-credentials.md)) |
 | 2026-12-04 | **夜备 Vault 快照 token 改为 SA 现登录**：CronJob 用 audience `vault` 的 projected token 登 `kubernetes/` 换 15 分钟 token，拍完 revoke-self；KV 里那枚 period 720h、等于永不过期的 orphan token 已吊销 ([方案](plans/2026-12-04-dynamic-platform-credentials.md)) |
 | 2026-12-04 | **ArgoCD 纳管 homelab 的 token 改由 Vault 现签**：Kubernetes secrets 引擎给 `argocd-manager` 签 24h 绑定 token，oracle 的 ESO 每 8h 领一枚；旧的不过期 token Secret 已删（实测 401）。只给现成 SA 签，Vault 没有造 cluster-admin 的权限 ([方案](plans/2026-12-04-dynamic-platform-credentials.md)) |
+| 2026-12-04 | **Ansible 按机器收拢归属**：106 和 pve 的宿主 OS 只归 `proxmox/ansible`。删掉 `k8s/ansible` 里三份重复 playbook：一份会把 106 的 ARC 从 1GiB 改回 4GB，一份会降级 node_exporter；`install-updates` 不再顺带重启 worker VM ([tech-stack.md](reference/tech-stack.md)) |
+| 2026-12-04 | **Tailscale 入网 key 移出 argv**：配方从 Terraform 现取、经环境变量交给 role，节点上走 `tailscale up --auth-key=file:`；此前 key 经节点 argv 进 Loki ([tailscale-network.md](reference/tailscale-network.md)) |
+| 2026-12-04 | **删掉 `zitadel/terraform`**：只有一个 SMTP 资源、从未 apply 成功，文档却说它管用户和项目。ZITADEL 配置的唯一入口是 `zitadel/scripts` 的 REST 脚本，配置文件挪到 `zitadel/.env` ([identity.md](reference/identity.md)) |
 
 ### 审计与清理（历史）
 

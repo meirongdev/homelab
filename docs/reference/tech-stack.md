@@ -1,6 +1,6 @@
 # Tech Stack — 技术栈全景
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 > Status: 生效事实
 >
 > 这套系统由哪些技术组成、每个是干什么的、为什么是它、配置和版本钉在哪。
@@ -60,8 +60,16 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 
 | 组件 | 是什么 · 在这里的特殊之处 |
 |------|------|
-| **Terraform** | 声明式管理 VM、DNS、Tunnel、Tailscale ACL。多个独立 root（`find . -name '*.tf'` 现查），互不共享 state；state 在 R2，入口一律 `just`（[terraform-state.md](terraform-state.md)） |
+| **Terraform** | 声明式管理有 API 的资源：VM、OCI 网络、DNS、Tunnel、WAF、Tailscale ACL、Vault 的认证与引擎。多个独立 root（`find . -name '*.tf'` 现查），互不共享 state；state 在 R2，入口一律 `just`（[terraform-state.md](terraform-state.md)）。ZITADEL 例外：gRPC 写操作过不了 Cloudflare edge，走 `zitadel/scripts` 的 REST 脚本 |
 | **Ansible** | 管理机器内部（K3s、内核参数、Tailscale）。Terraform 造壳，Ansible 装内容 |
+
+两条边界（2026-12-04 收拢时定下，违反过、出过冲突）：
+
+- **Ansible 按机器归属，不按用途。** 物理宿主（`pve`、`storage-106`）的 OS 只归 `proxmox/ansible`；k3s 节点 VM
+  的内部只归 `k8s/ansible` / `cloud/oracle/ansible`。一台机器只在一个 inventory 里出现。此前 106 同时挂在两个
+  inventory 下，两份 playbook 把同一个 `zfs.conf` 写成 1GiB 和 4GB、同一个 node_exporter unit 钉两个版本。
+- **一次性或短期凭据不经 argv 传。** Tailscale 入网 key 目前仍是 Terraform 资源（一次性、90 天），但只经环境变量
+  和 `/run` 下的临时文件交给节点；改为用时现签见 [平台凭据 plan 阶段 G](../plans/2026-12-04-dynamic-platform-credentials.md)。
 | **just** | 任务运行器。根 `justfile` 用 `mod` 聚合子 justfile，文档不抄命令表 |
 
 ### 3.3 集群运行时
