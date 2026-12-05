@@ -68,11 +68,13 @@ curl -s https://llm.meirong.dev/v1/models \
 > ⚠️ **2026-11-15 改名**：DGX 上的模型换成了 DeepSeek-V4.1，模型名从 `qwen3.8-flash-next-tp2` 改为
 > **`DeepSeek-V4.1-Flash-1017`**（带 `custom_dgx/` 前缀的那个同理）。旧名 `qwen3.8-flash-next-tp2` 暂时保留为兼容名，照常可用；
 > 有空时请把客户端配置里的模型名换成新的（带 `custom_dgx/` 前缀的旧名已停用）。
+>
+> ⚠️ **2026-12-05 改名**：Mac Studio 的模型名从 `studio/qwen3.8-27b` 改为 **`studio/main`**，以后 Studio 换模型这个名字不再变。旧名暂时保留，照常可用，有空时请换成新名。想知道某次请求实际是哪个模型，看响应头 `x-litellm-model-name`；想知道一个名字背后是什么模型，用自己的 key 调 `GET /v1/model/info`，看 `litellm_params.model`。
 
 | 模型名（调用时填写的 ID） | 物理承载硬件 | 吞吐速度 (tok/s) | 上下文窗口 | 适用场景与推荐 |
 |---|---|---|---|---|
 | **`DeepSeek-V4.1-Flash-1017`**（默认推荐）| DGX 双机 TP=2（2026-11-15 起） | **~69**（单流） | 262k | **日常写代码、Agent 多轮工具调用、日常快速问答**。首字约 0.35 秒，推荐作为首选模型。⚠️ 同时只处理 4 路请求，多开并发会排队。 |
-| **`studio/qwen3.8-27b`** | Mac Studio M5 Max (128G 统一内存)；2026-12-05 起实际跑 Qwen4-35B-A3B，名字不变 | **~80**（短提示） | 262k | **复杂架构设计、深度逻辑推理、长文本深度归纳、图片/视觉多模态输入**。参数规模更大，逻辑更强。 |
+| **`studio/main`** | Mac Studio M5 Max (128G 统一内存)；当前是 Qwen4-35B-A3B | **~80**（短提示） | 262k | **复杂架构设计、深度逻辑推理、长文本深度归纳、图片/视觉多模态输入**。参数规模更大，逻辑更强。 |
 
 ---
 
@@ -128,7 +130,7 @@ export OPENAI_API_KEY="<你的 key>"
 export OPENAI_MODEL="DeepSeek-V4.1-Flash-1017"   # 日常极速编程
 
 # 若需切换为 27B 深度推理模型：
-# export OPENAI_MODEL="studio/qwen3.8-27b"
+# export OPENAI_MODEL="studio/main"
 
 qwen
 ```
@@ -160,7 +162,7 @@ qwen --openai-base-url "https://llm.meirong.dev/v1" \
         "baseUrl": "https://llm.meirong.dev/v1"
       },
       {
-        "id": "studio/qwen3.8-27b",
+        "id": "studio/main",
         "name": "Qwen 3.8 27B (Mac Studio)",
         "baseUrl": "https://llm.meirong.dev/v1"
       }
@@ -221,7 +223,7 @@ export LLM_KEY="<你的 key>"
 codex --profile litellm
 
 # 也可以通过命令行参数动态切换模型：
-# codex --profile litellm -m studio/qwen3.8-27b
+# codex --profile litellm -m studio/main
 ```
 
 ---
@@ -235,7 +237,7 @@ codex --profile litellm
 magpie provider add homelab https://llm.meirong.dev/v1 --key "<你的 key>" --type openai
 
 # 创建路由组（DGX 主力优先，Mac Studio 兜底）
-magpie group add qwen models=homelab/DeepSeek-V4.1-Flash-1017,homelab/studio/qwen3.8-27b routing=order
+magpie group add qwen models=homelab/DeepSeek-V4.1-Flash-1017,homelab/studio/main routing=order
 
 # 连通性测试
 magpie provider test homelab
@@ -275,12 +277,12 @@ print(resp.choices[0].message.content)
 
 ### 4.2 思考（推理）模式控制
 
-`studio/qwen3.8-27b` 及自托管模型默认开启推理思考：
+`studio/main` 及自托管模型默认开启推理思考：
 
 ```python
 # 1. 深度思考场景：保留思考，max_tokens 必须预留充分
 resp_deep = client.chat.completions.create(
-    model="studio/qwen3.8-27b",
+    model="studio/main",
     messages=[{"role": "user", "content": "分析分布式系统中使用两阶段提交有哪些劣势？"}],
     max_tokens=2048,  # 留足思考与正文配额
 )
@@ -290,7 +292,7 @@ print("回答:", resp_deep.choices[0].message.content)
 
 # 2. 极速场景：显式关闭思考，消除延迟
 resp_fast = client.chat.completions.create(
-    model="studio/qwen3.8-27b",
+    model="studio/main",
     messages=[{"role": "user", "content": "17 乘以 23 等于多少？直接输出数字。"}],
     max_tokens=64,
     extra_body={"chat_template_kwargs": {"enable_thinking": False}},
@@ -322,7 +324,7 @@ print()
 
 ### 4.4 图片视觉输入
 
-`studio/qwen3.8-27b` 支持视觉理解，图片需以 base64 Data URL 内联传输：
+`studio/main` 支持视觉理解，图片需以 base64 Data URL 内联传输：
 
 ```python
 import base64
@@ -331,7 +333,7 @@ with open("photo.png", "rb") as f:
     b64 = base64.b64encode(f.read()).decode("utf-8")
 
 resp = client.chat.completions.create(
-    model="studio/qwen3.8-27b",
+    model="studio/main",
     messages=[{
         "role": "user",
         "content": [
@@ -352,7 +354,7 @@ print(resp.choices[0].message.content)
 
 在开启流式输出的前提下，自托管节点实测基准速度如下：
 - **`DeepSeek-V4.1-Flash-1017`**：单流约 69 tok/s，首字延迟（TTFT）约 0.35 秒（2026-11-15 关思考实测）。
-- **`studio/qwen3.8-27b`**：短提示约 80 tok/s；长提示词预处理约 3300 tok/s（4.7 万 token 约 14 秒，2026-12-05 实测）。
+- **`studio/main`**：短提示约 80 tok/s；长提示词预处理约 3300 tok/s（4.7 万 token 约 14 秒，2026-12-05 实测）。
 
 ---
 

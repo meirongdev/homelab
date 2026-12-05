@@ -28,7 +28,7 @@ CTX = 262144
 # 三台完全一致。第一条是默认：网关上的自动降级别名（DGX → Studio → M2），另两条是指名某台。
 MODELS = [
     ("DeepSeek-V4.1-Flash-1017", "DeepSeek-V4.1-Flash-1017（网关：DGX → Studio → M2 自动降级）"),
-    ("studio/qwen3.8-27b", "Qwen3.8-27B（网关，指名 Mac Studio）"),
+    ("studio/main", "Mac Studio 当前主力（网关，指名 Mac Studio；实际模型看响应头 x-litellm-model-name）"),
     ("mac/ornith", "Ornith-1.5-35B-A3B（网关，指名 M2）"),
 ]
 # 网关自己会降级，客户端没必要再重试 8 次：上游真全挂时，8 次指数退避会让每个请求先卡约 35 秒才报错。
@@ -40,7 +40,7 @@ CODEX_BASE_KEYS = {"model": '"gpt-6-luna"', "model_reasoning_effort": '"xhigh"'}
 #    11 次 Responses 请求无一带档位）。见 docs/reference/litellm-upstreams.md「推理档位经网关」。
 CODEX_PROFILES = {  # profile 名 → (网关别名, reasoning_effort)
     "litellm": ("DeepSeek-V4.1-Flash-1017", "high"),
-    "studio": ("studio/qwen3.8-27b", "high"),
+    "studio": ("studio/main", "high"),
     "mac": ("mac/ornith", "high"),
 }
 # 直连上游的旧 profile：DGX 直连、DGX 单机实验端点、M2 直连、本机 OMLX。信任记录并进 litellm。

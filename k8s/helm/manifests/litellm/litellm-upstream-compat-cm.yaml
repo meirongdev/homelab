@@ -61,7 +61,7 @@ data:
     pre_call_hook 在选 deployment 之前跑，只能按**组**取声明，而且跑在 key 级 `aliases` 之后：
     LiteLLM 1.103.1 的 `common_processing_pre_call_logic` 先在 `add_litellm_data_to_request` 里套
     aliases（`_update_model_if_key_alias_exists`，L2021 再套一次），L2122 才调 pre_call_hook。带
-    aliases 的内部 key 读到的是改道组 `homelab/qwen3.8-27b`，DGX 在那组是第 2 级，组级声明只能二选一：
+    aliases 的内部 key 读到的是改道组 `homelab/studio-first`，DGX 在那组是第 2 级，组级声明只能二选一：
     不加，降到 DGX 时 400 → 再降 M2；加了，连发给 Studio（第 1 级）的请求也一起改写。按 deployment
     改写两头都对，也不再有「兜底到别的组沿用同一份已改写请求」这条隐含规则。
 

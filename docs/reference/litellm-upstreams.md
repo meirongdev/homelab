@@ -45,15 +45,15 @@ DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名�
   所以**任何**档位错误都会被吞。
   调参数用带前缀的别名。机制见 [litellm-gateway.md](litellm-gateway.md)「自动降级」，Qwen 栈上的实例见坑 E。
 
-## Mac Studio 上游：`studio/qwen3.8-27b`
+## Mac Studio 上游：`studio/main`
 
 | | |
 |---|---|
-| 别名 → 上游 | `studio/qwen3.8-27b` → `openai/Qwen__Qwen4-35B-A3B` @ `100.98.220.75:8000/v1`（2026-12-05 起；此前是 `Qwen3.8-27B-MLX-4bit`）。☠️ 对外名字刻意不变（用户决定，同 DGX 11-18）：key 白名单、key 级 `aliases`、健康检查组名都没动，代价是名字里的「qwen3.8-27b」背后答话的是 Qwen4 |
+| 别名 → 上游 | `studio/main` → `openai/Qwen__Qwen4-35B-A3B` @ `100.98.220.75:8000/v1`（2026-12-05 起；此前是 `Qwen3.8-27B-MLX-4bit`）。名字不带模型（用户决定）：Studio 换模型只改指向 Studio 的四条 deployment 的 `model:`，白名单、`aliases`、客户端都不动。旧名 `studio/qwen3.8-27b` 是兼容别名，上游一致，spend log 连续两周无调用再删 |
 | 机器 | Mac Studio M5 Max / 128G，OMLX 0.8.5（2026-12-05 核）；内存守卫 `balanced`，进程天花板约 102G |
 | 模型 | Qwen4-35B-A3B（MoE，VLM，`/v1/models` 报 1M ctx），未量化，目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`（平铺目录，所以 ID 带 `org__`；放在 `<org>/<name>/` 下的 ID 是裸名，换模型前先看 `/v1/models` 原文）。思维链分离到 `reasoning_content`。⚠️ 全量 111G 装不下：OMLX 把 PLE 留在 SSD 上 mmap 读，实占约 68G（日志 `PLE forced to SSD`）。Studio 本机的 multica 仍直连 `Qwen3.8-27B-MLX-4bit`（约 19.5G），两者同时常驻约 92G，余量约 10G |
-| 降级 | 2026-11-15 起是裸别名 `DeepSeek-V4.1-Flash-1017` 的第 2 级（[litellm-gateway.md](litellm-gateway.md)「自动降级」）、内部改道组 `homelab/qwen3.8-27b` 的第 1 级（同篇「按 key 分首选」）。换 Qwen4 前直连实测（2026-12-05，短提示）：`reasoning_effort` none…max 七档和 `bogus` 全 200；对话中间的 system 在 chat 与 `/v1/responses` 都 200；工具调用 `finish_reason=tool_calls`；图片输入 200 |
-| key 白名单 | `LITELLM_VK`（sha256 前缀 2c15baf776…）、`key_alias=xiaogpt`（只有这一个模型）、`ext-team-1`（账户与 key 两层白名单都有）、`key_alias=open-notebook`（2026-11-11，第二备选）。其余窄 key 刻意没加，谁要用按 [litellm-gateway.md](litellm-gateway.md) 坑 A 单独加 |
+| 降级 | 2026-11-15 起是裸别名 `DeepSeek-V4.1-Flash-1017` 的第 2 级（[litellm-gateway.md](litellm-gateway.md)「自动降级」）、内部改道组 `homelab/studio-first` 的第 1 级（同篇「按 key 分首选」）。换 Qwen4 前直连实测（2026-12-05，短提示）：`reasoning_effort` none…max 七档和 `bogus` 全 200；对话中间的 system 在 chat 与 `/v1/responses` 都 200；工具调用 `finish_reason=tool_calls`；图片输入 200 |
+| key 白名单 | 有 `studio/main` 的（2026-12-05 起，与旧名并存）：`LITELLM_VK`（sha256 前缀 2c15baf776…）、三把 magpie、`key_alias=xiaogpt`（只有这一个模型及其旧名）、`key_alias=open-notebook`（第二备选）、4 把 `ext-*`、`ext-team-1` 账户层。其余窄 key 刻意没加，谁要用按 [litellm-gateway.md](litellm-gateway.md) 坑 A 单独加 |
 
 主机侧（OMLX 安装、key、模型下载、Qwen4 的 per-model 设置、DFlash2 与实测性能）→ `macbook/ansible/README.md`；指标 →
 [omlx-inference-metrics.md](omlx-inference-metrics.md)。
@@ -149,7 +149,7 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
   `instructions`，后者 11-26 加），`upstream_reasoning_efforts` 把集合外的档位换成不低于它的最小档。
   规则、作用域与失败模式在它的文件头。☠️ **换栈时这两条声明要跟着重核**（档位集合每个栈都变过），runbook 已列为必改项。
   声明写在**四条**指向 DGX 的 deployment 上（`custom_dgx/…`、裸别名与兼容别名两组的 order 1、内部改道组
-  `homelab/qwen3.8-27b` 的 order 2），档位集合 `none` / `low` / `medium` / `xhigh`。2026-11-25 起 hook 挂在
+  `homelab/studio-first` 的 order 2），档位集合 `none` / `low` / `medium` / `xhigh`。2026-11-25 起 hook 挂在
   `async_pre_call_deployment_hook`，**按 deployment 改写**：只改发往带声明那条的请求，同组的 Studio / M2 收到原样请求，
   组内降级每一跳重新判断。此前挂在 pre_call_hook 上按组取声明，而 key 级 `aliases` 先于它套用，内部改道组只能在
   「DGX 那条不加声明，降到 DGX 时 400」与「加了，连发给 Studio 的请求一起改写」之间二选一。新旧行为都用线上同 digest

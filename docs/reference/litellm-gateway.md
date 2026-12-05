@@ -31,12 +31,13 @@
 
 | 别名 | 上游 | 降级 |
 |---|---|---|
-| `DeepSeek-V4.1-Flash-1017` | 外发 key 与默认的首选。三级：DGX（11-17 起实际跑 Qwen3.8-Flash-Next，见 [litellm-upstreams.md](litellm-upstreams.md)）→ Studio（2026-12-05 起实际跑 Qwen4-35B-A3B）→ M2 的 Ornith。由谁作答由网关按健康状况决定，DGX 宕机、恢复都不用改配置。homelab 内部的 key 请求这个名字会被改道到 `homelab/qwen3.8-27b` | 自动，见「自动降级」|
+| `DeepSeek-V4.1-Flash-1017` | 外发 key 与默认的首选。三级：DGX（11-17 起实际跑 Qwen3.8-Flash-Next，见 [litellm-upstreams.md](litellm-upstreams.md)）→ Studio（2026-12-05 起实际跑 Qwen4-35B-A3B）→ M2 的 Ornith。由谁作答由网关按健康状况决定，DGX 宕机、恢复都不用改配置。homelab 内部的 key 请求这个名字会被改道到 `homelab/studio-first` | 自动，见「自动降级」|
 | `qwen3.8-flash-next-tp2` | **兼容别名**（2026-11-15）：DeepSeek 之前那个 DGX 栈的名字，外发 key 的使用者还在用。三级上游始终与上一行一致；4 把 ext-* key 与 ext-team-1 账户的白名单已加回这个名字。11-17 起 DGX 又跑回这个模型，名不副实的反倒是上一行；不动客户端是刻意的代价。spend log 连续两周没有旧名调用再删，删时同步从那 5 处白名单和健康检查列表拿掉 | 与上一行一致 |
-| `homelab/qwen3.8-27b` | homelab 内部的首选（2026-11-15）。三级，顺序与上两行相反：Studio（Qwen4-35B-A3B）→ DGX → M2。**不进任何白名单**，只有带 key 级 `aliases` 的内部 key 经改道到达 | 自动，见「按 key 分首选」|
+| `homelab/studio-first` | homelab 内部的首选（2026-11-15 建；12-05 前叫 `homelab/qwen3.8-27b`）。三级，顺序与上两行相反：Studio（Qwen4-35B-A3B）→ DGX → M2。**不进任何白名单**，只有带 key 级 `aliases` 的内部 key 经改道到达 | 自动，见「按 key 分首选」|
 | `custom_dgx/DeepSeek-V4.1-Flash-1017` | DGX | 刻意不降级：给「就要打 DGX」的消费方，静默换成别的模型反而有害（DGX 不通时如实报连接错误）|
 | `mac/ornith` / `mac/ornith-fast` | M2 的 OMLX，Ornith-1.5-35B-A3B；`-fast` 走 OMLX 的 `fast` profile（关思考），两者共用同一份驻留权重 | 无（同一份权重是裸别名的第 3 级）|
-| `studio/qwen3.8-27b` | Mac Studio 的 OMLX，2026-12-05 起是 Qwen4-35B-A3B，名字刻意没改（见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）| 外发 key：无（同一份权重是裸别名的第 2 级）。内部 key：被改道到 `homelab/qwen3.8-27b`，多了 DGX 兜底 |
+| `studio/main` | Mac Studio 的 OMLX，当前是 Qwen4-35B-A3B（见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）。名字不带模型（2026-12-05 起）：Studio 换模型只改 deployment，白名单、aliases、客户端都不动 | 外发 key：无（同一份权重是裸别名的第 2 级）。内部 key：被改道到 `homelab/studio-first`，多了 DGX 兜底 |
+| `studio/qwen3.8-27b` | **兼容别名**（2026-12-05）：`studio/main` 的旧名，上游始终一致，外发 key 的客户端里还写着它。spend log 连续两周没有旧名调用再删，删时同步从各 key 白名单与 7 把内部 key 的 `aliases` 里拿掉 | 与上一行一致 |
 | OMLX 模型 ID 原文 ×4：`ornith-ai__Ornith-1.5-35B-A3B-MLX-4bit`、`mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（embedding）、`mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（TTS）、`mlx-community__Qwen3-ASR-1.7B-8bit`（ASR）| M2 的 OMLX | 给 open-notebook：它的模型按名字绑在凭据上、改名要删了重建，所以网关按原名建别名（2026-11-11）|
 | `openrouter/*` | OpenRouter 全量透传 | 免费档不能当兜底（见 [litellm-upstreams.md](litellm-upstreams.md)「哪些模型能免费用」）|
 
@@ -58,7 +59,7 @@ key not allowed to access model. This key can only access models=[...]. Tried to
 - `/key/list` 只认 GET + 分页（POST 回 405），返回的是 token 的 sha256 而不是原文，白名单要逐把 `key/info` 看。
   本机的 `LITELLM_VK` 是哪把：`printf %s "$LITELLM_VK" | sha256sum` 去匹配列表。
 - ✅ 白名单只约束「你能指名什么」：降级在同一个别名组内完成，只含 `DeepSeek-V4.1-Flash-1017` 的窄 key
-  照样被降到 Studio / M2，但直接指名 `studio/qwen3.8-27b` 仍 403。窄 key（如 `calibre-metadata-llm`）不需要为降级放宽。
+  照样被降到 Studio / M2，但直接指名 `studio/main` 仍 403。窄 key（如 `calibre-metadata-llm`）不需要为降级放宽。
 
 本机任意目录（`VK` = 要查或要改的那把虚拟 key）：
 
@@ -93,7 +94,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | 前两级都坏 | 降到第 3 级 | 同左 |
 | 主上游恢复 | — | 下一轮探测通过即切回 order 1，不用改配置 |
 
-- 看这次是谁答的：响应头 `x-litellm-model-api-base`（响应体的 `model` 永远是别名本身）。
+- 看这次是谁答的：响应头 `x-litellm-model-name`（实际上游模型，如 `openai/Qwen__Qwen4-35B-A3B`）与 `x-litellm-model-api-base`，任何 key 都能看到（响应体的 `model` 永远是别名本身）。某个名字背后是什么：用自己的 key 调 `/v1/model/info`，看各条的 `litellm_params.model`（多级别名会列出全部几级）。⚠️ 这两处都会把上游的 tailnet 地址给外发 key 看到（tailnet 外连不上）；`/v1/models` 给 Studio 报 `max_input_tokens` 1M，是模型自报，Studio 的内存撑不到。
 - 健康检查每 30s 一轮、16 token，单条超时 DGX 30s、Studio / M2 60s。所以上游**刚**坏的头一轮（DGX 最长约 60s）里，
   请求照常先打它：拒绝连接无所谓，黑洞或「收连接但不回」的那几个请求要等满超时才降级。之后的请求不受影响。
 - ☠️ 超时要按「坏」和「忙」区分，别统一调小：上线当天统一 15s，DGX 宕机、全部流量压到 Studio 时，一个 2.8 万 token
@@ -119,21 +120,21 @@ SDK 的 kwarg，从来没生效过，主上游一失败就 500 `LLM Provider NOT
 
 分工是用户定的：给出去的 key 用 DGX 当首选（别名 `DeepSeek-V4.1-Flash-1017`，实际跑什么见 [litellm-upstreams.md](litellm-upstreams.md)）、Studio 兜底；homelab 内部反过来。
 两边请求的是同一批名字（裸别名、兼容别名），按名字分不开，所以按 key 分：内部 key 带 LiteLLM 的 key 级 `aliases`
-（`{"请求名": "改道到的组"}`），把三个名字改道到 `homelab/qwen3.8-27b`。客户端一个字不用改。
+（`{"请求名": "改道到的组"}`），把四个名字（裸别名、兼容别名、`studio/main` 及其旧名）改道到 `homelab/studio-first`。客户端一个字不用改。
 
-| 谁 | 请求 `DeepSeek-V4.1-Flash-1017` / `qwen3.8-flash-next-tp2` | 请求 `studio/qwen3.8-27b` |
+| 谁 | 请求 `DeepSeek-V4.1-Flash-1017` / `qwen3.8-flash-next-tp2` | 请求 `studio/main`（或旧名 `studio/qwen3.8-27b`）|
 |---|---|---|
 | 外发 key（4 把 `ext-*`、`ext-team-1` 账户下的 key）、master key、以后新发的 key | 原组：DGX → Studio → M2 | 只有 Studio，不降级 |
-| 带 `aliases` 的内部 key | 改道 `homelab/qwen3.8-27b`：Studio → DGX → M2 | 同左 |
+| 带 `aliases` 的内部 key | 改道 `homelab/studio-first`：Studio → DGX → M2 | 同左 |
 
 带 `aliases` 的内部 key（2026-11-26 才真正写入，见下方「写完必须回读」）：`LITELLM_VK`（sha256 前缀 2c15baf776…，三台 Mac 的 Qwen Code / codex / k8sgpt）、
 `m2-magpie`、`m5-magpie`、`studio-magpie`、`open-notebook`、`calibre-metadata-llm`、`xiaogpt`。
 `jobs-sg` 刻意没带：它只用 `custom_dgx/` 前缀（就要打 DGX、不降级），这个名字也不在改道表里。
 
 - 实测（2026-11-15，线上 1.103.1，临时 key）：白名单按客户端请求的**原名**查，白名单只有目标组、没有原名的 key 是 403；
-  改道后响应体的 `model` 仍是原名，客户端看不出来。所以 `homelab/qwen3.8-27b` 不进任何白名单，外发 key 指名调它是 403。
+  改道后响应体的 `model` 仍是原名，客户端看不出来。所以 `homelab/studio-first` 不进任何白名单，外发 key 指名调它是 403。
 - 谁答的：响应头 `x-litellm-model-api-base`。spend log 的 `model_group` 记的是改道后的组名，
-  内部 key 的调用在那里显示为 `homelab/qwen3.8-27b`，不是客户端填的名字；`original_model_group` 也是改道后的组名
+  内部 key 的调用在那里显示为 `homelab/studio-first`，不是客户端填的名字；`original_model_group` 也是改道后的组名
   （11-26 实测），客户端原本填了什么在库里查不到。
 - ☠️ `/key/update` 传 `aliases` 是**整表替换**（实测：只传一条，原来那条就没了），改完立即生效，不用重启。
 - ☠️ 改道目标组在 config 里不存在时，请求直接 400 `There are no healthy deployments for this model`（实测）。
@@ -142,10 +143,11 @@ SDK 的 kwarg，从来没生效过，主上游一失败就 500 `LLM Provider NOT
   键对不上不会报错，只是不再改道，内部流量悄悄回到 DGX 首选。
 - ☠️ **写完必须回读，别只改文档**：11-15 只上线了改道组，写 `aliases` 那一步漏了，本文与 CHANGELOG 却写成已完成，
   内部流量 10 天都是 DGX 首选（`LITELLM_VK` 431 次 DGX、8 次 Studio），11-25 查 400 时才发现。11-26 补写，判据两条：
-  下方 psql 回读有 7 行；spend log 里内部 key 的 `model_group` 是 `homelab/qwen3.8-27b`、`api_base` 是 Studio。
+  下方 psql 回读有 7 行；spend log 里内部 key 的 `model_group` 是 `homelab/studio-first`、`api_base` 是 Studio。
 - 改道组里 DGX 是第 2 级，那条 deployment 同样带 `upstream_compat` 声明。hook 按 deployment 改写（2026-11-25 起），
   降到 DGX 时照样改写，Studio 收到原样请求（[litellm-upstreams.md](litellm-upstreams.md) 坑 E）。
 - 新增内部 key 时在 `/key/generate` 里带上同样的 `aliases`；不带就是外发口径（DGX 首选）。
+- 2026-12-05 改名（组 `homelab/qwen3.8-27b` → `homelab/studio-first`，`aliases` 加 `studio/main`）照上面的顺序做：先 push 新组、等 pod 换上，再 `/key/update` 7 把 key（回读确认没有指向旧组的），最后删旧组。
 
 ```bash
 # 回读：哪些 key 带改道（在 Postgres 里，git 看不到）
@@ -154,8 +156,9 @@ kubectl --context k3s-homelab -n databases exec deploy/apps-pg -- psql -U postgr
 
 # 给一把内部 key 加改道（整表替换：先 /key/info 看原值，原来有别的条目要一起带上）
 curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
-  -d '{"key":"<token>","aliases":{"DeepSeek-V4.1-Flash-1017":"homelab/qwen3.8-27b",
-       "qwen3.8-flash-next-tp2":"homelab/qwen3.8-27b","studio/qwen3.8-27b":"homelab/qwen3.8-27b"}}' \
+  -d '{"key":"<token>","aliases":{"DeepSeek-V4.1-Flash-1017":"homelab/studio-first",
+       "qwen3.8-flash-next-tp2":"homelab/studio-first","studio/main":"homelab/studio-first",
+       "studio/qwen3.8-27b":"homelab/studio-first"}}' \
   "$GW/key/update"
 ```
 
@@ -228,7 +231,7 @@ group by 1, 2 order by calls desc;"
 
 ```bash
 curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
-  -d '{"key_alias":"ext-<谁>","models":["studio/qwen3.8-27b"],"duration":"30d",
+  -d '{"key_alias":"ext-<谁>","models":["studio/main"],"duration":"30d",
        "rpm_limit":60,"max_parallel_requests":2}' \
   "$GW/key/generate"
 ```
@@ -248,15 +251,15 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 
 | 消费方 | 用哪个别名 | 配置在哪 |
 |---|---|---|
-| 三台 Mac 的 Qwen Code 与 codex | 默认 `DeepSeek-V4.1-Flash-1017`（`LITELLM_VK` 带 `aliases`，实际 Studio 首选、DGX 兜底），可指名 `studio/qwen3.8-27b` / `mac/ornith`。codex 默认仍是 ChatGPT 登录，经网关用 `codex -p litellm\|studio\|mac`（profile 里的推理档位对这些模型是空操作，见 [litellm-upstreams.md](litellm-upstreams.md)「推理档位经网关」）| `cd macbook/ansible && just llm-clients` 统一下发（2026-11-15 起；直连上游的旧 profile 已清掉）|
-| 本机任意 OpenAI 兼容客户端 | `studio/qwen3.8-27b` | 读 `LITELLM_VK`；目前没有固定消费方 |
+| 三台 Mac 的 Qwen Code 与 codex | 默认 `DeepSeek-V4.1-Flash-1017`（`LITELLM_VK` 带 `aliases`，实际 Studio 首选、DGX 兜底），可指名 `studio/main` / `mac/ornith`。codex 默认仍是 ChatGPT 登录，经网关用 `codex -p litellm\|studio\|mac`（profile 里的推理档位对这些模型是空操作，见 [litellm-upstreams.md](litellm-upstreams.md)「推理档位经网关」）| `cd macbook/ansible && just llm-clients` 统一下发（2026-11-15 起；直连上游的旧 profile 已清掉）|
+| 本机任意 OpenAI 兼容客户端 | `studio/main` | 读 `LITELLM_VK`；目前没有固定消费方 |
 | k8sgpt（默认，`--backend localai`）| `mac/ornith-fast` | `~/Library/Application Support/k8sgpt/k8sgpt.yaml`（本机）|
 | k8sgpt（`--backend openai`）| `DeepSeek-V4.1-Flash-1017` | 同上。☠️ explain 输出为空：k8sgpt 0.4.39 实际按 2048 截断（无视 `maxtokens: 4096`），DGX 默认开思考，2048 全用在思考上（网关记 `success`、`completion_tokens=2048`），所以默认后端是 localai |
 | oracle 上的 calibre 元数据作业 | `DeepSeek-V4.1-Flash-1017`（经 `litellm-external` NodePort；key 带 `aliases`，实际 Studio 首选）。⚠️ 护栏没在 Studio 的 Qwen4-35B-A3B（12-05 起）上复验过，下次跑先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |
-| xiaogpt（小爱音箱，homelab `personal-services`）| `studio/qwen3.8-27b`，专用 key `key_alias=xiaogpt`（带 `aliases`，改道后多了 DGX 兜底）| [xiaogpt.yaml](../../k8s/helm/manifests/personal-services/xiaogpt.yaml) 的 ConfigMap |
-| Open Notebook（homelab `personal-services`）| `DeepSeek-V4.1-Flash-1017`（key 带 `aliases`，实际 Studio 首选）+ OMLX 原名的 4 个别名（chat / embedding / TTS / ASR）+ `studio/qwen3.8-27b`（第二备选），专用 key `key_alias=open-notebook`，2026-11-11 起 | [open-notebook.md](open-notebook.md)；key 由 provisioner 写进两个凭据 |
+| xiaogpt（小爱音箱，homelab `personal-services`）| `studio/main`，专用 key `key_alias=xiaogpt`（带 `aliases`，改道后多了 DGX 兜底）| [xiaogpt.yaml](../../k8s/helm/manifests/personal-services/xiaogpt.yaml) 的 ConfigMap |
+| Open Notebook（homelab `personal-services`）| `DeepSeek-V4.1-Flash-1017`（key 带 `aliases`，实际 Studio 首选）+ OMLX 原名的 4 个别名（chat / embedding / TTS / ASR）+ `studio/main`（第二备选），专用 key `key_alias=open-notebook`，2026-11-11 起 | [open-notebook.md](open-notebook.md)；key 由 provisioner 写进两个凭据 |
 | jobs-sg enrich（homelab `jobs-sg`）| `custom_dgx/DeepSeek-V4.1-Flash-1017`（刻意不带兜底），专用 key `key_alias=jobs-sg`，2026-11-11 起 | [jobs-sg-enrich.md](jobs-sg-enrich.md) |
-| 外部使用者（UI 账户 `ext-team-1`）| 5 个自托管别名 + 17 个 OpenRouter `:free` 模型。不带 `aliases`：DGX 首选 | Postgres（账户与 key 各一层白名单），见「发给外部的 key」|
-| M2 / Studio 上的 magpie（`homelab` provider）| `DeepSeek-V4.1-Flash-1017` → `studio/qwen3.8-27b`（magpie 的 `group/qwen`；组 id 是历史名，换栈没改，免得每个 agent 重设。三把 magpie key 都带 `aliases`，两个名字实际都是 Studio 首选、DGX 兜底），另暴露若干 `openrouter/*` | 每台一把（`key_alias` 为 `m2-magpie` / `studio-magpie`），值在 Vault `secret/homelab/magpie`，`cd macbook/ansible && just magpie` 下发。☠️ 别写进 playbook：[泄露复盘](../records/2026-10-26-litellm-keys-in-public-repo.md) |
+| 外部使用者（UI 账户 `ext-team-1`）| 6 个自托管别名（12-05 加了 `studio/main`）+ 17 个 OpenRouter `:free` 模型。不带 `aliases`：DGX 首选 | Postgres（账户与 key 各一层白名单），见「发给外部的 key」|
+| M2 / Studio 上的 magpie（`homelab` provider）| `DeepSeek-V4.1-Flash-1017` → `studio/main`（magpie 的 `group/qwen`；组 id 是历史名，换栈没改，免得每个 agent 重设。三把 magpie key 都带 `aliases`，两个名字实际都是 Studio 首选、DGX 兜底），另暴露若干 `openrouter/*` | 每台一把（`key_alias` 为 `m2-magpie` / `studio-magpie`），值在 Vault `secret/homelab/magpie`，`cd macbook/ansible && just magpie` 下发。☠️ 别写进 playbook：[泄露复盘](../records/2026-10-26-litellm-keys-in-public-repo.md) |
 
 ⚠️ 三台 Mac 的消费方全部读同一个 `LITELLM_VK`（chezmoi 写进各自的 `~/.secrets.sh`），坑 A 一旦发生是全体受影响。

@@ -52,6 +52,10 @@
 >   （与 key 白名单同类），换栈改名时 `aliases` 的键要跟着改，否则静默不改道。没选的两条：按名字分（两边用的是同一批
 >   名字，分不开）；改内部客户端去调新名字（要动 Mac / magpie / open-notebook / calibre 四处配置，且 open-notebook 的
 >   模型改名要在 UI 里删了重建）。生效事实见 [reference/litellm-gateway.md](../reference/litellm-gateway.md)「按 key 分首选」。
+> 修订: 2026-12-05：Studio 的网关名字不再带模型（用户决定）：指名别名 `studio/qwen3.8-27b` → `studio/main`，内部改道组
+>   `homelab/qwen3.8-27b` → `homelab/studio-first`。起因是同日 Studio 后端换成 Qwen4-35B-A3B，带模型的名字每换一次模型
+>   就要改白名单、`aliases`、四处客户端。代价：名字看不出模型，要看响应头 `x-litellm-model-name` 或 `/v1/model/info`。
+>   旧名留作兼容别名，spend log 连续两周无调用再删。DGX 那几个带模型的名字（`DeepSeek-V4.1-Flash-1017` 等）没动。
 
 ## Context
 
