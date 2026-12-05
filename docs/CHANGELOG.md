@@ -170,6 +170,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-05 | **纳管家人的 MacBook Air（`mba-m1`，只读）**：新建 `family` 组，只开 `just ping mba-m1` 与只读的 `just os-updates mba-m1`，真装更新在问密码前就拒绝。刻意不进 `macs`（禁睡眠、无人值守重启）和 `base`（mac-sync 会给它免密 SSH 进 Studio / M2）。登录用户名是真人姓名，放 gitignored 的 `host_vars/` |
 | 2026-12-05 | **家人的 Air 装上 Qwen Code，用自己的网关 key**：精简的 brew 包（node、python、uv、rg 等，不进 base 层）+ 钉版本的 Qwen Code；新 key `mba-m1` 只放行 `studio/main`，带 aliases（Studio 首选），rpm 60、并发 2，原文在 Vault `secret/homelab/llm-clients`，`just llm-clients mba-m1` 下发 |
 | 2026-12-05 | **Qwen Code 四台升到 0.29.4**（npm latest）：M2 / Studio / Air 改 `ai-clis.yaml` 的钉版本（原 0.27.3），M5 是 brew formula（原 0.29.3）。四台经网关实答验收通过。0.29.4 起 ACP 会话默认走 event-bus 内核，multica 派的 Qwen 任务还没实测 |
+| 2026-12-05 | **`just ai-clis` 在 M2 / Studio 不再失败**：两台的 `/opt/homebrew/bin/agy` 是不归 brew 管的独立程序（Studio 停在 1.4.12），brew 每次重装 cask 都撞上它。playbook 改为先把它挪进备份目录再装，两台现在是 cask 的 1.5.25（关掉自更新，走 `brew upgrade`）|
 
 ### 审计与清理（历史）
 

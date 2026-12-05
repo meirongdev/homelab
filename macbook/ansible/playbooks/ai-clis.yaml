@@ -112,20 +112,68 @@
       changed_when: false
       timeout: 30
 
-# cask 标了 auto_updates，`brew upgrade` 不会升它，这里也只管装上。M5 上 cask 那份停在初装的
-# 1.1.7，PATH 上实际用的是官方安装器放的 ~/.local/bin/agy（.zprofile 里那段 PATH 就是它加的）。
+# agy：cask 现在装的是 command wrapper（/opt/homebrew/bin/agy 是个脚本，带 AGY_CLI_DISABLE_AUTO_UPDATE=true
+# 去执行 Caskroom 里的程序），agy 不再自己更新；cask 也不再标 auto_updates，升级走 `brew upgrade`，这里只管装上。
+# ☠️ M2 / Studio 上 /opt/homebrew/bin/agy 原来是个不归 brew 管的独立程序（早期装法或 agy 自己更新留下的，
+#    Studio 那份停在 1.4.12）。brew 认为 cask 没装，每次都去重装，撞上它就报「already a Command Wrapper」，
+#    整个 just ai-clis 在这两台失败（2026-12-05 修）。所以 cask 没登记而这个文件在时，先挪进
+#    ~/.local/var/backup/agy-stray-<时间>/ 再装。
+# M5 的交互 shell 里 agy 是 ~/.zshrc 的同名函数（magpie 接线），落到官方安装器放的 ~/.local/bin/agy
+# （会自己更新），不是这份 cask。
 - name: AI CLI tools on every Mac
   hosts: base
   gather_facts: false
   vars:
     homebrew_prefix: /opt/homebrew
-    homebrew_casks:
-      - antigravity-cli
+    path_env: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   tasks:
+    - name: Is the antigravity-cli cask registered with brew?
+      ansible.builtin.command: "{{ homebrew_prefix }}/bin/brew list --cask --versions antigravity-cli"
+      register: agy_cask
+      changed_when: false
+      failed_when: false
+      environment:
+        PATH: "{{ path_env }}"
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+
+    - name: Look at {{ homebrew_prefix }}/bin/agy
+      ansible.builtin.stat:
+        path: "{{ homebrew_prefix }}/bin/agy"
+        get_checksum: false             # 独立程序有 200 多 MB
+        get_mime: false
+      register: agy_bin
+
+    - name: Move a stray agy (not from the cask) out of the way
+      when: agy_cask.rc != 0 and agy_bin.stat.exists
+      ansible.builtin.shell: |
+        set -eu
+        dest="$HOME/.local/var/backup/agy-stray-$(date +%Y%m%d-%H%M%S)"
+        mkdir -p "$dest"
+        mv "{{ homebrew_prefix }}/bin/agy" "$dest/"
+        echo "$dest"
+      register: agy_moved
+
+    - name: Show where the stray agy went
+      when: agy_moved is changed
+      ansible.builtin.debug:
+        msg: "不归 brew 管的 agy 已挪到 {{ agy_moved.stdout }}（确认新的能用后可删）"
+
     - name: Ensure Antigravity CLI is present
       community.general.homebrew_cask:
-        name: "{{ homebrew_casks }}"
+        name: antigravity-cli
         state: present
         path: "{{ homebrew_prefix }}/bin"
       environment:
-        PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        PATH: "{{ path_env }}"
+
+    # 同 codex：cask 落下的程序带隔离标记，经 ssh 启动可能卡在 _dyld_start
+    - name: Clear Gatekeeper quarantine on the cask
+      ansible.builtin.command: xattr -dr com.apple.quarantine {{ homebrew_prefix }}/Caskroom/antigravity-cli
+      changed_when: false
+      failed_when: false   # 没有这个标记时 xattr 也返回非零；真正的判据是下一步能不能启动
+
+    - name: Assert agy (the cask's wrapper) starts headless
+      ansible.builtin.command: "{{ homebrew_prefix }}/bin/agy --version"
+      register: agy_version
+      changed_when: false
+      timeout: 60
