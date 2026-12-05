@@ -26,7 +26,6 @@
       - "{{ ansible_facts.user_dir }}/.local/bin/node_exporter"
       - "{{ ansible_facts.user_dir }}/.local/bin/herdr"
       - /opt/homebrew/bin/macmon
-      - /opt/homebrew/bin/node_exporter
     # 单台额外放行：在 inventory 里给该主机设 firewall_extra_apps: [ /path, … ]
     firewall_extra_apps: []
     # OMLX 只在 omlx 组放行。/opt/homebrew/bin/omlx 是 shebang 脚本，ALF 取不到它的签名，
@@ -52,7 +51,7 @@
         [ -e {{ item | quote }} ] || { echo MISSING; exit 0; }
         now=$(codesign -dvvv {{ item | quote }} 2>&1 | sed -n 's/^CDHash=//p')
         was=$(cat {{ (fw_state_dir ~ '/' ~ (item | hash('sha1'))) | quote }} 2>/dev/null)
-        echo "${now:-unsigned} ${was:-none}"
+        echo "${now:-unsigned} ${was:-none} $(realpath {{ item | quote }})"
       loop: "{{ fw_apps_wanted }}"
       register: fw_app_hash
       changed_when: false
@@ -68,6 +67,11 @@
 
     # 不在列表、在列表但被 Block、或 CDHash 跟放行时不一样，就删掉重加；否则不动（幂等）。
     # 第一次跑（还没有记录）会把每个都重加一遍。
+    # 「在列表」要认两种写法：软链路径（macmon 记的是 /opt/homebrew/bin/macmon），或真实路径
+    # （Python.app 用 opt 路径加进去，列表里显示的是 Cellar/python@3.11/<版本>/…）。
+    # 签名相同的两个文件 ALF 只记一条，所以别把同一个程序的两份拷贝都写进名单：
+    # 2026-12-05 去掉了 /opt/homebrew/bin/node_exporter（M2 上 4 月手工放的旧拷贝，没人用，
+    # 与 ~/.local/bin 那份同签名，列表里永远找不到它，每次都会重加）。
     - name: (Re-)allow each binary that is new, blocked, or rebuilt since it was allowed
       become: true
       ansible.builtin.shell: |
@@ -78,7 +82,8 @@
         label: "{{ item.item }} {{ item.stdout }}"
       when:
         - item.stdout != 'MISSING'
-        - (not (fw_apps.stdout is regex(item.item | regex_escape ~ '\s*\n\s*\(Allow incoming connections\)')))
+        - (not (fw_apps.stdout is regex('(' ~ (item.item | regex_escape) ~ '|' ~ (item.stdout.split(' ', 2)[2] | regex_escape)
+                                          ~ ')\s*\n\s*\(Allow incoming connections\)')))
           or item.stdout.split()[0] != item.stdout.split()[1]
       register: fw_readded
       changed_when: true
