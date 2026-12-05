@@ -17,6 +17,10 @@
 - name: Deploy node_exporter (LaunchAgent)
   hosts: macs
   gather_facts: true            # need ansible_user_dir
+  # uri 默认读远端 ~/.netrc，M2 那份 Python 解析不了，下面的验收会以 status -1 失败。原委见 omlx.yaml。
+  module_defaults:
+    ansible.builtin.uri:
+      use_netrc: false
   vars:
     node_exporter_version: "1.11.1"
     node_exporter_arch: darwin-arm64

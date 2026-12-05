@@ -27,15 +27,36 @@
       - "{{ ansible_facts.user_dir }}/.local/bin/herdr"
       - /opt/homebrew/bin/macmon
       - /opt/homebrew/bin/node_exporter
-      - /opt/homebrew/bin/omlx
     # 单台额外放行：在 inventory 里给该主机设 firewall_extra_apps: [ /path, … ]
     firewall_extra_apps: []
+    # OMLX 只在 omlx 组放行。/opt/homebrew/bin/omlx 是 shebang 脚本，ALF 取不到它的签名，
+    # 放行它没用（2026-11-04 实测）；真正 listen 的是 omlx 的 venv 背后的 Python.app。
+    # 在此之前两台的 Python.app 条目是手工加的，仓库里没有。omlx 换 Python 小版本时改这里。
+    # 放行 Python.app = 放行这个解释器跑的所有进程，所以不放给别的机器。
+    firewall_omlx_apps:
+      - /opt/homebrew/opt/python@3.11/Frameworks/Python.framework/Versions/3.11/Resources/Python.app
+    fw_apps_wanted: >-
+      {{ firewall_allow_apps + firewall_extra_apps
+         + (firewall_omlx_apps if inventory_hostname in groups.get('omlx', []) else []) }}
+    # 每个程序放行时的 CDHash 记在这里（见下面「Read each binary's CDHash」）
+    fw_state_dir: "{{ ansible_facts.user_dir }}/.local/state/macos-firewall"
   tasks:
-    - name: Which of the allow-list binaries exist on this host
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop: "{{ firewall_allow_apps + firewall_extra_apps }}"
-      register: fw_app_stat
+    # ☠️ ALF 认的是代码签名，不是路径。这里的程序都是 ad-hoc 签名，签名就是这份二进制的
+    #    CDHash：一升级（brew upgrade、换 node_exporter 版本），旧条目就对不上了。`--listapps`
+    #    照样显示 Allow，新进程的入站连接却被挂起，等人在屏幕上点「允许」；无人值守就一直挂着，
+    #    对端只看到超时，日志里只有 `Enqueuing new inbound flow`、没有判定。2026-12-05 M2 的
+    #    macmon 升到 0.12.2 后就是这样。所以记下放行时的 CDHash，变了就删掉重加。
+    #    重加后，还在跑的旧版进程（如果有）会对不上，要重启它（各服务的 playbook 会发现并重启）。
+    - name: Read each binary's CDHash, and the one recorded when it was last allowed
+      ansible.builtin.shell: |
+        [ -e {{ item | quote }} ] || { echo MISSING; exit 0; }
+        now=$(codesign -dvvv {{ item | quote }} 2>&1 | sed -n 's/^CDHash=//p')
+        was=$(cat {{ (fw_state_dir ~ '/' ~ (item | hash('sha1'))) | quote }} 2>/dev/null)
+        echo "${now:-unsigned} ${was:-none}"
+      loop: "{{ fw_apps_wanted }}"
+      register: fw_app_hash
+      changed_when: false
+      check_mode: false
 
     - name: Read the current firewall app list (readable without root)
       ansible.builtin.command: "{{ fw }} --listapps"
@@ -45,18 +66,37 @@
       # 在算，预演结果看起来合理但其实不可信。
       check_mode: false
 
-    - name: Add each existing binary to the firewall and allow its incoming connections
+    # 不在列表、在列表但被 Block、或 CDHash 跟放行时不一样，就删掉重加；否则不动（幂等）。
+    # 第一次跑（还没有记录）会把每个都重加一遍。
+    - name: (Re-)allow each binary that is new, blocked, or rebuilt since it was allowed
       become: true
       ansible.builtin.shell: |
+        {{ fw }} --remove {{ item.item | quote }} >/dev/null 2>&1 || true
         {{ fw }} --add {{ item.item | quote }} && {{ fw }} --unblockapp {{ item.item | quote }}
-      loop: "{{ fw_app_stat.results }}"
+      loop: "{{ fw_app_hash.results }}"
       loop_control:
-        label: "{{ item.item }}"
+        label: "{{ item.item }} {{ item.stdout }}"
       when:
-        - item.stat.exists
-        # 已在列表且是 Allow 就不动（幂等）；在列表但被 Block 也要重新放行。
-        - not (fw_apps.stdout is regex(item.item | regex_escape ~ '\s*\n\s*\(Allow incoming connections\)'))
+        - item.stdout != 'MISSING'
+        - (not (fw_apps.stdout is regex(item.item | regex_escape ~ '\s*\n\s*\(Allow incoming connections\)')))
+          or item.stdout.split()[0] != item.stdout.split()[1]
+      register: fw_readded
       changed_when: true
+
+    - name: Ensure the CDHash record directory exists
+      ansible.builtin.file:
+        path: "{{ fw_state_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Record the CDHash each binary was allowed with
+      ansible.builtin.copy:
+        dest: "{{ fw_state_dir }}/{{ item.item.item | hash('sha1') }}"
+        content: "{{ item.item.stdout.split()[0] }}\n"
+        mode: "0600"
+      loop: "{{ fw_readded.results | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) }}"
+      loop_control:
+        label: "{{ item.item.item }}"
 
     - name: Read the global firewall state
       ansible.builtin.command: "{{ fw }} --getglobalstate"

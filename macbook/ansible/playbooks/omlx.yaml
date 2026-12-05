@@ -34,7 +34,8 @@
 #     旧进程一直跑到下次重启，期间旧 keg 被 cleanup 删掉，懒加载的模块就 import 失败。
 #     2026-10-28 两台都这样跑了几周（brew 0.7.2，进程 0.7.0rc1 / 0.7.0），M2 的 embedding/TTS/STT 全挂。
 #     2026-12-05 又撞一次：M2 12-02 brew 升到 0.8.4 没跑这里，向量模型加载失败三天（Open Notebook 的 embedding）。
-#     所以 `brew upgrade` 之后一定紧跟 `just omlx`。
+#     所以 `brew upgrade` 之后一定紧跟 `just omlx`。若 python@3.11 也被升了，先 `just firewall <host>`：
+#     从 Tailscale 进来的连接由应用防火墙按 Python.app 的签名放行，换了版本旧条目就对不上（见 firewall.yaml）。
 #   - 下载模型：admin 面板（http://<host>:8000/admin）。
 #
 # NO sudo。幂等：四个键都对、运行版本 = 已装版本时什么都不改、不重启。

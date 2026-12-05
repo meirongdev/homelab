@@ -70,10 +70,15 @@ just os-upgrade-major <host> # 大版本升级（如 26 → 27），见下文风
 | `mac-sync.yaml` | base | 新 Mac 初始化：部署 `mac-sync` 脚本（只把目录整份复制到新机器，对端已有的目录跳过；日常跨机同步走 git）、配置全网状 SSH 互信与 Host 别名、分发过滤规则（清单不进 git，保存在本地 `~/.config/mac-sync/dirs.list`）。指南见 [mac-sync-setup.md](../../docs/guides/mac-sync-setup.md) | 否 |
 | `power.yaml` | macs | `pmset -c disablesleep 1`——插电时保持**系统**唤醒，合盖也不睡，从而 Tailscale 远程常在线（让"保持唤醒"不依赖 Amphetamine GUI）。inventory 里 `pmset_autorestart: true` 的主机（Studio，无电池）另加 `pmset -a autorestart 1`：断电恢复后自己开机 | 是 |
 | `ssh-key-only.yaml` | base | 写 sshd drop-in `/etc/ssh/sshd_config.d/050-key-only.conf`，关密码/键盘交互/root 登录，仅留公钥认证；前置检查 authorized_keys 防自锁，`sshd -T` 校验生效 | 是 |
-| `firewall.yaml` | base | 开启 macOS 应用防火墙并放行 `node_exporter` / `macmon` / `omlx` / `herdr` 等常驻服务二进制，先放行后开启避免无头弹窗阻断；保持 block-all 与 stealth mode 关闭 | 是 |
+| `firewall.yaml` | base | 开启 macOS 应用防火墙并放行 `node_exporter` / `macmon` / `herdr` 等常驻服务二进制（`omlx` 组另放行 OMLX 背后的 Python.app），先放行后开启避免无头弹窗阻断；程序升级后签名变了会删掉重加（见下）；保持 block-all 与 stealth mode 关闭 | 是 |
 | `os-update.yaml` | macs | macOS 软件更新，需要重启时无人值守地重启并验收。**不在 `site` 里**（它会重启机器），见下节 | 是（自己问密码） |
 
 升级 node_exporter：改 `node-exporter.yaml` 里的 `node_exporter_version` + `node_exporter_sha256`，再 `just node-exporter`。
+
+☠️ **换了放行名单里的程序，先 `just firewall <host>`，再跑它自己的 playbook**（`just node-exporter` / `just macmon` / `just omlx`）。
+这些程序都是 ad-hoc 签名，应用防火墙按签名（CDHash）认程序，不按路径：`brew upgrade`（macmon、OMLX 用的 python@3.11）
+或换 node_exporter 版本之后，旧条目对不上，`--listapps` 照样显示 Allow，入站连接却被挂起等人点「允许」，
+对端只看到超时。`firewall.yaml` 记着放行时的 CDHash，变了就删掉重加。2026-12-05 M2 的 macmon 升到 0.12.2 后就是这样。
 
 ⚠️ **OMLX 指标是两个 playbook 合起来才成立的一条链路**：`node-exporter.yaml` 是读取端
 （加 textfile flag），`omlx-metrics.yaml` 是生产端（写 `.prom`）。只跑一个**不会报错**，

@@ -39,8 +39,12 @@
 #    而且不能带 --interval（采样会是 1s，15s 抓一次只看得到 1/15 的 GPU 能耗窗口）。
 #    采样间隔与抓取间隔对齐（15s），GPU 功耗才是两次抓取之间的真平均。
 #
-# 不升级 macmon（state=present）；`brew upgrade macmon` 之后重跑本 playbook 不会重启进程，
-# 要手动 `launchctl kickstart -k gui/$(id -u)/com.meirongdev.macmon`。
+# 不升级 macmon（state=present）。`brew upgrade` 不会重启常驻进程，旧 keg 被删了它也照跑，
+# 所以 `brew upgrade` 之后重跑本 playbook：进程跑的不是已装的那个二进制就重启它。
+# ☠️ 在那之前先 `just firewall <host>`：新二进制签名变了，应用防火墙的旧条目对不上，
+#    入站连接被挂起，下面的「Wait for the first sample」会超时（curl rc=28）。
+# 2026-12-05 查到 M2 一直跑 0.11.0（已装 0.12.2）：那版 serve 有空闲连接占满线程、之后
+# 每个请求都只接不应的 bug（上游 0.12.0 #137 修了），抓取从 12-02 起全是 EOF，进程和端口都还在。
 #
 # NO sudo。幂等：已装、plist 未变时什么都不改。
 - name: macmon (power / temperature exporter)
@@ -102,6 +106,21 @@
         fi
       register: macmon_load
       changed_when: "'BOOTSTRAPPED' in macmon_load.stdout"
+
+    # 比的是 lsof 看到的映像路径（Cellar/macmon/<版本>/bin/macmon）和 bin/macmon 的真实路径。
+    # 还在等 Tailscale 地址的那段是 /bin/sh，取不到 macmon 映像，跳过。
+    - name: Restart macmon if it runs a binary other than the installed one
+      ansible.builtin.shell: |
+        pid=$(launchctl print "gui/$(id -u)/{{ macmon_label }}" 2>/dev/null | awk '$1 == "pid" {print $3; exit}')
+        [ -n "$pid" ] || exit 0
+        running=$(lsof -a -p "$pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/bin/macmon$' | head -1)
+        installed=$(realpath "{{ macmon_bin }}")
+        if [ -n "$running" ] && [ "$running" != "$installed" ]; then
+          echo "STALE ${running} -> ${installed}"
+        fi
+      register: macmon_stale
+      changed_when: "'STALE' in macmon_stale.stdout"
+      notify: reload macmon
 
     - name: Apply pending macmon restarts before verifying
       ansible.builtin.meta: flush_handlers

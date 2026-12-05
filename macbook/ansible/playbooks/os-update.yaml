@@ -31,6 +31,11 @@
 - name: macOS software update (unattended restart)
   hosts: macs
   gather_facts: true            # 需要 ansible_facts.user_id
+  # uri 默认读远端 ~/.netrc，M2 那份 Python 解析不了：重启后等 node_exporter 那步会白等 5 分钟，
+  # 最后的结论误报「node_exporter -1」。原委见 omlx.yaml。
+  module_defaults:
+    ansible.builtin.uri:
+      use_netrc: false
   vars:
     # 大版本升级默认跳过：升级后可能要重新批准 Tailscale 系统扩展、或停在
     # 升级后的设置助手，任何一个都会让这台远程机失联。只经 os-upgrade-major 放行。
