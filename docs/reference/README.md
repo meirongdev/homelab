@@ -28,7 +28,7 @@
 - [litellm-upstreams.md](litellm-upstreams.md) — 网关背后的上游与兼容层：DGX 主力栈（☠️ 对外别名与实际模型刻意不一致）、
   Mac Studio、思维链模型的 `max_tokens` 陷阱、codex / DGX 两个兼容 hook、OpenRouter 免费模型怎么查
 - [jobs-sg.md](jobs-sg.md) — SG 岗位周报：独立 ns + 3 个 CronJob、digest 固定、备份两条路径、bootstrap 依赖
-- [jobs-sg-enrich.md](jobs-sg-enrich.md) — jobs-sg 的 LLM 富化：经网关的 `custom_dgx/` 别名打 DGX、超时与并发、关 reasoning 啃积压、`reasoning_effort` 封顶
+- [jobs-sg-enrich.md](jobs-sg-enrich.md) — jobs-sg 的 LLM 富化：经网关的 `dgx/main` 打 DGX、超时与并发、关 reasoning 啃积压、`reasoning_effort` 封顶
 - [jobs-sg-classification.md](jobs-sg-classification.md) — jobs-sg 分类与技术栈口径：`reclassify` / `retech` / `report --week` 离线重算的红线、别名表规则、`work_mode` 口径
 - [calibre-metadata.md](calibre-metadata.md) — 书库元数据：覆盖率实测、mtime 冒充出版日期（487 本）、回补匹配门与判据、拿不到书评/评分的边界
 

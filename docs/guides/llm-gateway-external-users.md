@@ -65,15 +65,14 @@ curl -s https://llm.meirong.dev/v1/models \
 
 网关当前提供两套自托管主力模型，特性与硬件算力不同，应根据使用场景合理指定：
 
-> ⚠️ **2026-11-15 改名**：DGX 上的模型换成了 DeepSeek-V4.1，模型名从 `qwen3.8-flash-next-tp2` 改为
-> **`DeepSeek-V4.1-Flash-1017`**（带 `custom_dgx/` 前缀的那个同理）。旧名 `qwen3.8-flash-next-tp2` 暂时保留为兼容名，照常可用；
-> 有空时请把客户端配置里的模型名换成新的（带 `custom_dgx/` 前缀的旧名已停用）。
+> ⚠️ **2026-12-05：`DeepSeek-V4.1-Flash-1017` 已停用**（带 `custom_dgx/` 前缀的那个同理），调用会报错。请改用
+> **`qwen3.8-flash-next-tp2`**：DGX 首选、自动降级，DGX 上实际跑的就是 Qwen3.8-Flash-Next。
 >
 > ⚠️ **2026-12-05 改名**：Mac Studio 的模型名从 `studio/qwen3.8-27b` 改为 **`studio/main`**，以后 Studio 换模型这个名字不再变。旧名暂时保留，照常可用，有空时请换成新名。想知道某次请求实际是哪个模型，看响应头 `x-litellm-model-name`；想知道一个名字背后是什么模型，用自己的 key 调 `GET /v1/model/info`，看 `litellm_params.model`。
 
 | 模型名（调用时填写的 ID） | 物理承载硬件 | 吞吐速度 (tok/s) | 上下文窗口 | 适用场景与推荐 |
 |---|---|---|---|---|
-| **`DeepSeek-V4.1-Flash-1017`**（默认推荐）| DGX 双机 TP=2（2026-11-15 起） | **~69**（单流） | 262k | **日常写代码、Agent 多轮工具调用、日常快速问答**。首字约 0.35 秒，推荐作为首选模型。⚠️ 同时只处理 4 路请求，多开并发会排队。 |
+| **`qwen3.8-flash-next-tp2`**（默认推荐）| DGX 双机 TP=2；DGX 不可用时自动降到 Mac Studio、再到 M2 | **~60–66**（单流） | 262k | **日常写代码、Agent 多轮工具调用、日常快速问答**。首字约 0.4–0.7 秒，推荐作为首选模型。 |
 | **`studio/main`** | Mac Studio M5 Max (128G 统一内存)；当前是 Qwen4-35B-A3B | **~80**（短提示） | 262k | **复杂架构设计、深度逻辑推理、长文本深度归纳、图片/视觉多模态输入**。参数规模更大，逻辑更强。 |
 
 ---
@@ -111,7 +110,7 @@ curl -s https://llm.meirong.dev/v1/models \
 ```bash
 export OPENAI_BASE_URL="https://llm.meirong.dev/v1"
 export OPENAI_API_KEY="<你的 key>"
-export OPENAI_MODEL="DeepSeek-V4.1-Flash-1017"   # 指定默认模型
+export OPENAI_MODEL="qwen3.8-flash-next-tp2"   # 指定默认模型
 ```
 
 可将上述配置追加到你的 Shell 配置文件中（`~/.zshrc` 或 `~/.bashrc`）。
@@ -127,7 +126,7 @@ export OPENAI_MODEL="DeepSeek-V4.1-Flash-1017"   # 指定默认模型
 ```bash
 export OPENAI_BASE_URL="https://llm.meirong.dev/v1"
 export OPENAI_API_KEY="<你的 key>"
-export OPENAI_MODEL="DeepSeek-V4.1-Flash-1017"   # 日常极速编程
+export OPENAI_MODEL="qwen3.8-flash-next-tp2"   # 日常极速编程
 
 # 若需切换为 27B 深度推理模型：
 # export OPENAI_MODEL="studio/main"
@@ -141,7 +140,7 @@ qwen
 # 启动时使用 -m 指定模型
 qwen --openai-base-url "https://llm.meirong.dev/v1" \
      --openai-api-key "<你的 key>" \
-     -m "DeepSeek-V4.1-Flash-1017"
+     -m "qwen3.8-flash-next-tp2"
 ```
 
 #### 方法 C：配置文件持久化（`~/.qwen/settings.json`）
@@ -152,12 +151,12 @@ qwen --openai-base-url "https://llm.meirong.dev/v1" \
 {
   "model": {
     "baseUrl": "https://llm.meirong.dev/v1",
-    "name": "DeepSeek-V4.1-Flash-1017"
+    "name": "qwen3.8-flash-next-tp2"
   },
   "modelProviders": {
     "openai": [
       {
-        "id": "DeepSeek-V4.1-Flash-1017",
+        "id": "qwen3.8-flash-next-tp2",
         "name": "Qwen 3.8 Flash Next (DGX TP2)",
         "baseUrl": "https://llm.meirong.dev/v1"
       },
@@ -189,7 +188,7 @@ export ANTHROPIC_BASE_URL="https://llm.meirong.dev"
 export ANTHROPIC_API_KEY="<你的 key>"
 
 # 启动并通过 --model 指定目标模型
-claude --model "DeepSeek-V4.1-Flash-1017"
+claude --model "qwen3.8-flash-next-tp2"
 ```
 
 > [!NOTE]
@@ -212,7 +211,7 @@ env_key = "LLM_KEY"
 在自定义 profile（如 `~/.codex/litellm.config.toml`）中指定模型：
 
 ```toml
-model = "DeepSeek-V4.1-Flash-1017"
+model = "qwen3.8-flash-next-tp2"
 model_provider = "litellm"
 ```
 
@@ -237,7 +236,7 @@ codex --profile litellm
 magpie provider add homelab https://llm.meirong.dev/v1 --key "<你的 key>" --type openai
 
 # 创建路由组（DGX 主力优先，Mac Studio 兜底）
-magpie group add qwen models=homelab/DeepSeek-V4.1-Flash-1017,homelab/studio/main routing=order
+magpie group add qwen models=homelab/qwen3.8-flash-next-tp2,homelab/studio/main routing=order
 
 # 连通性测试
 magpie provider test homelab
@@ -265,7 +264,7 @@ client = OpenAI(
 
 # 指定调用 DGX 主力极速模型
 resp = client.chat.completions.create(
-    model="DeepSeek-V4.1-Flash-1017",
+    model="qwen3.8-flash-next-tp2",
     messages=[{"role": "user", "content": "用三句话解释什么是 LRU 缓存。"}],
     max_tokens=512,
 )
@@ -308,7 +307,7 @@ print("直接回答:", resp_fast.choices[0].message.content)  # 391
 
 ```python
 stream = client.chat.completions.create(
-    model="DeepSeek-V4.1-Flash-1017",
+    model="qwen3.8-flash-next-tp2",
     messages=[{"role": "user", "content": "从 1 数到 5，逗号分隔。"}],
     max_tokens=64,
     stream=True,
@@ -353,7 +352,7 @@ print(resp.choices[0].message.content)
 ### 4.5 生成速度基准参考
 
 在开启流式输出的前提下，自托管节点实测基准速度如下：
-- **`DeepSeek-V4.1-Flash-1017`**：单流约 69 tok/s，首字延迟（TTFT）约 0.35 秒（2026-11-15 关思考实测）。
+- **`qwen3.8-flash-next-tp2`**：单流约 60–66 tok/s，首字延迟（TTFT）约 0.4–0.7 秒（2026-12-05 关思考实测，DGX 作答）。
 - **`studio/main`**：短提示约 80 tok/s；长提示词预处理约 3300 tok/s（4.7 万 token 约 14 秒，2026-12-05 实测）。
 
 ---

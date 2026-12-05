@@ -56,6 +56,10 @@
 >   `homelab/qwen3.8-27b` → `homelab/studio-first`。起因是同日 Studio 后端换成 Qwen4-35B-A3B，带模型的名字每换一次模型
 >   就要改白名单、`aliases`、四处客户端。代价：名字看不出模型，要看响应头 `x-litellm-model-name` 或 `/v1/model/info`。
 >   旧名留作兼容别名，spend log 连续两周无调用再删。DGX 那几个带模型的名字（`DeepSeek-V4.1-Flash-1017` 等）没动。
+> 修订: 2026-12-05（二）：`DeepSeek-V4.1-Flash-1017` 与 `custom_dgx/DeepSeek-V4.1-Flash-1017` 从网关删掉，**不留兼容**（用户决定）。
+>   DGX 11-17 起跑的就是 Qwen3.8-Flash-Next，这两个名字名不副实了半个月；外发 key 14 天里只调过 1 次裸名，实际都用
+>   `qwen3.8-flash-next-tp2`。只打 DGX 不降级改用新名 `dgx/main`（不带模型，与 `studio/main` 对称）；内部消费方改用 `studio/main`，
+>   它们的 key 带 aliases，原来请求 DeepSeek 时也改道到 `homelab/studio-first`，路由行为不变。没选：留兼容别名（用户明确不要）。
 
 ## Context
 

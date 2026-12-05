@@ -7,8 +7,8 @@
 #   - admin UI (/ui): LiteLLM 自带登录 (UI_USERNAME/UI_PASSWORD, Vault→ESO)
 # Config: config.yaml in git (model_list); keys/spend live in Postgres —— 2026-08-25 起
 #   是共享实例 `databases/apps-pg` 的 litellm 租户，不再是本 ns 自带的 litellm-pg。
-# 自托管上游: DGX（对外别名 DeepSeek-V4.1-Flash-1017，2026-11-17 起实际跑 Qwen3.8-Flash-Next）+ Mac Studio OMLX（指名别名 studio/main，2026-12-05 起跑 Qwen4-35B-A3B）+ MacPro M2 OMLX (Ornith-1.5-35B 等)。
-#   裸别名 DeepSeek-V4.1-Flash-1017 = 同组三级 DGX → Studio → M2，按 order 降级 + 健康检查剔除（2026-11-15 起，
+# 自托管上游: DGX（dgx/main 不降级；qwen3.8-flash-next-tp2 三级，2026-11-17 起实际跑 Qwen3.8-Flash-Next）+ Mac Studio OMLX（指名别名 studio/main，2026-12-05 起跑 Qwen4-35B-A3B）+ MacPro M2 OMLX (Ornith-1.5-35B 等)。
+#   qwen3.8-flash-next-tp2 = 同组三级 DGX → Studio → M2，按 order 降级 + 健康检查剔除（2026-11-15 起，
 #   见 docs/reference/litellm-gateway.md「自动降级」）；各上游另有指名别名。
 #   homelab 内部的 key 经 key 级 aliases（在 Postgres）改道 homelab/studio-first = Studio → DGX → M2（2026-11-15 起；12-05 前组名是 homelab/qwen3.8-27b）。
 # 升版：改 image digest + 注释 tag → git push。不要追 main-stable。
@@ -32,14 +32,13 @@ data:
       #    带推理档位的请求在网关就 400（UnsupportedParamsError），到不了任何上游；Claude Code 的 thinking 也会被翻成档位，
       #    首轮必 400。chat 路径不查。新加自托管 chat 模型要带，embedding / TTS / ASR 不带。三个上游收这些形状已直连实测，
       #    见 docs/reference/litellm-upstreams.md「推理档位经网关」。
-      # ── DGX（主；custom_dgx/ 前缀是历史约定，保留）──
+      # ── DGX（主）──
       # 现状（2026-11-18 起）：DGX 后端是 Qwen3.8-Flash-Next（hibrid48 权重，myllmbox cluster kit v5.4，vLLM）双机 TP=2，
-      #   端点 100.97.87.120:8000，served name `qwen3.8-flash-next-tp2`。2026-11-17 13:43 上游从 DeepSeek-V4.1-Flash-1017
-      #   换回了它（DeepSeek 用的 TensorFold 什么名字都收，vLLM 对别的名字一律 404）。
-      # ☠️ 对客户端的名字刻意不变（用户决定，2026-11-18）：custom_dgx/DeepSeek-V4.1-Flash-1017、裸别名
-      #   DeepSeek-V4.1-Flash-1017、兼容别名 qwen3.8-flash-next-tp2 照旧可用，只改下面四条 DGX deployment 的
-      #   `model:`。所以虚拟 key 白名单、健康检查的模型组名都不用动；代价是「DeepSeek」这个名字背后答话的是 Qwen。
-      # 2026-11-15 → 11-17 的后端是 DeepSeek-V4.1-Flash-1017，TensorFold（Zig）双机 TP=2，同一端点。
+      #   端点 100.97.87.120:8000，served name `qwen3.8-flash-next-tp2`。2026-11-15 → 11-17 曾是 DeepSeek-V4.1-Flash-1017
+      #   （TensorFold，什么 model 名都收；vLLM 对别的名字一律 404）。
+      # 对客户端的名字（2026-12-05 起）：dgx/main = 只打 DGX、不降级；qwen3.8-flash-next-tp2 = DGX → Studio → M2 三级。
+      #   ☠️ DeepSeek-V4.1-Flash-1017 与 custom_dgx/DeepSeek-V4.1-Flash-1017 同日删掉，不留兼容（用户决定：DGX 11-17 起
+      #   跑的就是 Qwen，名字早已名不副实）。再有人请求它们就是 400 / 403，别为此加回来。
       # 现行栈参数见 docs/reference/litellm-upstreams.md「DGX 主力栈」（历次换栈在 git 历史）。
       # ☠️ 换栈时端口可能跟着变（:8000 / :8888 都被不同的栈用过，旧端口会直接不监听），
       #    只改模型名不改 api_base = 把消费方指向空端口。端口也区分不了后端，改之前先
@@ -48,25 +47,16 @@ data:
       # Qwen v5.4 **两条都需要**（2026-11-18 对 :8000 实测）：reasoning_effort 只有 none / low / medium / xhigh 回 200，
       # minimal / high / max 回 400（"bogus" 的报错列七档，那是接口层，模板只认四档）；none 真能关思考（推理 0 字），
       # 所以集合里保留 none（11-14 那版写的 [low, medium, xhigh] 会把 none 改成 low）；对话中间的 system 消息
-      # chat 与 /v1/responses 都 400（"System message must be at the beginning."）。DeepSeek 那三天两条都不需要。
+      # chat 与 /v1/responses 都 400（"System message must be at the beginning."）。
       # 声明按 deployment 生效（2026-11-25 起 upstream_compat 挂在 async_pre_call_deployment_hook）：只改写发往
-      #   带声明那条 deployment 的请求，同组的 Studio / M2 收到原样请求。所以**凡是指向 DGX 的 deployment 都要带这两条**，
-      #   包括内部改道组 homelab/studio-first 里第 2 级那条（漏了 = 内部 key 降到 DGX 时 400 → 再降 M2）；换栈时四处一起改。
-      # ☠️ 换栈时重测（坑 E）：对本别名传
-      # "reasoning_effort": "bogus" 看 400 原文列出的集合，再发一条中间带 system 的请求；
-      # 有一项被拒就把对应声明加回这两条（两条必须一致）。
-      - model_name: custom_dgx/DeepSeek-V4.1-Flash-1017
-        litellm_params:
-          model: openai/qwen3.8-flash-next-tp2
-          api_base: http://100.97.87.120:8000/v1
-          api_key: dummy
-        model_info:
-          upstream_reasoning_efforts: [none, low, medium, xhigh]
-          upstream_system_first: true
-          supports_reasoning: true
+      #   带声明那条 deployment 的请求，同组的 Studio / M2 收到原样请求。所以**凡是指向 DGX 的 deployment 都要带这两条**：
+      #   dgx/main、qwen3.8-flash-next-tp2 组的第 1 级、内部改道组 homelab/studio-first 的第 2 级（漏了 = 降到 DGX 时 400
+      #   → 再降 M2）；换栈时三处一起改。
+      # ☠️ 换栈时重测（坑 E）：对 dgx/main 传 "reasoning_effort": "bogus" 看 400 原文列出的集合，再发一条中间带 system 的请求；
+      #    有一项被拒就把对应声明加回这几条（必须一致）。
       # ── dgx/main（2026-12-05）：只打 DGX、不降级，DGX 不通时如实报错 ──
       # 名字不带模型（用户决定，与 studio/main 对称）：DGX 换模型只改这里的 `model:`，jobs-sg 与 key 白名单都不动。
-      # 接替同日删掉的 custom_dgx/DeepSeek-V4.1-Flash-1017。upstream_compat 两条声明同上（凡指向 DGX 的 deployment 都要带）。
+      # 给「我就是要打 DGX」的消费方（jobs-sg）；调参数、核档位也用它，因为下面那组会把 DGX 的 400 悄悄降级吞掉。
       - model_name: dgx/main
         litellm_params:
           model: openai/qwen3.8-flash-next-tp2
@@ -76,15 +66,14 @@ data:
           upstream_reasoning_efforts: [none, low, medium, xhigh]
           upstream_system_first: true
           supports_reasoning: true
-      # ── 无前缀别名 DeepSeek-V4.1-Flash-1017：DGX → Studio → M2 三级自动降级 ──
-      # 2026-11-15 前靠 router_settings.fallbacks 串别名；现在改为同组 order + 健康检查（理由见下面那组的注释）。
+      # ── qwen3.8-flash-next-tp2：DGX → Studio → M2 三级自动降级（外发 key 的首选，2026-11-15 起）──
+      # 名字与 DGX 当前 served name 相同（下游改 base_url 即可绕过网关）；DGX 再换模型时这个名字会再次名不副实。
+      # 2026-11-15 前靠 router_settings.fallbacks 串别名；现在改为同组 order + 健康检查。
       # ☠️ 别往模型条目的 litellm_params 里写 fallbacks：那是透传给 SDK 的 kwarg，从来没生效过
       #    （docs/records/2026-09-19-litellm-fallbacks-never-active.md）。
-      # 与裸引擎同名是刻意的（下游改 base_url 即可绕过网关），代价是换模型时两边都得动。
       # ☠️ 改别名必须同步改 Postgres 里各虚拟 key 的 models 白名单，否则「清单正确 + Synced + 调用全 403」。
-      #    2026-09-19 实测受影响的是 **16 把里的 8 把**；2026-11-15 是 13 把里的 11 把 + 账户 ext-team-1
-      #    （外部 key 多了；账户级白名单也要改，zcode-agent 那把 key 自己的 models 是空的）。
-      # ── 自动降级（2026-11-15 起）：同一个 model_name 下三条 deployment，order 1 DGX → 2 Studio → 3 M2 ──
+      #    账户级白名单也要改（ext-team-1；zcode-agent 那把 key 自己的 models 是空的，吃的是账户那层）。
+      # ── 自动降级：同一个 model_name 下三条 deployment，order 1 DGX → 2 Studio → 3 M2 ──
       # 客户端只认这个名字，背后由谁作答由网关按上游健康状况决定；DGX 宕机、恢复都不用改配置。两层机制叠加，
       # 都用线上同 digest 镜像在本地实测过（docs/reference/litellm-gateway.md「自动降级」）：
       #   · 请求级：上一级失败（拒绝连接 / 5xx）就在同一个请求里试下一级，chat / responses、流式与否都行。
@@ -93,24 +82,10 @@ data:
       #   ☠️ 只靠请求级不够：整机离线时 SYN 没回应，每个请求要先挨约 406s 才降级（实测：内核 SYN 重试约 127s
       #      × SDK 共 3 次），而且单上游组默认不冷却，下一个请求照挨。
       # ⚠️ 降级不区分错误类型：DGX 回的参数级 400 也会被 Studio 接走、不再报出来（OMLX 什么 reasoning_effort 都收）。
-      #    调参数、核档位一律用 custom_dgx/ 前缀那条。降级也不看 key 白名单，窄 key 不必为此加 Studio / M2。
-      # ☠️ 换栈时这一组与下面兼容别名那组要一起改，general_settings.background_health_check_model_groups 里的名字也要跟着换
+      #    调参数、核档位一律用 dgx/main。降级也不看 key 白名单，窄 key 不必为此加 Studio / M2。
+      # ☠️ 改组名时 general_settings.background_health_check_model_groups 里的名字也要跟着换
       #    （漏了 = 不再探活，整机离线时退回每请求 406s）。
       # ⚠️ 别用 YAML 锚点去重：PyYAML 的别名是同一个 dict 对象，LiteLLM 会往 model_info 里写各自的 id。
-      - model_name: DeepSeek-V4.1-Flash-1017
-        litellm_params: {model: openai/qwen3.8-flash-next-tp2, api_base: "http://100.97.87.120:8000/v1", api_key: dummy, order: 1}
-        model_info: {health_check_timeout: 30, health_check_max_tokens: 16, upstream_reasoning_efforts: [none, low, medium, xhigh], upstream_system_first: true, supports_reasoning: true}
-      - model_name: DeepSeek-V4.1-Flash-1017
-        litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 2}
-        model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
-      - model_name: DeepSeek-V4.1-Flash-1017
-        litellm_params: {model: openai/ornith-ai__Ornith-1.5-35B-A3B-MLX-4bit, api_base: "http://100.89.15.120:8000/v1", api_key: dummy, order: 3}
-        model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
-      # ── 兼容别名 qwen3.8-flash-next-tp2（2026-11-15）──
-      # 上一个 DGX 栈的名字。外发 key 的使用者还不知道已改名为 DeepSeek-V4.1-Flash-1017，客户端照旧发旧名，
-      # 所以按旧名建一组，**三级上游始终与上面的裸别名保持一致**。4 把 ext-* key 和 ext-team-1 账户的白名单
-      # 同日加回了这个名字（坑 A）。名字与实际模型对不上是刻意的代价，只为不动客户端。
-      # 删它的条件：spend log 里连续两周没有旧名调用；删时同步从那 5 处白名单里拿掉，并从健康检查列表里删掉。
       - model_name: qwen3.8-flash-next-tp2
         litellm_params: {model: openai/qwen3.8-flash-next-tp2, api_base: "http://100.97.87.120:8000/v1", api_key: dummy, order: 1}
         model_info: {health_check_timeout: 30, health_check_max_tokens: 16, upstream_reasoning_efforts: [none, low, medium, xhigh], upstream_system_first: true, supports_reasoning: true}
@@ -121,9 +96,9 @@ data:
         litellm_params: {model: openai/ornith-ai__Ornith-1.5-35B-A3B-MLX-4bit, api_base: "http://100.89.15.120:8000/v1", api_key: dummy, order: 3}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
       # ── homelab 内部改道组 homelab/studio-first（2026-11-15 建，12-05 前叫 homelab/qwen3.8-27b）：Studio → DGX → M2，与上面两组顺序相反 ──
-      # 用户的分工：外发 key 用 DGX 的 DeepSeek-V4.1-Flash 当首选、Studio 兜底；homelab 内部反过来。
-      # 两边请求的是同一批名字（裸别名、兼容别名），按名字分不开，所以按 **key** 分：内部 key 在 Postgres 里带
-      # key 级 aliases，把裸别名 / 兼容别名 / studio/main / studio/qwen3.8-27b 四个名字改道到这一组，客户端一个字不用改。
+      # 用户的分工：外发 key 用 DGX 当首选（qwen3.8-flash-next-tp2）、Studio 兜底；homelab 内部反过来。
+      # 两边可能请求同一批名字，按名字分不开，所以按 **key** 分：内部 key 在 Postgres 里带 key 级 aliases，
+      # 把 qwen3.8-flash-next-tp2 / studio/main / studio/qwen3.8-27b 三个名字改道到这一组，客户端一个字不用改。
       # 外发 key 不带 aliases，照旧落在上面两组（DGX 首选）；新发的 key 默认也是 DGX 首选。
       # 2026-11-15 用线上 1.103.1 临时 key 实测：白名单按客户端请求的**原名**查（只放行目标组名的 key 照样 403），
       # 改道后响应体的 `model` 仍是原名；谁答的看响应头 x-litellm-model-api-base 或 spend log 的 model_group。
@@ -141,7 +116,7 @@ data:
       - model_name: homelab/studio-first
         litellm_params: {model: openai/ornith-ai__Ornith-1.5-35B-A3B-MLX-4bit, api_base: "http://100.89.15.120:8000/v1", api_key: dummy, order: 3}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
-      # ── M2 的 Ornith（指名别名；同一份权重也是裸别名的第 3 级，见上）──
+      # ── M2 的 Ornith（指名别名；同一份权重也是两个三级组的第 3 级，见上）──
       # 2026-08-25 由 Qwen3.6-35B 换为 Ornith-1.5-35B-A3B（OMLX 的 is_default 同日已指向它）。
       # ☠️ 只暴露一个 Mac 35B：OMLX 池天花板 30GB 装不下两个（19.95 + 19.08GB），
       #    两个别名并存会让交替调用持续换入换出（~18s/次，期间对请求回 "is busy"）。
@@ -203,7 +178,8 @@ data:
       # ── Mac Studio（M5 Max / 128G，第三个自托管上游，2026-10-03）──
       # 2026-12-05 起后端是 Qwen4-35B-A3B（此前 Qwen3.8-27B-MLX-4bit）。同日对外名字改成不带模型的 studio/main、
       #   内部改道组改成 homelab/studio-first（用户决定）：以后 Studio 换模型，只改指向 Studio 的四条 deployment 的 `model:`
-      #   （studio/main、兼容别名、裸别名与兼容别名组的第 2 级、homelab/studio-first 的第 1 级），白名单、aliases、客户端都不动。
+      #   （studio/main、兼容别名 studio/qwen3.8-27b、qwen3.8-flash-next-tp2 组的第 2 级、homelab/studio-first 的第 1 级），
+      #   白名单、aliases、客户端都不动。
       # 模型 ID 是 served name 原文 `Qwen__Qwen4-35B-A3B`（平铺目录 ~/.omlx/models/Qwen__Qwen4-35B-A3B/，所以带 org__；
       #   Qwen3.8 那份在 <org>/<name>/ 下，ID 是裸名）。换模型前先 curl Studio 的 /v1/models 看原文。
       # ⚠️ 2026-11-15 起 homelab 内部的流量（三台 Mac 的客户端、magpie、open-notebook、xiaogpt、calibre）默认都先到这里，
@@ -249,8 +225,8 @@ data:
     # 这个 hook 在转发前把它降级成普通 message。详见 codex_compat.py 的文件头。
     # ⚠️ 模块是按 **config 文件所在目录 + 模块名** 找的（get_instance_fn），所以
     #    codex_compat.py 必须 subPath 挂到 /app/ 下，与本文件同目录。
-    # ── 健康检查剔除（2026-11-15）：裸别名三级降级的第二层，配合模型条目里的 order ─────────────
-    # 后台每 30s 给下面列明的三组的每个上游发一条 16 token 的探测（单条超时见各条的 model_info），
+    # ── 健康检查剔除（2026-11-15）：三级降级的第二层，配合模型条目里的 order ─────────────
+    # 后台每 30s 给下面列明的两组的每个上游发一条 16 token 的探测（单条超时见各条的 model_info），
     # 探不通的上游在选路时直接跳过，探通了自动回来。
     # ☠️ 超时按「坏」和「忙」区分：DGX 30s（引擎半起、推理挂住要判得出来）；Studio / M2 60s ——
     #    2026-11-15 上线当天用的是统一 15s，DGX 宕机、全部流量压到 Studio 时，一个 2.8 万 token 的预填充
@@ -261,13 +237,13 @@ data:
     #    所有上游重新放行（源码 _async_filter_health_check_unhealthy_deployments）。默认是间隔 ×2 = 60s，太紧。
     # ⚠️ 别设 router 级 allowed_fails / allowed_fails_policy：设了以后这层过滤会被跳过（同一函数开头），
     #    而且所有单上游别名（studio/main、mac/ornith…）也会开始冷却。
-    # ⚠️ custom_dgx/ 前缀那条**刻意不进**降级也不探活：它是给「我就是要打 DGX」的消费方用的，
+    # ⚠️ dgx/main **刻意不进**降级也不探活：它是给「我就是要打 DGX」的消费方用的，
     #    被静默换成别的模型反而是坏事，DGX 不通时如实报连接错误。
     general_settings:
       background_health_checks: true
       health_check_interval: 30
       health_check_staleness_threshold: 180
-      background_health_check_model_groups: ["DeepSeek-V4.1-Flash-1017", "qwen3.8-flash-next-tp2", "homelab/studio-first"]
+      background_health_check_model_groups: ["qwen3.8-flash-next-tp2", "homelab/studio-first"]
     router_settings:
       enable_health_check_routing: true
 
@@ -305,7 +281,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 mac/ornith 后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "3932f9af7754b75f"
+        checksum/config: "c49214af744df188"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"

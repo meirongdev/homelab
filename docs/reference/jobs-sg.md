@@ -1,6 +1,6 @@
 # jobs-sg — 新加坡 SWE 岗位趋势周报（架构事实）
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-05
 > Status: 生效事实
 > Scope: jobs-sg 在 homelab 集群的部署形态、镜像固定方式、备份口径、首次上线依赖顺序；
 > LLM 富化、分类与技术栈重算各拆一篇（[jobs-sg-enrich.md](jobs-sg-enrich.md)、[jobs-sg-classification.md](jobs-sg-classification.md)）。
@@ -136,7 +136,7 @@ busy handler（在那儿睡可能死锁）。
 
 ## LLM 富化（细节在 jobs-sg-enrich.md）
 
-`enrich` 经 LiteLLM 网关的 `custom_dgx/` 别名打 DGX（刻意不要兜底），DGX 不可用时 fail-open 退回纯规则。
+`enrich` 经 LiteLLM 网关的 `dgx/main` 打 DGX（刻意不要兜底），DGX 不可用时 fail-open 退回纯规则。
 接线与取舍、耗时与超时、关 reasoning 啃积压、`reasoning_effort` 封顶、归档读取 → [jobs-sg-enrich.md](jobs-sg-enrich.md)。
 
 

@@ -68,7 +68,7 @@ d=json.load(sys.stdin)["data"]
 | 并发上限 | `curl -s :$PORT/server_info` 读 `max_running_requests` / `max_total_num_tokens`（SGLang）；vLLM 读 `/metrics` 的 `cache_config_info` | `DgxSparkRequestsQueued` 的阈值（§4） |
 | 冷启动时长 | 上游 `stack.env` 的 `STACK_LOAD_TIME` | `DgxSparkInferenceDown` 的 `for`（§4） |
 | 有没有自愈 | 上游栈是 k3s（有 liveness 探针）还是 docker（**无探针、无 `--restart`**）| 决定 `DgxSparkInferenceStuck` 的窗口松紧（§4）|
-| 关思考的 kwargs 名与 effort 枚举 | 见下方"三条静默失效"。effort 集合：对 `custom_dgx/` 别名传 `"reasoning_effort": "bogus"`，400 原文会列出（别传 `high` 之类的已知档位，会先被网关改写） | jobs-sg 的 `DisableThinking`、codex profiles 的 `model_reasoning_effort`、网关两个 DGX 别名的 `model_info.upstream_reasoning_efforts`（§2 第 1 行）|
+| 关思考的 kwargs 名与 effort 枚举 | 见下方"三条静默失效"。effort 集合：对 `dgx/main` 传 `"reasoning_effort": "bogus"`，400 原文会列出（别传 `high` 之类的已知档位，会先被网关改写） | jobs-sg 的 `DisableThinking`、codex profiles 的 `model_reasoning_effort`、网关三条 DGX deployment 的 `model_info.upstream_reasoning_efforts`（§2 第 1 行）|
 | 工具调用 | 发一次带 `tools` 的请求看 `finish_reason=tool_calls` | codex / 一切 agentic 消费方 |
 | 严格 JSON | 用**消费方自己的提示词**打一次，`json.loads` 其 `content` | calibre 元数据、jobs-sg enrich |
 
@@ -114,14 +114,14 @@ d=json.load(sys.stdin)["data"]
 
 | # | 文件 | 字段 | 备注 |
 |---|---|---|---|
-| 1 | `k8s/helm/manifests/litellm/litellm.yaml` | `custom_dgx/<name>` 与裸 `<name>` 的 `model_name`；**四条**指向 DGX 的 deployment 的 `model: openai/<name>` 与 `model_info` 声明（含 `supports_reasoning: true`）：`custom_dgx/`、裸别名与兼容别名两组的 order 1、内部改道组 `homelab/studio-first` 的 order 2（各组其余几级是 Studio / M2，不动） | `general_settings.background_health_check_model_groups` 里的名字跟着换（漏改 = 不再探活，DGX 整机离线时每个请求先挨约 406s，[自动降级](../reference/litellm-gateway.md)）；☠️ `upstream_reasoning_efforts` 按 §1 采到的集合改，`upstream_system_first` 看新模板还拒不拒中间的 system（[坑 E](../reference/litellm-upstreams.md)）；☠️ 改完**必须** `cd k8s/helm && just gen-embedded-scripts` |
-| 2 | `k8s/helm/manifests/jobs-sg/cronjob-enrich.yaml` | `LLM_MODELS` | 走网关（2026-11-11 起），用**前缀别名** `custom_dgx/<name>`（不带兜底）|
-| 3 | `k8s/helm/manifests/personal-services/open-notebook-provision.yaml` | `MODELS` + `DEFAULTS` 四个角色 + `EPISODE_PROFILE_LLMS` 三个 profile | 走网关（2026-11-11 起），用**裸名别名**；声明式，push 即生效 |
-| 4 | `cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml` | 内嵌脚本的 `LLM_MODEL` 默认值 + CronJob 的 `LLM_MODEL` | 走网关，走的是**裸名别名** |
+| 1 | `k8s/helm/manifests/litellm/litellm.yaml` | **三条**指向 DGX 的 deployment 的 `model: openai/<served name>` 与 `model_info` 声明（含 `supports_reasoning: true`）：`dgx/main`、`qwen3.8-flash-next-tp2` 组的 order 1、内部改道组 `homelab/studio-first` 的 order 2（各组其余几级是 Studio / M2，不动）。`dgx/main` 不带模型名，不改名（2026-12-05 起） | 外发 key 用的三级组名 `qwen3.8-flash-next-tp2` 带模型名：换模型后它要不要改名由用户定，改了就要动外发 key 白名单与 `general_settings.background_health_check_model_groups`（漏改健康检查 = 不再探活，DGX 整机离线时每个请求先挨约 406s，[自动降级](../reference/litellm-gateway.md)）；☠️ `upstream_reasoning_efforts` 按 §1 采到的集合改，`upstream_system_first` 看新模板还拒不拒中间的 system（[坑 E](../reference/litellm-upstreams.md)）；☠️ 改完**必须** `cd k8s/helm && just gen-embedded-scripts` |
+| 2 | `k8s/helm/manifests/jobs-sg/cronjob-enrich.yaml` | `LLM_MODELS` | `dgx/main`（不带兜底），换模型不用改 |
+| 3 | `k8s/helm/manifests/personal-services/open-notebook-provision.yaml` | `MODELS` + `DEFAULTS` 四个角色 + `EPISODE_PROFILE_LLMS` 三个 profile | 2026-12-05 起是 `studio/main`（key 带 aliases，Studio 首选、DGX 兜底），换 DGX 模型不用改 |
+| 4 | `cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml` | 内嵌脚本的 `LLM_MODEL` 默认值 + CronJob 的 `LLM_MODEL` | 2026-12-05 起是 `studio/main`，换 DGX 模型不用改；护栏要重验（DRY_RUN=1） |
 
-2–4 都经网关之后，**别名名字不变就只改第 1 行**；别名改名时 2–4 跟着改，并照坑 A 改 `jobs-sg`、
-`open-notebook` 等 key 的白名单（[litellm-gateway.md](../reference/litellm-gateway.md)）。
-☠️ **端点变了的话（不只是模型名），只有 1 要改**（两个别名的 `api_base`，2026-09-19 那次是
+2–4 用的都是不带模型的名字（`dgx/main` / `studio/main`），**换 DGX 模型只改第 1 行**；只有决定给 `qwen3.8-flash-next-tp2`
+改名时才要照坑 A 改外发 key 的白名单（[litellm-gateway.md](../reference/litellm-gateway.md)）。
+☠️ **端点变了的话（不只是模型名），只有 1 要改**（三条 DGX deployment 的 `api_base`，2026-09-19 那次是
 `http://100.97.87.120:8888/v1`）：2–4 指向网关，网关帮它们挡住了端点变化。
 
 ⚠️ 3 里的**凭据名 `dgx-vllm` 不要跟着改**（provisioner 只增不删，改名 = 多一条新凭据 + 一条死条目）。

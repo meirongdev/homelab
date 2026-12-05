@@ -166,6 +166,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-04 | **oracle 的 firewalld 恢复运行**：它和 cloud-init 的网络阶段构成开机依赖环，11-24 那次开机被 systemd 删掉，停了 10 天。`setup-k3s` 首启后停用 cloud-init（它每次开机本就报错退出），`verify-node` 加查 firewalld 在不在运行 ([记录](records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md)) |
 | 2026-12-05 | **LiteLLM 的 Studio 上游换成 Qwen4-35B-A3B，对外名字不变**：四条 Studio deployment 改指 `Qwen__Qwen4-35B-A3B`，`studio/qwen3.8-27b` 等名字与 key 白名单不动。换前直连实测档位、中途 system、工具调用、识图、Responses 全收，预填充约 3300 tok/s；权重未量化，PLE 走 SSD mmap ([现状](reference/litellm-upstreams.md)) |
 | 2026-12-05 | **Studio 的网关名字不再带模型**：指名别名改叫 `studio/main`、内部改道组改叫 `homelab/studio-first`，以后换模型只改 deployment。10 把 key 与 ext-team-1 白名单加新名，7 把内部 key 的 aliases 改指新组；xiaogpt、open-notebook、Mac 客户端、magpie 切到新名，旧名留作兼容 ([ADR](decisions/litellm-llm-gateway.md)) |
+| 2026-12-05 | **网关删掉 DeepSeek-V4.1-Flash-1017 两个名字，不留兼容**：DGX 11-17 起跑的就是 Qwen。新增只打 DGX 的 `dgx/main` 给 jobs-sg；calibre、open-notebook、Mac 客户端、magpie、k8sgpt 改用 `studio/main`（aliases 下路由不变）；外发 key 用 `qwen3.8-flash-next-tp2` ([ADR](decisions/litellm-llm-gateway.md)) |
 
 ### 审计与清理（历史）
 
