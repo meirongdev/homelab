@@ -1,6 +1,7 @@
 ---
 # 开发环境里「装软件」的部分，每个 play 对应 inventory 里的一个层级组：
 #   base → 第 1 层：Homebrew + 基础 CLI + AWS/GCP CLI + oh-my-zsh/插件 + TPM（每台 Mac）
+#   family → 家人的 Air：精简的一组 brew 包（不进上面的 base 层）
 #   ops  → 第 3 层：k8s / IaC 工具
 # 第 2 层（语言运行时）在 mise.yaml。
 #
@@ -95,6 +96,45 @@
       loop: "{{ zsh_repos }}"
       loop_control:
         label: "{{ item.dest }}"
+
+# family 组（家人的 Air，2026-12-05）：只装跑 Qwen Code 和日常写点代码用得上的几样（用户选的「精简一套」）。
+# 刻意不进 base 层：云 CLI / chezmoi / glab 对它没用，base 组还会被 mac-sync 建全网状 SSH 互信。
+# Homebrew 由机主装好了；缺了就报错，要到机器上装（首次安装要交互式 admin 密码）。只补装不升级。
+# Qwen Code 本体归 ai-clis.yaml（qwen 组），网关配置归 llm-clients.yaml。
+- name: Minimal Homebrew packages (family Macs)
+  hosts: family
+  gather_facts: false
+  vars:
+    homebrew_prefix: /opt/homebrew
+    family_packages:
+      - fzf
+      - gh
+      - htop
+      - node                                # Qwen Code 要 Node >= 22（ai-clis 的 qwen play 也会确保它在）
+      - python@3.15                         # 2026-12 brew 的默认 python；系统自带的只有 3.9
+      - ripgrep
+      - tmux
+      - uv
+  tasks:
+    - name: Require Homebrew
+      ansible.builtin.stat:
+        path: "{{ homebrew_prefix }}/bin/brew"
+      register: brew_bin
+
+    - name: Refuse without Homebrew
+      ansible.builtin.assert:
+        that: brew_bin.stat.exists
+        fail_msg: "{{ inventory_hostname }} 没有 Homebrew：到机器上按 brew.sh 装一次（要 admin 密码），再重跑。"
+        quiet: true
+
+    - name: Ensure the packages are present (idempotent)
+      community.general.homebrew:
+        name: "{{ family_packages }}"
+        state: present
+        path: "{{ homebrew_prefix }}/bin"
+        update_homebrew: false
+      environment:
+        PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 - name: Ops CLI tools (k8s / IaC)
   hosts: ops

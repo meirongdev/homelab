@@ -28,8 +28,11 @@
 # 一次只动**一台** Mac（justfile 的真装配方都要求传 host，下面另有断言兜底）：
 # pause 只问一次密码，而每台的登录密码不同；两台同时重启也就同时失联。
 # 只读的 `just os-updates` 可以一次看全部。
+#
+# `family`（家人的日用机）只能跑只读的 `just os-updates <host>`：它靠电池、没开自动登录
+# （2026-12-05 实测），而且有人在用，远程装更新并重启不合适，更新让用的人在系统设置里点。
 - name: macOS software update (unattended restart)
-  hosts: macs
+  hosts: macs:family
   gather_facts: true            # 需要 ansible_facts.user_id
   # uri 默认读远端 ~/.netrc，M2 那份 Python 解析不了：重启后等 node_exporter 那步会白等 5 分钟，
   # 最后的结论误报「node_exporter -1」。原委见 omlx.yaml。
@@ -154,6 +157,20 @@
                 if (su_norestart + su_restart_pick + su_majors + su_minors + su_shutdown) | length == 0
                 else (['没有要装的（见上面的跳过项，留给下次）'] if (su_norestart + su_restart_pick) | length == 0
                       else [])) }}
+
+    # 放在下面两个拒绝断言之前：family 机在只读模式下也会因为电池 / 自动登录被它们拦下。
+    - name: Refuse to install on family Macs (read-only here)
+      when: "'family' in group_names"
+      ansible.builtin.assert:
+        that: ansible_check_mode
+        fail_msg: >-
+          {{ inventory_hostname }} 是家人的日用机，这里只做只读检查（just os-updates {{ inventory_hostname }}），
+          不远程装更新、不重启。更新请在那台机器的系统设置里装。
+        quiet: true
+
+    - name: Stop here for family Macs
+      when: "'family' in group_names"
+      ansible.builtin.meta: end_host
 
     - name: Refuse when the Mac would not come back unattended
       when: su_restart_pick | length > 0

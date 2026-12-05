@@ -4,6 +4,9 @@
 由 playbooks/llm-clients.yaml 用 ansible.builtin.script 在每台上执行（解释器是 Homebrew 的
 python3，要 tomllib，≥3.11）。也能在本机直接跑：python3 llm_clients.py [--dry-run]
 
+家人的机器（family 组）只配 Qwen Code、只给它那把 key 白名单里的模型，系统自带的 python3（3.9）就够：
+  llm_clients.py --qwen-only --models studio/main
+
 只改「模型 / 网关」那部分，工具自己写回的状态原样保留（qwen 的 ui / ide / hooks，codex 的项目信任、
 tui、hooks.state、插件）。改之前备份，没变化就不写。最后一行输出 JSON：{"changed": bool, "actions": [...]}。
 
@@ -18,8 +21,12 @@ import re
 import shutil
 import sys
 import time
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # < 3.11（family 机上的系统 python3）：只有 --qwen-only 能跑，codex 那半要它
+    tomllib = None
 
 GATEWAY = "https://llm.meirong.dev/v1"
 KEY_ENV = "LITELLM_VK"  # 三台由 chezmoi 写进 ~/.secrets.sh，同一把虚拟 key；不往配置文件里写密钥
@@ -56,6 +63,7 @@ NOTE = ("# 由 homelab 仓库 macbook/ansible/playbooks/llm-clients.yaml 管理�
 HOME = Path.home()
 STAMP = time.strftime("%Y%m%d-%H%M%S")
 DRY = "--dry-run" in sys.argv
+QWEN_ONLY = "--qwen-only" in sys.argv
 actions: list[str] = []
 
 
@@ -243,7 +251,23 @@ def codex() -> None:
             retire(c, root)
 
 
+def pick_models() -> None:
+    """--models a,b：只留这几个（顺序仍按 MODELS，第一条是默认）。key 白名单没有的模型，选了就 403。"""
+    global MODELS
+    if "--models" not in sys.argv:
+        return
+    wanted = sys.argv[sys.argv.index("--models") + 1].split(",")
+    unknown = set(wanted) - {mid for mid, _ in MODELS}
+    if unknown:
+        sys.exit(f"unknown model(s): {sorted(unknown)}")
+    MODELS = [m for m in MODELS if m[0] in wanted]
+
+
 if __name__ == "__main__":
+    pick_models()
+    if not QWEN_ONLY and tomllib is None:
+        sys.exit("codex 的配置要 tomllib（Python >= 3.11）；只配 Qwen Code 用 --qwen-only")
     qwen()
-    codex()
+    if not QWEN_ONLY:
+        codex()
     print(json.dumps({"changed": bool(actions), "dry_run": DRY, "actions": actions}, ensure_ascii=False))

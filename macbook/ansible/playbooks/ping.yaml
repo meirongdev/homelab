@@ -1,7 +1,9 @@
 ---
 # Connectivity check: confirms every Mac is reachable over Tailscale + the SSH key works.
+# `family` (the Air) is in the play but not in `just ping`'s default target: it sleeps, so it
+# would turn a fleet check red most of the time. Check it on its own: `just ping mba-m1`.
 - name: Ping the Macs
-  hosts: macs
+  hosts: macs:family
   gather_facts: false
   tasks:
     - name: Ping

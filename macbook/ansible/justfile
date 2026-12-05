@@ -1,5 +1,6 @@
 # 管两台远程 Mac：M2 MacBook（mbp-m2-pro）与 Mac Studio（mac-studio），外加本机 M5（m5，
-# 本地连接，只进开发环境的 base/dev/ops 组），见 inventory.yaml。
+# 本地连接，只进开发环境的 base/dev/ops 组），以及家人的 MacBook Air（mba-m1，family 组：
+# 只有 ping 和只读的 os-updates，都要显式传 mba-m1），见 inventory.yaml。
 # 带 `target` 参数的配方默认作用于该 playbook 的整个主机组，也可以传主机名或组名
 # （ansible --limit 语法）只跑一台：`just node-exporter mac-studio`。
 # 需要 sudo 的配方（power / site）逐台运行、逐台问密码 —— 两台的登录密码不同，
@@ -9,7 +10,7 @@
 help:
     @just --list --unsorted
 
-# 连通性检查（经 Tailscale ping 每台 Mac）
+# 连通性检查（经 Tailscale ping 每台远程 Mac；家人的 Air 会睡眠，不在默认目标里：just ping mba-m1）
 ping target="macs":
     ansible-playbook playbooks/ping.yaml --limit '{{target}}'
 
@@ -24,15 +25,22 @@ packages target="base":
 mise target="dev":
     ansible-playbook playbooks/mise.yaml --limit '{{target}}'
 
-# claude 只装 M2（macbook 组），qwen 装 M2 + Studio（钉版本），codex 装 M2 + Studio（macs 组），
+# claude 只装 M2（macbook 组），qwen 装 M2 + Studio + Air（钉版本），codex 装 M2 + Studio（macs 组），
 # Antigravity CLI（agy）装每台（base 组）。连哪个模型归 llm-clients。
 # 安装/确认 AI CLI 工具（无需 sudo，幂等）
 ai-clis target="all":
     ansible-playbook playbooks/ai-clis.yaml --limit '{{target}}'
 
 # 三台 Mac 的 Qwen Code + codex 统一走 LiteLLM 网关；清掉直连上游的旧配置（先备份），最后两个客户端各经网关答一句验收。
+# 家人的 Air（family 组）要显式传主机名：它用自己的 key，从 Vault secret/homelab/llm-clients（字段名 = 主机名）
+# 现取，整份 JSON 经环境变量 LLM_CLIENTS_KEYS 传给 playbook，不上命令行、不落盘。base 那三台用不到它。
 # 统一 Qwen Code / codex 的模型配置（无需 sudo，幂等）
 llm-clients target="base":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export VAULT_ADDR="${VAULT_ADDR:-https://vault.meirong.dev}"
+    LLM_CLIENTS_KEYS="$(vault kv get -format=json secret/homelab/llm-clients 2>/dev/null | jq -c '.data.data // empty' || true)"
+    export LLM_CLIENTS_KEYS
     ansible-playbook playbooks/llm-clients.yaml --limit '{{target}}'
 
 # 每台的 LiteLLM 虚拟 key 从 Vault 现取（secret/homelab/magpie，字段名 = inventory 主机名），

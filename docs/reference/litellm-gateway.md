@@ -127,7 +127,8 @@ SDK 的 kwarg，从来没生效过，主上游一失败就 500 `LLM Provider NOT
 | 带 `aliases` 的内部 key | 改道 `homelab/studio-first`：Studio → DGX → M2 | 同左 |
 
 带 `aliases` 的内部 key（2026-11-26 才真正写入，见下方「写完必须回读」）：`LITELLM_VK`（sha256 前缀 2c15baf776…，三台 Mac 的 Qwen Code / codex / k8sgpt）、
-`m2-magpie`、`m5-magpie`、`studio-magpie`、`open-notebook`、`calibre-metadata-llm`、`xiaogpt`。
+`m2-magpie`、`m5-magpie`、`studio-magpie`、`open-notebook`、`calibre-metadata-llm`、`xiaogpt`，
+以及 2026-12-05 新增的 `mba-m1`（家人的 Air，回读因此是 8 行）。
 `jobs-sg` 刻意没带：它只用 `dgx/main`（就要打 DGX、不降级），这个名字也不在改道表里。
 
 - 实测（2026-11-15，线上 1.103.1，临时 key）：白名单按客户端请求的**原名**查，白名单只有目标组、没有原名的 key 是 403；
@@ -251,6 +252,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 |---|---|---|
 | 三台 Mac 的 Qwen Code 与 codex | 默认 `studio/main`（`LITELLM_VK` 带 `aliases`，Studio 首选、DGX 兜底），可指名 `dgx/main` / `mac/ornith`。codex 默认仍是 ChatGPT 登录，经网关用 `codex -p litellm\|studio\|mac`（profile 里的推理档位对这些模型是空操作，见 [litellm-upstreams.md](litellm-upstreams.md)「推理档位经网关」）| `cd macbook/ansible && just llm-clients` 统一下发（2026-11-15 起；直连上游的旧 profile 已清掉）|
 | 本机任意 OpenAI 兼容客户端 | `studio/main` | 读 `LITELLM_VK`；目前没有固定消费方 |
+| 家人的 MacBook Air（`mba-m1`）的 Qwen Code | 只有 `studio/main`，专用 key `key_alias=mba-m1`（带 `aliases`，Studio 首选、DGX 兜底；rpm 60、并发 2，不过期），2026-12-05 起。不拿三台共用的 `LITELLM_VK` | key 原文在 Vault `secret/homelab/llm-clients`（字段 `mba-m1`）；`cd macbook/ansible && just llm-clients mba-m1` 写进那台的 `~/.secrets.sh` |
 | k8sgpt（默认，`--backend localai`）| `mac/ornith-fast` | `~/Library/Application Support/k8sgpt/k8sgpt.yaml`（本机）|
 | k8sgpt（`--backend openai`）| `studio/main` | 同上。☠️ explain 输出为空：k8sgpt 0.4.39 实际按 2048 截断（无视 `maxtokens: 4096`），DGX 默认开思考，2048 全用在思考上（网关记 `success`、`completion_tokens=2048`），所以默认后端是 localai |
 | oracle 上的 calibre 元数据作业 | `studio/main`（2026-12-05 起；经 `litellm-external` NodePort；key 带 `aliases`，Studio 首选、DGX 兜底）。⚠️ 护栏没在 Studio 的 Qwen4-35B-A3B（12-05 起）上复验过，下次跑先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |

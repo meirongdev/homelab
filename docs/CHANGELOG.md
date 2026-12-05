@@ -167,6 +167,8 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-05 | **LiteLLM 的 Studio 上游换成 Qwen4-35B-A3B，对外名字不变**：四条 Studio deployment 改指 `Qwen__Qwen4-35B-A3B`，`studio/qwen3.8-27b` 等名字与 key 白名单不动。换前直连实测档位、中途 system、工具调用、识图、Responses 全收，预填充约 3300 tok/s；权重未量化，PLE 走 SSD mmap ([现状](reference/litellm-upstreams.md)) |
 | 2026-12-05 | **Studio 的网关名字不再带模型**：指名别名改叫 `studio/main`、内部改道组改叫 `homelab/studio-first`，以后换模型只改 deployment。10 把 key 与 ext-team-1 白名单加新名，7 把内部 key 的 aliases 改指新组；xiaogpt、open-notebook、Mac 客户端、magpie 切到新名，旧名留作兼容 ([ADR](decisions/litellm-llm-gateway.md)) |
 | 2026-12-05 | **网关删掉 DeepSeek-V4.1-Flash-1017 两个名字，不留兼容**：DGX 11-17 起跑的就是 Qwen。新增只打 DGX 的 `dgx/main` 给 jobs-sg；calibre、open-notebook、Mac 客户端、magpie、k8sgpt 改用 `studio/main`（aliases 下路由不变）；外发 key 用 `qwen3.8-flash-next-tp2` ([ADR](decisions/litellm-llm-gateway.md)) |
+| 2026-12-05 | **纳管家人的 MacBook Air（`mba-m1`，只读）**：新建 `family` 组，只开 `just ping mba-m1` 与只读的 `just os-updates mba-m1`，真装更新在问密码前就拒绝。刻意不进 `macs`（禁睡眠、无人值守重启）和 `base`（mac-sync 会给它免密 SSH 进 Studio / M2）。登录用户名是真人姓名，放 gitignored 的 `host_vars/` |
+| 2026-12-05 | **家人的 Air 装上 Qwen Code，用自己的网关 key**：精简的 brew 包（node、python、uv、rg 等，不进 base 层）+ 钉版本的 Qwen Code；新 key `mba-m1` 只放行 `studio/main`，带 aliases（Studio 首选），rpm 60、并发 2，原文在 Vault `secret/homelab/llm-clients`，`just llm-clients mba-m1` 下发 |
 
 ### 审计与清理（历史）
 

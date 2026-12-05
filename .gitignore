@@ -90,3 +90,6 @@ proxmox/ansible/.vault_pass
 # Python bytecode（clean checkout 里不该有；k8s 清单目录下的 .py 是被内嵌进 ConfigMap 的源）
 __pycache__/
 *.py[cod]
+
+# Login users that are real names of family members (public repo): see macbook/ansible/inventory.yaml `family`
+macbook/ansible/host_vars/

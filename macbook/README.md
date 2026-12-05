@@ -1,14 +1,20 @@
 # MacBook — 本地 macOS 自动化
 
-管理两台**远程无头 Apple Silicon Mac**，都经 Tailscale 访问，都是 homelab 的 AI 本地推理（OMLX）节点：
+管理两台**远程无头 Apple Silicon Mac**，都经 Tailscale 访问，都是 homelab 的 AI 本地推理（OMLX）节点；
+另外纳管一台家人的日用机（只做连通性和只读的更新检查）：
 
 | inventory 主机 | 机器 | Tailscale | 登录用户 | Prometheus |
 |---|---|---|---|---|
 | `mbp-m2-pro` | MacBook Pro M2（合盖运行） | `100.89.15.120` | `matthew` | `cluster=macbook` |
 | `mac-studio` | Mac Studio M5 Max / 128G（2026-10-03 入列） | `100.98.220.75` | **`matstudio`** | `cluster=mac-studio` |
+| `mba-m1` | MacBook Air M1 / 8G，家人的日用机（2026-12-05 入列，**不是**推理节点） | `100.66.141.0` | 见下 | 无 |
 
 目录名仍叫 `macbook/`（十几个文件里的路径、根 justfile 的 `mod macbook` 都指着它，改名收益抵不上代价），
 实际管的是两台；哪台跑哪些 playbook 由 [ansible/inventory.yaml](ansible/inventory.yaml) 的分组决定。
+`mba-m1` 只在 `family` 和 `qwen` 组：`just ping mba-m1`、`just os-updates mba-m1`（只读）、`just packages mba-m1`（精简的 brew 包）、
+`just ai-clis mba-m1`（Qwen Code）、`just llm-clients mba-m1`（它自己的网关 key + 配置），别的都不跑。
+它的登录用户名是真人姓名，不进公开仓库，写在本机 gitignored 的 `ansible/host_vars/mba-m1.yaml`
+（缺了这个文件 Ansible 会用 matthew 登录，报 `Permission denied`）。
 
 当前内容只有 Ansible 配置归档，入口见:
 

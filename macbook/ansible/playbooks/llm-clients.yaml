@@ -14,6 +14,7 @@
 # ⚠️ M5 上 nv-dgx-spark 仓库的 scripts/qwen-model-switch.sh 也会改 ~/.qwen/settings.json 的启动默认值
 #    （换 DGX 栈时把它指回直连）。在那边跑过之后，重跑本 playbook 改回网关。
 # ⚠️ Studio 上受限用户 `multica` 的 Qwen Code 不归这里管（multica-daemon-restricted.yaml，刻意不给网关 key）。
+# 家人的机器（family 组）走文件末尾那个 play：自己的 key、只配 Qwen Code。
 - name: LLM CLI clients → LiteLLM gateway
   hosts: base
   gather_facts: false
@@ -64,3 +65,73 @@
       changed_when: false
       failed_when: "'OK' not in codex_probe.stdout"
       timeout: 300   # 被 Gatekeeper 隔离的 codex 会永久卡在 _dyld_start（见 ai-clis.yaml），别无限等
+
+# family 组（家人的 Air，2026-12-05）：不归 chezmoi，也不该拿上面三台共用的 LITELLM_VK。
+# 它有自己的一把 key：key_alias = inventory 主机名，白名单只有 studio/main，带 aliases（Studio 首选、
+# DGX 兜底），rpm 60、并发 2（docs/reference/litellm-gateway.md「消费方」）。key 存在 Vault
+# secret/homelab/llm-clients（字段名 = inventory 主机名），由 `just llm-clients <host>` 现取、经环境变量
+# LLM_CLIENTS_KEYS 传进来，不上命令行、不进 git。这里把它写进 ~/.secrets.sh（0600，变量名仍是
+# LITELLM_VK，配置文件引用的是这个名字），再让 ~/.zshrc source 它。没有 codex，脚本用系统自带的 python3。
+- name: Qwen Code → LiteLLM on family Macs (own key)
+  hosts: family
+  gather_facts: true            # ansible_facts.user_dir
+  vars:
+    homebrew_prefix: /opt/homebrew
+    path_env: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    probe_prompt: 只回复 OK 两个字母，不要调用任何工具
+    family_models: studio/main  # 必须与这把 key 的白名单一致：白名单外的模型选了就 403
+    llm_key: "{{ ((lookup('env', 'LLM_CLIENTS_KEYS') or '{}') | from_json).get(inventory_hostname, '') }}"
+  tasks:
+    - name: Refuse without this host's key
+      ansible.builtin.assert:
+        that: llm_key is match('sk-')
+        fail_msg: >-
+          没拿到 {{ inventory_hostname }} 的网关 key：要经 `just llm-clients {{ inventory_hostname }}` 跑
+          （它从 Vault secret/homelab/llm-clients 现取），并且 vault token 没过期、该字段存在。
+        quiet: true
+
+    - name: Put LITELLM_VK in ~/.secrets.sh (0600)
+      ansible.builtin.blockinfile:
+        path: "{{ ansible_facts.user_dir }}/.secrets.sh"
+        create: true
+        mode: "0600"
+        marker: "# {mark} homelab llm-clients (key in Vault secret/homelab/llm-clients)"
+        block: |
+          export LITELLM_VK='{{ llm_key }}'
+      no_log: true
+
+    - name: Source ~/.secrets.sh from ~/.zshrc
+      ansible.builtin.blockinfile:
+        path: "{{ ansible_facts.user_dir }}/.zshrc"
+        create: true
+        mode: "0644"
+        marker: "# {mark} homelab llm-clients"
+        block: |
+          [ -f "$HOME/.secrets.sh" ] && . "$HOME/.secrets.sh"
+
+    - name: Apply the Qwen Code config (gateway models only)
+      ansible.builtin.script:
+        cmd: ../files/llm-clients/llm_clients.py --qwen-only --models {{ family_models }}
+        executable: /usr/bin/python3
+      register: applied
+      changed_when: (applied.stdout_lines | last | from_json).changed
+
+    - name: Show what changed
+      ansible.builtin.debug:
+        msg: "{{ (applied.stdout_lines | last | from_json).actions }}"
+      when: (applied.stdout_lines | last | from_json).changed
+
+    - name: Qwen Code answers through the gateway
+      ansible.builtin.shell: |
+        set -eo pipefail
+        . "$HOME/.secrets.sh"
+        cd "$(mktemp -d)"
+        qwen -p '{{ probe_prompt }}' 2>/dev/null | tail -n 1
+      args:
+        executable: /bin/bash
+      environment:
+        PATH: "{{ path_env }}"
+      register: qwen_probe
+      changed_when: false
+      failed_when: "'OK' not in qwen_probe.stdout"
+      timeout: 300

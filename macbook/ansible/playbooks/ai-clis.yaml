@@ -4,7 +4,7 @@
 #
 # Tool → method → hosts:
 #   claude (Claude Code)        npm @anthropic-ai/claude-code   macbook (M2)
-#   qwen   (Qwen Code)          npm @qwen-code/qwen-code        qwen     (M2 + Studio; pinned version)
+#   qwen   (Qwen Code)          npm @qwen-code/qwen-code        qwen     (M2 + Studio + Air; pinned version)
 #   codex  (OpenAI Codex)       brew cask codex                 macs     (M2 + Studio; self-contained arm64 binary)
 #   agy    (Antigravity CLI)    brew cask antigravity-cli       base     (every Mac)
 # 两个客户端连哪个模型由 llm-clients.yaml 管（just llm-clients），本文件只管装。

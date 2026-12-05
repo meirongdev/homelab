@@ -1,7 +1,8 @@
 # Apple Silicon Macs. The remote ones are reached over Tailscale: SSH key comes from ansible.cfg
-# (~/.ssh/vgio); login user defaults to matthew there, a host that differs sets ansible_user here.
+# (~/.ssh/vgio); login user defaults to matthew there, a host that differs sets ansible_user here
+# (except `family`, see that group).
 #
-# Host vars live ONLY under `macs` / `workstation`; the role groups below just name the hosts.
+# Host vars live ONLY under `macs` / `workstation` / `family`; the role groups below just name the hosts.
 # Playbooks target a role group, so a Mac gets exactly the roles it is listed in:
 #   macs    → ping / node-exporter / power / os-update; ai-clis: codex   (remote headless fleet)
 #   macbook → ai-clis: claude                                            (M2 only)
@@ -14,8 +15,10 @@
 #   dev     → mise: language runtimes
 #   ops     → packages: k8s / IaC CLIs
 #   herdr   → herdr server LaunchAgent + agent integrations               (Studio + M2: run M5's tasks)
-#   qwen    → ai-clis: Qwen Code, pinned version                          (Studio + M2)
+#   qwen    → ai-clis: Qwen Code, pinned version                          (Studio + M2 + Air)
 #   multica_restricted → multica-daemon-restricted (dedicated user `multica`) (Studio)
+#   family  → ping; os-update read-only (just os-updates <host>), never installs;
+#             llm-clients: Qwen Code → LiteLLM with its own key (no chezmoi there)    (the Air)
 # Prometheus side: one node-exporter job per Mac in `macs` + both OMLX Macs as targets of the
 # omlx-* jobs, + the macmon job (k8s/helm/values/kube-prometheus-stack.yaml).
 macs:
@@ -40,6 +43,19 @@ workstation:
     m5:
       ansible_connection: local
       ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+# A family member's everyday laptop (MacBook Air M1 / 8GB, on battery, sleeps), added 2026-12-05
+# so it can be reached and checked remotely; also in `qwen` (Qwen Code, 2026-12-05). On purpose
+# in no other group: `macs` would disable sleep and reboot it unattended; `base` would run
+# mac-sync, which gives it passwordless SSH into Studio / M2 (they hold every credential);
+# 8GB can't run OMLX. Its gateway key is its own, not the shared LITELLM_VK of the other three.
+# Its login user is a person's name, and this repo is public, so ansible_user lives in the
+# gitignored host_vars/mba-m1.yaml on the M5 only. Without that file Ansible logs in as matthew
+# and gets "Permission denied (publickey…)": recreate it (one line, `ansible_user: <name>`).
+family:
+  hosts:
+    mba-m1:
+      ansible_host: 100.66.141.0    # Tailscale IP; tailnet name macbook-air
 
 macbook:
   hosts:
@@ -93,6 +109,7 @@ qwen:
   hosts:
     mbp-m2-pro:
     mac-studio:
+    mba-m1:                         # gateway config + its own key: just llm-clients mba-m1
 
 # Multica executor running as a dedicated, credential-poor macOS user (read-only kubeconfig,
 # no git/ssh/Vault). Not the `macbook` group: that one runs as the login user with everything.

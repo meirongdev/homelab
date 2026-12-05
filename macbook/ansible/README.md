@@ -9,12 +9,17 @@ Prometheus 监控、都跑 OMLX 推理，2026-10-22 起也都是 M5 的 herdr ag
 | `mbp-m2-pro` | MacBook Pro M2，合盖运行 | `matthew@100.89.15.120` | `node-exporter-macbook`（`cluster=macbook`）|
 | `mac-studio` | Mac Studio M5 Max / 128G，台式机 | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`）|
 | `m5` | MacBook Pro M5，日常工作机（跑 Ansible 的这台） | 本地连接 | 无 |
+| `mba-m1` | MacBook Air M1 / 8G，家人的日用机，靠电池、会睡眠 | `100.66.141.0`，用户见 `host_vars/mba-m1.yaml` | 无 |
 
 - key `~/.ssh/vgio`（见 `ansible.cfg`；登录用户默认 matthew，Studio 在 inventory 里覆盖）。
+  `mba-m1` 的登录用户名是真人姓名，这个仓库公开，所以写在 gitignored 的 `host_vars/mba-m1.yaml`，只在 M5 上有；
+  缺了它 Ansible 会用 matthew 登录，报 `Permission denied (publickey…)`，补一行 `ansible_user: <用户名>` 即可。
 - **哪台跑哪些 playbook 由 [inventory.yaml](inventory.yaml) 的分组决定**：`macs`（两台远程机）·
   `macbook`（只有 M2：AI CLI、multica）· `omlx`（两台远程机）· `herdr`（两台远程机）· `qwen`（两台远程机）·
-  开发环境三层 `base` / `dev` / `ops`（三台）。⚠️ `m5` 刻意不在 `macs` 里：那个组会被 `power`（禁睡眠）、
-  `os-update`（无人值守重启）、`node-exporter` 作用到。
+  开发环境三层 `base` / `dev` / `ops`（三台）· `family`（只有 Air：`ping`、只读的 `os-updates`、精简的 brew 包、Qwen Code 的网关配置；Air 另在 `qwen` 组）。
+  ⚠️ `m5` 刻意不在 `macs` 里：那个组会被 `power`（禁睡眠）、`os-update`（无人值守重启）、`node-exporter` 作用到。
+  ⚠️ `mba-m1` 除了 `qwen` 刻意哪个功能组都不进：`macs` 同上；`base` 会跑 `mac-sync`，给它免密 SSH 进 Studio / M2 的能力，
+  那两台持有全部凭据；8G 内存也跑不了 OMLX。
 - 控制端依赖：`ansible-core` + 集合 `community.general` / `ansible.posix`（本机已装）。
 
 ## 用法
@@ -54,10 +59,10 @@ just os-upgrade-major <host> # 大版本升级（如 26 → 27），见下文风
 
 | Playbook | 主机组 | 内容 | sudo |
 |---|---|---|---|
-| `packages.yaml` | base · ops | base：Homebrew(`/opt/homebrew`)+ 基础 CLI + AWS/GCP CLI（`awscli` + `gcloud-cli` cask）+ 克隆 oh-my-zsh/两个插件/TPM；ops：k8s/IaC 工具，HashiCorp 的 terraform/vault **先逐个 `brew trust` 再装**。以登录用户身份跑(brew 不能 root)，只补装不升级。Homebrew 缺失才跑官方安装器——**首次安装需交互式 admin 密码**,故重建机器时单独手动跑一次。包清单与理由见 playbook 本身和下面「开发环境」 | 否 |
+| `packages.yaml` | base · family · ops | family（Air）：只装 node、python@3.15、uv、ripgrep、fzf、gh、tmux、htop，不进 base 层。base：Homebrew(`/opt/homebrew`)+ 基础 CLI + AWS/GCP CLI（`awscli` + `gcloud-cli` cask）+ 克隆 oh-my-zsh/两个插件/TPM；ops：k8s/IaC 工具，HashiCorp 的 terraform/vault **先逐个 `brew trust` 再装**。以登录用户身份跑(brew 不能 root)，只补装不升级。Homebrew 缺失才跑官方安装器——**首次安装需交互式 admin 密码**,故重建机器时单独手动跑一次。包清单与理由见 playbook 本身和下面「开发环境」 | 否 |
 | `mise.yaml` | dev | 写 `~/.config/mise/config.toml`（整份覆盖，版本写前缀不写 latest）→ `mise ls --missing` 有缺才 `mise install` → 再查一遍断言全部装齐。缺 mise 本体时提前失败并指向 `just packages` | 否 |
-| `ai-clis.yaml` | macbook · macs · qwen · base | base（三台）：`agy`（`antigravity-cli` brew cask，`auto_updates`，brew 不升级它）。macbook 只有 M2：`claude`(`@anthropic-ai/claude-code` npm)，只补装不升级。macs（M2 + Studio，2026-11-15 前只有 M2）：`codex`(brew cask, 自含 arm64 二进制)，装完去掉 Caskroom 里的隔离标记并限时断言 `--version`（☠️ 带隔离标记时经 ssh 启动会永久卡在 `_dyld_start`）。qwen 组（M2 + Studio）：`qwen`(`@qwen-code/qwen-code`，装在 Homebrew node 下)**钉版本**（`qwen_code_version`，版本不一致就装成它；原来的 present 让 M2 停在 0.19.0，multica daemon 用的就是这份），要求 Node ≥ 22。（M2 原来另有一份装在 fnm 下，2026-11-01 fnm 已移除。）hermes 2026-10-11 起不再安装（三台都已卸载） | 否 |
-| `llm-clients.yaml` | base | 三台的 Qwen Code 与 codex 连哪个模型（2026-11-15 起统一）：全部经 LiteLLM 网关，默认是 `studio/main`（`LITELLM_VK` 带 aliases：Studio → DGX → M2），另可指名 `dgx/main`（只打 DGX）/ `mac/ornith`。codex 默认仍走 ChatGPT 登录，自建模型用 `codex -p litellm\|studio\|mac`。逻辑在 `files/llm-clients/llm_clients.py`：qwen 只改模型 / 网关相关的键，codex 只改文件顶部的托管区（codex 会把项目信任写回 profile 文件，整份覆盖会丢）；顺带清掉直连上游的旧 profile（`dgx` / `fndgx` / `m2` / `local`，信任记录并进 `litellm`）、cwd 已不存在的 MCP、配置文件里的占位 key 和明文 key。改前备份、没变化不写。key 不进文件：三台的 `LITELLM_VK` 在 chezmoi 写的 `~/.secrets.sh`。验收是两个客户端各经网关答一句。⚠️ M5 上 nv-dgx-spark 的 `qwen-model-switch.sh` 会把 qwen 的启动默认值改回直连，跑过它就重跑本 playbook | 否 |
+| `ai-clis.yaml` | macbook · macs · qwen · base | base（三台）：`agy`（`antigravity-cli` brew cask，`auto_updates`，brew 不升级它）。macbook 只有 M2：`claude`(`@anthropic-ai/claude-code` npm)，只补装不升级。macs（M2 + Studio，2026-11-15 前只有 M2）：`codex`(brew cask, 自含 arm64 二进制)，装完去掉 Caskroom 里的隔离标记并限时断言 `--version`（☠️ 带隔离标记时经 ssh 启动会永久卡在 `_dyld_start`）。qwen 组（M2 + Studio + Air）：`qwen`(`@qwen-code/qwen-code`，装在 Homebrew node 下)**钉版本**（`qwen_code_version`，版本不一致就装成它；原来的 present 让 M2 停在 0.19.0，multica daemon 用的就是这份），要求 Node ≥ 22。（M2 原来另有一份装在 fnm 下，2026-11-01 fnm 已移除。）hermes 2026-10-11 起不再安装（三台都已卸载） | 否 |
+| `llm-clients.yaml` | base · family | family（Air）单独一个 play：它有自己的网关 key（只放行 `studio/main`），`just llm-clients mba-m1` 从 Vault `secret/homelab/llm-clients` 现取，写进那台的 `~/.secrets.sh`（0600），`~/.zshrc` 加一段 source 它，只配 Qwen Code，最后经网关答一句验收。以下是 base 三台：三台的 Qwen Code 与 codex 连哪个模型（2026-11-15 起统一）：全部经 LiteLLM 网关，默认是 `studio/main`（`LITELLM_VK` 带 aliases：Studio → DGX → M2），另可指名 `dgx/main`（只打 DGX）/ `mac/ornith`。codex 默认仍走 ChatGPT 登录，自建模型用 `codex -p litellm\|studio\|mac`。逻辑在 `files/llm-clients/llm_clients.py`：qwen 只改模型 / 网关相关的键，codex 只改文件顶部的托管区（codex 会把项目信任写回 profile 文件，整份覆盖会丢）；顺带清掉直连上游的旧 profile（`dgx` / `fndgx` / `m2` / `local`，信任记录并进 `litellm`）、cwd 已不存在的 MCP、配置文件里的占位 key 和明文 key。改前备份、没变化不写。key 不进文件：三台的 `LITELLM_VK` 在 chezmoi 写的 `~/.secrets.sh`。验收是两个客户端各经网关答一句。⚠️ M5 上 nv-dgx-spark 的 `qwen-model-switch.sh` 会把 qwen 的启动默认值改回直连，跑过它就重跑本 playbook | 否 |
 | `omlx.yaml` | omlx | OMLX 本体：tap（☠️ formula 在 `jundot/omlx` 主仓，不带 URL 的 `brew tap` 会去拉不存在的 `homebrew-omlx`，报的却是「could not read Username」）→ `brew install`（**只 present，不升级**）→ 往 `~/.omlx/settings.json` **合并**四个键（`server.host=<Tailscale IP>,127.0.0.1`：局域网连不上，☠️ Tailscale 必须排第一，排反了开机早于 Tailscale 时静默只剩回环 · `server.port=8000` · `auth.api_key`=Vault `secret/homelab/omlx` · `auth.allow_unauthenticated_inference=true`），其余设置不碰 → `brew services` 的 LaunchAgent `sh.brew.omlx`。没 key 时在启动前失败（0.7 起没 key 就 crash-loop）。运行版本落后于 brew 已装版本（升级后没重启）就重启。验收：`/v1/models` 免 key 200、`/api/status` 无 key 401 / 带 key 200、Tailscale IP 200、本机 LAN IP 拒绝连接、运行版本 = 已装版本 | 否 |
 | `node-exporter.yaml` | macs | 下载校验 `darwin-arm64` 二进制 → `~/.local/bin/node_exporter`；写 LaunchAgent（只听 `<Tailscale IP>:9100` + `127.0.0.1:9100`，任一地址绑不上就退出、KeepAlive 重试；KeepAlive, RunAtLoad, **`--collector.textfile.directory`**）→ `~/Library/LaunchAgents/com.prometheus.node_exporter.plist`；`launchctl bootstrap` 到 GUI 域；校验 `/metrics` 200（回环 + Tailscale）、本机 LAN IP 拒绝连接、`node_textfile_scrape_error == 0` | 否 |
 | `omlx-metrics.yaml` | omlx | OMLX 推理指标的**生产端**：LaunchAgent `com.meirongdev.omlx-textfile-collector` 每 60s 把 `~/.omlx/stats.json` 渲染成 `omlx.prom`，投进上面那个 textfile 目录。☠️ **StartInterval 不是 KeepAlive**（渲染器跑 0.03s 就退，KeepAlive 会变重启风暴）。☠️ 渲染器是 **`mlx-learning` 仓 venv 里的 console script**（跨仓依赖），缺了会明确失败并给出 `uv sync` 的修法。`stats.json` 还不存在（OMLX 没服务过请求）时装好 plist 但**不启动**。验收会一路查到 node_exporter 那端 | 否 |
@@ -71,7 +76,7 @@ just os-upgrade-major <host> # 大版本升级（如 26 → 27），见下文风
 | `power.yaml` | macs | `pmset -c disablesleep 1`——插电时保持**系统**唤醒，合盖也不睡，从而 Tailscale 远程常在线（让"保持唤醒"不依赖 Amphetamine GUI）。inventory 里 `pmset_autorestart: true` 的主机（Studio，无电池）另加 `pmset -a autorestart 1`：断电恢复后自己开机 | 是 |
 | `ssh-key-only.yaml` | base | 写 sshd drop-in `/etc/ssh/sshd_config.d/050-key-only.conf`，关密码/键盘交互/root 登录，仅留公钥认证；前置检查 authorized_keys 防自锁，`sshd -T` 校验生效 | 是 |
 | `firewall.yaml` | base | 开启 macOS 应用防火墙并放行 `node_exporter` / `macmon` / `herdr` 等常驻服务二进制（`omlx` 组另放行 OMLX 背后的 Python.app），先放行后开启避免无头弹窗阻断；程序升级后签名变了会删掉重加（见下）；保持 block-all 与 stealth mode 关闭 | 是 |
-| `os-update.yaml` | macs | macOS 软件更新，需要重启时无人值守地重启并验收。**不在 `site` 里**（它会重启机器），见下节 | 是（自己问密码） |
+| `os-update.yaml` | macs · family | macOS 软件更新，需要重启时无人值守地重启并验收。**不在 `site` 里**（它会重启机器），见下节。`family`（Air）只允许只读的 `just os-updates mba-m1`，真装在问密码前就拒绝 | 是（自己问密码） |
 
 升级 node_exporter：改 `node-exporter.yaml` 里的 `node_exporter_version` + `node_exporter_sha256`，再 `just node-exporter`。
 
