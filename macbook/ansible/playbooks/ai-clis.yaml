@@ -50,7 +50,7 @@
   gather_facts: false
   vars:
     homebrew_prefix: /opt/homebrew
-    qwen_code_version: "0.27.3"   # 2026-11-15 两台实际在用的版本（原先钉 0.26.0，重跑会把它们降级）
+    qwen_code_version: "0.29.4"   # 2026-12-05 升到 npm latest（0.27.3 → 0.29.4，发布说明均无破坏性改动）
   tasks:
     - name: Ensure Homebrew node is present (brings npm)
       community.general.homebrew:
