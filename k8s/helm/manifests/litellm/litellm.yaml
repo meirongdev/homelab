@@ -117,6 +117,17 @@ data:
       # 改道后响应体的 `model` 仍是原名；谁答的看响应头 x-litellm-model-api-base 或 spend log 的 model_group。
       # ☠️ 这组不进任何白名单：只能经 aliases 到达，外发 key 指名调它是 403。哪些 key 带 aliases 不在 git 里，
       #    清单与回读命令见 docs/reference/litellm-gateway.md「按 key 分首选」。
+      # 2026-12-05 改名 homelab/studio-first（名字不带模型，Studio 换模型不用再改）。改道目标组不存在时请求直接 400，
+      #   所以先上新组、再改 aliases、最后删旧组 homelab/qwen3.8-27b（旧组在 aliases 迁完后的下一次提交删）。
+      - model_name: homelab/studio-first
+        litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 1}
+        model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
+      - model_name: homelab/studio-first
+        litellm_params: {model: openai/qwen3.8-flash-next-tp2, api_base: "http://100.97.87.120:8000/v1", api_key: dummy, order: 2}
+        model_info: {health_check_timeout: 30, health_check_max_tokens: 16, upstream_reasoning_efforts: [none, low, medium, xhigh], upstream_system_first: true, supports_reasoning: true}
+      - model_name: homelab/studio-first
+        litellm_params: {model: openai/ornith-ai__Ornith-1.5-35B-A3B-MLX-4bit, api_base: "http://100.89.15.120:8000/v1", api_key: dummy, order: 3}
+        model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
       - model_name: homelab/qwen3.8-27b
         litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 1}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
@@ -199,6 +210,17 @@ data:
       # ⚠️ 未量化权重 111G，超过 Studio 的内存天花板（~102G）：OMLX 把 PLE 部分留在 SSD 上 mmap 读，实占约 68G，
       #    冷装载约 12s。Studio 本机的 multica 仍直连 Qwen3.8-27B（约 19.5G），两者同时常驻约 92G，只剩约 10G 余量。
       # ☠️ 指名调用要进虚拟 key 的白名单（坑 A）；兜底跳转不看白名单，窄 key 不必为兜底加它。
+      # 2026-12-05 起指名别名叫 studio/main：名字不带模型，Studio 换模型时只改这里的 `model:`，客户端和白名单都不动。
+      #   实际是哪个模型：响应头 x-litellm-model-name，或用自己的 key 查 /v1/model/info 的 litellm_params.model。
+      - model_name: studio/main
+        litellm_params:
+          model: openai/Qwen__Qwen4-35B-A3B
+          api_base: http://100.98.220.75:8000/v1
+          api_key: dummy
+        model_info:
+          supports_reasoning: true
+      # 兼容别名：旧名 studio/qwen3.8-27b，外发 key 的使用者客户端里还写着它。上游始终与 studio/main 一致。
+      #   删它的条件：spend log 里连续两周没有旧名调用；删时同步从各 key 白名单与内部 key 的 aliases 里拿掉。
       - model_name: studio/qwen3.8-27b
         litellm_params:
           model: openai/Qwen__Qwen4-35B-A3B
@@ -242,7 +264,7 @@ data:
       background_health_checks: true
       health_check_interval: 30
       health_check_staleness_threshold: 180
-      background_health_check_model_groups: ["DeepSeek-V4.1-Flash-1017", "qwen3.8-flash-next-tp2", "homelab/qwen3.8-27b"]
+      background_health_check_model_groups: ["DeepSeek-V4.1-Flash-1017", "qwen3.8-flash-next-tp2", "homelab/studio-first", "homelab/qwen3.8-27b"]
     router_settings:
       enable_health_check_routing: true
 
@@ -280,7 +302,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 mac/ornith 后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "acc08e60a5e8ca37"
+        checksum/config: "25f16a89ef022d4e"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"
