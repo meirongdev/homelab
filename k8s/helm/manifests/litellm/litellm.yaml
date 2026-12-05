@@ -7,7 +7,7 @@
 #   - admin UI (/ui): LiteLLM 自带登录 (UI_USERNAME/UI_PASSWORD, Vault→ESO)
 # Config: config.yaml in git (model_list); keys/spend live in Postgres —— 2026-08-25 起
 #   是共享实例 `databases/apps-pg` 的 litellm 租户，不再是本 ns 自带的 litellm-pg。
-# 自托管上游: DGX（对外别名 DeepSeek-V4.1-Flash-1017，2026-11-17 起实际跑 Qwen3.8-Flash-Next）+ Mac Studio OMLX (Qwen3.8-27B) + MacPro M2 OMLX (Ornith-1.5-35B 等)。
+# 自托管上游: DGX（对外别名 DeepSeek-V4.1-Flash-1017，2026-11-17 起实际跑 Qwen3.8-Flash-Next）+ Mac Studio OMLX（2026-12-05 起实际跑 Qwen4-35B-A3B，别名仍叫 qwen3.8-27b）+ MacPro M2 OMLX (Ornith-1.5-35B 等)。
 #   裸别名 DeepSeek-V4.1-Flash-1017 = 同组三级 DGX → Studio → M2，按 order 降级 + 健康检查剔除（2026-11-15 起，
 #   见 docs/reference/litellm-gateway.md「自动降级」）；各上游另有指名别名。
 #   homelab 内部的 key 经 key 级 aliases（在 Postgres）改道 homelab/qwen3.8-27b = Studio → DGX → M2（2026-11-15 起）。
@@ -89,7 +89,7 @@ data:
         litellm_params: {model: openai/qwen3.8-flash-next-tp2, api_base: "http://100.97.87.120:8000/v1", api_key: dummy, order: 1}
         model_info: {health_check_timeout: 30, health_check_max_tokens: 16, upstream_reasoning_efforts: [none, low, medium, xhigh], upstream_system_first: true, supports_reasoning: true}
       - model_name: DeepSeek-V4.1-Flash-1017
-        litellm_params: {model: openai/Qwen3.8-27B-MLX-4bit, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 2}
+        litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 2}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
       - model_name: DeepSeek-V4.1-Flash-1017
         litellm_params: {model: openai/ornith-ai__Ornith-1.5-35B-A3B-MLX-4bit, api_base: "http://100.89.15.120:8000/v1", api_key: dummy, order: 3}
@@ -103,13 +103,13 @@ data:
         litellm_params: {model: openai/qwen3.8-flash-next-tp2, api_base: "http://100.97.87.120:8000/v1", api_key: dummy, order: 1}
         model_info: {health_check_timeout: 30, health_check_max_tokens: 16, upstream_reasoning_efforts: [none, low, medium, xhigh], upstream_system_first: true, supports_reasoning: true}
       - model_name: qwen3.8-flash-next-tp2
-        litellm_params: {model: openai/Qwen3.8-27B-MLX-4bit, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 2}
+        litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 2}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
       - model_name: qwen3.8-flash-next-tp2
         litellm_params: {model: openai/ornith-ai__Ornith-1.5-35B-A3B-MLX-4bit, api_base: "http://100.89.15.120:8000/v1", api_key: dummy, order: 3}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
       # ── homelab 内部改道组 homelab/qwen3.8-27b（2026-11-15）：Studio → DGX → M2，与上面两组顺序相反 ──
-      # 用户的分工：外发 key 用 DGX 的 DeepSeek-V4.1-Flash 当首选、Qwen3.8-27B 兜底；homelab 内部反过来。
+      # 用户的分工：外发 key 用 DGX 的 DeepSeek-V4.1-Flash 当首选、Studio 兜底；homelab 内部反过来。
       # 两边请求的是同一批名字（裸别名、兼容别名），按名字分不开，所以按 **key** 分：内部 key 在 Postgres 里带
       # key 级 aliases，把裸别名 / 兼容别名 / studio/qwen3.8-27b 三个名字改道到这一组，客户端一个字不用改。
       # 外发 key 不带 aliases，照旧落在上面两组（DGX 首选）；新发的 key 默认也是 DGX 首选。
@@ -118,7 +118,7 @@ data:
       # ☠️ 这组不进任何白名单：只能经 aliases 到达，外发 key 指名调它是 403。哪些 key 带 aliases 不在 git 里，
       #    清单与回读命令见 docs/reference/litellm-gateway.md「按 key 分首选」。
       - model_name: homelab/qwen3.8-27b
-        litellm_params: {model: openai/Qwen3.8-27B-MLX-4bit, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 1}
+        litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 1}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
       - model_name: homelab/qwen3.8-27b
         litellm_params: {model: openai/qwen3.8-flash-next-tp2, api_base: "http://100.97.87.120:8000/v1", api_key: dummy, order: 2}
@@ -186,18 +186,22 @@ data:
         model_info:
           mode: audio_transcription
       # ── Mac Studio（M5 Max / 128G，第三个自托管上游，2026-10-03）──
-      # OMLX 0.7 的模型 ID 不带 org（目录是 ~/.omlx/models/lmstudio-community/<name>/），
-      # 所以这里写的是裸名，不是 M2 那种 org__name。
+      # 2026-12-05 起后端是 Qwen4-35B-A3B（此前 Qwen3.8-27B-MLX-4bit）。☠️ 对客户端的名字刻意不变（用户决定，同 DGX 11-18）：
+      #   studio/qwen3.8-27b、homelab/qwen3.8-27b 照旧，只改了指向 Studio 的四条 deployment 的 `model:`，
+      #   所以 key 白名单、key 级 aliases、健康检查组名都不用动；代价是名字里的「qwen3.8-27b」背后答话的是 Qwen4。
+      # 模型 ID 是 served name 原文 `Qwen__Qwen4-35B-A3B`（平铺目录 ~/.omlx/models/Qwen__Qwen4-35B-A3B/，所以带 org__；
+      #   Qwen3.8 那份在 <org>/<name>/ 下，ID 是裸名）。换模型前先 curl Studio 的 /v1/models 看原文。
       # 同一份权重也是裸别名的第 2 级、homelab/qwen3.8-27b 的第 1 级（见上），同时仍可指名。
       # ⚠️ 2026-11-15 起 homelab 内部的流量（三台 Mac 的客户端、magpie、open-notebook、xiaogpt、calibre）默认都先到这里，
       #    外发 key 的流量在 DGX 挂掉时也降到这里，全部挤同一个 OMLX 进程（N=2 时总吞吐不涨、每路减半）。
       #    内部 key 指名 studio/qwen3.8-27b 也会被 aliases 改道到 homelab/qwen3.8-27b（多了 DGX 兜底）。
       # 和 mac/* 一样靠 Studio 上的 allow_unauthenticated_inference 才能用 dummy（omlx.yaml 管着）。
-      # 冷装载 ~14s（16.9G），之后常驻：Studio 的池天花板 ~106G，不存在 M2 那种换入换出。
+      # ⚠️ 未量化权重 111G，超过 Studio 的内存天花板（~102G）：OMLX 把 PLE 部分留在 SSD 上 mmap 读，实占约 68G，
+      #    冷装载约 12s。Studio 本机的 multica 仍直连 Qwen3.8-27B（约 19.5G），两者同时常驻约 92G，只剩约 10G 余量。
       # ☠️ 指名调用要进虚拟 key 的白名单（坑 A）；兜底跳转不看白名单，窄 key 不必为兜底加它。
       - model_name: studio/qwen3.8-27b
         litellm_params:
-          model: openai/Qwen3.8-27B-MLX-4bit
+          model: openai/Qwen__Qwen4-35B-A3B
           api_base: http://100.98.220.75:8000/v1
           api_key: dummy
         model_info:
@@ -276,7 +280,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 mac/ornith 后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "2a364e9467d667d2"
+        checksum/config: "acc08e60a5e8ca37"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"

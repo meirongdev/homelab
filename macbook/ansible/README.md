@@ -280,6 +280,18 @@ D=~/.omlx/models/<org>/<name>
 HF_HUB_DISABLE_XET=1 /opt/homebrew/opt/omlx/libexec/bin/hf download <org>/<name> --local-dir "$D"
 ```
 
+**第二个模型 Qwen4-35B-A3B**（2026-12-05 起是网关上 Studio 四条 deployment 的后端；本机 multica 仍直连上面的 Qwen3.8）：
+目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`（平铺目录，所以模型 ID 带 `org__`），未量化，OMLX 报 111 GB，带自定义代码。
+`~/.omlx/model_settings.json` 里它的条目：
+
+```json
+"Qwen__Qwen4-35B-A3B": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "mtp_enabled": true, "trust_remote_code": true}
+```
+
+⚠️ 它比内存天花板大：OMLX 加载时把 PLE 留在 SSD 上 mmap 读（日志 `Qwen4-Exp PLE forced to SSD`，并提示比全常驻慢约 2.5 倍），
+实占约 68 GB，冷装载约 12s。mmap 状态下实测：短提示解码约 82 tok/s，46.8k token 预填充约 3300 tok/s。日志另报 Metal 上限
+107.5 GB 低于 OMLX 静态天花板 120 GB（`iogpu.wired_limit_mb` 未设），没动。
+
 **DFlash2 投机解码**（2026-10-03 开启，生成提速 1.3–3.4 倍。草稿模型猜、主模型逐个验证，
 设计上不改变输出分布；但 temp=0 下实测与基线**不逐字相同**（中文长文 444 vs 454 token），
 是批量验证的数值差异，不是质量退化的证据，也没做过质量对比）。这是 OMLX 的 per-model 设置，归 admin 面板/`~/.omlx/model_settings.json`，

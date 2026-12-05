@@ -31,12 +31,12 @@
 
 | 别名 | 上游 | 降级 |
 |---|---|---|
-| `DeepSeek-V4.1-Flash-1017` | 外发 key 与默认的首选。三级：DGX（11-17 起实际跑 Qwen3.8-Flash-Next，见 [litellm-upstreams.md](litellm-upstreams.md)）→ Studio 的 Qwen3.8-27B → M2 的 Ornith。由谁作答由网关按健康状况决定，DGX 宕机、恢复都不用改配置。homelab 内部的 key 请求这个名字会被改道到 `homelab/qwen3.8-27b` | 自动，见「自动降级」|
+| `DeepSeek-V4.1-Flash-1017` | 外发 key 与默认的首选。三级：DGX（11-17 起实际跑 Qwen3.8-Flash-Next，见 [litellm-upstreams.md](litellm-upstreams.md)）→ Studio（2026-12-05 起实际跑 Qwen4-35B-A3B）→ M2 的 Ornith。由谁作答由网关按健康状况决定，DGX 宕机、恢复都不用改配置。homelab 内部的 key 请求这个名字会被改道到 `homelab/qwen3.8-27b` | 自动，见「自动降级」|
 | `qwen3.8-flash-next-tp2` | **兼容别名**（2026-11-15）：DeepSeek 之前那个 DGX 栈的名字，外发 key 的使用者还在用。三级上游始终与上一行一致；4 把 ext-* key 与 ext-team-1 账户的白名单已加回这个名字。11-17 起 DGX 又跑回这个模型，名不副实的反倒是上一行；不动客户端是刻意的代价。spend log 连续两周没有旧名调用再删，删时同步从那 5 处白名单和健康检查列表拿掉 | 与上一行一致 |
-| `homelab/qwen3.8-27b` | homelab 内部的首选（2026-11-15）。三级，顺序与上两行相反：Studio 的 Qwen3.8-27B → DGX → M2。**不进任何白名单**，只有带 key 级 `aliases` 的内部 key 经改道到达 | 自动，见「按 key 分首选」|
+| `homelab/qwen3.8-27b` | homelab 内部的首选（2026-11-15）。三级，顺序与上两行相反：Studio（Qwen4-35B-A3B）→ DGX → M2。**不进任何白名单**，只有带 key 级 `aliases` 的内部 key 经改道到达 | 自动，见「按 key 分首选」|
 | `custom_dgx/DeepSeek-V4.1-Flash-1017` | DGX | 刻意不降级：给「就要打 DGX」的消费方，静默换成别的模型反而有害（DGX 不通时如实报连接错误）|
 | `mac/ornith` / `mac/ornith-fast` | M2 的 OMLX，Ornith-1.5-35B-A3B；`-fast` 走 OMLX 的 `fast` profile（关思考），两者共用同一份驻留权重 | 无（同一份权重是裸别名的第 3 级）|
-| `studio/qwen3.8-27b` | Mac Studio 的 OMLX（见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）| 外发 key：无（同一份权重是裸别名的第 2 级）。内部 key：被改道到 `homelab/qwen3.8-27b`，多了 DGX 兜底 |
+| `studio/qwen3.8-27b` | Mac Studio 的 OMLX，2026-12-05 起是 Qwen4-35B-A3B，名字刻意没改（见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）| 外发 key：无（同一份权重是裸别名的第 2 级）。内部 key：被改道到 `homelab/qwen3.8-27b`，多了 DGX 兜底 |
 | OMLX 模型 ID 原文 ×4：`ornith-ai__Ornith-1.5-35B-A3B-MLX-4bit`、`mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（embedding）、`mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（TTS）、`mlx-community__Qwen3-ASR-1.7B-8bit`（ASR）| M2 的 OMLX | 给 open-notebook：它的模型按名字绑在凭据上、改名要删了重建，所以网关按原名建别名（2026-11-11）|
 | `openrouter/*` | OpenRouter 全量透传 | 免费档不能当兜底（见 [litellm-upstreams.md](litellm-upstreams.md)「哪些模型能免费用」）|
 
@@ -117,7 +117,7 @@ SDK 的 kwarg，从来没生效过，主上游一失败就 500 `LLM Provider NOT
 
 ## 按 key 分首选：外发 DGX 首选，homelab 内部 Studio 首选（2026-11-15 起）
 
-分工是用户定的：给出去的 key 用 DGX 当首选（别名 `DeepSeek-V4.1-Flash-1017`，实际跑什么见 [litellm-upstreams.md](litellm-upstreams.md)）、Studio 的 Qwen3.8-27B 兜底；homelab 内部反过来。
+分工是用户定的：给出去的 key 用 DGX 当首选（别名 `DeepSeek-V4.1-Flash-1017`，实际跑什么见 [litellm-upstreams.md](litellm-upstreams.md)）、Studio 兜底；homelab 内部反过来。
 两边请求的是同一批名字（裸别名、兼容别名），按名字分不开，所以按 key 分：内部 key 带 LiteLLM 的 key 级 `aliases`
 （`{"请求名": "改道到的组"}`），把三个名字改道到 `homelab/qwen3.8-27b`。客户端一个字不用改。
 
@@ -252,7 +252,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | 本机任意 OpenAI 兼容客户端 | `studio/qwen3.8-27b` | 读 `LITELLM_VK`；目前没有固定消费方 |
 | k8sgpt（默认，`--backend localai`）| `mac/ornith-fast` | `~/Library/Application Support/k8sgpt/k8sgpt.yaml`（本机）|
 | k8sgpt（`--backend openai`）| `DeepSeek-V4.1-Flash-1017` | 同上。☠️ explain 输出为空：k8sgpt 0.4.39 实际按 2048 截断（无视 `maxtokens: 4096`），DGX 默认开思考，2048 全用在思考上（网关记 `success`、`completion_tokens=2048`），所以默认后端是 localai |
-| oracle 上的 calibre 元数据作业 | `DeepSeek-V4.1-Flash-1017`（经 `litellm-external` NodePort；key 带 `aliases`，实际 Studio 首选）。⚠️ 护栏没在 Studio 的 Qwen3.8-27B 上复验过，下次跑先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |
+| oracle 上的 calibre 元数据作业 | `DeepSeek-V4.1-Flash-1017`（经 `litellm-external` NodePort；key 带 `aliases`，实际 Studio 首选）。⚠️ 护栏没在 Studio 的 Qwen4-35B-A3B（12-05 起）上复验过，下次跑先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |
 | xiaogpt（小爱音箱，homelab `personal-services`）| `studio/qwen3.8-27b`，专用 key `key_alias=xiaogpt`（带 `aliases`，改道后多了 DGX 兜底）| [xiaogpt.yaml](../../k8s/helm/manifests/personal-services/xiaogpt.yaml) 的 ConfigMap |
 | Open Notebook（homelab `personal-services`）| `DeepSeek-V4.1-Flash-1017`（key 带 `aliases`，实际 Studio 首选）+ OMLX 原名的 4 个别名（chat / embedding / TTS / ASR）+ `studio/qwen3.8-27b`（第二备选），专用 key `key_alias=open-notebook`，2026-11-11 起 | [open-notebook.md](open-notebook.md)；key 由 provisioner 写进两个凭据 |
 | jobs-sg enrich（homelab `jobs-sg`）| `custom_dgx/DeepSeek-V4.1-Flash-1017`（刻意不带兜底），专用 key `key_alias=jobs-sg`，2026-11-11 起 | [jobs-sg-enrich.md](jobs-sg-enrich.md) |
