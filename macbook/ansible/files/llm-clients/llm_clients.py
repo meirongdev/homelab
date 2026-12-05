@@ -25,10 +25,12 @@ GATEWAY = "https://llm.meirong.dev/v1"
 KEY_ENV = "LITELLM_VK"  # 三台由 chezmoi 写进 ~/.secrets.sh，同一把虚拟 key；不往配置文件里写密钥
 CTX = 262144
 
-# 三台完全一致。第一条是默认：网关上的自动降级别名（DGX → Studio → M2），另两条是指名某台。
+# 三台完全一致。第一条是默认：studio/main，LITELLM_VK 带 aliases，改道到 homelab/studio-first（Studio → DGX → M2）。
+# dgx/main 只打 DGX、不降级；mac/ornith 指名 M2。实际是哪个模型看响应头 x-litellm-model-name。
+# 2026-12-05 前默认是 DeepSeek-V4.1-Flash-1017（同日从网关删掉；对这把 key 它本来也改道到同一组）。
 MODELS = [
-    ("DeepSeek-V4.1-Flash-1017", "DeepSeek-V4.1-Flash-1017（网关：DGX → Studio → M2 自动降级）"),
-    ("studio/main", "Mac Studio 当前主力（网关，指名 Mac Studio；实际模型看响应头 x-litellm-model-name）"),
+    ("studio/main", "Mac Studio 当前主力（网关：Studio → DGX → M2 自动降级）"),
+    ("dgx/main", "DGX 当前主力（网关，只打 DGX、不降级）"),
     ("mac/ornith", "Ornith-1.5-35B-A3B（网关，指名 M2）"),
 ]
 # 网关自己会降级，客户端没必要再重试 8 次：上游真全挂时，8 次指数退避会让每个请求先卡约 35 秒才报错。
@@ -39,7 +41,7 @@ CODEX_BASE_KEYS = {"model": '"gpt-6-luna"', "model_reasoning_effort": '"xhigh"'}
 # ⚠️ 下面的 reasoning_effort 对网关上的自托管模型是空操作：codex 不给不认识的模型发 reasoning（2026-11-26 查 spend log，
 #    11 次 Responses 请求无一带档位）。见 docs/reference/litellm-upstreams.md「推理档位经网关」。
 CODEX_PROFILES = {  # profile 名 → (网关别名, reasoning_effort)
-    "litellm": ("DeepSeek-V4.1-Flash-1017", "high"),
+    "litellm": ("studio/main", "high"),   # 与 studio 相同；名字留着，免得改肌肉记忆和 playbook 的验收
     "studio": ("studio/main", "high"),
     "mac": ("mac/ornith", "high"),
 }

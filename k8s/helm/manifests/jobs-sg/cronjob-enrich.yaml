@@ -81,15 +81,15 @@ spec:
                 # 前缀这条刻意不配兜底：DGX 不通就如实报错，岗位留在积压里第二天再试。
                 # ⚠️ 换名（2026-11-11 由裸引擎名换成本别名）只让缓存对重复描述多算一次；
                 #    积压按处理层判断，不会重跑历史。
-                # ☠️ DGX 换栈时：网关的别名与 key 白名单一起改（runbooks/dgx-model-swap-homelab-followup.md），
-                #    若关思考的键名不是 enable_thinking，还要一起改 LLM_THINKING_KWARG。
+                # DGX 换栈时网关只改 dgx/main 背后的 `model:`，这里与 key 白名单都不动（2026-12-05 起名字不带模型）；
+                #    但若关思考的键名不是 enable_thinking，要改 LLM_THINKING_KWARG（runbooks/dgx-model-swap-homelab-followup.md）。
                 #    验收用上游那条默认跳过、不进 CI 的实测用例，指向网关：
-                #      LLM_LIVE_URL=http://100.94.186.7:31400 LLM_LIVE_MODEL=custom_dgx/$新模型 \
+                #      LLM_LIVE_URL=http://100.94.186.7:31400 LLM_LIVE_MODEL=dgx/main \
                 #        LLM_LIVE_KEY=$(vault kv get -field=llm_api_key secret/homelab/jobs-sg) \
                 #        go test ./internal/llm -run Live -v
-                # 2026-11-15 随 DGX 换栈：custom_dgx/qwen3.8-flash-next-tp2 → DeepSeek-V4.1-Flash-1017。
+                # 2026-12-05 起是 dgx/main（只打 DGX、不降级）；此前 custom_dgx/DeepSeek-V4.1-Flash-1017，同日删。
                 - name: LLM_MODELS
-                  value: custom_dgx/DeepSeek-V4.1-Flash-1017
+                  value: dgx/main
                 # 8 → 4（2026-11-15）：新引擎 /health 报 `max_batch_size: 4`，第 5 路起在引擎里排队，
                 # 而排队时间也算在下面的 LLM_TIMEOUT 里 —— 8 并发等于一半请求先等一轮再开始算。
                 # 旧栈（vLLM max-num-seqs=64）给 8 是有余量的，现在没有了。

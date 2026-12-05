@@ -86,7 +86,6 @@ data:
         #    三次扫下来外部引用都是 0。
         #    ✅ 2026-11-11 删掉 qwen3.8-27b-sglang 与 mlx-community__Qwen3.6-35B-A3B-nvfp4（推理改走网关后
         #    两个名字网关都不认；Qwen3.6 的备选位由下面的 studio/qwen3.8-27b 接替）。
-        {"name": "DeepSeek-V4.1-Flash-1017", "type": "language", "credential": "dgx-vllm"},
         # 备用对话模型（非默认）：DGX 是跨境共享机器且暂无告警（ROADMAP #4），
         # 它不可达时在 UI 里一键切到这个本地 35B（262k ctx）兜底。
         # ⚠️ 下面四个名字是 OMLX 的模型 ID 原文。经网关后照样能用，是因为网关按这些原名建了同名别名
@@ -121,12 +120,15 @@ data:
         #     112 token，输出量与输入时长无关。10 分钟音频只转出 8%，且 HTTP 200。
     ]
     DEFAULTS = {  # 值是上面 MODELS 里的 name
-        "default_chat_model": "DeepSeek-V4.1-Flash-1017",
-        "default_transformation_model": "DeepSeek-V4.1-Flash-1017",
+        # 2026-12-05 起默认位与播客接线都是 studio/main：DeepSeek-V4.1-Flash-1017 同日从网关删掉。key 带 aliases，
+        # studio/main 改道到 homelab/studio-first（Studio → DGX → M2），与原来请求 DeepSeek 时一样。
+        # DeepSeek 的旧条目与 dgx-vllm 凭据下已无模型；旧条目按上面「删前的扫法」确认无引用后手删。
+        "default_chat_model": "studio/main",
+        "default_transformation_model": "studio/main",
         # ⚠️ max_model_len 2026-11-15 起是 262144（DeepSeek-V4.1；换栈当天曾是 524288，当晚改小与兜底对齐）。
         #    长上下文角色有真实上限，整本书一次性塞进去会超窗。兜底的 Studio 按 262k 用（Qwen4 自报 1M，内存撑不到）。
-        "large_context_model": "DeepSeek-V4.1-Flash-1017",
-        "default_tools_model": "DeepSeek-V4.1-Flash-1017",
+        "large_context_model": "studio/main",
+        "default_tools_model": "studio/main",
         "default_embedding_model": "mlx-community__Qwen3-Embedding-4B-4bit-DWQ",
         "default_text_to_speech_model": "mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
         "default_speech_to_text_model": "mlx-community__Qwen3-ASR-1.7B-8bit",
@@ -138,9 +140,9 @@ data:
     EPISODE_PROFILE_LLMS = {   # profile 名 -> 出大纲/台本的 language 模型
         # ⚠️ 同样受窗口限制（2026-11-15 起 262k；曾按更早的栈 1M 写「整本书塞得进去」）。长书出大纲
         #    若开始截断/报错，先看是不是超窗，别先怀疑上游挂了。
-        "tech_discussion": "DeepSeek-V4.1-Flash-1017",
-        "business_analysis": "DeepSeek-V4.1-Flash-1017",
-        "solo_expert": "DeepSeek-V4.1-Flash-1017",
+        "tech_discussion": "studio/main",
+        "business_analysis": "studio/main",
+        "solo_expert": "studio/main",
     }
     PODCAST_TTS = "mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
     PODCAST_LANGUAGE = None    # None = 沿用上游默认（英文）；要中文播客填 "zh"

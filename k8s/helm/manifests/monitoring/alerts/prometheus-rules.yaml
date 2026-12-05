@@ -1151,7 +1151,8 @@ spec:
               ☠️ 别拿 `/v1/models` 判断，它在这个故障里照样返回 200。先看引擎自报的状态：
                 `curl -s http://100.97.87.120:8000/health`（看 `pair.stalled` / `pair.broken` / `live`）
               有判别力的真生成探针：
-                `curl -s -m 60 -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' -d '{"model":"DeepSeek-V4.1-Flash-1017","messages":[{"role":"user","content":"OK"}],"max_tokens":8}' http://100.97.87.120:8000/v1/chat/completions`
+                `curl -s -m 60 -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' -d '{"model":"qwen3.8-flash-next-tp2","messages":[{"role":"user","content":"OK"}],"max_tokens":8}' http://100.97.87.120:8000/v1/chat/completions`
+              （model 填 `curl -s http://100.97.87.120:8000/v1/models` 报的 served name；2026-11-17 起是 vLLM，别的名字一律 404）
               ☠️ 别拿"发个请求成功了"判断模型对不对：TensorFold 和 SGLang 一样**接受任意 model 名**，
               响应体里的 `model` 才是真名。
               现场取证：
