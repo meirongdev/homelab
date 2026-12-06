@@ -35,13 +35,22 @@ CTX = 262144
 # 三台完全一致。第一条是默认：studio/main，LITELLM_VK 带 aliases，改道到 homelab/studio-first（Studio → DGX → M2）。
 # dgx/main 只打 DGX、不降级；mac/ornith 指名 M2。实际是哪个模型看响应头 x-litellm-model-name。
 # 2026-12-05 前默认是 DeepSeek-V4.1-Flash-1017（同日从网关删掉；对这把 key 它本来也改道到同一组）。
+# 第三项是 Qwen Code 的 generationConfig.modalities（None = 不写）。不写时 qwen 按模型名猜：先去掉最后一个 /
+# 及之前的部分（studio/main、dgx/main 都成了 main），一个都猜不中，就当纯文本模型，图片被换成
+# 「[Unsupported image file …]」占位文本发出去。2026-12-06 经网关发图实测：Studio（Qwen4-35B-A3B）和
+# DGX（Qwen3.8-Flash-Next）都认得出颜色；M2 的 Ornith 说看不到图（被静默丢掉，不报错），所以不写。
+# 只开 image，video 没测过。⚠️ studio/main 一路降级到 M2 时，图片同样被静默丢掉。换模型时重测这一列。
 MODELS = [
-    ("studio/main", "Mac Studio 当前主力（网关：Studio → DGX → M2 自动降级）"),
-    ("dgx/main", "DGX 当前主力（网关，只打 DGX、不降级）"),
-    ("mac/ornith", "Ornith-1.5-35B-A3B（网关，指名 M2）"),
+    ("studio/main", "Mac Studio 当前主力（网关：Studio → DGX → M2 自动降级）", {"image": True}),
+    ("dgx/main", "DGX 当前主力（网关，只打 DGX、不降级）", {"image": True}),
+    ("mac/ornith", "Ornith-1.5-35B-A3B（网关，指名 M2）", None),
 ]
 # 网关自己会降级，客户端没必要再重试 8 次：上游真全挂时，8 次指数退避会让每个请求先卡约 35 秒才报错。
 QWEN_GEN = {"contextWindowSize": CTX, "timeout": 300000, "maxRetries": 3}
+
+
+def qwen_gen(modalities: dict | None) -> dict:
+    return {**QWEN_GEN, "modalities": dict(modalities)} if modalities else dict(QWEN_GEN)
 
 # codex：默认仍走 ChatGPT 登录（2026-11-15 用户定），自建模型用 -p <profile>
 CODEX_BASE_KEYS = {"model": '"gpt-6-luna"', "model_reasoning_effort": '"xhigh"'}
@@ -102,10 +111,10 @@ def qwen() -> None:
     before = json.dumps(d, sort_keys=True)
 
     d.setdefault("modelProviders", {})["openai"] = [
-        {"id": mid, "name": name, "baseUrl": GATEWAY, "envKey": KEY_ENV, "generationConfig": dict(QWEN_GEN)}
-        for mid, name in MODELS
+        {"id": mid, "name": name, "baseUrl": GATEWAY, "envKey": KEY_ENV, "generationConfig": qwen_gen(mods)}
+        for mid, name, mods in MODELS
     ]
-    d["model"] = {"name": MODELS[0][0], "baseUrl": GATEWAY, "generationConfig": dict(QWEN_GEN)}
+    d["model"] = {"name": MODELS[0][0], "baseUrl": GATEWAY, "generationConfig": qwen_gen(MODELS[0][2])}
     # 启动时真正决定打哪的是 security.auth.baseUrl，不是 model.baseUrl
     auth = d.setdefault("security", {}).setdefault("auth", {})
     auth["selectedType"] = "openai"
@@ -257,7 +266,7 @@ def pick_models() -> None:
     if "--models" not in sys.argv:
         return
     wanted = sys.argv[sys.argv.index("--models") + 1].split(",")
-    unknown = set(wanted) - {mid for mid, _ in MODELS}
+    unknown = set(wanted) - {m[0] for m in MODELS}
     if unknown:
         sys.exit(f"unknown model(s): {sorted(unknown)}")
     MODELS = [m for m in MODELS if m[0] in wanted]

@@ -174,6 +174,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-05 | **家人的 Air 也装上 agy**：`ai-clis.yaml` 装 agy 的 play 目标改成 `base:family`，Air 不必进 base 组（那会顺带跑 mac-sync）。登录用那台机主自己的 Google 账号，不经 magpie |
 | 2026-12-06 | **家人的 Air 也能经 herdr 派活**（saved machine `air`）：进 `herdr` 组，但没有 agent 主机的凭据，任务以机主身份跑，只有 qwen（它自己的 key）、agy、机主自己的 claude。integration 列表补上 qwen / agy，Studio、M2 一并装上；agy 没跑过时跳过 |
 | 2026-12-06 | **Air 的网关 key（`mba-m1`）并发上限 2 → 8**：机主同时开几个 Qwen Code 会话，2 路时大部分请求 429。key 的限额在 LiteLLM 的库里，用 `/key/update` 改，回读确认白名单、aliases、rpm 没变 |
+| 2026-12-06 | **Qwen Code 能看图了**：四台原来都没声明 `modalities`，qwen 按名字猜，`studio/main` 等全被当成纯文本，图片换成占位文本。现在 `studio/main`、`dgx/main` 声明 image（经网关实测两个上游都认得出图；M2 的 Ornith 静默丢图，不声明）|
 
 ### 审计与清理（历史）
 

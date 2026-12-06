@@ -1,6 +1,6 @@
 # LiteLLM 网关的上游与兼容层
 
-> Last updated: 2026-12-05
+> Last updated: 2026-12-06
 > Status: 生效事实
 > Scope: 网关背后各上游的生效事实（DGX 主力栈、Mac Studio、思维链模型的共性陷阱、OpenRouter 免费档），
 > 以及两个兼容 hook（坑 D `codex_compat`、坑 E `upstream_compat`）。2026-11-25 从
@@ -72,6 +72,22 @@ DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名�
   → [omlx-inference-metrics.md 的「鉴权」](omlx-inference-metrics.md#鉴权omlx-07-起)
 - ⚠️ 网关里没有任何文生图模型：`studio/qwen-image-2.1` 2026-10-03 同日上线同日撤下，原因与当时的实现 →
   [decisions/studio-image-generation.md](../decisions/studio-image-generation.md)。
+
+## 看图：哪些上游认 image 输入（2026-12-06 实测）
+
+经网关发 `image_url`（data URL 的 PNG，左蓝右黄）问颜色：
+
+| 别名 | 上游 | 结果 |
+|---|---|---|
+| `studio/main` | Studio Qwen4-35B-A3B | ✅ 答对 |
+| `dgx/main` | DGX Qwen3.8-Flash-Next | ✅ 答对 |
+| `mac/ornith` | M2 Ornith-1.5-35B-A3B | ❌ 回「看不到图片」：图被静默丢掉，200、不报错 |
+
+- ⚠️ `studio/main` 一路降级到 M2 时，带图的请求同样静默丢图。
+- 客户端要自己声明模型能看图。Qwen Code 不声明就按模型名猜，而它先去掉最后一个 `/` 及之前的部分，
+  `studio/main` 和 `dgx/main` 都成了 `main`，猜不中，图片被换成 `[Unsupported image file …]` 占位文本。
+  四台 Mac 的声明由 `macbook/ansible/files/llm-clients/llm_clients.py` 的 `MODELS` 第三列下发（只开 image，video 没测）。
+- 换模型时重测这张表，并改那一列。
 
 ## 推理档位经网关（`supports_reasoning`，2026-11-26）
 
