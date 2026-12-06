@@ -26,7 +26,7 @@ mise target="dev":
     ansible-playbook playbooks/mise.yaml --limit '{{target}}'
 
 # claude 只装 M2（macbook 组），qwen 装 M2 + Studio + Air（钉版本），codex 装 M2 + Studio（macs 组），
-# Antigravity CLI（agy）装每台（base 组）。连哪个模型归 llm-clients。
+# Antigravity CLI（agy）装每台（base 组）外加家人的 Air（family 组）。连哪个模型归 llm-clients。
 # 安装/确认 AI CLI 工具（无需 sudo，幂等）
 ai-clis target="all":
     ansible-playbook playbooks/ai-clis.yaml --limit '{{target}}'

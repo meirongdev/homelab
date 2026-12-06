@@ -6,7 +6,7 @@
 #   claude (Claude Code)        npm @anthropic-ai/claude-code   macbook (M2)
 #   qwen   (Qwen Code)          npm @qwen-code/qwen-code        qwen     (M2 + Studio + Air; pinned version)
 #   codex  (OpenAI Codex)       brew cask codex                 macs     (M2 + Studio; self-contained arm64 binary)
-#   agy    (Antigravity CLI)    brew cask antigravity-cli       base     (every Mac)
+#   agy    (Antigravity CLI)    brew cask antigravity-cli       base + family (every Mac, Air included)
 # 两个客户端连哪个模型由 llm-clients.yaml 管（just llm-clients），本文件只管装。
 #
 # Prerequisites: Homebrew must already be installed (packages.yaml handles that).
@@ -120,8 +120,10 @@
 #    ~/.local/var/backup/agy-stray-<时间>/ 再装。
 # M5 的交互 shell 里 agy 是 ~/.zshrc 的同名函数（magpie 接线），落到官方安装器放的 ~/.local/bin/agy
 # （会自己更新），不是这份 cask。
+# family（家人的 Air）也装：它不进 base 组（mac-sync 等），所以单独列在这里。登录用的是那台机主自己的
+# Google 账号（第一次运行 agy 时登录），不经 magpie、不用网关 key。
 - name: AI CLI tools on every Mac
-  hosts: base
+  hosts: base:family
   gather_facts: false
   vars:
     homebrew_prefix: /opt/homebrew

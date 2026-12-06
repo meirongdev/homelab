@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-05
+> Last updated: 2026-12-06
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -171,6 +171,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-05 | **家人的 Air 装上 Qwen Code，用自己的网关 key**：精简的 brew 包（node、python、uv、rg 等，不进 base 层）+ 钉版本的 Qwen Code；新 key `mba-m1` 只放行 `studio/main`，带 aliases（Studio 首选），rpm 60、并发 2，原文在 Vault `secret/homelab/llm-clients`，`just llm-clients mba-m1` 下发 |
 | 2026-12-05 | **Qwen Code 四台升到 0.29.4**（npm latest）：M2 / Studio / Air 改 `ai-clis.yaml` 的钉版本（原 0.27.3），M5 是 brew formula（原 0.29.3）。四台经网关实答验收通过。0.29.4 起 ACP 会话默认走 event-bus 内核，multica 派的 Qwen 任务还没实测 |
 | 2026-12-05 | **`just ai-clis` 在 M2 / Studio 不再失败**：两台的 `/opt/homebrew/bin/agy` 是不归 brew 管的独立程序（Studio 停在 1.4.12），brew 每次重装 cask 都撞上它。playbook 改为先把它挪进备份目录再装，两台现在是 cask 的 1.5.25（关掉自更新，走 `brew upgrade`）|
+| 2026-12-05 | **家人的 Air 也装上 agy**：`ai-clis.yaml` 装 agy 的 play 目标改成 `base:family`，Air 不必进 base 组（那会顺带跑 mac-sync）。登录用那台机主自己的 Google 账号，不经 magpie |
 
 ### 审计与清理（历史）
 
