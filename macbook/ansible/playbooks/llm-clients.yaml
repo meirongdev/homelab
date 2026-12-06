@@ -68,7 +68,7 @@
 
 # family 组（家人的 Air，2026-12-05）：不归 chezmoi，也不该拿上面三台共用的 LITELLM_VK。
 # 它有自己的一把 key：key_alias = inventory 主机名，白名单只有 studio/main，带 aliases（Studio 首选、
-# DGX 兜底），rpm 60、并发 2（docs/reference/litellm-gateway.md「消费方」）。key 存在 Vault
+# DGX 兜底），rpm 60、并发 8（docs/reference/litellm-gateway.md「消费方」）。key 存在 Vault
 # secret/homelab/llm-clients（字段名 = inventory 主机名），由 `just llm-clients <host>` 现取、经环境变量
 # LLM_CLIENTS_KEYS 传进来，不上命令行、不进 git。这里把它写进 ~/.secrets.sh（0600，变量名仍是
 # LITELLM_VK，配置文件引用的是这个名字），再让 ~/.zshrc source 它。没有 codex，脚本用系统自带的 python3。
