@@ -44,7 +44,7 @@ data:
     # ---- 期望状态（改这里 + git push = 改配置）----
     # 2026-11-11 起两个凭据都指向 LiteLLM 网关（集群内 Service），不再直连 DGX / M2 的 Tailscale IP；
     # personal-services 的网络策略随之只放行 litellm:4000。api_key 是网关的虚拟 key
-    # （key_alias=open-notebook，白名单 = 下面 MODELS 的五个名字），Vault secret/homelab/open-notebook
+    # （key_alias=open-notebook，白名单 = 下面 MODELS 里的名字），Vault secret/homelab/open-notebook
     # 的 litellm_key → Secret open-notebook-litellm → env LITELLM_KEY。
     # ⚠️ 凭据的 GET 只回 has_api_key、读不回原值，所以 api_key 每次 sync 都写一遍（幂等）：
     #    轮换 key 只要改 Vault，下一次 sync 自动跟上。
@@ -86,8 +86,8 @@ data:
         #    三次扫下来外部引用都是 0。
         #    ✅ 2026-11-11 删掉 qwen3.8-27b-sglang 与 mlx-community__Qwen3.6-35B-A3B-nvfp4（推理改走网关后
         #    两个名字网关都不认；Qwen3.6 的备选位由下面的 studio/qwen3.8-27b 接替）。
-        #    ⚠️ 2026-12-07 删掉 ornith-ai__Ornith-1.5-35B-A3B-MLX-4bit（M2 上的备用对话模型）：M2 同日删掉了全部
-        #    对话模型，网关别名也同日删除。UI 里那条旧条目要按上面的扫法确认无引用后手删。
+        #    ✅ 2026-12-07 删掉 M2 上的备用对话模型（M2 同日删掉了全部对话模型，网关别名同日删除；
+        #    19 张表只在 model 表自身命中 1 次，DELETE /api/models/<id> 200）。
         # 对话模型（2026-11-11 起是备选，12-05 起默认位也是它，见 DEFAULTS）：Mac Studio 的当前主力（12-05 起是 Qwen4-35B-A3B）。
         # 名字是网关别名原样 studio/main（不带模型名，Studio 换模型这里不用改；12-05 前叫 studio/qwen3.8-27b，
         # 那条旧条目要按上面「删前的扫法」确认无引用后手删）。挂在 mac-omlx 凭据下只是分组（两个凭据都指向网关）。

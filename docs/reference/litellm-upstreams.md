@@ -82,8 +82,7 @@ DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名�
 | `studio/main` | Studio Qwen4-35B-A3B | ✅ 答对 |
 | `dgx/main` | DGX Qwen3.8-Flash-Next | ✅ 答对 |
 
-- 2026-12-07 前 M2 的 `mac/ornith`（Ornith-1.5-35B-A3B）回「看不到图片」：图被静默丢掉，200、不报错。
-  M2 同日删掉了全部对话模型，现在两个降级组里都只剩认图的上游。
+- 两个降级组里的上游都认图（M2 2026-12-07 起没有对话模型，不在组里）。
 - 客户端要自己声明模型能看图。Qwen Code 不声明就按模型名猜，而它先去掉最后一个 `/` 及之前的部分，
   `studio/main` 和 `dgx/main` 都成了 `main`，猜不中，图片被换成 `[Unsupported image file …]` 占位文本。
   四台 Mac 的声明由 `macbook/ansible/files/llm-clients/llm_clients.py` 的 `MODELS` 第三列下发（只开 image，video 没测）。
@@ -118,13 +117,12 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
 ## 上游是思维链模型：小 `max_tokens` 会把思维链漏进 `content`
 
 `reasoning_content` 的切分依赖 `</think>` 闭合标签；token 用完标签不出现，parser 就把整段思考原样放进 `content`
-（不报错、不告警）。受影响的是全部自托管上游（DGX、Studio；12-07 前还有 M2 的 Ornith），不是某个模型的缺陷。
+（不报错、不告警）。受影响的是全部自托管上游（DGX、Studio），不是某个模型的缺陷。
 
 - DGX 关思考的写法与 `reasoning_effort` 档位见 DGX 一节，别跨栈照抄。
 - ☠️ **关思考的 kwargs 名写错是静默空操作**：旧栈那套 `{"thinking": false}` 打到新栈照样 200，思考却没关。判据只能看
   `usage.completion_tokens_details.reasoning_tokens`，不能看请求成没成。踩中这条的是 jobs-sg 的 `DisableThinking`（[jobs-sg-enrich.md](jobs-sg-enrich.md)）。
-- 网关上现在没有关思考的别名：2026-12-07 前是 M2 的 `mac/ornith-fast`（OMLX 的 `fast` profile），M2 同日删掉了对话模型。
-  要短输出的消费方先实测思考长度够不够，k8sgpt 的例子见 [litellm-gateway.md](litellm-gateway.md)「消费方」。
+- 网关上没有关思考的别名。要短输出的消费方先实测思考长度够不够，k8sgpt 的例子见 [litellm-gateway.md](litellm-gateway.md)「消费方」。
 
 ## ☠️ 坑 D：codex 一派 subagent 就 400，上游不认 `agent_message`
 
@@ -146,8 +144,8 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
 
 ## ☠️ 坑 E：DGX 回 400 的请求被兜底静默接走（已由 `upstream_compat` 改写）
 
-- 症状（2026-11-13，当时组里最后一级是 M2 的 Ornith）：调用方没有任何报错，只是慢（Ornith 30–47s，DGX 几秒），响应里的 `model` 变成 `ornith-ai__…`。
-  2026-11-13 查外发 key 时发现，claude-cli 的主循环请求和 magpie 的大请求全部落在 M2 上，DGX 空着。
+- 症状：调用方没有任何报错，只是慢（兜底上游比 DGX 慢一个数量级），响应头 `x-litellm-model-name` 变成兜底上游。
+  2026-11-13 查外发 key 时发现，claude-cli 的主循环请求和 magpie 的大请求全部落在当时的兜底上游上，DGX 空着。
 - 两种 400（拿 `dgx/main` 打才看得到原文，降级组上已被兜底吞掉）：
 
   | 原文 | 谁会触发 |

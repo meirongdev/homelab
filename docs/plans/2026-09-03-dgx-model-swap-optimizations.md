@@ -85,11 +85,11 @@ dgx_served_model := "qwen38-flash-next"
 
 1. 给 15 把无 alias 的 key 补 alias（`jobs-sg-enrich`、`codex-<machine>` 这类），
    以后 `rg` 不出"这把是谁"这种事不再发生。
-2. 清掉 4 把里已死的 `mac/qwen3.6-35b`，换成 `mac/ornith` —— **这 4 把现在的 fallback 是坏的**。
-3. 把「期望白名单」落成 git 里的一份文件（alias → models 集合），
+2. 把「期望白名单」落成 git 里的一份文件（alias → models 集合），
    加一条 `just` recipe 拉现网做 diff。这样 §1 表里最贵的那一半至少**可核对**。
-4. 顺带验证一个未决问题：**fallback 是否也被 key 白名单 gate**（那 4 把缺 `mac/ornith`
-   就是天然实验组）。结论回写 `reference/litellm-gateway.md` 坑 A。
+
+（原第 2、4 步已不需要：2026-11-15 起降级在同一个别名组内完成，不看 key 白名单，见
+[reference/litellm-gateway.md](../reference/litellm-gateway.md) 坑 A；M2 的别名 2026-12-07 已删。）
 
 ## 4. P1：把重复劳动本身删掉
 

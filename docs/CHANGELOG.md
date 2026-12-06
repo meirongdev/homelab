@@ -177,6 +177,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-06 | **Qwen Code 能看图了**：四台原来都没声明 `modalities`，qwen 按名字猜，`studio/main` 等全被当成纯文本，图片换成占位文本。现在 `studio/main`、`dgx/main` 声明 image（经网关实测两个上游都认得出图；M2 的 Ornith 静默丢图，不声明）|
 | 2026-12-07 | **M2 不再提供对话模型，网关跟着收掉**：两个降级组去掉第 3 级 M2（回到 DGX ↔ Studio 两级），`mac/ornith`、`mac/ornith-fast`、对话模型原名别名删除不留兼容；Qwen Code / codex 的 `mac` 条目、k8sgpt 的 localai 后端、Open Notebook 的 Ornith 一并去掉，k8sgpt 改用 `studio/main` |
 | 2026-12-07 | **multica 派给 Qwen Code 的任务不再报 Missing API key**：M2 与 Studio 两份全权限 daemon 的 LaunchAgent 不读 `~/.zshrc`，一直没有网关 key `LITELLM_VK`。plist 改经 `/bin/sh` 只从 `~/.secrets.sh` 取这一个变量再 exec，key 不进 plist 与 argv；受限 daemon 不变 |
+| 2026-12-07 | **Ornith 的使用全部清掉**：Open Notebook 里的 Ornith 模型条目删除（扫 19 张表无外部引用），网关过期的 UI 会话 key 删除，三台 Mac 的 magpie 从网关刷新掉 `mac/ornith*`，M2 上 Qwen Code 过时的 OMLX 记忆删除；文档与注释里的遗留说明一并去掉，ROADMAP 里已有结论的「降级受不受白名单约束」移除 |
 
 ### 审计与清理（历史）
 

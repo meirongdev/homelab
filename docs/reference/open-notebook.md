@@ -35,7 +35,7 @@ personal-services 的网络策略随之只放行 litellm:4000，不再给 DGX、
 | 角色 | 网关别名（= open-notebook 里的模型名） | 网关后面 |
 |---|---|---|
 | 对话/转换/长上下文/工具（默认）、播客台本 | `studio/main`（2026-12-05 起；此前 `DeepSeek-V4.1-Flash-1017`，同日从网关删掉） | key 带 `aliases`：Studio 首选、DGX 兜底；按 262k 用 |
-| 对话备选（非默认，UI 手动切） | `studio/main`（12-05 前叫 `studio/qwen3.8-27b`；按 262k 用）。原来另有 M2 的 `ornith-ai__Ornith-1.5-35B-A3B-MLX-4bit`，2026-12-07 M2 删掉对话模型、网关别名同日删除，UI 里的旧条目按 provisioner 注释里的扫法确认无引用后手删 | Mac Studio OMLX；也是上面默认那条的兜底（2026-11-15 起）|
+| 对话备选（非默认，UI 手动切） | `studio/main`（12-05 前叫 `studio/qwen3.8-27b`；按 262k 用） | Mac Studio OMLX；也是上面默认那条的兜底（2026-11-15 起）|
 | Embedding | `mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（2560 维） | M2 OMLX |
 | STT | `mlx-community__Qwen3-ASR-1.7B-8bit` | M2 OMLX |
 | TTS | `mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（9 个具名音色）| M2 OMLX |

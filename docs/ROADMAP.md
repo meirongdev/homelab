@@ -1,6 +1,6 @@
 # Homelab Roadmap
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-07
 > 本文只回答两件事：**还剩什么没做**，和**为什么不做**。做过什么在
 > [CHANGELOG.md](CHANGELOG.md)（2026-09-02 拆出，原因见那里）。
 > **实施细节不写在这里**：每条压到一句话，展开看链接指向的 `reference/`（事实）、
@@ -74,12 +74,6 @@
   **uncensored 微调**，对齐行为与上游原版不同，别假设一致。
   跑挂就 `make qwen38fn-rollback` 回 V4-Flash —— ☠️ 那要把网关别名 + jobs-sg +
   Open Notebook + oracle calibre **四处一起回退**，外加虚拟 key 白名单，见
-  [litellm-gateway.md](reference/litellm-gateway.md) 坑 A。
-
-- **DGX 别名的 key 白名单已同步，但 fallback 是否也受白名单约束仍未验证**。
-  2026-09-03 实测 16 把 key 有 8 把引用 DGX 别名（已全部换成新名），其中 4 把**只有**
-  DGX 别名、白名单里没有 `mac/ornith`。按坑 A 的推论它们的"主→兜底"拿不到兜底，
-  但要证实得制造 DGX 不可达 —— 共享 GPU 机器不能为验证去停。判据见
   [litellm-gateway.md](reference/litellm-gateway.md) 坑 A。
 
 - **oracle-k3s：1 个 Docker Hub 镜像仍未被 Trivy 扫过**（`rsshub-browserless`，扫描 Job 因匿名

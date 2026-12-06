@@ -34,7 +34,6 @@ CTX = 262144
 
 # 三台完全一致。第一条是默认：studio/main，LITELLM_VK 带 aliases，改道到 homelab/studio-first（Studio → DGX）。
 # dgx/main 只打 DGX、不降级。实际是哪个模型看响应头 x-litellm-model-name。
-# 2026-12-07 删掉 mac/ornith：M2 同日删掉了全部对话模型（只剩 embedding / TTS / ASR），网关别名同日删除。
 # 2026-12-05 前默认是 DeepSeek-V4.1-Flash-1017（同日从网关删掉；对这把 key 它本来也改道到同一组）。
 # 第三项是 Qwen Code 的 generationConfig.modalities（None = 不写）。不写时 qwen 按模型名猜：先去掉最后一个 /
 # 及之前的部分（studio/main、dgx/main 都成了 main），一个都猜不中，就当纯文本模型，图片被换成
