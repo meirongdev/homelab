@@ -1,6 +1,6 @@
 # Services — 服务清单
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-07
 > Status: 生效事实
 >
 > **这张表是服务清单的唯一真相源**：`docs/README.md`、`docs/ARCHITECTURE.md` 与各 runbook
@@ -42,6 +42,7 @@
 | PostgreSQL (`apps-pg`, CNPG 共享应用库) | oracle-k3s | `databases` | Internal only | 当前租户只有 miniflux。加库见 [决策](../decisions/shared-postgres-platform.md) |
 | PostgreSQL (`zitadel-pg`, CNPG) | oracle-k3s | `zitadel` | Internal only | 身份面**刻意独立**，不并入 `apps-pg` |
 | PostgreSQL (`apps-pg`, 共享应用库) | homelab | `databases` | Internal only | ☠️ 与 oracle 那个**同名同角色但形态不同**，见备忘 |
+| Garage (S3 对象存储) | homelab | `garage` | Internal only | `garage.garage.svc:3900`，单实例、钉控制面 `k8s-node`、无版本控制，restic 是唯一安全网；开桶 / 恢复见 [runbook](../runbooks/garage-s3.md) |
 
 ## 集群外托管的 meirong.dev 站点
 

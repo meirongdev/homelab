@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: garage
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: homelab
+
+  source:
+    repoURL: https://github.com/meirongdev/homelab
+    targetRevision: main
+    # 目录即清单：放进该目录的 yaml 自动纳入同步（decisions/manifests-directory-per-app.md）。
+    path: k8s/helm/manifests/garage
+
+  destination:
+    # ☠️ 必须写显式 homelab API server：`kubernetes.default.svc` 在 Application 里指的是 oracle
+    # （控制面在 oracle-k3s，见 argocd-control-plane-on-oracle.md）。写错会把 Garage 装到 oracle，
+    # 那里内存只剩 ~2.6GB、且 CI 的 H2 会拦。
+    server: https://100.94.186.7:6443
+    namespace: garage
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

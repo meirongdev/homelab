@@ -1,6 +1,6 @@
 # Storage & Backup — 存储与备份
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-07
 > Status: 生效事实
 >
 > 双集群存储布局（可写卷全 `local-path` + 媒体只读 NFS）、NFS 退役的确切范围、
@@ -71,7 +71,7 @@ Prometheus TSDB 重启时挂在僵死的 NFS client 上 →
 
 | 集群 · 落点 | PVC |
 |---|---|
-| homelab · `k8s-node`（11） | `data-vault-0`、`audit-vault-0`、`data-trivy-server-0`、`alertmanager-…-db`、`prometheus-…-db`、`kube-prometheus-stack-grafana`、`open-notebook-data-local`、`open-notebook-surreal-local`、`jobs-sg-data`、`apps-pg-data-local`（共享 Postgres）、`multica-backend-uploads` |
+| homelab · `k8s-node`（12） | `data-vault-0`、`audit-vault-0`、`data-trivy-server-0`、`alertmanager-…-db`、`prometheus-…-db`、`kube-prometheus-stack-grafana`、`open-notebook-data-local`、`open-notebook-surreal-local`、`jobs-sg-data`、`apps-pg-data-local`（共享 Postgres）、`multica-backend-uploads`、`garage-data`（S3 对象存储，清单 `nodeSelector` 钉控制面） |
 | homelab · `k8s-worker-106`（3） | `navidrome-data-local`、`jellyfin-config-local`（媒体服务跟着数据走）、`xiaogpt-data`（清单 `nodeSelector` 钉 worker），由 worker 侧夜备覆盖 |
 | homelab · `media` ns 只读 NFS（5） | `media-movie/tv/anime/music/podcast`：真身在 106 的 ZFS（raidz1+sanoid），刻意不进 restic（理由逐条写在 H4 的 `BACKUP_EXEMPT`） |
 | oracle-k3s（11） | `storage-loki-0`、`storage-tempo-0`、`calibre-books-local`、`calibre-web-automated-config-local`、`timeslot-pvc`、`trends-data`、`uptime-kuma-data-v2`、`data-trivy-server-0`、`readlist-data`、`zitadel-pg-1`、`apps-pg-1`（CNPG 共享库，见 [shared-postgres-platform.md](../decisions/shared-postgres-platform.md)） |
@@ -119,6 +119,7 @@ CI 的 H4（`scripts/check-manifests.py`，见 [manifest-safety-checks.md](manif
 | `apps-pg-1` · `zitadel-pg-1` | CNPG operator 按 `Cluster` CR 生成 | `backup/overlays/oracle/backup-script.yaml` 的逐库 `pg_dump`，加租户必须手工加一行。miniflux 那段用 Vault 动态凭据（`backup_reader` 属主组，`backup-pg` ExternalSecret）；zitadel 那段仍用静态口令 |
 | `multica-backend-uploads` | 上游 OCI chart `multica` 生成 | `backup/overlays/homelab/backup-script.yaml` 整目录纳入；失败只 warn 不中断夜备，要定期核 `restic ls` 里真有它 |
 | homelab `apps-pg` 的 `litellm`/`multica`/`nakama`/`blogstats` 四个库 | 清单里的 `apps-pg-data-local`（走 `BACKUP_EXEMPT`） | 同一脚本 2c)–2f) 逐库 `pg_dump`，加库必须手工加一行（并给 `backup_reader` 授 CONNECT）。凭据是一个 Vault 动态用户（`backup_reader` 属主组，`/creds-pg`）。`nakama`、`blogstats` 没有 PVC，那两行是唯一备份；`blogstats` 丢了不能重算（上游 Cloudflare 按 path 只留 8 天） |
+| `garage-data`（Garage S3，单实例） | 清单里的 PVC（走 `BACKUP_EXEMPT`） | 同一脚本 2g)：先调管理 API `CreateMetadataSnapshot` 拍一致快照，再在第 3 步把整个目录交给 restic，`--exclude` 掉热的 `meta/db.sqlite*`。快照失败只 warn（6h 自动快照兜底）。没有对象版本控制，误删只能靠 restic。月度演练第 4 段恢复最新快照判 `integrity_check` 与新鲜度 → [runbook](../runbooks/garage-s3.md) |
 | `aiven/terraform` 的 free-tier PostgreSQL | 外部托管，不在任何集群 | 无，默认可丢弃；真要存东西之前先在本表登记归属 → [aiven/README.md](../../aiven/README.md) |
 | 全部 terraform root 的 state | R2 私有桶 `homelab-tfstate`，不在任何集群 | 不进 restic；R2 没有对象版本，只有执行机本地的改动前快照 `.tfstate-snapshots/`。丢了就是逐资源 import → [terraform-state.md](terraform-state.md) |
 
@@ -207,8 +208,9 @@ CrashLoop（Prometheus 报 `lock DB directory: resource temporarily unavailable`
 「备份在跑」和「备份能恢复」是两件事。`restic-restore-drill` CronJob
 （`backup/overlays/homelab/restore-drill-{cronjob,script}.yaml`，每月 1 日 04:00 CST）真恢复一遍并跑
 判据：`restic check` · `homelab` 与 `oracle-k3s` 的快照新鲜度 · Vault raft 快照 · jobs.db integrity ·
-`open-notebook.surql` · oracle 的 `miniflux.sql`/`zitadel.sql` 收尾标记 · raw 归档抽一个实解压。
-只恢复 `/work`（书库没必要全量恢复）。告警 `RestoreDrillFailed` / `RestoreDrillStale` /
+`open-notebook.surql` · oracle 的 `miniflux.sql`/`zitadel.sql` 收尾标记 · raw 归档抽一个实解压 ·
+Garage 最新元数据快照（integrity + 表数 + 时间戳 ≤48h）。
+只恢复 `/work`、一个 raw 文件和一份 Garage 元数据快照（书库与 Garage 数据块没必要全量恢复）。告警 `RestoreDrillFailed` / `RestoreDrillStale` /
 `RestoreDrillNeverRan`，失败处置见 [runbook](../runbooks/backup-recovery.md) 的「演练失败怎么办」。
 ⚠️ 不在判据里：`homelab-worker` 的快照新鲜度，homelab `apps-pg` 那四个 `pg_dump -Fc` 的产物。
 

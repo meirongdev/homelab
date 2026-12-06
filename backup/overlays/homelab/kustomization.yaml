@@ -11,6 +11,8 @@ resources:
   - open-notebook-external-secret.yaml
   # 博客访问量长期表的 dump 凭据（2026-09-07，同样拆开 + optional，见文件头）
   - blogstats-external-secret.yaml
+  # Garage（S3）管理 token（2026-12-07）：夜备据此触发元数据快照，同样拆开 + optional
+  - garage-external-secret.yaml
   - pg-dynamic-creds.yaml
   # 拍 Vault 快照用的 SA：每晚现登录，取代 KV 里的 periodic token（2026-12-04）
   - vault-snapshot-sa.yaml

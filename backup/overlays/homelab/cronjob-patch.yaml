@@ -25,6 +25,8 @@ spec:
                 - { name: creds-open-notebook, mountPath: /creds-open-notebook, readOnly: true }
                 # 博客访问量长期表的 pg_dump 口令（2f 段）
                 - { name: creds-blogstats, mountPath: /creds-blogstats, readOnly: true }
+                # Garage 管理 API token（2g 段：拷目录前先让 Garage 拍一致的元数据快照）
+                - { name: creds-garage, mountPath: /creds-garage, readOnly: true }
                 # apps-pg 全部租户库的 pg_dump 凭据（Vault 动态凭据，2c–2f 段，pg-dynamic-creds.yaml）
                 - { name: creds-pg, mountPath: /creds-pg, readOnly: true }
                 - { name: vault-token, mountPath: /var/run/secrets/vault, readOnly: true }
@@ -48,6 +50,11 @@ spec:
                 secretName: blogstats-pg
                 defaultMode: 0400
                 optional: true   # 同上：secret/homelab/blogstats 还没写时不阻塞夜备
+            - name: creds-garage
+              secret:
+                secretName: garage-admin
+                defaultMode: 0400
+                optional: true   # 同上：secret/homelab/garage 还没写时只跳过显式快照并打 warn，不阻塞夜备
             - name: creds-pg
               secret:
                 secretName: backup-pg

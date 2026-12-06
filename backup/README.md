@@ -21,6 +21,7 @@ backup/
 └── overlays/
     ├── homelab/             # Vault raft snapshot + open-notebook 的 sqlite/json
     │                        #   + Open Notebook 的 SurrealDB 逻辑导出(/export)
+    │                        #   + Garage S3 整目录（先触发它自己的元数据快照）
     │                        # worker-cronjob.yaml + worker-backup-script.yaml = 第二台节点的独立 Job
     │                        # restore-drill-{cronjob,script}.yaml = 每月恢复演练（不备份）
     └── oracle/              # PG pg_dumpall + 各 sqlite/config PVC + calibre 书库(BOOKS_DIR)

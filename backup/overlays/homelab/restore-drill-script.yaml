@@ -19,6 +19,9 @@ data:
   #   *.sql       → pg_dump 的收尾标记（被 activeDeadline 杀掉的 dump 是**无标记的
   #                 半截文件**，大小看起来完全正常）
   #   raw/*.jsonl.gz → gzip -t 实解一个（这是全库唯一不可再生的数据）
+  #   Garage 元数据快照 → 恢复最新一份，SQLite integrity_check + 表数 > 0，且快照时间戳 ≤ 48h
+  #                （元数据 = 桶/密钥/对象索引，丢了块还在也读不出来；陈旧 = Garage 停了或
+  #                  显式+自动快照都失败，备份照跑但内容早就不更新）
   #
   # ⚠️ 只恢复 /work（两集群各几百 MB）：oracle 快照里还挂着 23.5G 书库，整份恢复既撑爆
   # 节点临时盘也毫无必要 —— 演练要的是"每类数据都抽样证明可恢复"，不是全量对拷。
@@ -181,10 +184,49 @@ data:
       fi
     fi
 
+    # --- 4) Garage 元数据快照实恢复（2026-12-07；对象存储单节点无副本，这是它唯一的元数据备份）---
+    # 复用第 3 步落盘的 /tmp/ls.txt（理由同那里：别 `| head`、别给 ls 加路径过滤、别吞 stderr）。
+    # 只恢复**一个文件**（最新的元数据快照）：data/ 里的数据块是内容寻址、只增不改，抽样证明
+    # 「元数据能打开」比整份恢复有价值得多，也不会撑爆节点临时盘。
+    # ☠️ 快照布局是 meta/snapshots/<UTC 时间戳>/db.sqlite —— **每份快照一个目录**（v2.6.0 本地实测，
+    # 2026-12-07）。官方恢复文档写的是「SQLite 快照是单个文件」，与实际不符，别照文档改回去。
+    # 目录名形如 2026-12-07T01:00:00Z，字典序即时间序，sort | tail -1 取最新。
+    if [ ! -s /tmp/ls.txt ]; then
+      fail "无法检查 Garage 快照：第 3 步的 restic ls 没有产出（这不是'Garage 不在备份里'）"
+    else
+      # ☠️ 不能写成 `/garage-data/…`：local-path 的目录名是 pvc-<uid>_<ns>_<pvc>，即
+      # `pvc-…_garage_garage-data`，`garage-data` 前面是 `_` 不是 `/`（本地桩测试抓到的）。
+      GSNAP="$(grep -E 'garage-data/meta/snapshots/[^/]+/db\.sqlite$' /tmp/ls.txt | sort | tail -1 || true)"
+      if [ -z "$GSNAP" ]; then
+        fail "快照里找不到 Garage 的元数据快照 meta/snapshots/*/db.sqlite（Garage 掉出备份？见 backup.sh 2g）"
+      else
+        restic restore $RETRY latest --host homelab --include "$GSNAP" --target "$R/garage" >/dev/null
+        GFILE="$R/garage$GSNAP"
+        GIC="$(sqlite3 "$GFILE" 'PRAGMA integrity_check;' 2>&1 || echo 'query-failed')"
+        GNT="$(sqlite3 "$GFILE" "select count(*) from sqlite_master where type='table';" 2>/dev/null || echo 0)"
+        GAGE=-1
+        GEPOCH="$(date -u -d "$(basename "$(dirname "$GSNAP")")" +%s 2>/dev/null || echo 0)"
+        [ "$GEPOCH" -gt 0 ] && GAGE=$(( $(date -u +%s) - GEPOCH ))
+        if [ ! -s "$GFILE" ]; then
+          fail "Garage 元数据快照恢复出来是空文件：$GSNAP"
+        elif [ "$GIC" != "ok" ]; then
+          fail "Garage 元数据快照 integrity_check = ${GIC}（${GSNAP}）"
+        elif [ "$GNT" -lt 1 ]; then
+          fail "Garage 元数据快照里没有任何表（空库）：$GSNAP"
+        elif [ "$GAGE" -lt 0 ]; then
+          fail "Garage 元数据快照文件名解析不出时间戳，无法判新鲜度：$(basename "$(dirname "$GSNAP")")（Garage 改了命名？）"
+        elif [ "$GAGE" -gt 172800 ]; then
+          fail "Garage 元数据快照已有 $((GAGE / 3600))h 之久（>48h）—— Garage 停了，或显式+自动快照都失败：$GSNAP"
+        else
+          ok "Garage 元数据快照可打开：integrity_check=ok，$GNT 张表，$((GAGE / 3600))h 前拍的"
+        fi
+      fi
+    fi
+
     echo "[drill] restored size: $(du -sh "$R" 2>/dev/null | cut -f1)"
     if [ "$FAILED" -gt 0 ]; then
       echo "[drill] ❌ $FAILED 条判据未通过 —— 备份的可恢复性有问题，别等真出事才发现"
       echo "[drill]    处置见 docs/runbooks/backup-recovery.md"
       exit 1
     fi
-    echo "[drill] ✅ 全部判据通过（仓库结构 + 快照新鲜度 + 四类数据实恢复）"
+    echo "[drill] ✅ 全部判据通过（仓库结构 + 快照新鲜度 + 五类数据实恢复）"

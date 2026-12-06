@@ -206,6 +206,41 @@ data:
       rm -f /work/blogstats.dump
     fi
 
+    # --- 2g) Garage（S3 对象存储，2026-12-07）：先让它自己拍一份一致的元数据快照 ---
+    # 单节点 replication_factor=1，**没有第二份副本**，restic 里这份就是全部的安全网。
+    # 整目录（meta/ + data/）在第 3 步直接交给 restic，不经 /work 中转（/work 是 emptyDir，
+    # 每晚拷一遍会白吃节点临时盘；做法同 jobs-sg raw/ 与 multica uploads）。这里只做一件事：
+    # 在拷贝**之前**触发 Garage 的元数据快照。
+    #
+    # ☠️ 为什么必须先快照：元数据库（meta/db.sqlite，WAL 模式）被活着的 Garage 持有，热拷出来可能
+    # 不一致。Garage 官方说法是「Garage 自己拍的快照保证干净一致，文件系统级拷贝则不然」。
+    # 所以第 3 步用 --exclude 把 meta/db.sqlite* 排出去，只带走 meta/snapshots/ 里的快照。
+    # ☠️ 顺序也有讲究：先元数据快照、后拷数据块 → 备份里的块 ⊇ 快照所引用的块（块只增不改，
+    # 删除要等 GC 延时）；反过来则可能出现「元数据指向的块没拷到」。别把这段挪到第 3 步之后。
+    #
+    # 失败只 warn 不中断夜备（同 2b）：显式触发失败时，Garage 自带的 metadata_auto_snapshot_interval
+    # （6h，见 garage.yaml）仍保证目录里有 ≤6h 前的一致快照，只是 RPO 变长。
+    # 口令不进 argv（Tetragon 会把 argv 送进 Loki）：export 后由 curl 的 --variable 自己读环境变量。
+    echo "[backup] garage metadata snapshot..."
+    GARAGE_DIR="$(ls -d /localpath/*garage-data* 2>/dev/null | head -1 || true)"
+    export GARAGE_ADMIN_TOKEN="$(cat /creds-garage/admin_token 2>/dev/null || true)"
+    if [ -z "$GARAGE_DIR" ]; then
+      echo "[warn] garage PVC not found under /localpath — Garage NOT in this backup!"
+    elif [ -z "$GARAGE_ADMIN_TOKEN" ]; then
+      echo "[warn] /creds-garage absent (secret/homelab/garage not written?) — snapshot NOT triggered, relying on Garage's own auto-snapshot (<=6h old)"
+    elif curl -sf -X POST --variable %GARAGE_ADMIN_TOKEN --expand-header "Authorization: Bearer {{GARAGE_ADMIN_TOKEN}}" \
+        "http://garage.garage.svc:3903/v2/CreateMetadataSnapshot?node=self" -o /work/garage-snapshot.json; then
+      # 不信 HTTP 200：确认 snapshots/ 里真的出现了一份 5 分钟内的新快照再算数。
+      if [ -n "$(find "$GARAGE_DIR/meta/snapshots" -mindepth 1 -maxdepth 1 -mmin -5 2>/dev/null | head -1)" ]; then
+        echo "[backup]   garage snapshot fresh: $(ls -1t "$GARAGE_DIR/meta/snapshots" | head -1)"
+      else
+        echo "[warn] garage CreateMetadataSnapshot returned 200 but no fresh file in meta/snapshots — relying on auto-snapshot (<=6h old)"
+      fi
+    else
+      echo "[warn] garage CreateMetadataSnapshot failed — relying on Garage's own auto-snapshot (<=6h old)"
+    fi
+    unset GARAGE_ADMIN_TOKEN
+
     # --- 3) restic backup + 保留策略 ---
     # jobs-sg 的 raw/ 归档（raw/<date>/NNN.jsonl.gz）直接纳入，不经 /work 中转：
     # /work 是 emptyDir，每晚拷一遍会白吃节点临时盘。同 oracle overlay 的 BOOKS_DIR 做法。
@@ -226,7 +261,10 @@ data:
     restic cat config >/dev/null 2>&1 || restic init
     # 清理陈旧锁：activeDeadline 杀掉的上一次运行会留下 repo 锁（只清死进程的锁，安全）
     restic unlock 2>/dev/null || true
-    restic backup /work ${JOBS_ARCHIVE_DIR:+"$JOBS_ARCHIVE_DIR"} ${MULTICA_UPLOADS_DIR:+"$MULTICA_UPLOADS_DIR"} --host homelab --tag nightly --cleanup-cache
+    # Garage 整目录（meta/snapshots 里的一致快照 + data/ 数据块 + node_key/cluster_layout）；
+    # 热的 meta/db.sqlite{,-wal,-shm} 排除（见 2g）。恢复时要把最新快照拷成 db.sqlite，
+    # 步骤见 docs/runbooks/garage-s3.md。PVC 重建会变 pvc-<uid> 路径前缀 → 重传一次，属预期。
+    restic backup /work ${JOBS_ARCHIVE_DIR:+"$JOBS_ARCHIVE_DIR"} ${MULTICA_UPLOADS_DIR:+"$MULTICA_UPLOADS_DIR"} ${GARAGE_DIR:+"$GARAGE_DIR" --exclude "$GARAGE_DIR/meta/db.sqlite*"} --host homelab --tag nightly --cleanup-cache
     echo "[backup] forget/prune..."
     restic forget --host homelab --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
     restic snapshots --host homelab --latest 2

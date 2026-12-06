@@ -1,11 +1,12 @@
 # Runbooks
 
 > 可直接执行的运维操作手册（SOP）。**只收针对本 homelab 基础设施、可照抄执行的流程。**
-> Last updated: 2026-12-02
+> Last updated: 2026-12-07
 
 | Runbook | 什么时候用 |
 |---------|-----------|
 | [backup-recovery.md](backup-recovery.md) | 备份运维与恢复（数据分级、restore SOP、检查清单） |
+| [garage-s3.md](garage-s3.md) | Garage（S3）首次引导 layout、开桶开 key 与冒烟测试、核对夜备覆盖、从卷内快照或 restic 恢复（☠️ 无版本控制，误删只能靠 restic） |
 | [db-credential-leak.md](db-credential-leak.md) | 应用数据库凭据可能泄漏：`just vault db-revoke` 吊销该 role 的全部临时用户并立即换新（role 对照表在内） |
 | [vault-break-glass.md](vault-break-glass.md) | 人员 OIDC 登录用不了却需要 Vault 管理权限：用 unseal key 临时生成 root token，用完即吊销 |
 | [open-notebook-ingest.md](open-notebook-ingest.md) | 把 Calibre 书库的某批书灌进 Open Notebook（按需摄取，非全量同步） |

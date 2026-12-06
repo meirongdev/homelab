@@ -38,6 +38,7 @@
 | [vault-human-access-oidc](vault-human-access-oidc.md) | 🚧 Vault 人员访问走 ZITADEL OIDC，两档 policy 按项目角色经 JSON pointer 匹配（否决 `groups_claim`：要写 Action）；结构性配置进 `vault/terraform`；audit 写 stdout（fail-open 的有意例外）；机器身份迁走后吊销全部 root |
 | [vault-dynamic-db-credentials](vault-dynamic-db-credentials.md) | 📐 应用库凭据改 Vault 动态凭据 + ESO `VaultDynamicSecret`：属主组 + `SET role` 解决属主问题；ESO 不续租也不吊销 → TTL 7d / 刷新 48h + Reloader；否决 static role 与 VSO；zitadel-pg、SurrealDB 不纳入 |
 | [blog-pageview-rollup-store](blog-pageview-rollup-store.md) | 博客按文章的访问量：扩现有 cf-analytics-exporter 加 `clientRequestPath`（html+200 过滤后 962 行/天，实测可用），长期留存落 `apps-pg` 第四个租户而不是抬 retention；**否决**自托管 Umami（多养一个栈）；☠️「浏览器请求」是真人近似不是真人数 |
+| [self-hosted-s3-garage](self-hosted-s3-garage.md) | ✅ 自建 S3 选 Garage 单节点（homelab，只有 ClusterIP）：元数据用 SQLite 不用 LMDB（单节点无从重建）、夜备先触发一致快照再进 restic；否决 MinIO（社区版停发）、SeaweedFS（组件多）、RustFS（alpha）、R2（版权件交第三方） |
 
 ## 写新 ADR
 

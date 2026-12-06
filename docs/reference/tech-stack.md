@@ -1,6 +1,6 @@
 # Tech Stack — 技术栈全景
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-07
 > Status: 生效事实
 >
 > 这套系统由哪些技术组成、每个是干什么的、为什么是它、配置和版本钉在哪。
@@ -126,6 +126,7 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 | **NFS（只读）** | 挂 106 的 ZFS 媒体库。NFS 退役后的唯一例外：只读 + 只媒体 + 不装 provisioner → [ADR](../decisions/multimedia-repository-nfs-readonly.md) |
 | **CloudNativePG (CNPG)** | 用 CR 声明式管理 PostgreSQL。只在 oracle 装；homelab 的共享 Postgres 是裸 Deployment，刻意不装 operator → [ADR](../decisions/shared-postgres-platform.md) |
 | **Aiven free tier** | 外部托管的 PostgreSQL（`aiven/terraform`）。额外小库，不在任何集群里、不在 restic 备份面内，不是 `apps-pg` 的替代品；计划名 `free-1-1gb` 等坑 → [aiven/README.md](../../aiven/README.md) |
+| **Garage** | S3 兼容对象存储，homelab 上的单实例（`replication_factor = 1`，2026-12-07，首个消费方 exam-website）。无副本、无对象版本控制，restic 是唯一安全网；只有 ClusterIP → [ADR](../decisions/self-hosted-s3-garage.md) |
 | **restic** | 去重加密备份。CronJob 直推 106 的 sftp 仓库；⚠️ 三个 Job，且是显式白名单（不加进去就静默不备份，CI 的 H4 查这个）→ [storage.md](storage.md) |
 | **ZFS + sanoid** | 备份目标端的快照与完整性。restic 仓库本身也在快照里 |
 

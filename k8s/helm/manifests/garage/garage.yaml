@@ -1,0 +1,174 @@
+---
+# Garage（S3 兼容对象存储）单节点 —— 给 exam-website 存试卷扫描/裁图/听力音频。
+# 选型、否决项与取舍：docs/decisions/self-hosted-s3-garage.md；首次引导与恢复：docs/runbooks/garage-s3.md。
+#
+# 只有 ClusterIP，**没有 HTTPRoute**：S3 端点不上公网。试卷是 Cambridge 的版权资料，学生侧必须经应用鉴权，
+# 直连/预签名 URL 在这里没有用处。Mac 上的 ingest 走 `kubectl port-forward`。
+#
+# ☠️ 配置里每一项都是对着官方文档（reference-manual/configuration）定的，别凭印象改：
+#   db_engine = "sqlite"   文档明说 LMDB「非正常关机（进程被杀、断电）后容易损坏」，且数据格式不跨架构；
+#                          replication_factor ≥ 2 时能从别的节点重建，**单节点没有别的节点**，
+#                          所以单节点选 SQLite（慢一点，这个量级无所谓）。一旦有数据就别改：
+#                          换引擎要 `garage convert-db`。
+#   metadata_fsync = true  SQLite 同步写，进一步降低断电后元数据损坏的概率（代价是写慢，无所谓）。
+#   data_fsync = true      数据块落盘后 fsync。热笔记本偶尔会掉电/被杀，单副本丢块没有第二份。
+#   metadata_auto_snapshot_interval = "6h"
+#                          Garage 自己拍一致的元数据快照（只留最近两份，在 meta/snapshots/<UTC 时间戳>/db.sqlite，
+#                          每份一个目录；官方恢复文档写成单文件，与 v2.6.0 实测不符）。
+#                          夜备另会在拷贝前显式触发一次（见 backup-script.yaml 2g），这里是兜底：
+#                          显式触发失败那晚，备份里仍有 ≤6h 前的一致快照。
+#   replication_factor = 1 单节点；与 consistency_mode 默认的 consistent 搭配没问题。
+#   compression_level = "none"
+#                          块默认 zstd-1。试卷页图是 PNG、音频是 MP3/M4A，本来就压不动，白烧热笔记本的 CPU。
+#   rpc_bind_addr 只绑回环：单节点不需要集群 RPC 对外；`kubectl exec … /garage …` 走本机回环。
+#
+# 以上配置、安全上下文（uid 1000 + 只读根 + 丢光 capability）、快照 API、以及「restic 备份 → 恢复 →
+# 起新实例读回对象」整条路径，2026-12-07 都用本镜像 digest 在本地容器里实测过，过程见 runbooks/garage-s3.md。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-config
+  namespace: garage
+data:
+  garage.toml: |
+    metadata_dir = "/var/lib/garage/meta"
+    data_dir = "/var/lib/garage/data"
+
+    db_engine = "sqlite"
+    metadata_fsync = true
+    data_fsync = true
+    metadata_auto_snapshot_interval = "6h"
+
+    replication_factor = 1
+    compression_level = "none"
+
+    rpc_bind_addr = "127.0.0.1:3901"
+    # 不写时 Garage 会自动探测成 Pod IP 并打 WARN；单节点就该是回环。
+    rpc_public_addr = "127.0.0.1:3901"
+    # rpc_secret / admin_token / metrics_token 不在这里：由环境变量
+    # GARAGE_RPC_SECRET / GARAGE_ADMIN_TOKEN / GARAGE_METRICS_TOKEN 提供（见 external-secret.yaml）。
+
+    [s3_api]
+    s3_region = "garage"
+    api_bind_addr = "0.0.0.0:3900"
+
+    [admin]
+    api_bind_addr = "0.0.0.0:3903"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: garage
+  namespace: garage
+  labels:
+    app: garage
+spec:
+  replicas: 1
+  # RWO 卷 + SQLite 单写者：滚动更新会让新旧 Pod 同时持有同一份库。Recreate 先停旧再起新。
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: garage
+  template:
+    metadata:
+      labels:
+        app: garage
+    spec:
+      # 非核心：挂 bulk（和其它个人服务一致），内存吃紧时先被驱逐。
+      priorityClassName: bulk
+      # ☠️ 必须钉控制面：夜备的 restic-backup Job 读的是**自己所在节点**的 local-path 目录，
+      # 只有控制面那份会扫到这个卷。落到 k8s-worker-106 会触发 PVCOnUnbackedNode，且 worker 的
+      # 内存天花板已用满（decisions/cluster-placement-for-new-services.md）。
+      nodeSelector:
+        kubernetes.io/hostname: k8s-node
+      # Service 叫 garage，默认会注入 GARAGE_PORT=tcp://… 一类环境变量，与 Garage 自己读的
+      # GARAGE_* 同前缀；这个 Pod 用不到服务发现环境变量，关掉。
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+        # 刻意不写 fsGroup：local-path 卷上写了 fsGroup 而不配 fsGroupChangePolicy，每次重启都会
+        # 递归 chown 整个卷，restic 因此把整库重读一遍（reference/storage.md）。local-path 建的目录是 0777。
+      containers:
+        - name: garage
+          # 按 manifest-list（OCI index）digest 固定（v2.6.0，含 amd64/arm64）。Kyverno 的
+          # disallow-latest-tag 放行 digest 与明确 tag，只拦 :latest。
+          # 升级：先读 Garage release notes（元数据 schema 迁移不可逆），再改这一行 + 重跑 runbooks/garage-s3.md 的验收。
+          image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+          # 镜像是 scratch：只有 /garage 一个二进制，没有 sh/cat/curl。探针只能走 HTTP/TCP，
+          # 运维命令用 `kubectl exec deploy/garage -- /garage …`。
+          command: ["/garage", "server"]
+          env:
+            - name: GARAGE_RPC_SECRET
+              valueFrom: { secretKeyRef: { name: garage-secrets, key: rpc-secret } }
+            - name: GARAGE_ADMIN_TOKEN
+              valueFrom: { secretKeyRef: { name: garage-secrets, key: admin-token } }
+            - name: GARAGE_METRICS_TOKEN
+              valueFrom: { secretKeyRef: { name: garage-secrets, key: metrics-token } }
+          ports:
+            - { name: s3, containerPort: 3900 }
+            - { name: admin, containerPort: 3903 }
+          # requests 先按保守值填，**上线后按 rssBytes 实测回填**（别信 kubectl top，见 CLAUDE.md）。
+          # 控制面是热笔记本：必须带显式 CPU limit，否则跑飞会连累同机的 Prometheus/Vault。
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/garage.toml, subPath: garage.toml, readOnly: true }
+            - { name: data, mountPath: /var/lib/garage }
+            # 只读根文件系统下，SQLite 做大排序/快照可能要临时文件；给它一个 /tmp。
+            - { name: tmp, mountPath: /tmp }
+          # 启动/存活用 TCP：/health 在「还没做 layout」时返回 503（首次引导前的正常状态），
+          # 存活探针若看 /health，会在引导完成前把 Pod 反复杀掉。
+          startupProbe:
+            tcpSocket: { port: admin }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            tcpSocket: { port: admin }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # 就绪看 /health（200 = 有 quorum、能服务请求；无需 token）。首次引导 layout 之前
+          # Pod 会是 Running 但 NotReady，这是预期；`kubectl exec` 不受 Ready 影响。
+          readinessProbe:
+            httpGet: { path: /health, port: admin }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: config
+          configMap:
+            name: garage-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: garage-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: garage
+  namespace: garage
+  labels:
+    app: garage
+spec:
+  selector:
+    app: garage
+  ports:
+    # S3 API：exam-website 与 Mac 上的 ingest（port-forward）都用它。
+    - { name: s3, protocol: TCP, port: 3900, targetPort: 3900 }
+    # 管理 API / 指标：夜备调 CreateMetadataSnapshot；/health 无需 token，其余要 Bearer。
+    - { name: admin, protocol: TCP, port: 3903, targetPort: 3903 }

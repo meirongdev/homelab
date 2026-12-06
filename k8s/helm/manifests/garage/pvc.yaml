@@ -1,0 +1,26 @@
+---
+# Garage 的元数据（SQLite）+ 数据块，同一个卷、两个子目录：/var/lib/garage/{meta,data}。
+# 单节点没有第二份副本，**这个卷加 restic 就是全部的安全网**。
+#
+# storageClassName 必须是 local-path：nfs-client provisioner 已于 2026-07-11 卸载，引用它的
+# PVC 会永久 Pending；且 SQLite 元数据绝不能上 NFS（fcntl 锁极慢，见 reference/storage.md）。
+#
+# 20Gi 是留给试卷扫描/音频的余量：local-path 不强制配额，真正的上限是 k8s-node 的盘。
+# Garage 的 `layout assign -c` 容量也只是账面数，单节点时被忽略（见 runbooks/garage-s3.md）。
+#
+# Prune=false：ArgoCD 永不删这个 PVC —— 对象存储里是用户上传的资料，删卷等于丢库。
+# 备份归属：backup/overlays/homelab/backup-script.yaml 的 2g) 段（GARAGE_DIR 整目录纳入 restic，
+# 先让 Garage 自己拍一份一致的元数据快照）；H4 走 scripts/check-manifests.py 的 BACKUP_EXEMPT。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: garage-data
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 20Gi

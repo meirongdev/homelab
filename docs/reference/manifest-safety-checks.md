@@ -1,6 +1,6 @@
 # 清单安全规则 (Manifest Safety Checks)
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-07
 > Status: 生效事实
 > Scope: CI 强制的仓库规则，本文是 source of truth。四个检查器：
 > `scripts/check-manifests.py` 的 **H1-H5**（清单结构）、
@@ -86,6 +86,7 @@
 |---|---|
 | `open-notebook-surreal-local` | SurrealDB HTTP `/export` 逻辑导出 |
 | `calibre-books-local` | `BOOKS_DIR` 整目录纳入 restic |
+| `garage-data` | Garage（S3）整目录纳入 restic：夜备先触发 Garage 自己的一致元数据快照（`backup-script.yaml` 2g）再拷，月度演练恢复最新快照并 `integrity_check`（[runbook](../runbooks/garage-s3.md)） |
 | `apps-pg-data-local` | homelab 共享 Postgres 逐库 `pg_dump`（数据目录无 WAL 自恢复，不能原样拷贝） |
 | `media-{movie,tv,anime,music,podcast}` | 只读 NFS，真身在 106 的 ZFS（raidz1+sanoid），再进 restic 无跨机冗余意义（[ADR](../decisions/multimedia-repository-nfs-readonly.md)） |
 

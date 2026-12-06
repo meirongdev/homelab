@@ -134,6 +134,11 @@ BACKUP_EXEMPT = {
     #    加租户必须手工加一行，本检查器不会提醒。见 decisions/shared-postgres-platform.md。
     "open-notebook-surreal-local": "SurrealDB 数据目录，由 HTTP /export 逻辑导出覆盖（见 runbooks/backup-recovery.md）",
     "calibre-books-local": "23G 书库，由 backup-script.yaml 的 BOOKS_DIR 整目录纳入 restic，不走 sqlite 白名单",
+    # Garage（S3 对象存储，单节点，2026-12-07）：整目录进 restic，**不走**白名单那圈（它只捞 *.db/*.json 小文件，
+    # 抓不到 Garage 的数据块）。⚠️ 这条豁免只保「卷不用进白名单循环」，保不住「夜备真的在拷它」——
+    # 真正的保证是 backup-script.yaml 的 2g)（拷贝前触发 Garage 自己的元数据快照）+ 第 3 步的 GARAGE_DIR，
+    # 以及月度演练 restore-drill-script.yaml 第 4 段（恢复最新快照并 integrity_check）。
+    "garage-data": "Garage 元数据+数据块，由 backup-script.yaml 的 2g)+第 3 步 GARAGE_DIR 整目录纳入 restic（先触发 Garage 自己的一致元数据快照，--exclude 热的 db.sqlite*）；月度演练第 4 段验证快照可恢复，见 runbooks/garage-s3.md",
     # litellm-pg-data-local 于 2026-08-25 随 litellm-pg 退役（库并入共享实例 apps-pg），
     # 故移除其豁免条目 —— 同 miniflux-db-pvc 的先例：留着会让将来任何同名 PVC 被静默豁免。
     # homelab 的共享实例（租户以 apps-pg.yaml 的 initdb 为准：litellm / multica / nakama / blogstats）。

@@ -202,8 +202,9 @@ bookworm(glibc)，跨 libc 搬 PGDATA 的排序规则不安全。逻辑恢复顺
   是**刻意保留的死引用**：`bootstrap` 只在建库时读一次，集群 initialized 之后 CNPG 不再看它。
   ⚠️ 不要为了"清理干净"去删它。那是在动一个有数据的库的 bootstrap 配置，收益纯属美观，
   而 CNPG 对 bootstrap 变更的处理**没在本环境验证过**。真要动，先拿一次性测试 Cluster 验。
-- CNPG 的 Barman 备份**没启用**（本环境没有对象存储，备份走 restic → 106 sftp），
-  与 `zitadel-pg` 同口径。
+- CNPG 的 Barman 备份**没启用**（oracle 上没有对象存储，备份走 restic → 106 sftp），
+  与 `zitadel-pg` 同口径。2026-12-07 起 homelab 有了 Garage（[ADR](self-hosted-s3-garage.md)），
+  但它在另一个集群、单节点无冗余，且与 restic 仓库同屋，不作为 Barman 的目标。
 
 ## 迁移中踩到的坑
 

@@ -1,0 +1,14 @@
+---
+# H1: Namespace 独占文件 —— 删清单文件 = prune 掉文件里全部对象，Namespace 混在
+# 其它对象里会连带删光同 ns 下的 PVC/数据（2026-08-03 级联删除事故）。
+#
+# PSA restricted：Garage 是单个静态 Rust 二进制，非 root + 只读根文件系统 + 丢光 capability
+# 都能跑，白拿最严一档（H5 要求显式写，不写就静默吃内置默认 privileged）。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: garage
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
