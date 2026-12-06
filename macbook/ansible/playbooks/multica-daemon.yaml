@@ -26,6 +26,9 @@
 #   ai-clis.yaml；Studio 的 claude 是 matstudio 自己的原生安装（~/.local/bin，钥匙串登录，
 #   LaunchAgent 在 GUI 域里读得到），qwen 来自 ai-clis.yaml 的 qwen 组，没有 codex。
 # hermes 2026-10-11 起不再安装（三台都已卸载），下面 08-18 的实测记录里那一行仅作历史。
+# ☠️ Qwen Code 的网关 key（LITELLM_VK）不会自己出现在 daemon 的环境里：LaunchAgent 不读 ~/.zshrc。plist 经 /bin/sh
+#   只从 ~/.secrets.sh 取这一个变量再 exec daemon（见模板注释）。2026-12-07 前两份全权限 daemon 都没有它，
+#   派到 Qwen Code runtime 的任务全报 "Missing API key"，claude / codex / agy 不受影响，所以一直没人发现。
 #
 # 实测哪些 agent 真能注册（2026-08-18，`multica daemon status --output json` +
 # 服务端 agent_runtime 表双向核对）：

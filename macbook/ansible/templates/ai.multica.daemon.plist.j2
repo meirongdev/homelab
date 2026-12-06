@@ -5,8 +5,18 @@
 <dict>
     <key>Label</key>
     <string>{{ md_label }}</string>
+    <!-- 经 /bin/sh 起，只为把网关 key LITELLM_VK 交给 daemon：qwen 的配置是 envKey LITELLM_VK，
+         LaunchAgent 不读 ~/.zshrc，不给就每个 Qwen Code 任务都报 "Missing API key"（2026-12-07 发现，
+         M2 与 Studio 的全权限 daemon 都缺；claude / codex / agy 各用自己的登录，不受影响）。
+         只从 ~/.secrets.sh 取这一个变量，key 的值不进 plist、不进 argv。文件缺失或解析失败就照常启动、
+         只是没有 key，不会因此 crash-loop。exec 之后 launchd 管的仍是 multica 本身（同一个 pid）。
+         受限 daemon（ai.multica.daemon.restricted）刻意不给网关 key，那份模板不改。 -->
     <key>ProgramArguments</key>
     <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>f="{{ ansible_facts.user_dir }}/.secrets.sh"; if [ -r "$f" ]; then v=$(. "$f" 1&gt;/dev/null 2&gt;/dev/null; printf %s "$LITELLM_VK"); if [ -n "$v" ]; then LITELLM_VK=$v; export LITELLM_VK; fi; fi; exec "$@"</string>
+        <string>multica-daemon</string>
         <string>{{ md_bin }}</string>
         <string>daemon</string>
         <string>start</string>
