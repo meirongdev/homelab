@@ -5,6 +5,7 @@
 > 关联：[reference/open-notebook.md](../reference/open-notebook.md)（模型接线的**唯一真相源**）·
 > 真相源清单在 `k8s/helm/manifests/personal-services/open-notebook-provision.yaml`
 > 复现脚本与音频样本是一次性的，未入仓；复现方法见文末（十几行，重跑即得）。
+> 后续（2026-12-07）：四个落选模型已从 M2 删掉。同日 M2 上新出现 `Ming-3.0-tts-0.5B-8bit`，还没按本文的方法评估，未接入。
 
 ## Context
 

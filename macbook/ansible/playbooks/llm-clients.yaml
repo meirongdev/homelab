@@ -4,8 +4,8 @@
 #
 # 落地什么（逻辑全在 files/llm-clients/llm_clients.py，改模型清单改那里）：
 #   Qwen Code  ~/.qwen/settings.json：三个网关模型（默认 = 自动降级别名），key 走 envKey LITELLM_VK
-#   codex      默认仍是 ChatGPT 登录；自建模型用 `codex -p litellm|studio|mac`，三个 profile 都经网关
-#   清理       直连上游的旧 profile（dgx / fndgx / m2 / local）及其 catalog、cwd 已不存在的 MCP、
+#   codex      默认仍是 ChatGPT 登录；自建模型用 `codex -p litellm|studio`，两个 profile 都经网关
+#   清理       退役的 profile（直连上游的 dgx / fndgx / m2 / local，指名 M2 的 mac）及其 catalog、cwd 已不存在的 MCP、
 #              配置文件里的占位 key 与明文 key 副本。备份在 ~/.codex/backup-llm-clients-<时间>/ 与
 #              ~/.qwen/backup-llm-clients-<时间>/
 #

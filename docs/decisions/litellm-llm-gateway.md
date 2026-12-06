@@ -60,6 +60,10 @@
 >   DGX 11-17 起跑的就是 Qwen3.8-Flash-Next，这两个名字名不副实了半个月；外发 key 14 天里只调过 1 次裸名，实际都用
 >   `qwen3.8-flash-next-tp2`。只打 DGX 不降级改用新名 `dgx/main`（不带模型，与 `studio/main` 对称）；内部消费方改用 `studio/main`，
 >   它们的 key 带 aliases，原来请求 DeepSeek 时也改道到 `homelab/studio-first`，路由行为不变。没选：留兼容别名（用户明确不要）。
+> 修订: 2026-12-07：M2 不再提供对话模型（用户在 M2 上删掉了 Ornith 等全部对话模型，OMLX 只留 embedding / TTS / ASR；
+>   另起的 mlx-serve 只跑图像 / 音乐生成，未接入网关）。两个降级组去掉第 3 级 M2，回到两级（DGX ↔ Studio，按调用方分首选不变）；
+>   `mac/ornith`、`mac/ornith-fast` 与对话模型原名别名删除，不留兼容（没有可指向的模型）。代价：DGX 和 Studio 同时不可用时
+>   对话请求直接失败；不再有关思考的别名，k8sgpt 改用 `studio/main`（实测思考长度在它的 2048 截断之内）。
 
 ## Context
 

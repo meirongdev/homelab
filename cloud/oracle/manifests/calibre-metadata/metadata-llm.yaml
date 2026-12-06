@@ -627,7 +627,7 @@ spec:
                     secretKeyRef:
                       name: calibre-metadata-secrets
                       key: llm-api-key
-                # 网关名，不带模型（2026-12-05 起）。key 带 aliases → homelab/studio-first（Studio → DGX → M2）。
+                # 网关名，不带模型（2026-12-05 起）。key 带 aliases → homelab/studio-first（Studio → DGX）。
                 # 换模型 = 护栏全部重验（DRY_RUN=1 先跑一轮），见文件头 2026-09-19 那条。
                 - name: LLM_MODEL
                   value: "studio/main"

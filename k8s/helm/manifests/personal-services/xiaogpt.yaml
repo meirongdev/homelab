@@ -41,7 +41,7 @@ data:
   #    驱动的助手」会被模型当成用户的说法去「纠正」（10-03 实测它回「我并不是…而是通义千问」）。
   # 模型 = Mac Studio 的 OMLX（2026-10-03 从 DGX 的 qwen3.8-flash-next-tp2 换过来），网关名 studio/main（2026-12-05 起，
   #    名字不带模型；此前是 studio/qwen3.8-27b）。xiaogpt 的 key 带 key 级 aliases，studio/main 被改道到
-  #    homelab/studio-first（Studio → DGX → M2），所以 Studio 离线时会降到 DGX。
+  #    homelab/studio-first（Studio → DGX），所以 Studio 离线时会降到 DGX。
   # 关思考（chat_template_kwargs）对这个模型实测有效：reasoning_content 0 字符，一两百字的回答约 2.5s。
   xiaogpt.json: |
     {

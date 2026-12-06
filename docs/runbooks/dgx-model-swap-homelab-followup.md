@@ -1,6 +1,6 @@
 # DGX 换了主力模型：homelab 侧跟进 SOP
 
-> Last updated: 2026-12-05
+> Last updated: 2026-12-07
 > Status: 生效事实 + 切换 SOP
 > 触发条件：`100.97.87.120:<port>/v1/models` 返回的 served name 与仓库里的引用不一致
 > —— 上游（`~/projects/meirongdev/nv-dgx-spark`）换栈、改 served name、或从换栈中
@@ -327,7 +327,7 @@ Open Notebook 的接线只能在应用里看（值存的是模型 id，不是名
 |---|---|---|---|
 | DGX 两台 GB10（`100.97.87.120` head / `100.67.164.92`，2026-09-20 起常驻 `fndgx` vLLM 栈） | **别人 tailnet 的共享节点**，经 Tailscale node sharing 进来 | served name / **端点** / **引擎** / ctx / 冷启动 / 并发上限 / **拓扑**全部由它单方面决定 | 引擎死 = 响（定向告警）；**换栈 = 哑**（只有第一个 404 或第一张空面板才发现，见 §8 哨兵那条） |
 | `nv-dgx-spark` 仓库 | 本机 `~/projects/meirongdev/nv-dgx-spark` | `stacks/PRIMARY` + `stacks/<id>/stack.env` = **"谁是主力"的唯一事实源**（2026-09-19 起）；memwatch、**权重与镜像保留期 = 我们的回滚窗口** | 那边换栈而我们没跟上，表现是哑的（见上一行）。✅ 好消息：make 动词已收敛成栈无关的 `status/restart/logs/test`，我们的 runbook 指针从此不会因换栈而过期 |
-| M2 上的 OMLX（`100.89.15.120:8000`） | 另一台机器（笔记本） | embedding / TTS / STT 全在这；`fast` profile 的开关名也在它那边（2026-11-15 前也是兜底上游） | 哑的 |
+| M2 上的 OMLX（`100.89.15.120:8000`） | 另一台机器（笔记本） | embedding / TTS / STT 全在这；2026-12-07 起没有对话模型（此前是兜底上游，也有关思考的 `fast` profile） | 哑的 |
 | Mac Studio 上的 OMLX（`100.98.220.75:8000`） | 另一台机器 | DGX 裸别名的兜底上游（2026-11-15 起） | 兜底拿不拿得到是哑的（不受 key 白名单影响，见 [坑 A](../reference/litellm-gateway.md)） |
 | OpenRouter | 第三方 SaaS | 第三来源；**目录与限额在对方手里**（以接口的 pricing 为准；NVIDIA 第四来源 2026-10-04 已删） | 免费档 429/503 是响的；目录漂移是哑的 |
 

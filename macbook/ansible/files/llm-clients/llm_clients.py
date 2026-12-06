@@ -32,18 +32,17 @@ GATEWAY = "https://llm.meirong.dev/v1"
 KEY_ENV = "LITELLM_VK"  # 三台由 chezmoi 写进 ~/.secrets.sh，同一把虚拟 key；不往配置文件里写密钥
 CTX = 262144
 
-# 三台完全一致。第一条是默认：studio/main，LITELLM_VK 带 aliases，改道到 homelab/studio-first（Studio → DGX → M2）。
-# dgx/main 只打 DGX、不降级；mac/ornith 指名 M2。实际是哪个模型看响应头 x-litellm-model-name。
+# 三台完全一致。第一条是默认：studio/main，LITELLM_VK 带 aliases，改道到 homelab/studio-first（Studio → DGX）。
+# dgx/main 只打 DGX、不降级。实际是哪个模型看响应头 x-litellm-model-name。
+# 2026-12-07 删掉 mac/ornith：M2 同日删掉了全部对话模型（只剩 embedding / TTS / ASR），网关别名同日删除。
 # 2026-12-05 前默认是 DeepSeek-V4.1-Flash-1017（同日从网关删掉；对这把 key 它本来也改道到同一组）。
 # 第三项是 Qwen Code 的 generationConfig.modalities（None = 不写）。不写时 qwen 按模型名猜：先去掉最后一个 /
 # 及之前的部分（studio/main、dgx/main 都成了 main），一个都猜不中，就当纯文本模型，图片被换成
 # 「[Unsupported image file …]」占位文本发出去。2026-12-06 经网关发图实测：Studio（Qwen4-35B-A3B）和
-# DGX（Qwen3.8-Flash-Next）都认得出颜色；M2 的 Ornith 说看不到图（被静默丢掉，不报错），所以不写。
-# 只开 image，video 没测过。⚠️ studio/main 一路降级到 M2 时，图片同样被静默丢掉。换模型时重测这一列。
+# DGX（Qwen3.8-Flash-Next）都认得出颜色。只开 image，video 没测过。换模型时重测这一列。
 MODELS = [
-    ("studio/main", "Mac Studio 当前主力（网关：Studio → DGX → M2 自动降级）", {"image": True}),
+    ("studio/main", "Mac Studio 当前主力（网关：Studio → DGX 自动降级）", {"image": True}),
     ("dgx/main", "DGX 当前主力（网关，只打 DGX、不降级）", {"image": True}),
-    ("mac/ornith", "Ornith-1.5-35B-A3B（网关，指名 M2）", None),
 ]
 # 网关自己会降级，客户端没必要再重试 8 次：上游真全挂时，8 次指数退避会让每个请求先卡约 35 秒才报错。
 QWEN_GEN = {"contextWindowSize": CTX, "timeout": 300000, "maxRetries": 3}
@@ -59,10 +58,10 @@ CODEX_BASE_KEYS = {"model": '"gpt-6-luna"', "model_reasoning_effort": '"xhigh"'}
 CODEX_PROFILES = {  # profile 名 → (网关别名, reasoning_effort)
     "litellm": ("studio/main", "high"),   # 与 studio 相同；名字留着，免得改肌肉记忆和 playbook 的验收
     "studio": ("studio/main", "high"),
-    "mac": ("mac/ornith", "high"),
 }
-# 直连上游的旧 profile：DGX 直连、DGX 单机实验端点、M2 直连、本机 OMLX。信任记录并进 litellm。
-CODEX_RETIRED_PROFILES = ["dgx", "fndgx", "m2", "local"]
+# 退役的 profile：DGX 直连、DGX 单机实验端点、M2 直连、本机 OMLX，以及经网关指名 M2 的 mac（2026-12-07，
+# M2 不再有对话模型）。信任记录并进 litellm。
+CODEX_RETIRED_PROFILES = ["dgx", "fndgx", "m2", "local", "mac"]
 
 BEGIN = "# >>> homelab llm-clients >>>"
 END = "# <<< homelab llm-clients <<<"

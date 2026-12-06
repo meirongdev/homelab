@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-06
+> Last updated: 2026-12-07
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -175,6 +175,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-06 | **家人的 Air 也能经 herdr 派活**（saved machine `air`）：进 `herdr` 组，但没有 agent 主机的凭据，任务以机主身份跑，只有 qwen（它自己的 key）、agy、机主自己的 claude。integration 列表补上 qwen / agy，Studio、M2 一并装上；agy 没跑过时跳过 |
 | 2026-12-06 | **Air 的网关 key（`mba-m1`）并发上限 2 → 8**：机主同时开几个 Qwen Code 会话，2 路时大部分请求 429。key 的限额在 LiteLLM 的库里，用 `/key/update` 改，回读确认白名单、aliases、rpm 没变 |
 | 2026-12-06 | **Qwen Code 能看图了**：四台原来都没声明 `modalities`，qwen 按名字猜，`studio/main` 等全被当成纯文本，图片换成占位文本。现在 `studio/main`、`dgx/main` 声明 image（经网关实测两个上游都认得出图；M2 的 Ornith 静默丢图，不声明）|
+| 2026-12-07 | **M2 不再提供对话模型，网关跟着收掉**：两个降级组去掉第 3 级 M2（回到 DGX ↔ Studio 两级），`mac/ornith`、`mac/ornith-fast`、对话模型原名别名删除不留兼容；Qwen Code / codex 的 `mac` 条目、k8sgpt 的 localai 后端、Open Notebook 的 Ornith 一并去掉，k8sgpt 改用 `studio/main` |
 
 ### 审计与清理（历史）
 

@@ -22,7 +22,7 @@
     litellm_url: "https://llm.meirong.dev/v1"
     litellm_keys: "{{ lookup('ansible.builtin.env', 'MAGPIE_LITELLM_KEYS') | default('{}', true) | from_json }}"
     litellm_key: "{{ litellm_keys[inventory_hostname] | default('') }}"
-    # qwen 组唯一的成员。magpie 的 key 带 aliases，它改道到 homelab/studio-first（Studio → DGX → M2），
+    # qwen 组唯一的成员。magpie 的 key 带 aliases，它改道到 homelab/studio-first（Studio → DGX），
     # 降级由网关做，组里不必再串 DGX。名字不带模型（2026-12-05 起），上游换模型这里不用改。
     group_model: studio/main
     # 网关上已删或只留作兼容的名字：magpie 的暴露列表是显式勾选的，旧名留在里面 agent 还能选到。

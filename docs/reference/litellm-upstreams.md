@@ -1,6 +1,6 @@
 # LiteLLM 网关的上游与兼容层
 
-> Last updated: 2026-12-06
+> Last updated: 2026-12-07
 > Status: 生效事实
 > Scope: 网关背后各上游的生效事实（DGX 主力栈、Mac Studio、思维链模型的共性陷阱、OpenRouter 免费档），
 > 以及两个兼容 hook（坑 D `codex_compat`、坑 E `upstream_compat`）。2026-11-25 从
@@ -15,7 +15,7 @@
 [plans/2026-09-03-dgx-model-swap-optimizations.md](../plans/2026-09-03-dgx-model-swap-optimizations.md) 📐 未实施，门禁还不存在。
 
 **对客户端的名字**（2026-12-05 起）：`dgx/main` 只打 DGX、不降级（名字不带模型，DGX 换模型只改 deployment）；
-`qwen3.8-flash-next-tp2` 是 DGX → Studio → M2 三级。2026-11-15 上游换成 DeepSeek-V4.1-Flash-1017（TensorFold）时网关跟着
+`qwen3.8-flash-next-tp2` 是 DGX → Studio 两级（12-07 前还有第 3 级 M2）。2026-11-15 上游换成 DeepSeek-V4.1-Flash-1017（TensorFold）时网关跟着
 建了 `DeepSeek-V4.1-Flash-1017` 与 `custom_dgx/DeepSeek-V4.1-Flash-1017`；11-17 13:43 上游换回 Qwen3.8-Flash-Next 后这两个
 名字名不副实了半个月，12-05 用户决定直接删掉、不留兼容，消费方改用 `dgx/main` / `studio/main`。
 判断 DGX 现在跑什么只看 `/v1/models`：2026-11-25 本机那份上游 checkout 的 `stacks/PRIMARY` 仍写 `dsv41`，与现网不符。
@@ -52,7 +52,7 @@ DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名�
 | 别名 → 上游 | `studio/main` → `openai/Qwen__Qwen4-35B-A3B` @ `100.98.220.75:8000/v1`（2026-12-05 起；此前是 `Qwen3.8-27B-MLX-4bit`）。名字不带模型（用户决定）：Studio 换模型只改指向 Studio 的四条 deployment 的 `model:`，白名单、`aliases`、客户端都不动。旧名 `studio/qwen3.8-27b` 是兼容别名，上游一致，spend log 连续两周无调用再删 |
 | 机器 | Mac Studio M5 Max / 128G，OMLX 0.8.5（2026-12-05 核）；内存守卫 `balanced`，进程天花板约 102G |
 | 模型 | Qwen4-35B-A3B（MoE，VLM，`/v1/models` 报 1M ctx），未量化，目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`（平铺目录，所以 ID 带 `org__`；放在 `<org>/<name>/` 下的 ID 是裸名，换模型前先看 `/v1/models` 原文）。思维链分离到 `reasoning_content`。⚠️ 全量 111G 装不下：OMLX 把 PLE 留在 SSD 上 mmap 读，实占约 68G（日志 `PLE forced to SSD`）。Studio 本机的 multica 仍直连 `Qwen3.8-27B-MLX-4bit`（约 19.5G），两者同时常驻约 92G，余量约 10G |
-| 降级 | 2026-11-15 起是 DGX 首选三级组（12-05 起只剩 `qwen3.8-flash-next-tp2`）的第 2 级（[litellm-gateway.md](litellm-gateway.md)「自动降级」）、内部改道组 `homelab/studio-first` 的第 1 级（同篇「按 key 分首选」）。换 Qwen4 前直连实测（2026-12-05，短提示）：`reasoning_effort` none…max 七档和 `bogus` 全 200；对话中间的 system 在 chat 与 `/v1/responses` 都 200；工具调用 `finish_reason=tool_calls`；图片输入 200 |
+| 降级 | 2026-11-15 起是 DGX 首选降级组（12-05 起只剩 `qwen3.8-flash-next-tp2`）的第 2 级（[litellm-gateway.md](litellm-gateway.md)「自动降级」）、内部改道组 `homelab/studio-first` 的第 1 级（同篇「按 key 分首选」）。换 Qwen4 前直连实测（2026-12-05，短提示）：`reasoning_effort` none…max 七档和 `bogus` 全 200；对话中间的 system 在 chat 与 `/v1/responses` 都 200；工具调用 `finish_reason=tool_calls`；图片输入 200 |
 | key 白名单 | 有 `studio/main` 的（2026-12-05 起，与旧名并存；calibre 同日加）：`LITELLM_VK`（sha256 前缀 2c15baf776…）、三把 magpie、`key_alias=xiaogpt`（只有这一个模型及其旧名）、`key_alias=open-notebook`（第二备选）、4 把 `ext-*`、`ext-team-1` 账户层。其余窄 key 刻意没加，谁要用按 [litellm-gateway.md](litellm-gateway.md) 坑 A 单独加 |
 
 主机侧（OMLX 安装、key、模型下载、Qwen4 的 per-model 设置、DFlash2 与实测性能）→ `macbook/ansible/README.md`；指标 →
@@ -81,9 +81,9 @@ DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名�
 |---|---|---|
 | `studio/main` | Studio Qwen4-35B-A3B | ✅ 答对 |
 | `dgx/main` | DGX Qwen3.8-Flash-Next | ✅ 答对 |
-| `mac/ornith` | M2 Ornith-1.5-35B-A3B | ❌ 回「看不到图片」：图被静默丢掉，200、不报错 |
 
-- ⚠️ `studio/main` 一路降级到 M2 时，带图的请求同样静默丢图。
+- 2026-12-07 前 M2 的 `mac/ornith`（Ornith-1.5-35B-A3B）回「看不到图片」：图被静默丢掉，200、不报错。
+  M2 同日删掉了全部对话模型，现在两个降级组里都只剩认图的上游。
 - 客户端要自己声明模型能看图。Qwen Code 不声明就按模型名猜，而它先去掉最后一个 `/` 及之前的部分，
   `studio/main` 和 `dgx/main` 都成了 `main`，猜不中，图片被换成 `[Unsupported image file …]` 占位文本。
   四台 Mac 的声明由 `macbook/ansible/files/llm-clients/llm_clients.py` 的 `MODELS` 第三列下发（只开 image，video 没测）。
@@ -93,21 +93,21 @@ DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名�
 
 ☠️ LiteLLM 在 `/v1/responses` 与 `/v1/messages`（翻译成 Responses）上按自带模型表查 `supports_reasoning`，自托管模型不在表里：
 不声明时，带 `reasoning.effort` 的请求在网关就回 400 `UnsupportedParamsError … lacks supports_reasoning`，哪个上游都到不了；
-Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 400。chat 路径不查。现在 14 条自托管 chat deployment 的
+Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 400。chat 路径不查。现在全部自托管 chat deployment 的
 `model_info` 都带 `supports_reasoning: true`（embedding / TTS / ASR 不带），**新加自托管 chat 模型也要带**。
 
 放行后发给上游的形状（本地同 digest 镜像实测）：Responses 只多 `reasoning: {"effort": …}`；`thinking` 那条路另带
-`include: ["reasoning.encrypted_content"]`（budget 1024 → `low`）。2026-11-26 不经网关、直连三个上游实测（Studio 一列
-2026-12-05 换成 Qwen4 后重测）：
+`include: ["reasoning.encrypted_content"]`（budget 1024 → `low`）。2026-11-26 不经网关、直连上游实测（Studio 一列
+2026-12-05 换成 Qwen4 后重测；当时还有 M2 一列，12-07 M2 删掉对话模型后去掉）：
 
-| 形状 | DGX | Studio | M2 |
-|---|---|---|---|
-| 集合内档位 | 200 | 200 | 200 |
-| `thinking` 翻译后的形状（`effort: low` + `include`） | 200 | 200 | 200 |
-| `reasoning.summary: auto` | 200 | 200 | 未测 |
-| `effort: none` | 200，推理 0 token（chat 与 Responses 都是） | 200，推理 0 token（chat 与 Responses 都是） | 未测 |
-| `developer` 消息（开头或中间） | 200 | 200 | 200 |
-| Responses 的 `input` 中间夹 `system` | **400**，`upstream_compat` 并进 `instructions`（坑 E） | 200 | 200 |
+| 形状 | DGX | Studio |
+|---|---|---|
+| 集合内档位 | 200 | 200 |
+| `thinking` 翻译后的形状（`effort: low` + `include`） | 200 | 200 |
+| `reasoning.summary: auto` | 200 | 200 |
+| `effort: none` | 200，推理 0 token（chat 与 Responses 都是） | 200，推理 0 token（chat 与 Responses 都是） |
+| `developer` 消息（开头或中间） | 200 | 200 |
+| Responses 的 `input` 中间夹 `system` | **400**，`upstream_compat` 并进 `instructions`（坑 E） | 200 |
 
 - ✅ 上线后经网关用 `LITELLM_VK` 实测（2026-11-26）：带 `high` 的 Responses 打 `custom_dgx/` → DGX 200（hook 记
   `high→xhigh`）；打 `studio/qwen3.8-27b` → 改道后 Studio 200；Claude Code 形状的 `thinking`（budget 1024）打 `custom_dgx/`
@@ -118,15 +118,13 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
 ## 上游是思维链模型：小 `max_tokens` 会把思维链漏进 `content`
 
 `reasoning_content` 的切分依赖 `</think>` 闭合标签；token 用完标签不出现，parser 就把整段思考原样放进 `content`
-（不报错、不告警）。受影响的是全部自托管上游（DGX、Mac Ornith、Studio），不是某个模型的缺陷。
+（不报错、不告警）。受影响的是全部自托管上游（DGX、Studio；12-07 前还有 M2 的 Ornith），不是某个模型的缺陷。
 
 - DGX 关思考的写法与 `reasoning_effort` 档位见 DGX 一节，别跨栈照抄。
 - ☠️ **关思考的 kwargs 名写错是静默空操作**：旧栈那套 `{"thinking": false}` 打到新栈照样 200，思考却没关。判据只能看
   `usage.completion_tokens_details.reasoning_tokens`，不能看请求成没成。踩中这条的是 jobs-sg 的 `DisableThinking`（[jobs-sg-enrich.md](jobs-sg-enrich.md)）。
-- Mac 的逃生口是 `mac/ornith-fast`（见 [litellm-gateway.md](litellm-gateway.md)「别名」）。实测数据与换 Ornith 的理由见
-  [decisions/litellm-llm-gateway.md](../decisions/litellm-llm-gateway.md) 的「2026-08-25 修订」。
-- ⚠️ M2 只暴露一个 35B：OMLX 池天花板 30GB 装不下两个（19.95 + 19.08GB），两个别名并存 = 交替调用持续换入换出
-  （~18s/次，期间回 `is busy`）。
+- 网关上现在没有关思考的别名：2026-12-07 前是 M2 的 `mac/ornith-fast`（OMLX 的 `fast` profile），M2 同日删掉了对话模型。
+  要短输出的消费方先实测思考长度够不够，k8sgpt 的例子见 [litellm-gateway.md](litellm-gateway.md)「消费方」。
 
 ## ☠️ 坑 D：codex 一派 subagent 就 400，上游不认 `agent_message`
 
@@ -148,9 +146,9 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
 
 ## ☠️ 坑 E：DGX 回 400 的请求被兜底静默接走（已由 `upstream_compat` 改写）
 
-- 症状：调用方没有任何报错，只是慢（Ornith 30–47s，DGX 几秒），响应里的 `model` 变成 `ornith-ai__…`。
+- 症状（2026-11-13，当时组里最后一级是 M2 的 Ornith）：调用方没有任何报错，只是慢（Ornith 30–47s，DGX 几秒），响应里的 `model` 变成 `ornith-ai__…`。
   2026-11-13 查外发 key 时发现，claude-cli 的主循环请求和 magpie 的大请求全部落在 M2 上，DGX 空着。
-- 两种 400（拿 `dgx/main` 打才看得到原文，三级组上已被兜底吞掉）：
+- 两种 400（拿 `dgx/main` 打才看得到原文，降级组上已被兜底吞掉）：
 
   | 原文 | 谁会触发 |
   |---|---|
@@ -166,7 +164,7 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
   规则、作用域与失败模式在它的文件头。☠️ **换栈时这两条声明要跟着重核**（档位集合每个栈都变过），runbook 已列为必改项。
   声明写在**三条**指向 DGX 的 deployment 上（`dgx/main`、`qwen3.8-flash-next-tp2` 组的 order 1、内部改道组
   `homelab/studio-first` 的 order 2；12-05 前还有两条 DeepSeek），档位集合 `none` / `low` / `medium` / `xhigh`。2026-11-25 起 hook 挂在
-  `async_pre_call_deployment_hook`，**按 deployment 改写**：只改发往带声明那条的请求，同组的 Studio / M2 收到原样请求，
+  `async_pre_call_deployment_hook`，**按 deployment 改写**：只改发往带声明那条的请求，同组的 Studio 收到原样请求，
   组内降级每一跳重新判断。此前挂在 pre_call_hook 上按组取声明，而 key 级 `aliases` 先于它套用，内部改道组只能在
   「DGX 那条不加声明，降到 DGX 时 400」与「加了，连发给 Studio 的请求一起改写」之间二选一。新旧行为都用线上同 digest
   镜像对假上游实测过：chat / responses / messages 三条路与流式，Studio 收到原样请求，DGX 收到改写版，改写不污染降级到
