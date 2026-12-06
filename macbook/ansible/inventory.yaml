@@ -14,7 +14,7 @@
 #             firewall / ssh-key-only                                     (every Mac)
 #   dev     → mise: language runtimes
 #   ops     → packages: k8s / IaC CLIs
-#   herdr   → herdr server LaunchAgent + agent integrations               (Studio + M2: run M5's tasks)
+#   herdr   → herdr server LaunchAgent + agent integrations               (Studio + M2 + Air: run M5's tasks)
 #   qwen    → ai-clis: Qwen Code, pinned version                          (Studio + M2 + Air)
 #   multica_restricted → multica-daemon-restricted (dedicated user `multica`) (Studio)
 #   family  → ping; os-update read-only (just os-updates <host>), never installs;
@@ -46,8 +46,8 @@ workstation:
       ansible_python_interpreter: "{{ ansible_playbook_python }}"
 
 # A family member's everyday laptop (MacBook Air M1 / 8GB, on battery, sleeps), added 2026-12-05
-# so it can be reached and checked remotely; also in `qwen` (Qwen Code, 2026-12-05). On purpose
-# in no other group: `macs` would disable sleep and reboot it unattended; `base` would run
+# so it can be reached and checked remotely; also in `qwen` (Qwen Code, 2026-12-05) and `herdr`
+# (M5 dispatches Qwen Code / agy tasks to it, 2026-12-06). On purpose in no other group: `macs` would disable sleep and reboot it unattended; `base` would run
 # mac-sync, which gives it passwordless SSH into Studio / M2 (they hold every credential);
 # 8GB can't run OMLX. Its gateway key is its own, not the shared LITELLM_VK of the other three.
 # Its login user is a person's name, and this repo is public, so ansible_user lives in the
@@ -105,6 +105,10 @@ herdr:
   hosts:
     mac-studio:
     mbp-m2-pro:                     # also runs multica + OMLX; herdr's hooks no-op outside herdr panes
+    # 2026-12-06. NOT an agent host in the credentials sense: no chezmoi role=agent, so a task
+    # there only has the Air's own gateway key and runs as its owner. Sleeps → reachable only
+    # while awake and logged in.
+    mba-m1:
 
 qwen:
   hosts:

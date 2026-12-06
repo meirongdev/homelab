@@ -172,6 +172,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-05 | **Qwen Code 四台升到 0.29.4**（npm latest）：M2 / Studio / Air 改 `ai-clis.yaml` 的钉版本（原 0.27.3），M5 是 brew formula（原 0.29.3）。四台经网关实答验收通过。0.29.4 起 ACP 会话默认走 event-bus 内核，multica 派的 Qwen 任务还没实测 |
 | 2026-12-05 | **`just ai-clis` 在 M2 / Studio 不再失败**：两台的 `/opt/homebrew/bin/agy` 是不归 brew 管的独立程序（Studio 停在 1.4.12），brew 每次重装 cask 都撞上它。playbook 改为先把它挪进备份目录再装，两台现在是 cask 的 1.5.25（关掉自更新，走 `brew upgrade`）|
 | 2026-12-05 | **家人的 Air 也装上 agy**：`ai-clis.yaml` 装 agy 的 play 目标改成 `base:family`，Air 不必进 base 组（那会顺带跑 mac-sync）。登录用那台机主自己的 Google 账号，不经 magpie |
+| 2026-12-06 | **家人的 Air 也能经 herdr 派活**（saved machine `air`）：进 `herdr` 组，但没有 agent 主机的凭据，任务以机主身份跑，只有 qwen（它自己的 key）、agy、机主自己的 claude。integration 列表补上 qwen / agy，Studio、M2 一并装上；agy 没跑过时跳过 |
 
 ### 审计与清理（历史）
 

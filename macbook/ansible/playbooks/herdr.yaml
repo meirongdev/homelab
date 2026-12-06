@@ -17,6 +17,10 @@
 #    副作用是好的：这个 job 只是启动器，重载 plist **不会**结束任何 pane；server 崩了 launchd 也不管，
 #    要么 M5 侧栏重连时拉起，要么 `launchctl kickstart gui/$(id -u)/com.meirongdev.herdr-server`。
 #
+# 家人的 Air（mba-m1，2026-12-06 起）也在这个组，但它不是 chezmoi role=agent 的 agent 主机：没有 M5 的凭据，
+# 派过去的任务以那台机主的身份跑，只能用它自己的网关 key（Qwen Code）和机主自己登录的 agy。
+# 它靠电池、会睡眠，合盖 / 睡着时 saved machine 是 unreachable，跑到一半的任务也会跟着挂起。
+#
 # herdr 本体用官方安装器装在 ~/.local/bin（只在缺失时装；升级用 `herdr update`，不归这里）。
 # 升级后 server 仍是旧版本，要等没 agent 在跑时 `herdr server stop` 再 kickstart 才换新。
 # NO sudo。幂等。
@@ -28,7 +32,18 @@
     herdr_bin: "{{ ansible_facts.user_dir }}/.local/bin/herdr"
     herdr_plist: "{{ ansible_facts.user_dir }}/Library/LaunchAgents/{{ herdr_label }}.plist"
     # 装了哪个就给哪个装 integration（状态上报 + server 重启后恢复会话）；没装的跳过。
-    herdr_integrations: [claude, codex]
+    # 键是 `herdr integration install` 认的名字，值是该 agent 的命令名（agy 两者不同）。
+    # qwen / antigravity-cli 两个只上报会话 id（server 重启后恢复 pane 用），忙闲靠 herdr 读屏判断。
+    # 四个的 hook 都先查 HERDR_ENV，herdr pane 之外（multica 拉起的 qwen、终端里直接跑）什么都不做。
+    herdr_integrations:
+      claude: claude
+      codex: codex
+      qwen: qwen
+      antigravity-cli: agy
+    # herdr 拒绝给还没跑过的 agent 装 integration（报 config directory not found …）。agy 要先在那台
+    # 机器上跑一次（登录）才有这个目录；没有就跳过，之后重跑 `just herdr <host>` 补上。
+    herdr_integration_needs_dir:
+      antigravity-cli: .gemini/config
     herdr_path: "{{ ansible_facts.user_dir }}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
   tasks:
@@ -102,13 +117,19 @@
     # `herdr update` 之后旧的 integration 显示 `outdated (v10 < v11)`，同样要重装。
     - name: Install or refresh integrations for the agents present on this host
       ansible.builtin.shell: |
-        command -v "{{ item }}" >/dev/null || { echo "SKIP: {{ item }} not installed"; exit 0; }
-        "{{ herdr_bin }}" integration install "{{ item }}"
+        command -v "{{ item.value }}" >/dev/null || { echo "SKIP: {{ item.value }} not installed"; exit 0; }
+        {% if item.key in herdr_integration_needs_dir %}
+        [ -d "$HOME/{{ herdr_integration_needs_dir[item.key] }}" ] ||
+          { echo "SKIP: ~/{{ herdr_integration_needs_dir[item.key] }} missing, run {{ item.value }} once first"; exit 0; }
+        {% endif %}
+        "{{ herdr_bin }}" integration install "{{ item.key }}"
       environment:
         PATH: "{{ herdr_path }}"
-      loop: "{{ herdr_integrations }}"
+      loop: "{{ herdr_integrations | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
       when: >-
-        herdr_integration_status.stdout is search('(?m)^' ~ item ~ ': (not installed|outdated)')
+        herdr_integration_status.stdout is search('(?m)^' ~ item.key ~ ': (not installed|outdated)')
       register: herdr_integration_install
       changed_when: "'SKIP' not in herdr_integration_install.stdout"
 

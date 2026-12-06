@@ -15,10 +15,10 @@ Prometheus 监控、都跑 OMLX 推理，2026-10-22 起也都是 M5 的 herdr ag
   `mba-m1` 的登录用户名是真人姓名，这个仓库公开，所以写在 gitignored 的 `host_vars/mba-m1.yaml`，只在 M5 上有；
   缺了它 Ansible 会用 matthew 登录，报 `Permission denied (publickey…)`，补一行 `ansible_user: <用户名>` 即可。
 - **哪台跑哪些 playbook 由 [inventory.yaml](inventory.yaml) 的分组决定**：`macs`（两台远程机）·
-  `macbook`（只有 M2：AI CLI、multica）· `omlx`（两台远程机）· `herdr`（两台远程机）· `qwen`（两台远程机）·
+  `macbook`（只有 M2：AI CLI、multica）· `omlx`（两台远程机）· `herdr`（两台远程机 + Air）· `qwen`（两台远程机）·
   开发环境三层 `base` / `dev` / `ops`（三台）· `family`（只有 Air：`ping`、只读的 `os-updates`、精简的 brew 包、agy、Qwen Code 的网关配置；Air 另在 `qwen` 组）。
   ⚠️ `m5` 刻意不在 `macs` 里：那个组会被 `power`（禁睡眠）、`os-update`（无人值守重启）、`node-exporter` 作用到。
-  ⚠️ `mba-m1` 除了 `qwen` 刻意哪个功能组都不进：`macs` 同上；`base` 会跑 `mac-sync`，给它免密 SSH 进 Studio / M2 的能力，
+  ⚠️ `mba-m1` 除了 `qwen`、`herdr` 刻意哪个功能组都不进：`macs` 同上；`base` 会跑 `mac-sync`，给它免密 SSH 进 Studio / M2 的能力，
   那两台持有全部凭据；8G 内存也跑不了 OMLX。
 - 控制端依赖：`ansible-core` + 集合 `community.general` / `ansible.posix`（本机已装）。
 
@@ -42,7 +42,7 @@ just power [host]            # headless 电源策略（逐台问 sudo 密码）
 just firewall [host]         # 应用防火墙：开启并放行常驻服务二进制（三台，逐台问 sudo 密码，幂等）
 just ssh-key-only [host]     # SSH 只允许公钥登录（三台，防自锁，逐台问 sudo 密码，幂等）
 just multica-daemon          # 装/升级 Multica daemon LaunchAgent（仅 M2，认证全自动，从 Vault 取 PAT）
-just herdr [host]            # herdr：开机拉起 server 的 LaunchAgent + claude/codex integration（两台，无需 sudo，幂等）
+just herdr [host]            # herdr：开机拉起 server 的 LaunchAgent + 已装 agent 的 integration（两台 + Air，无需 sudo，幂等）
 just mac-sync [host]         # 新 Mac 初始化工具：部署 mac-sync 脚本、建立 SSH 互信与 Host 别名（三台，无需 sudo，幂等；日常同步走 git）
 just site [host]             # 上面几个一起跑（逐台跑、逐台问 sudo 密码）
 
@@ -71,7 +71,7 @@ just os-upgrade-major <host> # 大版本升级（如 26 → 27），见下文风
 | `magpie.yaml` | macs | Magpie（官方安装器，只在缺失时装）→ `homelab` provider 指向 `llm.meirong.dev`，key 每台一把，由 `just magpie` 从 Vault `secret/homelab/magpie` 现取（字段名 = 主机名，带 key 的任务 `no_log`）→ 不暴露 `custom_dgx`、建 `qwen` 路由组（DGX 优先、Studio 兜底）→ `provider test`。☠️ 换 key 只能 `provider key`：`provider add` 给一把不同的 key 会静默新建 `homelab-2`。key 曾明文进过公开仓库，见 [records](../../docs/records/2026-10-26-litellm-keys-in-public-repo.md) | 否 |
 | `multica-daemon.yaml` | multica | M2 与 Studio 的登录用户各跑一份（全权限）。装 `multica` CLI（**`darwin-arm64` 预编译包**，固定版本 + sha256，不走 Homebrew；版本在 `vars/multica.yaml`，与 chart 同版本）→ 指向自建 service → 用 Vault 里的 PAT 认证 → LaunchAgent `ai.multica.daemon`。⚠️ 未认证时**刻意不 bootstrap**（否则 KeepAlive 会把必然失败的进程反复拉起）。☠️ daemon 默认会自己追 GitHub 最新版，plist 里用 `MULTICA_DAEMON_AUTO_UPDATE=false` 关掉了。以登录用户（M2 的 matthew、Studio 的 matstudio）身份跑，任务能用它的全部凭据，所以接 Telegram/告警的 agent 不绑在这里。☠️ 同一台机器上的第二份 daemon 必须用命名 profile：本地端口由 profile 名决定（默认 19514），Studio 上受限那份已占着，这份用 `--profile full`（19950，设备名 `mac-studio-full`，见 inventory）。这是 Multica「执行任务的那一半」，整体安装见 [docs/runbooks/multica-install.md](../../docs/runbooks/multica-install.md) | 否 |
 | `multica-daemon-restricted.yaml` | multica_restricted | Studio 上的**受限**执行端：建专用标准用户 `multica`（home 0700，☠️ 主组是独立的 `multica` 组而不是 `staff`，并把登录用户的 home 收成 0700：macOS 默认 home 0750 + 属组 staff，留在 staff 里就能读到 matstudio 名下 0644 的 `vault-keys.json`）→ 同版本 CLI + Qwen Code 指向本机 OMLX 的 Qwen3.8-27B（可选：Vault 里有 `studio_claude_oauth_token` 时再装该用户自己的 Claude Code，token 放 0600 env 文件）→ 只读 kubeconfig（SA `multica-agent`：`view` + 只读查 Prometheus）→ LaunchDaemon `ai.multica.daemon.restricted`（system 域 + `UserName`，因为这个用户从不 GUI 登录）。没有 gh/ssh/Vault/git 写权限。验收会实测 `kubectl auth can-i`（能 list pods，不能 get secrets / exec / delete）、不在 staff 组里，并以这个用户跑一次 `qwen -p` 确认整条模型链路能答。入口 `just multica-studio`。☠️ PAT 是你账号的，任务能借它把活转派给 M2，见文件头 | 是 |
-| `herdr.yaml` | herdr | M5 派活的远端：herdr 本体（官方安装器，只在缺失时装）→ `config.toml` 关掉首次引导 → LaunchAgent `com.meirongdev.herdr-server`，**跑的是一次性启动器 `herdr remote-client-bridge </dev/null`，不是 `herdr server`**（原因见下面「把任务派给 Studio / M2」）→ 断言 `detached_server_daemon: true` → 给已装的 claude/codex 装或刷新 integration。启动器重载不影响正在跑的 pane | 否 |
+| `herdr.yaml` | herdr | M5 派活的远端：herdr 本体（官方安装器，只在缺失时装）→ `config.toml` 关掉首次引导 → LaunchAgent `com.meirongdev.herdr-server`，**跑的是一次性启动器 `herdr remote-client-bridge </dev/null`，不是 `herdr server`**（原因见下面「把任务派给 Studio / M2」）→ 断言 `detached_server_daemon: true` → 给已装的 claude / codex / qwen / agy 装或刷新 integration（agy 要先在那台跑过一次，否则跳过）。启动器重载不影响正在跑的 pane | 否 |
 | `mac-sync.yaml` | base | 新 Mac 初始化：部署 `mac-sync` 脚本（只把目录整份复制到新机器，对端已有的目录跳过；日常跨机同步走 git）、配置全网状 SSH 互信与 Host 别名、分发过滤规则（清单不进 git，保存在本地 `~/.config/mac-sync/dirs.list`）。指南见 [mac-sync-setup.md](../../docs/guides/mac-sync-setup.md) | 否 |
 | `power.yaml` | macs | `pmset -c disablesleep 1`——插电时保持**系统**唤醒，合盖也不睡，从而 Tailscale 远程常在线（让"保持唤醒"不依赖 Amphetamine GUI）。inventory 里 `pmset_autorestart: true` 的主机（Studio，无电池）另加 `pmset -a autorestart 1`：断电恢复后自己开机 | 是 |
 | `ssh-key-only.yaml` | base | 写 sshd drop-in `/etc/ssh/sshd_config.d/050-key-only.conf`，关密码/键盘交互/root 登录，仅留公钥认证；前置检查 authorized_keys 防自锁，`sshd -T` 校验生效 | 是 |
@@ -149,14 +149,14 @@ just packages && just mise && just ai-clis            # 全部（按各自的组
 
 | 哪一块 | 归谁管 | 内容 |
 |---|---|---|
-| 远端常驻 | 本目录 `herdr.yaml`（`just herdr`） | herdr 本体、开机拉起 server 的 LaunchAgent、claude/codex 的 integration |
+| 远端常驻 | 本目录 `herdr.yaml`（`just herdr`） | herdr 本体、开机拉起 server 的 LaunchAgent、已装 agent（claude / codex / qwen / agy）的 integration |
 | 凭据 | dotfiles 仓库，chezmoi `role=agent` | 和 M5 相同，只少 Terraform（当初的理由是 state 只在 M5 上、有 token 没 state 时 `apply` 会把资源再建一份；2026-11-09 state 已迁 R2，这条理由不再成立，但仍未下发）。kubeconfig、gcloud 这类工具自己维护的登录状态是从 M5 一次性拷的，命令和 M2 的差异都写在 dotfiles README |
-| M5 这端 | `herdr machine add studio` / `herdr machine add m2`，一次性，存在 M5 的 herdr 配置里 | SSH 目标就是 `~/.ssh/config` 里的 `studio`、`m2` 两个 Host（也由 dotfiles 下发） |
+| M5 这端 | `herdr machine add studio` / `m2` / `air`，一次性，存在 M5 的 herdr 配置里 | SSH 目标就是 `~/.ssh/config` 里的 `studio`、`m2`、`air` 三个 Host（也由 dotfiles 下发） |
 
 在 M5 上（`herdr` TUI 的侧栏里也能直接切到这两台）：
 
 ```bash
-herdr machine status                     # 两台都应是 reachable
+herdr machine status                     # studio / m2 应是 reachable；air 睡着时是 unreachable
 herdr --machine studio workspace create --cwd /Users/matstudio/projects/homelab --label <任务名> --no-focus
 #   → 返回里的 .result.root_pane.pane_id
 herdr --machine studio agent start <名字> --kind claude --pane <pane_id>
@@ -177,11 +177,22 @@ herdr --machine studio workspace close <workspace_id>
   经 SSH 调的就是这条），不是 `herdr server`。也别在这两台上手动跑 `herdr server`。
 - 升级：`herdr update` 只换二进制，跑着的 server 仍是旧版，等远端没有 agent 在跑时 `herdr server stop`
   再 kickstart。之后重跑 `just herdr`，把显示 `outdated` 的 integration 刷新掉。
-- integration 的 hook 只在 herdr pane 里生效（脚本先查 `HERDR_ENV`），M2 上 multica 拉起的 claude/codex 不受影响。
+- integration 的 hook 只在 herdr pane 里生效（脚本先查 `HERDR_ENV`），M2 上 multica 拉起的 claude / codex / qwen 不受影响。
 - 两台的 claude 登录的是个人 Pro 账号，不是 M5 的 Team 账号（2026-10-22），额度小得多，
   首次派活就碰到了 usage limit。要换账号，在那台机器的 claude 里 `/login`。
 - 提交身份：agent 主机的 `~/.gitconfig` 按 remote 地址选个人/工作身份（dotfiles `role=agent`），
   不会再出现 `matstudio@Matthews-Mac-Studio.local` 这种 git 自己凑的身份。
+
+家人的 Air（saved machine `air`，inventory `mba-m1`，2026-12-06 起）也能派活，但和上面两台不是一回事：
+
+- ⚠️ 它**没有** chezmoi `role=agent`，没有 M5 的凭据（kubeconfig、gh、Vault、git 身份都没有），
+  任务以那台机主的身份跑，能读到机主家目录里的文件。适合交给它的是不碰 homelab 的活。
+- 能用的 agent：`qwen`（它自己的网关 key，只放行 `studio/main`，见 `just llm-clients mba-m1`）、`agy`、
+  `claude`（机主自己装、自己登录的 Claude Code，用的是机主的账号额度）。没有 codex。
+  agy 的 integration 要等机主第一次运行 agy 之后再 `just herdr mba-m1` 补上。
+- 靠电池、会睡眠：睡着时 `machine status` 是 unreachable，`just herdr mba-m1` 也连不上；
+  派出去的任务在它睡着时跟着挂起。刻意不改它的睡眠设置（不进 `macs` 组的理由同上）。
+- `--cwd` 写那台机器上的绝对路径，家目录是 `/Users/<机主用户名>`（用户名见 `host_vars/mba-m1.yaml`）。
 
 ## 系统更新（`os-update.yaml`）
 

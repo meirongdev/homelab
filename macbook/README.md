@@ -11,8 +11,8 @@
 
 目录名仍叫 `macbook/`（十几个文件里的路径、根 justfile 的 `mod macbook` 都指着它，改名收益抵不上代价），
 实际管的是两台；哪台跑哪些 playbook 由 [ansible/inventory.yaml](ansible/inventory.yaml) 的分组决定。
-`mba-m1` 只在 `family` 和 `qwen` 组：`just ping mba-m1`、`just os-updates mba-m1`（只读）、`just packages mba-m1`（精简的 brew 包）、
-`just ai-clis mba-m1`（Qwen Code、agy）、`just llm-clients mba-m1`（它自己的网关 key + 配置），别的都不跑。
+`mba-m1` 只在 `family`、`qwen` 和 `herdr` 组：`just ping mba-m1`、`just os-updates mba-m1`（只读）、`just packages mba-m1`（精简的 brew 包）、
+`just ai-clis mba-m1`（Qwen Code、agy）、`just llm-clients mba-m1`（它自己的网关 key + 配置）、`just herdr mba-m1`（M5 经 herdr 派活，saved machine `air`），别的都不跑。
 它的登录用户名是真人姓名，不进公开仓库，写在本机 gitignored 的 `ansible/host_vars/mba-m1.yaml`
 （缺了这个文件 Ansible 会用 matthew 登录，报 `Permission denied`）。
 
