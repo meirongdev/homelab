@@ -1,7 +1,7 @@
 # K3s 身份与权限：从共享 admin 证书到身份化、短时、可审计的访问
 
 > 日期: 2026-12-07
-> 状态: 📐 设计（未实施；展开 [平台凭据动态化](2026-12-04-dynamic-platform-credentials.md) 的阶段 F，并接手其阶段 G 里 multica-agent 只读 token 那一行；入网 token 仍归那份 plan 的阶段 E）
+> 状态: 🚧 P0 部分完成（2026-12-07：②③④ 已做；① 的清点结果待确认，⑤ 是 GitHub 设置，待你操作），P1–P4 未实施（展开 [平台凭据动态化](2026-12-04-dynamic-platform-credentials.md) 的阶段 F，并接手其阶段 G 里 multica-agent 只读 token 那一行；入网 token 仍归那份 plan 的阶段 E）
 > 结论: 两个集群里，人用的是一张多处共用、**不可吊销**的 `system:masters` 证书；没有任何人类 RBAC 身份，
 > 没有 apiserver 审计，Secret 没有静态加密，而推 main 就能经 GitOps 改两个集群。实测明细只记在本地（§1），不入库。
 > 目标形态：**人**走 ZITADEL OIDC（apiserver 原生结构化认证 + kubelogin，日常 operator 权限，管理员动作显式 `--as` 提权并留痕）；
@@ -171,6 +171,7 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
 - **agent 用自己的 GitHub 身份**：建一个 GitHub App（contents / pull-requests 写），agent 用它领 1h 的 installation token 推分支、开 PR。
   它不在 bypass 名单里，推不了 main：「agent 不推 main」由平台保证，不靠 agent 自觉。
 - ArgoCD：确认 OIDC admin 能登录后关本地 `admin`（`admin.enabled: false`）；应急改用 `kubectl` 改 `argocd-rbac-cm`。
+  ✅ 2026-12-07 已关（SSO 登录近一周正常、日志里没有本地 admin 登录），临时开回的命令写在 `k8s/helm/values/argocd.yaml` 的注释里。
 - CI 侧补 `check-manifests.py` 的两条（静态拦截，比 VAP 早一步）：
   **H6** 绑定 `cluster-admin` / `system:masters` 或含 `*` 规则的 RBAC 必须在白名单文件里且带理由；
   **H7** 清单里不得出现旧式 SA token Secret。
@@ -228,7 +229,7 @@ Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，po
 
 | 段 | 内容 | 前提 | 代价 |
 |---|---|---|---|
-| **P0** 当天 | ① 清点两个集群节点的 SSH 授权 key，只留在用的<br>② oracle `k3s.yaml` 改 600（Ansible + 节点上 chmod）<br>③ 撤出 agent 主机上人员的高权限凭据：两个集群的 admin context、Vault token，连同 dotfiles 里下发它们的那一份；撤下的 token 随即吊销<br>④ ArgoCD 关本地 `admin`<br>⑤ main ruleset：禁 force push / 删除 | 无 | 约 1 小时，不重启任何东西 |
+| **P0** 当天 | ① 清点两个集群节点的 SSH 授权 key，只留在用的（12-07 已清点，处理待确认）<br>② ✅ oracle `k3s.yaml` 改 600（Ansible + 节点上 chmod，12-07）<br>③ ✅ 撤出 agent 主机上人员的高权限凭据：两个集群的 admin context、Vault 凭据，连同 dotfiles 里下发它们的那一份（12-07）；撤下的 token 按 [Vault 去 root plan](2026-12-02-vault-oidc-and-dynamic-db-creds.md) 吊销<br>④ ✅ ArgoCD 关本地 `admin`（12-07）<br>⑤ main ruleset：禁 force push / 删除 | 无 | 约 1 小时，不重启任何东西 |
 | **P1** 审计与收窄 | ① 两集群开审计日志 + 4 条告警，观察一周调噪声<br>② Secret 静态加密<br>③ ESO / Grafana / loki 的 Secret 权限收窄 | 维护窗口（重启 k3s） | 每节点约 80MB 磁盘；k3s 重启两次 |
 | **P2** 人员 OIDC | ① kind 演练（同 Vault OIDC 的做法）：ZITADEL 项目 + Native 应用 + 结构化认证 + kubelogin；验 CEL 取角色键、ZITADEL 不可达时 apiserver 的行为、token 过期刷新<br>② RBAC 清单（viewer / operator / sudo）+ VAP 进 Git，先 Warn<br>③ homelab 先切，M5 改用 kubelogin，跑满一周；再切 oracle<br>④ M5 的 kubeconfig 去掉 admin 条目，break-glass 离线保存并演练 | P1 的审计已在（才能验证归属） | 每集群重启一次 k3s |
 | **P3** agent 与 Git | ① kind 验证 ZITADEL 服务用户 JWT 被 apiserver 接受（不行走 Vault 备选）<br>② 三个 agent 身份上线，删 `multica-agent` 旧式 token（接手 12-04 阶段 G 那一行）<br>③ SA token 默认不挂（homelab Kyverno、oracle 清单）<br>④ GitHub App 给 agent，agent 主机登出本人的 `gh`；main ruleset 要求 PR + CI，bypass 只留你 | P2 | agent 改用 PR 工作流 |
@@ -265,7 +266,7 @@ Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，po
    认证与 secrets 引擎里存的 CA 都要同步更新。值不值，取决于证书是否可能已外泄（例如 agent 曾把 kubeconfig
    读进会话、发给了模型提供方）。`k3s certificate rotate --service admin` 只换新证书、旧的照样有效，解决不了这个问题。
 4. 是否给 agent 建 GitHub App，并把 main 改成「必须 PR、只有你能 bypass」。
-5. agent 会话是否还能使用人员的 Vault token（§3.3）。
+5. agent 会话是否还能使用人员的 Vault token（§3.3）。agent 主机上已经撤掉（P0 ③）；剩下的是在 M5 上跑的 agent 会话，它们继承人的 8h token。
 6. P0 ① 清点 SSH 授权 key 时查到的条目怎么处理（明细在本地文件）。
 
 ## 8. 完成后回写（删本 plan 之前）
