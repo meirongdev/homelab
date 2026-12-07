@@ -188,6 +188,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-07 | **LiteLLM 1.103.1 → 1.108.26（LTS）**：清掉 ca-certificates / certifi / libbrotli 三条 Critical。本地用现网 config 与三个 callback 起新旧两版对比 chat、组内降级、/v1/messages、/v1/responses、codex 形状请求，行为一致 |
 | 2026-12-07 | **Open Notebook 1.14.0 → 1.16.0**：含 1.15.1 安全版（URL 抓取拒绝 link-local / 云元数据地址），Critical 5→3（ffmpeg、cross-spawn、certifi 上游未修）。首启自动跑迁移 26–28；删掉的 POST /api/commands/jobs 本仓库没用 |
 | 2026-12-07 | **Uptime Kuma 2.5.0 → 2.5.13-slim**：同 minor 补丁版，release note 只有安全与 bug 修复。Critical 2→1（libbrotli1 清掉，cross-spawn 上游未修）|
+| 2026-12-07 | **excalidraw-room 自建镜像换 Node 24 并剪掉误放在 dependencies 的开发工具**：两处 cross-spawn 7.0.3（npm 自带 + cross-env/eslint 带入）一起清掉，本地构建实测服务与 socket.io 握手正常；CI 构建后再钉新 digest |
 
 ### 审计与清理（历史）
 

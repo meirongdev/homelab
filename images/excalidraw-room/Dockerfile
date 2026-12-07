@@ -5,7 +5,9 @@
 # .github/workflows/excalidraw-room-image.yml 构建并推到 ghcr.io/meirongdev/excalidraw-room。
 #
 # 源码按 commit pin(见 ROOM_REF),tarball 拉取,确定性构建。upstream 已多年稳定。
-ARG NODE_VERSION=20-alpine
+# 2026-12-07 20 → 24(Active LTS):Node 20 已 EOL,且 node:20/22-alpine 自带 npm 里的 cross-spawn
+# 7.0.x 带 CVE-2026-137199(Critical);node:24-alpine 实测为 0。
+ARG NODE_VERSION=24-alpine
 
 FROM node:${NODE_VERSION} AS builder
 # excalidraw/excalidraw-room @ master (2023-12-15) — bump 时同步改 workflow 的 tag。
@@ -16,8 +18,16 @@ RUN curl -fsSL "https://codeload.github.com/excalidraw/excalidraw-room/tar.gz/${
       | tar xz --strip-components=1
 RUN yarn install --frozen-lockfile
 RUN yarn build
-# 剪掉 dev 依赖(typescript 等),给运行时留精简 node_modules
-RUN yarn install --frozen-lockfile --production && yarn cache clean
+# 剪掉 dev 依赖,给运行时留精简 node_modules。
+# ⚠️ upstream 把 eslint / cross-env / ts-node-dev / typescript 等开发工具写在 dependencies 里,
+# --production 剪不掉,它们又带进 cross-spawn 7.0.3(CVE-2026-137199)。dist/index.js 运行时只
+# require express / socket.io / debug / dotenv,所以先 yarn remove 这些工具(连孤儿依赖一起清、
+# 同步改 lockfile),再按改过的 lockfile 装生产依赖。
+RUN yarn remove --silent eslint cross-env ts-node-dev typescript prettier \
+      @typescript-eslint/eslint-plugin @typescript-eslint/parser eslint-config-prettier \
+      eslint-plugin-prettier @excalidraw/eslint-config @excalidraw/prettier-config \
+      @types/debug @types/express @types/node \
+ && yarn install --frozen-lockfile --production && yarn cache clean
 
 FROM node:${NODE_VERSION} AS runtime
 ENV NODE_ENV=production \
