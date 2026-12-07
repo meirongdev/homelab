@@ -81,6 +81,10 @@ macmon:
     mbp-m2-pro:
     mac-studio:
 
+mlx_serve:
+  hosts:
+    mbp-m2-pro:                     # 只有 M2：不跑对话模型，图像 / 音乐生成放这里（网关 m2/* 的上游）
+
 base:
   hosts:
     m5:

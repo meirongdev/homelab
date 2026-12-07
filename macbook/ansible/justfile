@@ -87,6 +87,18 @@ omlx-metrics target="omlx":
 macmon target="macmon":
     ansible-playbook playbooks/macmon.yaml --limit '{{target}}'
 
+# key 从 Vault 现取（secret/homelab/mlx-serve → api_key），经环境变量传给 playbook，不上命令行；
+# 网关经 ESO 拿同一把。取不到时：已有 key 文件照常，没有就在启动前失败（不带 key = 整个 tailnet 免 key）。
+# M2 的图像 / 音乐生成 mlx-serve（:11234，LaunchAgent + key + 回环也要 key；网关 m2/* 的上游）
+mlx-serve target="mlx_serve":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export VAULT_ADDR="${VAULT_ADDR:-https://vault.meirong.dev}"
+    MLX_SERVE_API_KEY="$(vault kv get -field=api_key secret/homelab/mlx-serve 2>/dev/null || true)"
+    [ -n "$MLX_SERVE_API_KEY" ] || echo "⚠️  Vault 里取不到 secret/homelab/mlx-serve → api_key（vault token 过期？）" >&2
+    export MLX_SERVE_API_KEY
+    ansible-playbook playbooks/mlx-serve.yaml --limit '{{target}}'
+
 # M5 把任务派给 Studio / M2 / 家人的 Air 的那一端：开机拉起 herdr server 的 LaunchAgent + 已装 agent 的 integration。
 # LaunchAgent 只是一次性启动器，重跑/改 plist 不会结束 Studio 上正在跑的 pane。
 # 部署/确认 herdr server 开机即在（herdr 组 = Studio + M2 + Air；Air 会睡眠，睡着时这台报 unreachable；无需 sudo，幂等）
@@ -183,8 +195,8 @@ ssh-key-only target="base":
       ansible-playbook playbooks/ssh-key-only.yaml --limit "$h" --ask-become-pass
     done
 
-# site 会跑 omlx.yaml，所以同样从 Vault 取 OMLX key（见 omlx 配方）。
-# 一次跑全部 Ansible 能做的（包/运行时/AI CLI/multica/OMLX/node_exporter/OMLX 指标/macmon/电源；逐台问密码）
+# site 会跑 omlx.yaml 与 mlx-serve.yaml，所以同样从 Vault 取这两把 key（见 omlx / mlx-serve 配方）。
+# 一次跑全部 Ansible 能做的（包/运行时/AI CLI/multica/OMLX/mlx-serve/node_exporter/OMLX 指标/macmon/电源；逐台问密码）
 site target="macs":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -192,6 +204,9 @@ site target="macs":
     OMLX_API_KEY="$(vault kv get -field=api_key secret/homelab/omlx 2>/dev/null || true)"
     [ -n "$OMLX_API_KEY" ] || echo "⚠️  Vault 里取不到 secret/homelab/omlx → api_key（vault token 过期？）" >&2
     export OMLX_API_KEY
+    MLX_SERVE_API_KEY="$(vault kv get -field=api_key secret/homelab/mlx-serve 2>/dev/null || true)"
+    [ -n "$MLX_SERVE_API_KEY" ] || echo "⚠️  Vault 里取不到 secret/homelab/mlx-serve → api_key（vault token 过期？）" >&2
+    export MLX_SERVE_API_KEY
     for h in $(ansible '{{target}}' --list-hosts | awk 'NR>1{print $1}'); do
       echo "── ${h}：输入它的登录密码"
       ansible-playbook playbooks/site.yaml --limit "$h" --ask-become-pass

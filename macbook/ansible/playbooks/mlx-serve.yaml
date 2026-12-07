@@ -1,0 +1,201 @@
+---
+# mlx-serve（ddalcu/mlx-serve）：M2 上的图像 / 音乐生成服务，:11234，是 LiteLLM 网关 `m2/*` 文生图别名的上游。
+# 2026-12-06 由 mlx-learning 仓的 `make mlxserve-start` 手工起（nohup，重启不回来、无 key）；
+# 2026-12-07 接进网关时改由这里管成 LaunchAgent，并加上 key。
+#
+# 网络与鉴权：
+#   - 只听 127.0.0.1。tailnet 经 `tailscale serve --tcp=11234 tcp://127.0.0.1:11234` 进来（Tailscale 自己持久化，
+#     局域网用不了这条转发）；转发由 mlx-learning 的 `make mlxserve-tailnet` 建，这里只验收。
+#   - ☠️ 必须带 --api-key-strict：经 tailscale serve 转发进来的连接在 mlx-serve 看来来自回环，而它默认对回环免 key，
+#     只配 key 不配 strict = 整个 tailnet 照样免 key（ACL 是 *:*）。验收在本机回环上断言「无 key 401」就是为了这个。
+#   - key = Vault secret/homelab/mlx-serve → api_key，网关经 ESO 拿同一把（litellm-mlx-serve-secret）。
+#     由 `just mlx-serve` 现取、经环境变量 MLX_SERVE_API_KEY 传入，写进 ~/.mlx-serve/api-key（0600，
+#     mlx-serve 要求属主是自己、权限 0600，否则拒绝启动）。没拿到 key 而文件已在：照常；文件也没有：启动前失败。
+#   本机的 Qwen Code 等要直连它也得带 key（strict 不放过回环），一般应经网关调。
+#
+# 内存（M2 Pro 32G，GPU wired 上限约 27G，与 OMLX 共用）：OMLX 在 admin 面板压到 10G，这里
+# --gpu-ceiling-gib 17、同时只驻留 1 个模型、闲置 900s 卸载。17 是 Qwen-Image-2.1 定的（驻留 15.8G，15 时被拒）；
+# 两边加起来别超过 27。来源与实测：mlx-learning 仓的 serving 文档
+#   https://github.com/meirongdev/mlx-learning/blob/main/docs/serving.md#mlx-serve-image-video-music
+#
+# ⚠️ 管起来以后别再用 mlx-learning 的 `make mlxserve-start/stop`：start 会因端口被占直接退出，stop 只认它自己的
+#    pid 文件、停不掉这里的进程（KeepAlive 也会拉回来）。停服务用
+#    `launchctl bootout gui/$(id -u)/com.meirongdev.mlx-serve`，再跑本 playbook 即恢复。
+#
+# 不升级（state=present）。`brew upgrade ddalcu/mlx-serve/mlx-serve` 之后重跑本 playbook：
+# 进程跑的不是已装的那个二进制就重启。
+#
+# NO sudo。幂等：key 文件与 plist 都没变、进程跑的是已装版本时什么都不改、不重启。
+- name: mlx-serve (image / music generation behind the gateway)
+  hosts: mlx_serve
+  gather_facts: true            # 需要 ansible_facts.user_dir
+  vars:
+    homebrew_prefix: /opt/homebrew
+    # 第三方 tap：首次安装时 brew 可能要求先 `brew trust ddalcu/mlx-serve`（审过再信）。
+    mlxs_tap: ddalcu/mlx-serve
+    mlxs_tap_url: https://github.com/ddalcu/mlx-serve
+    mlxs_formula: ddalcu/mlx-serve/mlx-serve
+    mlxs_label: com.meirongdev.mlx-serve
+    mlxs_bin: "{{ homebrew_prefix }}/bin/mlx-serve"
+    mlxs_port: 11234              # LiteLLM 的 api_base 与 tailscale serve 的转发都写死了这个端口
+    mlxs_gpu_ceiling_gib: 17
+    mlxs_idle_evict_secs: 900
+    mlxs_home: "{{ ansible_facts.user_dir }}/.mlx-serve"
+    mlxs_model_dir: "{{ mlxs_home }}/models"
+    mlxs_key_file: "{{ mlxs_home }}/api-key"
+    mlxs_log_dir: "{{ ansible_facts.user_dir }}/.local/var/log"
+    mlxs_plist: "{{ ansible_facts.user_dir }}/Library/LaunchAgents/{{ mlxs_label }}.plist"
+    mlxs_api_key: "{{ lookup('ansible.builtin.env', 'MLX_SERVE_API_KEY') }}"
+
+  tasks:
+    - name: Tap mlx-serve
+      community.general.homebrew_tap:
+        name: "{{ mlxs_tap }}"
+        url: "{{ mlxs_tap_url }}"
+        state: present
+      environment:
+        PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+    - name: Install mlx-serve (present only — never upgrades)
+      community.general.homebrew:
+        name: "{{ mlxs_formula }}"
+        state: present
+        path: "{{ homebrew_prefix }}/bin"
+        update_homebrew: false
+      environment:
+        PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+
+    - name: Ensure directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ mlxs_home }}", mode: "0750" }
+        - { path: "{{ mlxs_model_dir }}", mode: "0750" }
+        - { path: "{{ mlxs_log_dir }}", mode: "0755" }
+        - { path: "{{ ansible_facts.user_dir }}/Library/LaunchAgents", mode: "0755" }
+
+    - name: Check for an existing key file
+      ansible.builtin.stat:
+        path: "{{ mlxs_key_file }}"
+      register: mlxs_key_stat
+
+    - name: Refuse to start without a key
+      ansible.builtin.assert:
+        that: (mlxs_api_key | length > 0) or mlxs_key_stat.stat.exists
+        fail_msg: >-
+          这次没拿到 key（Vault 取不到？），{{ mlxs_key_file }} 也不存在。mlx-serve 不带 key 就是整个 tailnet 免 key，
+          所以不启动。先确认 `vault kv get -field=api_key secret/homelab/mlx-serve` 能取到，再跑 just mlx-serve。
+        quiet: true
+
+    - name: Write the key file
+      ansible.builtin.copy:
+        content: "{{ mlxs_api_key }}"
+        dest: "{{ mlxs_key_file }}"
+        mode: "0600"
+      when: mlxs_api_key | length > 0
+      no_log: true
+      notify: reload mlx-serve
+
+    - name: Keep the key file private
+      ansible.builtin.file:
+        path: "{{ mlxs_key_file }}"
+        mode: "0600"
+
+    - name: Install LaunchAgent plist
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/{{ mlxs_label }}.plist.j2"
+        dest: "{{ mlxs_plist }}"
+        mode: "0644"
+      notify: reload mlx-serve
+
+    # 手工起的那份（make mlxserve-start）还占着端口时，LaunchAgent 的进程会绑不上、每 10s 重试一次。
+    # 不替人杀：它可能正在出图。
+    - name: Look for a listener on the port that this LaunchAgent does not own
+      ansible.builtin.shell: |
+        agent_pid=$(launchctl print "gui/$(id -u)/{{ mlxs_label }}" 2>/dev/null | awk '$1 == "pid" {print $3; exit}')
+        for p in $(lsof -nP -iTCP:{{ mlxs_port }} -sTCP:LISTEN -t 2>/dev/null | sort -u); do
+          [ "$p" = "$agent_pid" ] || echo "pid $p: $(ps -o command= -p "$p")"
+        done
+      register: mlxs_foreign
+      changed_when: false
+
+    - name: Refuse to run beside a hand-started mlx-serve
+      ansible.builtin.assert:
+        that: mlxs_foreign.stdout | length == 0
+        fail_msg: >-
+          :{{ mlxs_port }} 被不归本 LaunchAgent 管的进程占着（{{ mlxs_foreign.stdout_lines | join('; ') }}）。
+          手工起的那份先停掉（mlx-learning 仓里 `make mlxserve-stop`，或 kill 它），再跑 just mlx-serve。
+        quiet: true
+
+    - name: Ensure LaunchAgent is loaded (bootstrap into the GUI domain)
+      ansible.builtin.shell: |
+        uid=$(id -u)
+        if ! launchctl print "gui/${uid}/{{ mlxs_label }}" >/dev/null 2>&1; then
+          launchctl bootstrap "gui/${uid}" "{{ mlxs_plist }}"
+          echo BOOTSTRAPPED
+        fi
+      register: mlxs_load
+      changed_when: "'BOOTSTRAPPED' in mlxs_load.stdout"
+
+    - name: Restart mlx-serve if it runs a binary other than the installed one
+      ansible.builtin.shell: |
+        pid=$(launchctl print "gui/$(id -u)/{{ mlxs_label }}" 2>/dev/null | awk '$1 == "pid" {print $3; exit}')
+        [ -n "$pid" ] || exit 0
+        running=$(lsof -a -p "$pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/bin/mlx-serve$' | head -1)
+        installed=$(realpath "{{ mlxs_bin }}")
+        if [ -n "$running" ] && [ "$running" != "$installed" ]; then
+          echo "STALE ${running} -> ${installed}"
+        fi
+      register: mlxs_stale
+      changed_when: "'STALE' in mlxs_stale.stdout"
+      notify: reload mlx-serve
+
+    - name: Apply pending mlx-serve restarts before verifying
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for /health
+      ansible.builtin.command: >-
+        /usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:{{ mlxs_port }}/health
+      register: mlxs_health
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: mlxs_health.stdout == '200'
+
+    # 在本机回环上断言无 key 401：回环都拦得住，tailscale serve 转发进来的（同样是回环）才拦得住。
+    # 带 key 那次的 key 从文件读进 curl 变量，不进 argv（{% raw %} 是为了让 curl 的 {{K}} 躲开 Jinja）。
+    - name: Verify the key is required, on loopback too
+      ansible.builtin.shell: |
+        printf 'nokey=%s ' "$(/usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:{{ mlxs_port }}/v1/models)"
+        printf 'key=%s' "$(/usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 \
+          --variable 'K@{{ mlxs_key_file }}' --expand-header {% raw %}'Authorization: Bearer {{K:trim}}'{% endraw %} \
+          http://127.0.0.1:{{ mlxs_port }}/v1/models)"
+      register: mlxs_auth
+      changed_when: false
+      failed_when: mlxs_auth.stdout != 'nokey=401 key=200'
+
+    # 从跑 playbook 的机器经 tailnet 打一次：既证明 tailscale serve 的转发在，也证明转发进来的照样要 key。
+    # 000 = 连不上，多半是转发没建（mlx-learning 的 `make mlxserve-tailnet`）。
+    - name: Verify tailnet peers reach it and still need the key
+      ansible.builtin.command: >-
+        /usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 http://{{ ansible_host }}:{{ mlxs_port }}/v1/models
+      delegate_to: localhost
+      register: mlxs_tailnet
+      changed_when: false
+      failed_when: mlxs_tailnet.stdout != '401'
+
+  handlers:
+    # bootout 是异步的，没退干净就 bootstrap 会报 "Bootstrap failed: 5: Input/output error"。
+    - name: reload mlx-serve
+      ansible.builtin.shell: |
+        uid=$(id -u)
+        label="{{ mlxs_label }}"
+        launchctl bootout "gui/${uid}/${label}" 2>/dev/null || true
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+          launchctl print "gui/${uid}/${label}" >/dev/null 2>&1 || break
+          sleep 1
+        done
+        launchctl bootstrap "gui/${uid}" "{{ mlxs_plist }}"

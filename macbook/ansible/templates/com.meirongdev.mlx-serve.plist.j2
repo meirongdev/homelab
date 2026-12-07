@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Managed by Ansible (macbook/ansible/playbooks/mlx-serve.yaml). Do not edit by hand. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{{ mlxs_label }}</string>
+    <!-- 参数与 mlx-learning 的 `make mlxserve-start` 一致（内存账见 playbook 文件头），多了两项鉴权：
+         ☠️ 只听 127.0.0.1，tailnet 经 `tailscale serve` 的 TCP 转发进来，mlx-serve 看到的对端是回环；
+            它默认对回环免 key，所以不带 api-key-strict 的话整个 tailnet 照样免 key。
+         key 走文件（api-key-file）：直接写 api-key 会进 argv，ps 可见。
+         （XML 注释里不能出现连续两个连字符，所以这里的参数名没写前缀。） -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>{{ mlxs_bin }}</string>
+        <string>--serve</string>
+        <string>--model-dir</string>
+        <string>{{ mlxs_model_dir }}</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>{{ mlxs_port }}</string>
+        <string>--gpu-ceiling-gib</string>
+        <string>{{ mlxs_gpu_ceiling_gib }}</string>
+        <string>--max-resident-models</string>
+        <string>1</string>
+        <string>--idle-evict-secs</string>
+        <string>{{ mlxs_idle_evict_secs }}</string>
+        <string>--log-file</string>
+        <string>{{ mlxs_log_dir }}/mlx-serve.log</string>
+        <string>--api-key-file</string>
+        <string>{{ mlxs_key_file }}</string>
+        <string>--api-key-strict</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>{{ mlxs_log_dir }}/mlx-serve.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>{{ mlxs_log_dir }}/mlx-serve.err.log</string>
+</dict>
+</plist>
