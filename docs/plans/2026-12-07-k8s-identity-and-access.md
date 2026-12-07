@@ -207,7 +207,8 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
   - Grafana：dashboard sidecar 只看 ConfigMap、只看 `monitoring` ns；datasource sidecar 只看 `monitoring`，chart 随之改用 ns 级 Role。
   - ESO：`serviceaccounts/token` 的 `create` 加 `resourceNames`，只留 `VaultDynamicSecret` 实际引用的那几个 SA
     （chart 不支持就关掉 chart 自带的这条规则，自己补一个按 ns 的 Role）。
-    🚧 2026-12-07：chart 有开关 `rbac.serviceAccountTokenCreate`，两边 values 已关；被引用的 11 个 SA（homelab 8、oracle 4，`backup/vault-db-backup` 两边各一）各在自己的清单里带 `eso-token-<sa>` Role，check-manifests H6 守对应。顺序：Role 先经 GitOps 同步，再 helm upgrade ESO。
+    ✅ 2026-12-07 两集群已 helm upgrade：chart 有开关 `rbac.serviceAccountTokenCreate`，两边 values 已关；被引用的 11 个 SA（homelab 8、oracle 4，`backup/vault-db-backup` 两边各一）各在自己的清单里带 `eso-token-<sa>` Role，check-manifests H6 守对应。顺序：Role 先经 GitOps 同步，再 helm upgrade ESO。
+    验收：`auth can-i` 12 个放行、`kube-system/argocd-manager` 等被拒；两边各强制刷新一个 KV 与 `backup-pg` 动态凭据均 Ready，51 个 ExternalSecret 全 Ready。第一个自然刷新边界是 oracle `argocd/homelab-cluster`（8h，12-07 21:40 前后）。
   - loki sidecar、reloader、kube-state-metrics：按各自 chart 能力收到实际 ns；做不到的记入白名单并写理由。
 - `helm-zitadel` 的 cluster-admin：k3s helm-controller 的固有行为，只在 HelmChart 安装 / 升级 Job 运行时使用，记为已接受风险。
 
@@ -231,7 +232,7 @@ Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，po
 | 段 | 内容 | 前提 | 代价 |
 |---|---|---|---|
 | **P0** 当天 | ① ✅ 清点两个集群节点的 SSH 授权 key，只留在用的（12-07；三个节点现在都只剩 vgio）<br>② ✅ oracle `k3s.yaml` 改 600（Ansible + 节点上 chmod，12-07）<br>③ ✅ 撤出 agent 主机上人员的高权限凭据：两个集群的 admin context、Vault 凭据，连同 dotfiles 里下发它们的那一份（12-07）；撤下的 token 按 [Vault 去 root plan](2026-12-02-vault-oidc-and-dynamic-db-creds.md) 吊销<br>④ ✅ ArgoCD 关本地 `admin`（12-07）<br>⑤ main ruleset：禁 force push / 删除 | 无 | 约 1 小时，不重启任何东西 |
-| **P1** 审计与收窄 | ① 两集群开审计日志 + 4 条告警，观察一周调噪声<br>② Secret 静态加密<br>③ ESO / Grafana / loki 的 Secret 权限收窄 | 维护窗口（重启 k3s） | 每节点约 80MB 磁盘；k3s 重启两次 |
+| **P1** 审计与收窄 | ① 两集群开审计日志 + 4 条告警，观察一周调噪声<br>② Secret 静态加密<br>③ ESO / Grafana / loki 的 Secret 权限收窄（ESO ✅ 12-07） | 维护窗口（重启 k3s） | 每节点约 80MB 磁盘；k3s 重启两次 |
 | **P2** 人员 OIDC | ① kind 演练（同 Vault OIDC 的做法）：ZITADEL 项目 + Native 应用 + 结构化认证 + kubelogin；验 CEL 取角色键、ZITADEL 不可达时 apiserver 的行为、token 过期刷新<br>② RBAC 清单（viewer / operator / sudo）+ VAP 进 Git，先 Warn<br>③ homelab 先切，M5 改用 kubelogin，跑满一周；再切 oracle<br>④ M5 的 kubeconfig 去掉 admin 条目，break-glass 离线保存并演练 | P1 的审计已在（才能验证归属） | 每集群重启一次 k3s |
 | **P3** agent 与 Git | ① kind 验证 ZITADEL 服务用户 JWT 被 apiserver 接受（不行走 Vault 备选）<br>② 三个 agent 身份上线，删 `multica-agent` 旧式 token（接手 12-04 阶段 G 那一行）<br>③ SA token 默认不挂（homelab Kyverno、oracle 清单）<br>④ GitHub App 给 agent，agent 主机登出本人的 `gh`；main ruleset 要求 PR + CI，bypass 只留你 | P2 | agent 改用 PR 工作流 |
 | **P4** 持续验证 | ① CI 检查 H7 / H8<br>② 每周权限复核 CronJob<br>③ 执行 Tailscale ACL 收紧（#25）<br>④ 可选：轮换 client CA，让旧 admin 证书立即作废 | P2、P3 | ④ 需要单独的维护窗口与演练 |

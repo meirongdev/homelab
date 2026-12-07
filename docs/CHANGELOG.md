@@ -190,6 +190,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-07 | **Uptime Kuma 2.5.0 → 2.5.13-slim**：同 minor 补丁版，release note 只有安全与 bug 修复。Critical 2→1（libbrotli1 清掉，cross-spawn 上游未修）|
 | 2026-12-07 | **excalidraw-room 自建镜像换 Node 24 并剪掉误放在 dependencies 的开发工具**：两处 cross-spawn 7.0.3（npm 自带 + cross-env/eslint 带入）一起清掉，本地构建实测服务与 socket.io 握手正常；CI 构建后已钉新 digest，Critical 5→1（剩 proxy-addr，上游 lockfile 锁死） |
 | 2026-12-07 | **K3s 身份方案 P0 先做四项**：节点 SSH 授权 key 清点后删掉不再用的；ArgoCD 关本地 `admin`（只走 ZITADEL SSO，break-glass 用 kubectl）；oracle 节点的 admin kubeconfig 收到 600；agent 主机撤掉人员的 Vault 与两集群 admin 凭据，dotfiles 不再下发 `~/.vault-token`（[方案](plans/2026-12-07-k8s-identity-and-access.md)） |
+| 2026-12-07 | **ESO 不能再给任意 SA 签 token**：两集群关掉 chart 的全集群 `serviceaccounts/token` create（原本可签 `kube-system` 下等价 cluster-admin 的 SA），被引用的 11 个 SA 各在自己的清单里带 `eso-token-<sa>` Role；check-manifests 加 H6 守对应（[方案](plans/2026-12-07-k8s-identity-and-access.md)） |
 
 ### 审计与清理（历史）
 
