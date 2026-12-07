@@ -2,6 +2,21 @@
   hosts: k8s_masters
   become: true
   tasks:
+    # ☠️ 首启之后关掉 cloud-init（2026-12-07）。VM 100 的 cloud-init 没钉 nameserver，Proxmox 把 pve 当时的
+    #    /etc/resolv.conf（Tailscale MagicDNS 会改写它）写进 cloud-init 盘，instance-id 随之而变；pve 一重启，
+    #    cloud-init 就当成新实例重跑 once-per-instance 模块：重生成全部 SSH 主机密钥（12-07 换硅脂重启后
+    #    连 k8s-node 报 REMOTE HOST IDENTIFICATION HAS CHANGED），还会跑 user-data 的 package_upgrade（全量 apt 升级
+    #    控制面，那次因网络没起来才失败）。首启早已完成，关掉无功能损失；oracle 同样关着（cloud/oracle/ansible/playbooks/setup-k3s.yaml）。
+    #    新建 VM 不受影响：本 playbook 在 cloud-init 首启之后才跑。
+    - name: Disable cloud-init after first boot (instance-id drifts with pve resolv.conf)
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud-init.disabled
+        content: "# managed by k8s/ansible/playbooks/setup-k3s.yaml (cloud-init instance-id drift, 2026-12-07)\n"
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [cloud-init]
+
     - name: Install prerequisites (nfs-common, curl, qemu-guest-agent)
       ansible.builtin.apt:
         name:

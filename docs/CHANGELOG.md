@@ -194,6 +194,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-07 | **ESO 不能再给任意 SA 签 token**：两集群关掉 chart 的全集群 `serviceaccounts/token` create（原本可签 `kube-system` 下等价 cluster-admin 的 SA），被引用的 11 个 SA 各在自己的清单里带 `eso-token-<sa>` Role；check-manifests 加 H6 守对应（[方案](plans/2026-12-07-k8s-identity-and-access.md)） |
 | 2026-12-07 | **Grafana、Loki、KSM 不再能读全集群 Secret**：Grafana 两个 sidecar 只看 `monitoring`、RBAC 改 ns 级 Role；oracle Loki 同样改 Role；KSM 去掉 `secrets` 采集器；homelab 上 Loki 迁走后留下的 ClusterRole 删除（[方案](plans/2026-12-07-k8s-identity-and-access.md)） |
 | 2026-12-07 | **K8s 人员 OIDC 的 kind 演练通过**：ZITADEL 建 `Kubernetes` 项目与 Native 应用 `kubectl`（脚本加 `APP_TYPE=native`）；结构化认证的 CEL 草案三处错误在演练里改掉，人员与服务用户两条路径正负测试全过，ZITADEL 不可达不影响 apiserver 启动（[方案](plans/2026-12-07-k8s-identity-and-access.md)） |
+| 2026-12-07 | **k8s-node 关掉 cloud-init**：VM 的 cloud-init 没钉 nameserver，instance-id 随 pve 的 resolv.conf（Tailscale 会改写）漂移，pve 重启后被当成新实例：SSH 主机密钥全部重生成（经 pve 内网核对指纹，非中间人），还尝试了全量 apt 升级。同 oracle 写 `/etc/cloud/cloud-init.disabled` |
 | 2026-12-07 | **pve 的 USB 上行网卡晚到或重新枚举后自动挂回 vmbr0**：ifupdown2 只在开机那刻配 bridge-ports，换硅脂那次网卡晚到约 90s，宿主开着却 20 分钟不在网上。新 `just pve-network` 挂单元到网卡的 device 上，顺带把 `/etc/hosts` 的 `.3` 改成 `.4` ([记录](records/2026-12-07-pve-usb-uplink-late-enumeration.md)) |
 
 ### 审计与清理（历史）
