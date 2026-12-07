@@ -128,7 +128,7 @@ spec:
         - name: exam-website
           # 按多架构 index digest 固定（linux/amd64 + linux/arm64；应用仓库 image workflow 的 job summary
           # 打印整行）。发新版本 = 改这一行 → push。Image Updater 已退役，不会自动跟新。
-          image: ghcr.io/meirongdev/exam-website:sha-7445d499211a598a2b11f0fff72e455b653f8105@sha256:ae2dd214a8f9d5d1ae83d98be6e3531a18b938571cde7f4998de994ea5255a8b
+          image: ghcr.io/meirongdev/exam-website:sha-66bcd0cd70a4ea26cc3a0f451341cd50c98b93d6@sha256:596780e347cf981ff15e9c8855064389c7e26fdd784c4d8c69b9eecb889a583b
           ports:
             - { name: http, containerPort: 3000 }
           env:
