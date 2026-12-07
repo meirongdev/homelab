@@ -1,0 +1,116 @@
+---
+# pve-1(小新 Pro 14 笔记本)宿主网络，两件事:
+#
+# 1. /etc/hosts 里节点名解析到真实地址
+#    早年 pve 走 Wi-Fi、静态 192.168.50.3;改走 USB 网卡 + vmbr0(.4)后 /etc/hosts
+#    没跟着改,`hostname -i` 一直是 .3。pvebanner 按它生成控制台欢迎语,
+#    2026-12-07 换硅脂后屏幕上显示 https://192.168.50.3:8006,被误当成「IP 变了」。
+#    单节点、未建集群(/etc/pve/.members 无 ip 字段),改它不用重启 pve-cluster。
+#
+# 2. USB 上行网卡晚到 / 重新枚举后自动挂回网桥
+#    ifupdown2 只在 networking.service 运行那一刻配 bridge-ports;网卡当时不在
+#    (报 `bridge port … does not exist`)就跳过,之后网卡出现也不会再挂回去。
+#    2026-12-07 19:32 那次开机网卡晚了约 90s 才枚举,宿主开着却整整 20 分钟不在网上,
+#    homelab 全部公网服务 530,直到再次重启。网卡运行中掉线再枚举也是同一结果。
+#    做法:模板单元 pve-uplink-attach@<网卡>.service 挂在该网卡的 systemd device 单元上
+#    (WantedBy + BindsTo):网卡每出现一次就跑一次,只用 `ip link set` 把它挂进网桥并拉起。
+#    ☠️ 别改成 ifup/ifreload:vmbr0 的 10.10.10.1 地址和 MASQUERADE 规则是 post-up 钩子
+#    加的,重跑会重复追加 iptables 规则。
+#    网卡名与网桥都从 /etc/network/interfaces 现读,换网卡后改那里再重跑本 playbook 即可。
+
+- name: pve-1 host network (/etc/hosts node IP + USB uplink auto re-attach)
+  hosts: pve-1
+  gather_facts: false
+  vars:
+    uplink_bridge: vmbr0
+  tasks:
+    # ── 1. /etc/hosts ──
+    - name: Resolve node name to the real LAN address
+      lineinfile:
+        path: /etc/hosts
+        regexp: '^\S+\s+pve\.local\s+pve\s*$'
+        line: "{{ ansible_host }} pve.local pve"
+        backup: true
+      register: hosts_updated
+
+    - name: Regenerate console banner (/etc/issue) from the new address
+      command: pvebanner
+      when: hosts_updated.changed
+
+    # ── 2. 上行网卡自动挂回网桥 ──
+    - name: Read the bridge's uplink port from /etc/network/interfaces
+      shell: |
+        awk -v br="{{ uplink_bridge }}" '$1=="iface"{cur=$2} cur==br && $1=="bridge-ports"{print $2; exit}' /etc/network/interfaces
+      register: uplink_if
+      changed_when: false
+      check_mode: false
+      failed_when: uplink_if.stdout | trim == ""
+
+    - name: Install attach script
+      copy:
+        dest: /usr/local/sbin/pve-uplink-attach
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # 把出现的网卡挂到 /etc/network/interfaces 里把它列进 bridge-ports 的网桥。
+          # 由 pve-uplink-attach@<网卡>.service 调用;由 proxmox/ansible/playbooks/pve-network.yaml 管理,别手改。
+          set -eu
+          IF="$1"
+          BR=$(awk -v i="$IF" '$1=="iface"{cur=$2} $1=="bridge-ports"{for(k=2;k<=NF;k++) if($k==i) print cur}' /etc/network/interfaces | head -n1)
+          if [ -z "$BR" ]; then
+            echo "$IF: no bridge lists it in bridge-ports, nothing to do"
+            exit 0
+          fi
+          bridge_of() { basename "$(readlink "/sys/class/net/$IF/master" 2>/dev/null)" 2>/dev/null || true; }  # terminology-ok: sysfs 的网桥上级链接
+          if [ "$(bridge_of)" = "$BR" ]; then
+            echo "$IF already in $BR"
+          else
+            ip link set dev "$IF" master "$BR"  # terminology-ok: iproute2 挂网桥的语法
+            echo "$IF attached to $BR"
+          fi
+          ip link set dev "$IF" up
+          [ "$(bridge_of)" = "$BR" ] || { echo "$IF: still not in $BR" >&2; exit 1; }
+
+    - name: Install template unit bound to the NIC's device unit
+      copy:
+        dest: /etc/systemd/system/pve-uplink-attach@.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Attach uplink %I to its Proxmox bridge (late / re-enumerated USB NIC)
+          BindsTo=sys-subsystem-net-devices-%i.device
+          After=sys-subsystem-net-devices-%i.device networking.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/local/sbin/pve-uplink-attach %I
+
+          [Install]
+          WantedBy=sys-subsystem-net-devices-%i.device
+      register: attach_unit
+
+    - name: Enable and start the instance for the current uplink
+      systemd:
+        name: "pve-uplink-attach@{{ uplink_if.stdout | trim }}.service"
+        enabled: true
+        state: "{{ 'restarted' if attach_unit.changed else 'started' }}"
+        daemon_reload: true
+      # --check 首跑时单元文件还没落盘，systemd 找不到它
+      when: not (ansible_check_mode and attach_unit.changed)
+
+    # ── 验证 ──
+    - name: Verify
+      shell: |
+        IF={{ uplink_if.stdout | trim }}
+        echo "hostname -i: $(hostname -i)"
+        echo "banner: $(grep -o 'https://[^/]*' /etc/issue)"
+        echo "uplink: $IF bridge=$(basename "$(readlink /sys/class/net/$IF/master)")"  # terminology-ok: sysfs 的网桥上级链接
+        echo "unit: $(systemctl is-enabled pve-uplink-attach@$IF.service) / $(systemctl is-active pve-uplink-attach@$IF.service)"
+        ls /etc/systemd/system/sys-subsystem-net-devices-$IF.device.wants/
+      register: verify
+      changed_when: false
+
+    - name: "=== Results ==="
+      debug:
+        msg: "{{ verify.stdout_lines }}"

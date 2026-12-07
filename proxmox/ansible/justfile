@@ -30,6 +30,10 @@ console-screen-check:
 power-tune-pve1:
     ansible-playbook playbooks/power-tune-pve1.yaml
 
+# pve-1 宿主网络：/etc/hosts 节点名解析到真实地址 + USB 上行网卡晚到/重新枚举后自动挂回 vmbr0
+pve-network:
+    ansible-playbook playbooks/pve-network.yaml
+
 # 两台宿主 sshd 只认 key：关密码登录，root 改 prohibit-password（drop-in，幂等；8006 网页的 root 密码不受影响）
 sshd-harden:
     ansible-playbook playbooks/sshd-harden.yaml
