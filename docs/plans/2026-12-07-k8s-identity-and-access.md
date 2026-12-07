@@ -1,7 +1,7 @@
 # K3s 身份与权限：从共享 admin 证书到身份化、短时、可审计的访问
 
 > 日期: 2026-12-07
-> 状态: 🚧 P0 部分完成（2026-12-07：①②③④ 已做；⑤ 是 GitHub 设置，待你操作），P1–P4 未实施（展开 [平台凭据动态化](2026-12-04-dynamic-platform-credentials.md) 的阶段 F，并接手其阶段 G 里 multica-agent 只读 token 那一行；入网 token 仍归那份 plan 的阶段 E）
+> 状态: 🚧 P0 ①–④ 完成（⑤ 是 GitHub 设置，待你操作）· P1 ③ 完成 · P2 ① 与 P3 ① 的 kind 演练完成 · 其余未实施（展开 [平台凭据动态化](2026-12-04-dynamic-platform-credentials.md) 的阶段 F，并接手其阶段 G 里 multica-agent 只读 token 那一行；入网 token 仍归那份 plan 的阶段 E）
 > 结论: 两个集群里，人用的是一张多处共用、**不可吊销**的 `system:masters` 证书；没有任何人类 RBAC 身份，
 > 没有 apiserver 审计，Secret 没有静态加密，而推 main 就能经 GitOps 改两个集群。实测明细只记在本地（§1），不入库。
 > 目标形态：**人**走 ZITADEL OIDC（apiserver 原生结构化认证 + kubelogin，日常 operator 权限，管理员动作显式 `--as` 提权并留痕）；
@@ -72,10 +72,12 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
   Check authorization on Authentication（没被授予角色的人在 ZITADEL 这一步就被拒）。应用类型 **Native（PKCE，无 client secret）**，
   redirect `http://localhost:8000`、`http://localhost:18000`（kubelogin 默认端口），同时开 Device Authorization（headless 主机用）。
   client 由 `zitadel/scripts/configure-oidc-app.sh` 下发，项目与授权由 `configure-project-roles.sh` 下发，同 Vault 的做法。
+  ✅ 2026-12-07 已建：项目 `Kubernetes`（id `402911700346470478`），Native 应用 `kubectl`（client id `402911716620435534`，
+  公开客户端，脚本加了 `APP_TYPE=native`），本人账号授予 `k8s-admin`。
 - **apiserver**：k3s 配置加 `kube-apiserver-arg: authentication-config=/etc/rancher/k3s/authn.yaml`，文件由 Ansible 下发。草案：
 
   ```yaml
-  # /etc/rancher/k3s/authn.yaml（草案；apiVersion 以 v1.36 在 kind 里实际接受的为准）
+  # /etc/rancher/k3s/authn.yaml —— 2026-12-07 在 kind（v1.36.4）里逐条验证过的版本
   apiVersion: apiserver.config.k8s.io/v1
   kind: AuthenticationConfiguration
   jwt:
@@ -83,17 +85,22 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
         url: https://auth.meirong.dev
         # oracle 可改走集群内 Service 拉 discovery，避免绕 Cloudflare；homelab 用公网地址
         # discoveryURL: http://zitadel.zitadel.svc:8080/.well-known/openid-configuration
-        audiences: ["<kubectl native app client id>", "<Kubernetes 项目 id>"]   # 后者给 agent 的服务用户
+        audiences: ["402911716620435534", "402911700346470478"]   # kubectl 应用、Kubernetes 项目（服务用户的 aud 只有后者）
         audienceMatchPolicy: MatchAny
       claimMappings:
         username:
           expression: '"oidc:" + claims.sub'
         # ZITADEL 的角色 claim 是嵌套对象 {角色: {orgId: 域名}}。Vault 吃不了这种形状（见 Vault ADR 选项 a），
-        # 这里用 CEL 的 map 宏直接取键，不需要 ZITADEL Action。
+        # 这里用 CEL 的 map 宏直接取键，不需要 ZITADEL Action。kind 演练踩出的三处（最初的草案三处全错）：
+        #   ① 用带项目 id 的键：服务用户的 token 里**没有**通用的 urn:zitadel:iam:org:project:roles，人员 ID token 两个都有；
+        #   ② 判断键在不在只能用 optional 语法 claims[?"…"]：has() 不收下标写法（apiserver 启动即拒），
+        #      `"…" in claims` 运行时 no such overload，对顶层 claims 做 map/exists 迭代出来的是**值**不是键；
+        #   ③ 取出的值类型是 any，不能直接当 comprehension 的范围，要先 dyn()。
+        # 表达式写错时 apiserver **启动即失败**（不是静默失效）；运行时出错则该 token 认证失败（fail-closed）。
         groups:
           expression: >-
-            has(claims["urn:zitadel:iam:org:project:roles"])
-              ? claims["urn:zitadel:iam:org:project:roles"].map(r, "zitadel:" + r) : []
+            claims[?"urn:zitadel:iam:org:project:402911700346470478:roles"].hasValue()
+              ? dyn(claims["urn:zitadel:iam:org:project:402911700346470478:roles"]).map(r, "zitadel:" + r) : []
         extra:
           - key: meirong.dev/username
             valueExpression: 'has(claims.preferred_username) ? claims.preferred_username : ""'
@@ -146,7 +153,10 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
 - ZITADEL 服务用户的 Access Token Type 设为 JWT、请求项目 audience 与角色 scope，apiserver 用 §3.1 同一个 `jwt` 认证器验它：
   **人和 agent 一个 IdP、一处停用**。agent 的 secret 也是长期的，但它只换得到只读的 1h token，且能在 ZITADEL 里单独停用，
   比现在「三台机器共用一张吊销不了的 root 证书」差了好几个量级。
-- ⚠️ 需要在 kind 里验证：ZITADEL 服务用户的 JWT 能否带上 `urn:zitadel:iam:org:project:roles` 与项目 audience。不行就退回
+- ✅ 2026-12-07 kind 已验证（P3 ①）：服务用户 `accessTokenType: JWT` + client_credentials，scope 带
+  `urn:zitadel:iam:org:project:id:<项目 id>:aud` 与 `urn:zitadel:iam:org:projects:roles`，拿到的 JWT aud 为项目 id、
+  带 `urn:zitadel:iam:org:project:<项目 id>:roles`，apiserver 映射成 `zitadel:k8s-viewer`；viewer 的 7 项负面测试全过。
+  ⚠️ token 有效期是 **12h**（ZITADEL 实例默认），不是上面写的 1h，见 §7。原备选仍记在这里：
   **备选**：Vault Kubernetes secrets 引擎签 1h 的 SA token（homelab 已在用这套机制，见 12-04 阶段 C；oracle 需要新挂一个引擎，
   Vault 要持有一个能对 oracle 调 TokenRequest 的凭据，这是它排第二的原因）。
 - agent 主机上**不留**人员的任何高权限凭据：admin kubeconfig、Vault token、本人的 GitHub 登录态（P0 ③、P3 ④）。
@@ -236,8 +246,8 @@ Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，po
 |---|---|---|---|
 | **P0** 当天 | ① ✅ 清点两个集群节点的 SSH 授权 key，只留在用的（12-07；三个节点现在都只剩 vgio）<br>② ✅ oracle `k3s.yaml` 改 600（Ansible + 节点上 chmod，12-07）<br>③ ✅ 撤出 agent 主机上人员的高权限凭据：两个集群的 admin context、Vault 凭据，连同 dotfiles 里下发它们的那一份（12-07）；撤下的 token 按 [Vault 去 root plan](2026-12-02-vault-oidc-and-dynamic-db-creds.md) 吊销<br>④ ✅ ArgoCD 关本地 `admin`（12-07）<br>⑤ main ruleset：禁 force push / 删除 | 无 | 约 1 小时，不重启任何东西 |
 | **P1** 审计与收窄 | ① 两集群开审计日志 + 4 条告警，观察一周调噪声<br>② Secret 静态加密<br>③ ✅ ESO / Grafana / loki / KSM 的 Secret 权限收窄（12-07） | 维护窗口（重启 k3s） | 每节点约 80MB 磁盘；k3s 重启两次 |
-| **P2** 人员 OIDC | ① kind 演练（同 Vault OIDC 的做法）：ZITADEL 项目 + Native 应用 + 结构化认证 + kubelogin；验 CEL 取角色键、ZITADEL 不可达时 apiserver 的行为、token 过期刷新<br>② RBAC 清单（viewer / operator / sudo）+ VAP 进 Git，先 Warn<br>③ homelab 先切，M5 改用 kubelogin，跑满一周；再切 oracle<br>④ M5 的 kubeconfig 去掉 admin 条目，break-glass 离线保存并演练 | P1 的审计已在（才能验证归属） | 每集群重启一次 k3s |
-| **P3** agent 与 Git | ① kind 验证 ZITADEL 服务用户 JWT 被 apiserver 接受（不行走 Vault 备选）<br>② 三个 agent 身份上线，删 `multica-agent` 旧式 token（接手 12-04 阶段 G 那一行）<br>③ SA token 默认不挂（homelab Kyverno、oracle 清单）<br>④ GitHub App 给 agent，agent 主机登出本人的 `gh`；main ruleset 要求 PR + CI，bypass 只留你 | P2 | agent 改用 PR 工作流 |
+| **P2** 人员 OIDC | ① ✅ kind 演练（12-07，v1.36.4）：ZITADEL 项目 + Native 应用 + 结构化认证 + kubelogin；CEL 取角色键（草案三处错误已改，§3.1）、人员 operator / `--as=sudo:admin` 正负测试、refresh token 续期不弹浏览器、ZITADEL 不可达时 apiserver 照常启动且恢复后自愈（§6）<br>② RBAC 清单（viewer / operator / sudo）+ VAP 进 Git，先 Warn<br>③ homelab 先切，M5 改用 kubelogin，跑满一周；再切 oracle<br>④ M5 的 kubeconfig 去掉 admin 条目，break-glass 离线保存并演练 | P1 的审计已在（才能验证归属） | 每集群重启一次 k3s |
+| **P3** agent 与 Git | ① ✅ kind 验证 ZITADEL 服务用户 JWT 被 apiserver 接受（12-07，§3.3；token 12h 见 §7 #7）<br>② 三个 agent 身份上线，删 `multica-agent` 旧式 token（接手 12-04 阶段 G 那一行）<br>③ SA token 默认不挂（homelab Kyverno、oracle 清单）<br>④ GitHub App 给 agent，agent 主机登出本人的 `gh`；main ruleset 要求 PR + CI，bypass 只留你 | P2 | agent 改用 PR 工作流 |
 | **P4** 持续验证 | ① CI 检查 H7 / H8<br>② 每周权限复核 CronJob<br>③ 执行 Tailscale ACL 收紧（#25）<br>④ 可选：轮换 client CA，让旧 admin 证书立即作废 | P2、P3 | ④ 需要单独的维护窗口与演练 |
 
 ## 5. 验收
@@ -253,6 +263,10 @@ Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，po
 
 ## 6. 风险与取舍
 
+- **ZITADEL 不可达时的实测行为**（2026-12-07 kind）：已运行的 apiserver 缓存着签名公钥，OIDC 照常可用；
+  这时重启 apiserver，它照样 4s 起来、`/readyz` 正常，break-glass 的证书可用，OIDC token 被拒；
+  ZITADEL 恢复后**不用重启**，认证器每 10s 重试初始化，几秒内恢复。所以 ZITADEL 挂掉不会拖垮 apiserver，只影响 OIDC 登录。
+
 - **ZITADEL 成为两个集群人员登录的依赖**，而它跑在 oracle 上：oracle 挂了，homelab 的 OIDC 登录也挂（已签出的 token 在过期前仍可用）。
   靠 §3.9 的 SSH 路径兜底，这与 Vault 的取舍一致。
 - **apiserver 重启**：P1、P2 各需在维护窗口重启 k3s；homelab 控制面是笔记本，按 [homelab-host-power-thermal](../reference/homelab-host-power-thermal.md) 的节奏做。
@@ -264,6 +278,10 @@ Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，po
 
 1. ✅ 2026-12-07 定：日常默认身份是 **operator**（§3.2），管理员动作走 `--as=sudo:admin`。
 2. agent 身份：ZITADEL 服务用户（推荐，一个 IdP）还是 Vault 签 SA token（homelab 已有机制，oracle 要补）。
+   2026-12-07 kind 已验证 ZITADEL 服务用户这条路可行（§3.3），技术上不再有阻碍。
+7. ZITADEL 的 token 有效期：实例默认 access / ID token 12h。方案原设想 agent ≤ 1h；改的是**实例级** OIDC 设置，
+   会影响所有接 ZITADEL 的应用（ArgoCD、Grafana、Vault 等）。选项：接受 12h（靠 ZITADEL 集中停用兜底），
+   或全实例改短（人员靠 refresh token 无感续期，已实测 kubelogin 刷新不弹浏览器）。
 3. 是否轮换 client CA，让散出去的 `system:admin` 证书立刻作废（否则要等它们自然到期）。
    ⚠️ 据 [k3s 文档](https://docs.k3s.io/cli/certificate)：默认的「交叉签名」轮换**不作废**旧证书（新 CA 包里保留旧根，
    为的就是平滑过渡）；Kubernetes 也不支持吊销列表，要作废只能**整体替换 CA**（`rotate-ca --force`，不交叉签名）。
