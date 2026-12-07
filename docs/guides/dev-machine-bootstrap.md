@@ -1,6 +1,6 @@
 # 新机器开发环境 bootstrap（配到能改 homelab repo）
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-07
 > 面向「换了一台 Mac，要把本机环境配到能 clone、改、验证这个 repo」的流程。
 > 排障/恢复类走 [runbooks/](../runbooks/README.md)；AI 助手上下文见 [../AGENTS.md](../AGENTS.md)（唯一上下文文件，细节按域在 [reference/](../reference/README.md)）。
 
@@ -42,7 +42,7 @@ cd macbook/ansible && just packages m5 && just mise m5 && just ai-clis m5   # m5
   `aiven/terraform`（Aiven free-tier PostgreSQL，2026-09-17 新增——唯一不在自己 VPC
   里的一个，见 `aiven/README.md`）。ZITADEL 不走 Terraform（见 `zitadel/README.md`）。清单会漂，以
   `find . -name '*.tf' -not -path '*/.terraform/*' -exec dirname {} \; | sort -u` 为准。
-  全部经 `just` 调用（state 在 R2，见 §5）。
+  全部经 `just` 调用（state 在 R2，见 §5）。`just check` 也用它查已跟踪文件的 `terraform fmt`，没装只提示跳过，CI 的 static-checks 仍会查。
 - `kubectl`：context 名固定为 `k3s-homelab` 与 `oracle-k3s`。
 
 ☠️ **macOS 本地网络授权（TCC）会让 terraform/kubectl 连内网 100% `no route to host`**。

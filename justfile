@@ -41,6 +41,15 @@ check:
     uv run --with pyyaml python scripts/test-alert-rules.py || fail=1
     echo "── justfile 冒烟（just --list，含全部子模块）"
     just --list >/dev/null || fail=1
+    # CI 的 static-checks 查 terraform fmt，本地以前不查：2026-12-07 一行注释没对齐，main 红了一下午。
+    # 只喂已跟踪的文件：本地被 gitignore 的 terraform.tfvars 不该拦 push（CI 的干净 checkout 里本来就没有）。
+    echo "── terraform fmt（已跟踪的 .tf / .tfvars / .tftest.hcl）"
+    if command -v terraform >/dev/null 2>&1; then
+        git ls-files -z '*.tf' '*.tfvars' '*.tftest.hcl' | xargs -0 terraform fmt -check -list=true \
+            || { echo "   修：对上面列出的文件跑 terraform fmt"; fail=1; }
+    else
+        echo "   ⚠️ 未装 terraform，跳过。CI 的 static-checks 仍会查"
+    fi
     # 密钥扫描：公开仓库里这一道必须在 push 前拦（CI 的 secret-scan.yml 跑在 push 之后，
     # 命中时已经公开了）。扫的是 git 历史而不是工作区：`dir` 模式不认 .gitignore，
     # 会把本地 .env 里的真 token 报出来；pre-push 时要推的内容都已是提交。
