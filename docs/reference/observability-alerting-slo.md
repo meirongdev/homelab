@@ -1,6 +1,6 @@
 # Observability — 告警、看板组织与 SLO
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-07
 > Status: 生效事实
 >
 > 遥测的消费侧：告警路由与覆盖盲区、Grafana 看板组织约定、SLI/SLO 体系。
@@ -34,6 +34,13 @@
 
 ☠️ 判投递健康只看指标，不看 AM 日志：默认 `info` 级别下首次投递成功只打 DEBUG（重试成功才 INFO，
 失败打 WARN），日志连日空白只说明没有投递失败，别据此重启 AM。
+
+☠️ 指标也有一个盲区：消息超长。一条消息渲染后超过 4096 rune 时，AM（v0.33，`parseMode: HTML`）不截断，
+而是把整条换成一句「Alertmanager notification could not be sent: message length exceeds Telegram
+limits.」照常发出：`total` 照涨、`failed` 不涨、无日志，标题里的 alertname 也一起没了。2026-12-07 之前，
+`TrivyCriticalCVEStale` 两组（40 / 121 条）每天收到的都是这句（11-22 即 Prometheus 保留期起点时已超限）。
+模板现在按上限设计：组内 >3 条只列 summary、最多 15 条并注明总数、全组相同的 description 只印一次、
+单段逐个截断。改模板前读 `alertmanager-config.yaml` 里 `message` 上方的注释，别改回逐条全量展开。
 
 ```bash
 # 查 homelab Prometheus（Tailscale NodePort）：telegram 的 failed 恒为 0，total 随告警递增

@@ -145,12 +145,26 @@ spec:
           # 2026-11-06:逐条前缀按各自状态打 ✅/▸。标题按整组状态,组里只要还有一条 firing
           # 就是 WARNING;此前同组里已恢复的那条也印成 ▸,看起来像还在烧。按 CVE ID
           # 拆开的 TrivyCriticalCVE 一组常有多条,修好一个、其余还在是常态,必须分得出来。
+          #
+          # ☠️ 2026-12-07:整条消息必须 ≤ 4096 rune。Alertmanager v0.33 在 parseMode=HTML 下
+          # 超长**不截断**,而是把整条换成一句「Alertmanager notification could not be sent:
+          # message length exceeds Telegram limits.」照常发出 —— 没有日志、failed_total 不涨、
+          # 连 alertname 都看不到(notify/telegram/telegram.go;非 HTML 模式才是截断+WARN 日志)。
+          # 当时 TrivyCriticalCVEStale 两组 40 / 121 条、每条重复同一段 description,渲染
+          # 约 6k / 18k rune,每天只收到两条占位句。所以模板按上限设计,别改回逐条全量展开:
+          #   - 组内 ≤3 条才逐条带 description;>3 条只列 summary,最多 15 条,尾注总数
+          #   - 全组相同的 description(CommonAnnotations)只在末尾印一次
+          #   - summary 截到 150、description 截到 800 rune(258 条规则里模板最长约 180 / 880)
+          # 最坏情况:3×(150+800) 或 15×150+800,加标题都在 ~3.3k 以内,留了 HTML 转义的余量。
           message: |-
             {{ if eq .Status "resolved" }}✅ <b>RESOLVED</b>{{ else if eq .CommonLabels.severity "critical" }}🆘 <b>CRITICAL</b>{{ else }}⚠️ <b>WARNING</b>{{ end }} · <b>{{ .CommonLabels.alertname }}</b>{{ if .CommonLabels.cluster }} @ {{ .CommonLabels.cluster }}{{ end }}
-            {{ range .Alerts }}
-            {{ if eq .Status "resolved" }}✅{{ else }}▸{{ end }} {{ .Annotations.summary }}{{ if .Annotations.description }}
-            {{ .Annotations.description }}{{ end }}
-            {{ end }}
+            {{ $detail := le (len .Alerts) 3 }}{{ range $i, $a := .Alerts }}{{ if lt $i 15 }}
+            {{ if eq $a.Status "resolved" }}✅{{ else }}▸{{ end }} {{ reReplaceAll "(?s)^(.{150}).+$" "${1}…" $a.Annotations.summary }}{{ if and $detail $a.Annotations.description (not $.CommonAnnotations.description) }}
+            {{ reReplaceAll "(?s)^(.{800}).+$" "${1}…" $a.Annotations.description }}
+            {{ end }}{{ end }}{{ end }}{{ if gt (len .Alerts) 15 }}
+            … 共 {{ len .Alerts }} 条(仍在告警 {{ len .Alerts.Firing }} 条),只列前 15 条{{ end }}{{ if .CommonAnnotations.description }}
+
+            {{ reReplaceAll "(?s)^(.{800}).+$" "${1}…" .CommonAnnotations.description }}{{ end }}
 
 ---
 # Dead-man's switch: routes the Watchdog alert to Uptime Kuma Push monitor on oracle-k3s.
