@@ -30,6 +30,7 @@
 | LiteLLM (LLM 网关) | homelab | `litellm` | `llm.meirong.dev` | inference API + 自带认证 admin UI `/ui`；DGX 主 + Mac Studio 兜底。运维事实与坑见 [litellm-gateway.md](litellm-gateway.md) |
 | Nakama (游戏后端) | homelab | `personal-services` | `nakama.meirong.dev` + `nakama-console.meirong.dev` | ☠️ 控制台裸挂公网、只有自带口令，见备忘 |
 | 家庭游戏大厅 (Godot Web) | homelab | `personal-services` | `game.meirong.dev` | ☠️ 这个域名下**还挂着 Nakama 的 API**，路由少两条游戏就打不开，见备忘 |
+| exam-website (KET 练习题) | homelab | `personal-services` | `exam.meirong.dev` | 应用自带登录（单管理员 + 学生账号）。题库在 apps-pg 的 `exam` 库（Vault 动态凭据），试卷图片在 Garage `exam-assets`，都在夜备里。☠️ 版权素材：别给 `/api/assets/*` 加 Cloudflare 缓存规则。改了 schema 要先在库上跑迁移再升镜像（Pod 不建表），步骤在应用仓库 `meirongdev/exam-website` 的 `deploy/README.md` |
 | jobs-sg (SG 岗位周报) | homelab | `jobs-sg` | `jobs.meirong.dev` | 独立 ns + 3 个 CronJob（[jobs-sg.md](jobs-sg.md)） |
 | Jellyfin (视频) | homelab | `media` | `media.meirong.dev` | 媒体读 106 只读 NFS，config 走 local-path（[OIDC 接入中](identity.md#原生-zitadel-oidc-应用)） |
 | Navidrome (音乐) | homelab | `media` | `music.meirong.dev` | 媒体读 106 只读 NFS，DB 走 local-path |

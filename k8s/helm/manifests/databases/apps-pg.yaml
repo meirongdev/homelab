@@ -84,6 +84,15 @@ data:
     create_tenant blogstats "${BLOGSTATS_PASSWORD:-}"
     create_readonly blogstats_ro blogstats "${BLOGSTATS_RO_PASSWORD:-}"
 
+    # exam（2026-12-07）：exam-website 的题库、学生与作答记录。和上面几个不同，它从一开始就只走
+    # Vault 动态凭据（database.tf 的 role `exam`），所以属主组直接建成 NOLOGIN、没有口令，
+    # 也就不需要 apps-pg-bootstrap 里的键。现网实例是 2026-12-07 手工执行同样的 SQL 建的。
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<'SQL'
+    SELECT 'CREATE ROLE exam NOLOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exam')\gexec
+    SELECT 'CREATE DATABASE exam OWNER exam' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'exam')\gexec
+    REVOKE CONNECT ON DATABASE exam FROM PUBLIC;
+    SQL
+
     # nakama 的 migrate 会 `CREATE EXTENSION pg_trgm`。pg_trgm 在 PG13+ 是 trusted 扩展，
     # 库 owner 自己也建得起来（multica 的 pg_trgm/pgcrypto 就是租户自己建的），
     # 这里由超管预建只是把这条依赖去掉 —— 免得哪天上游改用非 trusted 扩展时，
@@ -101,10 +110,10 @@ data:
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<'SQL'
     CREATE ROLE vault LOGIN CREATEROLE;
     GRANT pg_signal_backend TO vault;
-    GRANT blogstats, blogstats_ro, litellm, multica, nakama TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+    GRANT blogstats, blogstats_ro, litellm, multica, nakama, exam TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
     CREATE ROLE backup_reader NOLOGIN;
     GRANT pg_read_all_data TO backup_reader;
-    GRANT CONNECT ON DATABASE blogstats, litellm, multica, nakama TO backup_reader;
+    GRANT CONNECT ON DATABASE blogstats, litellm, multica, nakama, exam TO backup_reader;
     GRANT backup_reader TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
     SQL
 ---

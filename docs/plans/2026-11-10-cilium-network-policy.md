@@ -353,7 +353,8 @@ spec:
 
 | 对象 | 放行来源 |
 |---|---|
-| homelab `databases/apps-pg` :5432 | `litellm`；`personal-services` 的 multica-backend、nakama；`monitoring` 的 grafana（blogstats 只读）和 blog-stats-rollup；`backup/restic-backup`（pg_dump） |
+| homelab `databases/apps-pg` :5432 | `litellm`；`personal-services` 的 multica-backend、nakama、exam-website；`monitoring` 的 grafana（blogstats 只读）和 blog-stats-rollup；`backup/restic-backup`（pg_dump） |
+| homelab `garage/garage`（2026-12-07） | :3900（S3）← `personal-services` 的 exam-website；:3903（管理 API）← `backup/restic-backup`（拍元数据快照）。别的都不该连 3903，那里只靠 token 挡 |
 | oracle `databases/apps-pg`（CNPG） | :5432 ← `rss-system/miniflux`、`backup`；:8000 ← `cnpg-system` operator（实测有这条） |
 | oracle `zitadel/zitadel-pg`（CNPG） | :5432 ← `zitadel` ns 内的 zitadel 及 init/setup Job、`backup`；:8000 ← `cnpg-system` |
 | （2b，可选）oracle Loki gateway / Tempo | `monitoring` ns 内部；homelab 节点的 Tailscale IP `100.94.186.7/32` `100.74.162.97/32`（otel 写入、Grafana 查询） |

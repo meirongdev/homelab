@@ -87,6 +87,9 @@ data:
         # 探 /healthz 而不是 / —— / 服务的是 report/latest.html，第一份周报出来前是 404，
         # 拿它当探针会让监控在首周一直红。/healthz 只验 DB 能打开。
         {"name": "Jobs SG",        "url": "https://jobs.meirong.dev/healthz"},
+        # exam-website：在 homelab，走公网 URL。/api/health 不用登录、会实打一次 `select 1`，
+        # 库连不上返回 503，比探 / 更能说明学生真的能用。
+        {"name": "Exam Website",   "url": "https://exam.meirong.dev/api/health", "accepted_statuscodes": ["200-299"], "maxredirects": 0},
         # --- 集群外托管的站点（2026-08-23 补：此前这三个**一个监控都没有**）---
         # 它们既不在 homelab 也不在 oracle：Cloudflare Pages / GitHub Pages / Cloudflare
         # Workers。所以这三条探的是「外部托管 + DNS 记录」还活着，与两个集群无关。

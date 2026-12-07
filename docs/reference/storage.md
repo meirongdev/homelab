@@ -118,7 +118,7 @@ CI 的 H4（`scripts/check-manifests.py`，见 [manifest-safety-checks.md](manif
 |---|---|---|
 | `apps-pg-1` · `zitadel-pg-1` | CNPG operator 按 `Cluster` CR 生成 | `backup/overlays/oracle/backup-script.yaml` 的逐库 `pg_dump`，加租户必须手工加一行。miniflux 那段用 Vault 动态凭据（`backup_reader` 属主组，`backup-pg` ExternalSecret）；zitadel 那段仍用静态口令 |
 | `multica-backend-uploads` | 上游 OCI chart `multica` 生成 | `backup/overlays/homelab/backup-script.yaml` 整目录纳入；失败只 warn 不中断夜备，要定期核 `restic ls` 里真有它 |
-| homelab `apps-pg` 的 `litellm`/`multica`/`nakama`/`blogstats` 四个库 | 清单里的 `apps-pg-data-local`（走 `BACKUP_EXEMPT`） | 同一脚本 2c)–2f) 逐库 `pg_dump`，加库必须手工加一行（并给 `backup_reader` 授 CONNECT）。凭据是一个 Vault 动态用户（`backup_reader` 属主组，`/creds-pg`）。`nakama`、`blogstats` 没有 PVC，那两行是唯一备份；`blogstats` 丢了不能重算（上游 Cloudflare 按 path 只留 8 天） |
+| homelab `apps-pg` 的 `litellm`/`multica`/`nakama`/`blogstats`/`exam` 五个库 | 清单里的 `apps-pg-data-local`（走 `BACKUP_EXEMPT`） | 同一脚本 2c)–2f2) 逐库 `pg_dump`，加库必须手工加一行（并给 `backup_reader` 授 CONNECT）。凭据是一个 Vault 动态用户（`backup_reader` 属主组，`/creds-pg`）。`nakama`、`blogstats`、`exam` 没有 PVC，那几行是唯一备份（`exam` 的试卷图片在 Garage，归 2g)）；`blogstats` 丢了不能重算（上游 Cloudflare 按 path 只留 8 天） |
 | `garage-data`（Garage S3，单实例） | 清单里的 PVC（走 `BACKUP_EXEMPT`） | 同一脚本 2g)：先调管理 API `CreateMetadataSnapshot` 拍一致快照，再在第 3 步把整个目录交给 restic，`--exclude` 掉热的 `meta/db.sqlite*`。快照失败只 warn（6h 自动快照兜底）。没有对象版本控制，误删只能靠 restic。月度演练第 4 段恢复最新快照判 `integrity_check` 与新鲜度 → [runbook](../runbooks/garage-s3.md) |
 | `aiven/terraform` 的 free-tier PostgreSQL | 外部托管，不在任何集群 | 无，默认可丢弃；真要存东西之前先在本表登记归属 → [aiven/README.md](../../aiven/README.md) |
 | 全部 terraform root 的 state | R2 私有桶 `homelab-tfstate`，不在任何集群 | 不进 restic；R2 没有对象版本，只有执行机本地的改动前快照 `.tfstate-snapshots/`。丢了就是逐资源 import → [terraform-state.md](terraform-state.md) |

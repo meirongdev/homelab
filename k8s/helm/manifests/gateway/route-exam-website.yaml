@@ -1,0 +1,37 @@
+---
+# HTTPRoute: exam.meirong.dev -> exam-website (personal-services)
+# 服务清单在 ../personal-services/exam-website.yaml；应用仓库 meirongdev/exam-website 的
+# deploy/k8s/ 里是同一份的参照。由 ArgoCD 的 `gateway` Application 同步。
+#
+# 本文件的存在即 DNS 变更：external-dns 为 hostname 建代理 CNAME + 归属 TXT，不要去改 cloudflare/terraform。
+# ⚠️ policy 是 upsert-only —— 删掉这个路由**不会**删掉 DNS 记录，退役时要手工清。
+#
+# ⚠️ 缓存：学生页面和 /api/assets/* 都要先登录，响应带 `Cache-Control: private`，Cloudflare 不会缓存。
+#    只有 /_next/static/*（带哈希的 JS/CSS，public + immutable）适合在边缘缓存。别给 /api/assets/* 配
+#    Cloudflare 缓存规则：Cloudflare 按扩展名（.png/.mp3）缓存，缓存命中不会回源做登录检查，
+#    版权素材就会被任何知道地址的人取走。
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: exam-website
+  namespace: personal-services
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: homelab-gateway
+      namespace: kube-system
+      port: 80          # TLS 在 Cloudflare 边缘终止
+  hostnames:
+    - "exam.meirong.dev"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: exam-website
+          port: 3000
+          weight: 1

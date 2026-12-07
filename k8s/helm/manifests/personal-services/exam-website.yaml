@@ -1,0 +1,192 @@
+---
+# exam-website（KET 练习题网站，exam.meirong.dev）：Deployment + Service + 凭据。
+# 应用代码在公开仓库 meirongdev/exam-website，那边的 deploy/k8s/ 只是参照，**真相源是本文件**
+# （2026-12-07 从 sha-7445d49 的参照清单复制，改了头注和镜像 pin）。`personal-services` Application
+# 按目录同步，不需要新建 Application；路由在 ../gateway/route-exam-website.yaml。
+# 只通过 ArgoCD 部署：不要 kubectl apply/edit，会被 selfHeal 拉回。
+# 部署步骤、缓存策略、数据迁移见应用仓库的 deploy/README.md（下文简称「应用仓库部署文档」）。
+#
+# 落在 personal-services：公网服务，不设 priorityClassName（bulk 会让它成为节点吃紧时第一个被驱逐的）。
+# 该 ns 的 guard-private-egress 只拒绝私网段，Pod/Service CIDR 已例外，所以访问 Garage（garage ns）与
+# apps-pg（databases ns）不受影响。
+#
+# ── 依赖，缺一个都起不来（顺序见应用仓库部署文档）──────────────────────────────────────────────
+#  · Vault KV  secret/homelab/exam-website   键：auth_secret admin_password s3_access_key_id s3_secret_access_key
+#  · Vault 动态凭据 role `exam`（vault/terraform/database.tf）与 apps-pg 里的租户 `exam`
+#  · Garage 里的 bucket `exam-assets` 与对应的 key
+#  · 库里已有表结构和试卷数据：**部署不负责建表**（没有 initContainer，镜像里也没有迁移），
+#    部署前由运维用 `pnpm db:migrate` + `pnpm migrate-data` 初始化（2026-12-07 已做并核对）。
+#    之后改了 schema，要先对库执行迁移、再升级镜像（readiness 只检查连通，查不出表结构过期）。
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-db-exam
+  namespace: personal-services
+# 只给 ESO 拿来换 Vault token；不挂进任何 pod。
+automountServiceAccountToken: false
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: VaultDynamicSecret
+metadata:
+  name: exam-db
+  namespace: personal-services
+spec:
+  path: database/creds/exam
+  method: GET
+  provider:
+    server: http://vault.vault.svc.cluster.local:8200
+    auth:
+      kubernetes:
+        mountPath: kubernetes
+        role: db-exam
+        serviceAccountRef:
+          name: vault-db-exam
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: exam-website-env
+  namespace: personal-services
+spec:
+  # ⚠️ 每次刷新都会领一个新的 DB 用户并触发一次重启（Reloader），所以放宽到 48h（凭据 TTL 7 天）。
+  #    代价：KV 里的 key 改了不会立刻生效，改完给本对象打 force-sync 注解。
+  refreshInterval: "48h"
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  target:
+    name: exam-website-env
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    template:
+      engineVersion: v2
+      metadata:
+        labels:
+          # 凭据在环境变量里，不会热更新：Secret 一变（48h 换一次 DB 凭据，或 force-sync）Reloader 就滚动重启。
+          reloader.stakater.com/watch: "true"
+      data:
+        # username / password 来自下面 dataFrom 的 VaultDynamicSecret。属主组模式：临时用户登录即
+        # SET ROLE 成租户 `exam`，迁移建出来的表归 `exam`，换用户不影响权限。
+        DATABASE_URL: "postgres://{{ .username | urlquery }}:{{ .password | urlquery }}@apps-pg.databases.svc:5432/exam"
+        AUTH_SECRET: "{{ .auth_secret }}"
+        ADMIN_PASSWORD: "{{ .admin_password }}"
+        S3_ACCESS_KEY_ID: "{{ .s3_access_key_id }}"
+        S3_SECRET_ACCESS_KEY: "{{ .s3_secret_access_key }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: VaultDynamicSecret
+          name: exam-db
+  data:
+    - secretKey: auth_secret
+      remoteRef: { key: homelab/exam-website, property: auth_secret }
+    - secretKey: admin_password
+      remoteRef: { key: homelab/exam-website, property: admin_password }
+    - secretKey: s3_access_key_id
+      remoteRef: { key: homelab/exam-website, property: s3_access_key_id }
+    - secretKey: s3_secret_access_key
+      remoteRef: { key: homelab/exam-website, property: s3_secret_access_key }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: exam-website
+  namespace: personal-services
+  labels:
+    app: exam-website
+spec:
+  # 1 个副本是有意的：试卷视图、资源字节、"已发布试卷"集合都缓存在进程内（src/content/cache.ts、
+  # src/storage/assets.ts），管理员发布/编辑后在**本进程**立即失效。多副本时另一个副本最多晚
+  # 30 秒（资源授权）/ 5 分钟（试卷内容）才看到变化。要扩到 2 个先接受这个窗口。
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Reloader 每 48h 触发一次滚动重启：先起新的、就绪后再停旧的，学生不会碰到空窗。
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: exam-website
+  template:
+    metadata:
+      labels:
+        app: exam-website
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000   # 镜像里的 node 用户
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      # ghcr 包是 public（继承应用仓库的可见性），不需要 imagePullSecrets。
+      containers:
+        - name: exam-website
+          # 按多架构 index digest 固定（linux/amd64 + linux/arm64；应用仓库 image workflow 的 job summary
+          # 打印整行）。发新版本 = 改这一行 → push。Image Updater 已退役，不会自动跟新。
+          image: ghcr.io/meirongdev/exam-website:sha-7445d499211a598a2b11f0fff72e455b653f8105@sha256:ae2dd214a8f9d5d1ae83d98be6e3531a18b938571cde7f4998de994ea5255a8b
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            - { name: NODE_ENV, value: production }
+            # 素材放 Garage（S3 兼容），不放 PVC；endpoint 必须显式写（应用没有默认值）。
+            - { name: S3_ENDPOINT, value: "http://garage.garage.svc:3900" }
+            - { name: S3_BUCKET, value: "exam-assets" }
+            - { name: S3_REGION, value: "garage" }
+            # 进程内缓存裁剪图/音频的内存上限（MB），要小于下面的 memory limit 留出余量。
+            - { name: ASSET_CACHE_MB, value: "48" }
+          envFrom:
+            - secretRef:
+                name: exam-website-env
+          resources:
+            # requests 先按保守值填，上线后按 rssBytes 实测回填（别信 kubectl top）。
+            # CPU limit 必须显式写：控制面是热笔记本，跑飞会连累同机的 Prometheus/Vault。
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { cpu: 1000m, memory: 640Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: next-cache, mountPath: /app/.next/cache }
+            - { name: tmp, mountPath: /tmp }
+          # 启动/存活只看进程；数据库抖动不该把 Pod 杀掉重启，只该让它暂时退出 Service。
+          startupProbe:
+            httpGet: { path: /api/health/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /api/health/live, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # 就绪要能连上数据库（/api/health 会执行 select 1）。
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+      volumes:
+        - name: next-cache
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: exam-website
+  namespace: personal-services
+  labels:
+    app: exam-website
+spec:
+  selector:
+    app: exam-website
+  ports:
+    - { name: http, protocol: TCP, port: 3000, targetPort: http }

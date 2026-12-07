@@ -182,6 +182,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-07 | **homelab 自建 S3：Garage 单节点**（ns `garage`，只有 ClusterIP，给 exam-website 存试卷资料）。元数据用 SQLite + fsync；夜备先调 `CreateMetadataSnapshot` 再整目录进 restic，月度演练加判据。本地按线上镜像实测了备份→恢复→读回与强杀（[ADR](decisions/self-hosted-s3-garage.md)） |
 | 2026-12-07 | **Telegram 告警不再收到「message length exceeds Telegram limits」占位句**：HTML 模式下 AM 把超过 4096 rune 的消息整条替换且不计失败，Trivy Stale 两组（40/121 条）因此每天只收到这句。模板改为 >3 条只列 summary、最多 15 条附总数、共用 description 印一次 |
 | 2026-12-07 | **readlist 孤儿行 12 → 0，`ReadlistOrphanRowsHigh` 恢复**：不是 id 漂移，是 calibre-web 之外删书（calibredb 不清 app.db）留下的已读 / 下载记录。11 本书现库都没有同一本的新 id，删行前备份 app.db；告警文案改成真实成因与处置 |
+| 2026-12-07 | **exam-website 上 homelab**（`exam.meirong.dev`，`personal-services`）：Garage 的第一个消费方。库是 apps-pg 新租户 `exam`，只走 Vault 动态凭据（属主组 NOLOGIN）；夜备加 `pg_dump exam`；清单从应用仓库的参照复制，镜像钉多架构 index digest；homepage 与 Uptime Kuma 各加一条
 
 ### 审计与清理（历史）
 

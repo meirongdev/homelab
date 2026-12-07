@@ -136,8 +136,8 @@ data:
     # 其中的 checkpoints.sqlite（对话状态）由上面第 2 步的 *.sqlite* 模式捞走。
     # ⚠️ 直接经 UI 拖拽上传、且不在书库里的原件是唯一真丢的东西（提取文本/向量在 DB 里）。
 
-    # --- PG 凭据（2c–2f 共用，2026-12-02 起）---
-    # Vault 动态凭据：一个 v-backup-homelab-… 用户 dump 下面全部四个库。它属于 backup_reader
+    # --- PG 凭据（2c–2f2 共用，2026-12-02 起）---
+    # Vault 动态凭据：一个 v-backup-homelab-… 用户 dump 下面全部五个库。它属于 backup_reader
     # 属主组（pg_read_all_data + 各租户库 CONNECT，只读）。ESO 每 48h 换一次（pg-dynamic-creds.yaml），
     # 本 Job 每晚读最新的。此前四段各用租户自己的静态口令，属主组改 NOLOGIN 后那些都不能再用。
     PGUSER="$(cat /creds-pg/username 2>/dev/null || true)"
@@ -204,6 +204,20 @@ data:
     else
       echo "[warn] pg_dump blogstats failed — blogstats NOT in this backup"
       rm -f /work/blogstats.dump
+    fi
+
+    # --- 2f2) exam：Postgres 逻辑 dump（pg_dump，2026-12-07）---
+    # exam-website 的题库、学生账号与作答记录。同 nakama：**这个库没有自己的 PVC**，这一行是它
+    # 唯一的备份（试卷图片在 Garage，由 2g 覆盖），H4 查不出「实例里多了个库」。
+    # 依赖 apps-pg 上的 `GRANT CONNECT ON DATABASE exam TO backup_reader`（initdb 里有，现网已手工执行）。
+    echo "[backup] pg_dump exam DB..."
+    if [ -z "$PGPASSWORD" ]; then
+      echo "[warn] /creds-pg absent (ExternalSecret backup/backup-pg not synced?) — exam NOT in this backup"
+    elif pg_dump -h apps-pg.databases.svc -U "$PGUSER" -d exam -Fc -f /work/exam.dump 2>/dev/null; then
+      echo "[backup]   exam.dump = $(wc -c < /work/exam.dump) bytes"
+    else
+      echo "[warn] pg_dump exam failed — exam NOT in this backup"
+      rm -f /work/exam.dump
     fi
 
     # --- 2g) Garage（S3 对象存储，2026-12-07）：先让它自己拍一份一致的元数据快照 ---
