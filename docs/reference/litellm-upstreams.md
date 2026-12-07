@@ -186,7 +186,7 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
   | `System message must be at the beginning.`（Qwen chat template） | Claude Code 2.1.31x 起把 `# Environment` 块作为 `messages[1]` 的 `role: "system"` 发出来。标题生成之类的旁路请求不带它，所以同一个 session 里有的请求能打到 DGX |
   | `Unexpected reasoning effort high. Supported types are …` | 透传客户端档位的代理（magpie 0.1.2138），或直接传 `high` / `minimal` 的客户端 |
 
-- ⚠️ `/v1/messages` 打 `openai/` 上游时，LiteLLM 1.103.1 走的是 Responses API（DGX 收到的是 `instructions` + `input`），
+- ⚠️ `/v1/messages` 打 `openai/` 上游时，LiteLLM 1.103.1 与 1.108.26 都走 Responses API（DGX 收到的是 `instructions` + `input`），
   不是 chat；Claude Code 带的 `thinking` 被翻成 `reasoning.effort`。2026-11-26 前 deployment 没声明 `supports_reasoning`，这一步
   在 LiteLLM 参数层就被拒（`UnsupportedParamsError …`），客户端去掉 thinking 重试，重试那次才撞到上面第一种 400。
 - 修法：`k8s/helm/manifests/litellm/upstream_compat.py` 在请求发往 DGX 之前，按那条 deployment `model_info` 里的声明改写：

@@ -285,9 +285,13 @@ spec:
         node-role.kubernetes.io/control-plane: "true"
       containers:
         - name: litellm
-          # 官方 Python proxy（Rust 网关当前仅 /v1/realtime）。这个 digest 是 litellm 1.103.1
-          # （2026-10-28 在 pod 内用 importlib.metadata 核过；旧注释写的 v1.94.1 是错的）。
-          image: litellm/litellm@sha256:df15400b5b80925c45d3fd53f8f7a6c0eaa8a25a86833e1b358002e129018943
+          # 官方 Python proxy（Rust 网关当前仅 /v1/realtime）。这个 digest 是 litellm v1.108.26（LTS），
+          # 多架构 index digest。2026-12-07 从 1.103.1 升上来：清掉 ca-certificates-bundle / certifi /
+          # libbrotli 三条 Critical。升级前在本地用现网 config + 三个 callback 起新旧两版对比：
+          # chat（含 json_object）、组内降级、/v1/messages、/v1/responses、带 agent_message 与
+          # max_tool_calls 的 codex 形状请求全部 200，client_ip / codex_compat 都打出了生效日志。
+          # ⚠️ 启动时跑 prisma 迁移（apps-pg），回滚到旧 digest 前先看迁移有没有改表。
+          image: docker.io/litellm/litellm@sha256:ec551cfe56c7c3366279f0b711afd813ed27c5d190cd23b48160f2d15ced1fdf
           args: ["--config", "/app/config.yaml", "--port", "4000"]
           ports:
             - containerPort: 4000
