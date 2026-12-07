@@ -1,0 +1,93 @@
+# K3s 身份方案 P2 ②（2026-12-07）——把身份规则写成准入策略。设计见 docs/plans/2026-12-07-k8s-identity-and-access.md §3.4。
+# ValidatingAdmissionPolicy 是 k8s 原生（v1.30 GA），CEL 在 apiserver 内执行，不加组件。
+# 现在一律 Warn + Audit（kubectl 会打 Warning，开审计日志后进 annotation），观察一段再改 Deny。
+# failurePolicy: Ignore —— 安全组件 fail-open（AGENTS.md 硬约束）。
+# ⚠️ 改 Deny 前先加 matchConditions 放过 system:apiserver 自己的 RBAC 自举，免得卡住重启。
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: cluster-admin-bindings-allowlist
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["clusterrolebindings", "rolebindings"]
+  validations:
+    - expression: >-
+        object.roleRef.name != "cluster-admin" || !has(object.subjects) ||
+        object.subjects.all(s,
+          (s.kind == "User" && s.name == "sudo:admin") ||
+          (s.kind == "Group" && s.name == "system:masters") ||
+          (s.kind == "ServiceAccount" && s.namespace == "kube-system" && s.name.startsWith("helm-")))
+      messageExpression: >-
+        "cluster-admin 只许绑 sudo:admin / system:masters / 白名单 SA，" + object.metadata.name +
+        " 不在其列（K3s 身份方案 §3.4；确需新增先改本策略的白名单）"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: cluster-admin-bindings-allowlist
+spec:
+  policyName: cluster-admin-bindings-allowlist
+  validationActions: ["Warn", "Audit"]
+---
+# 旧式 SA token Secret 永不过期、没有 audience，泄漏即长期有效。要 token 用 TokenRequest（Vault 引擎 / projected）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: no-legacy-sa-token-secret
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["secrets"]
+  validations:
+    - expression: 'object.type != "kubernetes.io/service-account-token"'
+      messageExpression: '"不要新建旧式 SA token Secret（" + object.metadata.name + "）：永不过期。用 TokenRequest（K3s 身份方案 §3.4）"'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: no-legacy-sa-token-secret
+spec:
+  policyName: no-legacy-sa-token-secret
+  validationActions: ["Warn", "Audit"]
+---
+# 人员主体只认 oidc:<sub> / sudo:admin 用户和 zitadel:<角色> 组；裸用户名没有任何凭据能认证出来，
+# 绑上去要么是手滑、要么是在为将来某个证书埋点。k3s 自带的两个内置用户名单独放行（2026-12-07 实测）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: rbac-subject-form
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["clusterrolebindings", "rolebindings"]
+  validations:
+    - expression: >-
+        !has(object.subjects) || object.subjects.all(s,
+          s.kind == "ServiceAccount" ||
+          (s.kind == "User" && (s.name.startsWith("oidc:") || s.name.startsWith("sudo:") ||
+            s.name.startsWith("system:") || s.name in ["kube-apiserver", "k3s-cloud-controller-manager"])) ||
+          (s.kind == "Group" && (s.name.startsWith("zitadel:") || s.name.startsWith("system:"))))
+      messageExpression: >-
+        object.metadata.name + " 的主体不合规：User 须是 oidc:/sudo:/system: 前缀，Group 须是 zitadel:/system: 前缀（K3s 身份方案 §3.4）"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: rbac-subject-form
+spec:
+  policyName: rbac-subject-form
+  validationActions: ["Warn", "Audit"]

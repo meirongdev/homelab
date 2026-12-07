@@ -16,6 +16,9 @@ resources:
   - base/cloudflare-network-policy.yaml
   # PriorityClasses（控制面驱逐优先级，见 base/priorityclasses.yaml）
   - base/priorityclasses.yaml
+  # 人员访问 RBAC + 身份类准入策略（K3s 身份方案 P2 ②，2026-12-07；homelab 侧是 rbac App）
+  - rbac/human-access.yaml
+  - rbac/admission-policies.yaml
   # external-dns: ns + Cloudflare token ExternalSecret (chart is ArgoCD-managed, see
   # argocd/applications/external-dns-oracle.yaml + cloud/oracle/values/external-dns.yaml)
   - base/namespace-external-dns.yaml

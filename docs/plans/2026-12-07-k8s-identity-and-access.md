@@ -37,7 +37,7 @@
 **DevSecOps 原则**（下面每一节都对应其中一条）：
 
 1. **一人（一个 agent）一身份**：审计里每一行都能归属到具体的人或 agent，不再有共享身份。
-2. **短时凭据**：人员凭据跟着 IdP 会话走（小时级、可在 ZITADEL 集中停用）；agent ≤ 1h；不落永不过期的 token。
+2. **短时凭据**：人员凭据跟着 IdP 会话走（小时级、可在 ZITADEL 集中停用）；agent 用 ZITADEL 默认的 12h（§7 #7 已定）；不落永不过期的 token。
    例外只有离线的 break-glass。
 3. **最小权限、默认不写**：日常身份不能读 Secret、不能改 RBAC；集群级写操作走 Git；管理员动作必须**显式提权**，提权本身留痕。
 4. **一切即代码**：认证配置、RBAC、准入策略、ACL 都在 Git 里、走 PR，CI 守门。
@@ -246,7 +246,7 @@ Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，po
 |---|---|---|---|
 | **P0** 当天 | ① ✅ 清点两个集群节点的 SSH 授权 key，只留在用的（12-07；三个节点现在都只剩 vgio）<br>② ✅ oracle `k3s.yaml` 改 600（Ansible + 节点上 chmod，12-07）<br>③ ✅ 撤出 agent 主机上人员的高权限凭据：两个集群的 admin context、Vault 凭据，连同 dotfiles 里下发它们的那一份（12-07）；撤下的 token 按 [Vault 去 root plan](2026-12-02-vault-oidc-and-dynamic-db-creds.md) 吊销<br>④ ✅ ArgoCD 关本地 `admin`（12-07）<br>⑤ main ruleset：禁 force push / 删除 | 无 | 约 1 小时，不重启任何东西 |
 | **P1** 审计与收窄 | ① 两集群开审计日志 + 4 条告警，观察一周调噪声<br>② Secret 静态加密<br>③ ✅ ESO / Grafana / loki / KSM 的 Secret 权限收窄（12-07） | 维护窗口（重启 k3s） | 每节点约 80MB 磁盘；k3s 重启两次 |
-| **P2** 人员 OIDC | ① ✅ kind 演练（12-07，v1.36.4）：ZITADEL 项目 + Native 应用 + 结构化认证 + kubelogin；CEL 取角色键（草案三处错误已改，§3.1）、人员 operator / `--as=sudo:admin` 正负测试、refresh token 续期不弹浏览器、ZITADEL 不可达时 apiserver 照常启动且恢复后自愈（§6）<br>② RBAC 清单（viewer / operator / sudo）+ VAP 进 Git，先 Warn<br>③ homelab 先切，M5 改用 kubelogin，跑满一周；再切 oracle<br>④ M5 的 kubeconfig 去掉 admin 条目，break-glass 离线保存并演练 | P1 的审计已在（才能验证归属） | 每集群重启一次 k3s |
+| **P2** 人员 OIDC | ① ✅ kind 演练（12-07，v1.36.4）：ZITADEL 项目 + Native 应用 + 结构化认证 + kubelogin；CEL 取角色键（草案三处错误已改，§3.1）、人员 operator / `--as=sudo:admin` 正负测试、refresh token 续期不弹浏览器、ZITADEL 不可达时 apiserver 照常启动且恢复后自愈（§6）<br>② 🚧 RBAC 清单（viewer / operator / sudo）+ VAP 进 Git，先 Warn（12-07 已写：homelab `k8s/helm/manifests/rbac/` + `rbac` App，oracle `cloud/oracle/manifests/rbac/`；两边 server dry-run 通过）<br>③ homelab 先切，M5 改用 kubelogin，跑满一周；再切 oracle<br>④ M5 的 kubeconfig 去掉 admin 条目，break-glass 离线保存并演练 | P1 的审计已在（才能验证归属） | 每集群重启一次 k3s |
 | **P3** agent 与 Git | ① ✅ kind 验证 ZITADEL 服务用户 JWT 被 apiserver 接受（12-07，§3.3；token 12h 见 §7 #7）<br>② 三个 agent 身份上线，删 `multica-agent` 旧式 token（接手 12-04 阶段 G 那一行）<br>③ SA token 默认不挂（homelab Kyverno、oracle 清单）<br>④ GitHub App 给 agent，agent 主机登出本人的 `gh`；main ruleset 要求 PR + CI，bypass 只留你 | P2 | agent 改用 PR 工作流 |
 | **P4** 持续验证 | ① CI 检查 H7 / H8<br>② 每周权限复核 CronJob<br>③ 执行 Tailscale ACL 收紧（#25）<br>④ 可选：轮换 client CA，让旧 admin 证书立即作废 | P2、P3 | ④ 需要单独的维护窗口与演练 |
 
@@ -279,9 +279,7 @@ Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，po
 1. ✅ 2026-12-07 定：日常默认身份是 **operator**（§3.2），管理员动作走 `--as=sudo:admin`。
 2. agent 身份：ZITADEL 服务用户（推荐，一个 IdP）还是 Vault 签 SA token（homelab 已有机制，oracle 要补）。
    2026-12-07 kind 已验证 ZITADEL 服务用户这条路可行（§3.3），技术上不再有阻碍。
-7. ZITADEL 的 token 有效期：实例默认 access / ID token 12h。方案原设想 agent ≤ 1h；改的是**实例级** OIDC 设置，
-   会影响所有接 ZITADEL 的应用（ArgoCD、Grafana、Vault 等）。选项：接受 12h（靠 ZITADEL 集中停用兜底），
-   或全实例改短（人员靠 refresh token 无感续期，已实测 kubelogin 刷新不弹浏览器）。
+7. ✅ 2026-12-07 定：ZITADEL token 有效期**保持实例默认 12h**，不为 k8s 单独改实例级设置（会波及 ArgoCD、Grafana、Vault 等）。agent 凭据的影响面靠「只读 + ZITADEL 集中停用」压，不靠时长。
 3. 是否轮换 client CA，让散出去的 `system:admin` 证书立刻作废（否则要等它们自然到期）。
    ⚠️ 据 [k3s 文档](https://docs.k3s.io/cli/certificate)：默认的「交叉签名」轮换**不作废**旧证书（新 CA 包里保留旧根，
    为的就是平滑过渡）；Kubernetes 也不支持吊销列表，要作废只能**整体替换 CA**（`rotate-ca --force`，不交叉签名）。

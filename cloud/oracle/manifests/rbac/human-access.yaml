@@ -1,0 +1,187 @@
+# K3s 身份方案 P2 ②（2026-12-07）——人员访问的 RBAC。设计与取舍见 docs/plans/2026-12-07-k8s-identity-and-access.md §3.2。
+#
+# 三个 ZITADEL 角色（项目 Kubernetes）经 apiserver 结构化认证映射成组 zitadel:<角色>：
+#   viewer   = 内置 view（不含 Secret）+ homelab:viewer-extra（节点、PV、CRD、RBAC 的只读）
+#   operator = viewer + 应用 ns 里的 homelab:operator（删 pod、重启、exec、从 CronJob 起 Job）
+#   admin    = operator + 只能 impersonate 用户 sudo:admin；cluster-admin 只绑给 sudo:admin，
+#              所以管理员动作必须显式 `kubectl --as=sudo:admin`，审计里留真实身份 + impersonatedUser。
+# ⚠️ apiserver 开 OIDC 之前这些绑定**不生效**（没有任何凭据能认证成 zitadel:* 组或 sudo:admin 用户）。
+# ⚠️ 新增应用 ns 要在这里加一条 operator RoleBinding，否则 operator 在那里只有只读。
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "homelab:viewer-extra"
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "persistentvolumes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses", "csidrivers", "volumeattachments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+  # 看权限本身不敏感，排障和每周复核都要用
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+    verbs: ["get", "list", "watch"]
+  # Trivy 报告逐个列出：刻意**不含** exposedsecretreports（报告里带着扫到的密钥片段）
+  - apiGroups: ["aquasecurity.github.io"]
+    resources:
+      - vulnerabilityreports
+      - clustervulnerabilityreports
+      - configauditreports
+      - clusterconfigauditreports
+      - rbacassessmentreports
+      - clusterrbacassessmentreports
+      - infraassessmentreports
+      - clusterinfraassessmentreports
+      - clustercompliancereports
+      - sbomreports
+      - clustersbomreports
+    verbs: ["get", "list", "watch"]
+  # 这些组里没有存密钥值的资源（凭据都在 Secret 里，只被引用）
+  - apiGroups:
+      - apiextensions.k8s.io
+      - admissionregistration.k8s.io
+      - argoproj.io
+      - cilium.io
+      - external-secrets.io
+      - generators.external-secrets.io
+      - gateway.networking.k8s.io
+      - kyverno.io
+      - wgpolicyk8s.io
+      - monitoring.coreos.com
+      - postgresql.cnpg.io
+      - coordination.k8s.io
+      - scheduling.k8s.io
+      - node.k8s.io
+      - discovery.k8s.io
+    resources: ["*"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: oidc-viewers
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-viewer" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-operator" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-admin" }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: oidc-viewers-extra
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: "homelab:viewer-extra"
+subjects:
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-viewer" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-operator" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-admin" }
+---
+# 日常排障的写权限，只经下面按 ns 的 RoleBinding 生效。放在平台 ns 就等于提权
+# （patch deployment 能改 pod 模板挂任意 SA），所以平台 ns 一律不绑。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "homelab:operator"
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/portforward", "pods/attach"]
+    verbs: ["create", "get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale", "statefulsets/scale"]
+    verbs: ["patch", "update"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: oidc-operators
+  namespace: homepage
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: "homelab:operator"
+subjects:
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-operator" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-admin" }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: oidc-operators
+  namespace: personal-services
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: "homelab:operator"
+subjects:
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-operator" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-admin" }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: oidc-operators
+  namespace: rss-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: "homelab:operator"
+subjects:
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-operator" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-admin" }
+---
+# 显式提权：admin 角色只能 impersonate 这一个用户名。sudo:admin 没有任何凭据能直接认证出来
+# （OIDC 的 userValidationRules 禁了 sudo: 前缀），只能经 impersonation 到达。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k8s-sudo
+rules:
+  - apiGroups: [""]
+    resources: ["users"]
+    verbs: ["impersonate"]
+    resourceNames: ["sudo:admin"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: oidc-admins-sudo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k8s-sudo
+subjects:
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-admin" }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: sudo-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - { kind: User, apiGroup: rbac.authorization.k8s.io, name: "sudo:admin" }
