@@ -32,7 +32,7 @@
 | 别名 | 上游 | 降级 |
 |---|---|---|
 | `qwen3.8-flash-next-tp2` | **外发 key 的首选**（2026-12-05 起是 DGX 首选的唯一名字）。两级：DGX（实际跑 Qwen3.8-Flash-Next，见 [litellm-upstreams.md](litellm-upstreams.md)）→ Studio（Qwen4-35B-A3B），由网关按健康状况决定谁作答，DGX 宕机、恢复都不用改配置。名字与 DGX 的 served name 相同，DGX 再换模型时会名不副实。homelab 内部的 key 请求它会被改道到 `homelab/studio-first` | 自动，见「自动降级」|
-| `homelab/studio-first` | homelab 内部的首选（2026-11-15 建；12-05 前叫 `homelab/qwen3.8-27b`）。两级，顺序与上一行相反：Studio（Qwen4-35B-A3B）→ DGX。**不进任何白名单**，只有带 key 级 `aliases` 的内部 key 经改道到达 | 自动，见「按 key 分首选」|
+| `homelab/studio-first` | homelab 内部的首选（2026-11-15 建；12-05 前叫 `homelab/qwen3.8-27b`）。两级，顺序与上一行相反：Studio（Qwen4-35B-A3B）→ DGX。**只进带 key 级 `aliases` 的内部 key 的白名单**（1.108 起白名单按改道后的组名查，不进就 403），外发 key 不进，指名调它是 403 | 自动，见「按 key 分首选」|
 | `dgx/main` | DGX（2026-12-05 起，名字不带模型，DGX 换模型只改 deployment）| 刻意不降级：给「就要打 DGX」的消费方，静默换成别的模型反而有害（DGX 不通时如实报连接错误）|
 | `studio/main` | Mac Studio 的 OMLX，当前是 Qwen4-35B-A3B（见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）。名字不带模型（2026-12-05 起）：Studio 换模型只改 deployment，白名单、aliases、客户端都不动 | 外发 key：无（同一份权重是裸别名的第 2 级）。内部 key：被改道到 `homelab/studio-first`，多了 DGX 兜底 |
 | `studio/qwen3.8-27b` | **兼容别名**（2026-12-05）：`studio/main` 的旧名，上游始终一致，外发 key 的客户端里还写着它。spend log 连续两周没有旧名调用再删，删时同步从各 key 白名单与 7 把内部 key 的 `aliases` 里拿掉 | 与上一行一致 |
@@ -131,8 +131,14 @@ SDK 的 kwarg，从来没生效过，主上游一失败就 500 `LLM Provider NOT
 以及 2026-12-05 新增的 `mba-m1`（家人的 Air，回读因此是 8 行）。
 `jobs-sg` 刻意没带：它只用 `dgx/main`（就要打 DGX、不降级），这个名字也不在改道表里。
 
-- 实测（2026-11-15，线上 1.103.1，临时 key）：白名单按客户端请求的**原名**查，白名单只有目标组、没有原名的 key 是 403；
-  改道后响应体的 `model` 仍是原名，客户端看不出来。所以 `homelab/studio-first` 不进任何白名单，外发 key 指名调它是 403。
+- ☠️ **白名单查哪个名字随版本变了**，内部 key 的白名单因此必须带 `homelab/studio-first`：
+  - 1.103.1（2026-11-15 实测，临时 key）：按客户端请求的**原名**查，白名单只有目标组、没有原名的 key 是 403。
+  - 1.108.26（2026-12-07 实测，`LITELLM_VK`）：按**改道后的组名**查。升级后 8 把内部 key 请求 `studio/main` 全部
+    403 `key_model_access_denied`（0.1s 返回、没到上游），`dgx/main` 不受影响；给 8 把 key 的白名单加上
+    `homelab/studio-first` 后恢复。原名不在白名单也能过：`LITELLM_VK` 白名单里没有 `qwen3.8-flash-next-tp2`，
+    加组后请求它 200（落到 Studio），所以对这三个改道名，原名写不写进白名单已经无所谓。
+  - 外发 key 不加这个组，指名调它仍是 403。升级 LiteLLM 的回归要带一把有 `aliases` 的内部 key 测 `studio/main`。
+- 改道后响应体的 `model` 仍是原名，客户端看不出来。
 - 谁答的：响应头 `x-litellm-model-api-base`。spend log 的 `model_group` 记的是改道后的组名，
   内部 key 的调用在那里显示为 `homelab/studio-first`，不是客户端填的名字；`original_model_group` 也是改道后的组名
   （11-26 实测），客户端原本填了什么在库里查不到。
@@ -146,13 +152,16 @@ SDK 的 kwarg，从来没生效过，主上游一失败就 500 `LLM Provider NOT
   下方 psql 回读有 7 行；spend log 里内部 key 的 `model_group` 是 `homelab/studio-first`、`api_base` 是 Studio。
 - 改道组里 DGX 是第 2 级，那条 deployment 同样带 `upstream_compat` 声明。hook 按 deployment 改写（2026-11-25 起），
   降到 DGX 时照样改写，Studio 收到原样请求（[litellm-upstreams.md](litellm-upstreams.md) 坑 E）。
-- 新增内部 key 时在 `/key/generate` 里带上同样的 `aliases`；不带就是外发口径（DGX 首选）。
+- 新增内部 key 时在 `/key/generate` 里带上同样的 `aliases`，`models` 里同时带上 `homelab/studio-first`
+  （1.108 起少了它，改道名全部 403）；不带 `aliases` 就是外发口径（DGX 首选）。
 - 2026-12-05 改名（组 `homelab/qwen3.8-27b` → `homelab/studio-first`，`aliases` 加 `studio/main`）照上面的顺序做：先 push 新组、等 pod 换上，再 `/key/update` 7 把 key（回读确认没有指向旧组的），最后删旧组。
 
 ```bash
-# 回读：哪些 key 带改道（在 Postgres 里，git 看不到）
+# 回读：哪些 key 带改道、白名单里有没有改道组（在 Postgres 里，git 看不到）
+# 判据：带 aliases 的每一行 has_group 都是 t，且没有 has_aliases=f、has_group=t 的行（外发 key 不该有这个组）
 kubectl --context k3s-homelab -n databases exec deploy/apps-pg -- psql -U postgres -d litellm -c \
-  "select coalesce(key_alias, left(token,10)) k, aliases from \"LiteLLM_VerificationToken\" where aliases::text <> '{}' order by 1;"
+  "select coalesce(key_alias, left(token,10)) k, aliases::text <> '{}' has_aliases, 'homelab/studio-first' = any(models) has_group, aliases
+   from \"LiteLLM_VerificationToken\" where aliases::text <> '{}' or 'homelab/studio-first' = any(models) order by 1;"
 
 # 给一把内部 key 加改道（整表替换：先 /key/info 看原值，原来有别的条目要一起带上）
 curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \

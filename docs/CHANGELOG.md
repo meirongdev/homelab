@@ -186,6 +186,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-07 | **两集群一批镜像升到已修复的多架构 digest**：podcast 的 nginx 1.30.8、curl 8.23.0、krr v1.31.3、Grafana 13.1.11、k8s-sidecar 2.14.3、opencost-ui 1.121.5、scalar 0.6.36、xiaogpt 11-20 版（34→6）。候选都先用 Trivy 0.72.0 + 集群 ignore 文件本地扫过 |
 | 2026-12-07 | **rsshub 的 browserless 换成 v2，浏览器路由恢复**：browserless/chrome 2024-02 停更、116 条 Critical，换官方后继 ghcr.io/browserless/chromium。rsshub 已改用 patchright，原 PUPPETEER_WS_ENDPOINT 走 Playwright 协议连 v1 必失败，改用 PLAYWRIGHT_CDP_ENDPOINT，本地实测连通 |
 | 2026-12-07 | **LiteLLM 1.103.1 → 1.108.26（LTS）**：清掉 ca-certificates / certifi / libbrotli 三条 Critical。本地用现网 config 与三个 callback 起新旧两版对比 chat、组内降级、/v1/messages、/v1/responses、codex 形状请求，行为一致 |
+| 2026-12-07 | **升 1.108.26 后内部 key 请求 `studio/main` 全部 403，已恢复**：新版按 key 级 aliases 改道后的组名查白名单（1.103.1 按原名查），而 `homelab/studio-first` 原本不进任何白名单。8 把带 aliases 的内部 key 白名单加上这一组，回读 8 行；外发 key 不加。升级回归当时没带内部 key（[现状](reference/litellm-gateway.md)「按 key 分首选」）|
 | 2026-12-07 | **Open Notebook 1.14.0 → 1.16.0**：含 1.15.1 安全版（URL 抓取拒绝 link-local / 云元数据地址），Critical 5→3（ffmpeg、cross-spawn、certifi 上游未修）。首启自动跑迁移 26–28；删掉的 POST /api/commands/jobs 本仓库没用 |
 | 2026-12-07 | **Uptime Kuma 2.5.0 → 2.5.13-slim**：同 minor 补丁版，release note 只有安全与 bug 修复。Critical 2→1（libbrotli1 清掉，cross-spawn 上游未修）|
 | 2026-12-07 | **excalidraw-room 自建镜像换 Node 24 并剪掉误放在 dependencies 的开发工具**：两处 cross-spawn 7.0.3（npm 自带 + cross-env/eslint 带入）一起清掉，本地构建实测服务与 socket.io 握手正常；CI 构建后已钉新 digest，Critical 5→1（剩 proxy-addr，上游 lockfile 锁死） |

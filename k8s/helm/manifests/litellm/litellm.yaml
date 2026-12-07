@@ -99,10 +99,10 @@ data:
       # 两边可能请求同一批名字，按名字分不开，所以按 **key** 分：内部 key 在 Postgres 里带 key 级 aliases，
       # 把 qwen3.8-flash-next-tp2 / studio/main / studio/qwen3.8-27b 三个名字改道到这一组，客户端一个字不用改。
       # 外发 key 不带 aliases，照旧落在上面两组（DGX 首选）；新发的 key 默认也是 DGX 首选。
-      # 2026-11-15 用线上 1.103.1 临时 key 实测：白名单按客户端请求的**原名**查（只放行目标组名的 key 照样 403），
+      # ☠️ 白名单查哪个名字随版本变了：1.103.1 按客户端请求的原名查；1.108.26 起按**改道后的组名**查（2026-12-07 实测，
+      #    升级后内部 key 请求 studio/main 全部 403）。所以带 aliases 的内部 key 白名单里必须有这一组，外发 key 不加（指名调它 403）。
       # 改道后响应体的 `model` 仍是原名；谁答的看响应头 x-litellm-model-api-base 或 spend log 的 model_group。
-      # ☠️ 这组不进任何白名单：只能经 aliases 到达，外发 key 指名调它是 403。哪些 key 带 aliases 不在 git 里，
-      #    清单与回读命令见 docs/reference/litellm-gateway.md「按 key 分首选」。
+      # 哪些 key 带 aliases、白名单有没有这组都不在 git 里，清单与回读命令见 docs/reference/litellm-gateway.md「按 key 分首选」。
       # 名字不带模型：Studio 换模型只改下面第 1 条的 `model:`，aliases 与健康检查组名都不动。
       # ☠️ 再改组名时照 12-05 的顺序：改道目标组不存在时请求直接 400，所以先上新组、再改 aliases（回读确认没有指向旧组的）、
       #    最后删旧组。
@@ -267,7 +267,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 M2 的别名后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "661cf1835afdbc46"
+        checksum/config: "a742d0c837ad4319"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"
