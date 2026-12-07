@@ -110,6 +110,11 @@ opencost:
 
   ui:
     enabled: true
+    # 2026-12-07：chart 2.5.28 默认的 opencost-ui 1.121.0 带 brotli-libs CVE-2026-111497（Critical），
+    # 同 minor 的 1.121.5 已修（本地 Trivy 0.72.0 复扫为 0）。chart 的 tag 字段接受 `版本@sha256:…`，
+    # 这里钉多架构 index digest；两集群同版本。升 chart 时默认版本 ≥ 这里就删掉 image 块。
+    image:
+      tag: "1.121.5@sha256:ead6e6dc09c84b34aeb850dfeef84dca9410c9d85fe980d2359a66a14ccde809"
 
 # 2026-08-06：此前无 priorityClass，等于落在默认档 0 —— 比标了 bulk(-10) 的
 # 个人应用还高。成本看板是纯观测组件，被驱逐只丢一段成本采样，不影响任何运行时依赖，

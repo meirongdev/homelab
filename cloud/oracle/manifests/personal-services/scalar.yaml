@@ -39,8 +39,10 @@ spec:
         fsGroup: 1000
       containers:
         - name: scalar
-          # 0.6.8 的**多架构 index digest**（linux/amd64 + linux/arm64），不是单架构 digest。
-          image: scalarapi/api-reference:0.6.8@sha256:0033530e42398a746096e9b9317fcd168973148292e9900b519cf22d5a2ca3a4
+          # 0.6.36 的**多架构 index digest**（linux/amd64 + linux/arm64），不是单架构 digest。
+          # 2026-12-07 0.6.8 → 0.6.36：清掉 brotli-libs CVE-2026-111497；本地用下面同一份
+          # API_REFERENCE_CONFIG 起过，8080 正常出页面。
+          image: docker.io/scalarapi/api-reference:0.6.36@sha256:ca152809c2be9cf65edfe6eb973f16ba3505d682900a68df55a7e252108ea831
           ports:
             - containerPort: 8080
           env:

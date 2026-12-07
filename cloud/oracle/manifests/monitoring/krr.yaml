@@ -111,7 +111,10 @@ spec:
               # --history-duration/--max-workers/--width/--formatter=table/--fileoutput/
               # --quiet 全在，-l 仍是 --prometheus-cluster-label 的短选项。
               # 钉的是**多架构 index digest**（含 linux/arm64 + linux/amd64），不是单架构的。
-              image: docker.io/robustadev/krr:v1.30.0@sha256:b8d782e568c7d23aac6460e69dd136e44eca67e8cbfce19915197a48dc28e23f
+              # 2026-12-07 v1.30.0 → v1.31.3：certifi 升到 2026.10.23，清掉 CVE-2026-144304。新镜像没有
+              # ls 等 shell 工具，但两个容器都直接 python 启动；上面这些参数（含 -l）、WORKDIR=/app、
+              # krr-mem-profile.py 的 import 都在 v1.31.3 里实测过。
+              image: docker.io/robustadev/krr:v1.31.3@sha256:d2de97052ea5050b54fa03d4aea015425794f568e72244c90f235fa7dc7b7db8
               command: ["python", "krr.py", "simple"]
               args:
                 # 中枢 Prometheus 的 Tailscale NodePort（与 otel remote-write 同一入口，
@@ -142,7 +145,7 @@ spec:
             # ⚠️ PROM_URL 与上面 KRR 用的是同一个中枢 Prometheus（homelab 的 Tailscale NodePort），
             #    否则两张表的数据源不同、不可比。
             - name: mem-profile
-              image: docker.io/robustadev/krr:v1.30.0@sha256:b8d782e568c7d23aac6460e69dd136e44eca67e8cbfce19915197a48dc28e23f
+              image: docker.io/robustadev/krr:v1.31.3@sha256:d2de97052ea5050b54fa03d4aea015425794f568e72244c90f235fa7dc7b7db8
               command: ["python", "/scripts/krr-mem-profile.py"]
               env:
                 - { name: PROM_URL, value: "http://100.94.186.7:31090" }
@@ -160,7 +163,8 @@ spec:
             - name: notify
               # 8.21.0：8.11.1 的 alpine libssl3/libcrypto3 停在 3.3.2-r4，
               # 带 Critical CVE-2026-31789（需 ≥3.3.7-r0）。两集群的 krr 保持同版本。
-              image: docker.io/curlimages/curl:8.21.0
+              # 2026-12-07 → 8.23.0（钉多架构 digest）：8.21.0 的 brotli-libs 带 CVE-2026-111497。
+              image: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
               env:
                 - name: BOT_TOKEN
                   valueFrom:

@@ -158,7 +158,7 @@ spec:
       initContainers:
         # PVC 里已有 token 就绝不覆盖：它比 Vault 种子新（每次登录都会轮换）。
         - name: seed-token
-          image: docker.io/yihong0618/xiaogpt@sha256:e0e464294eacdf79cbedfd70aaa021e41cb015d9297f962825af8b3b78dec0b4
+          image: docker.io/yihong0618/xiaogpt@sha256:ed9a3cca08e512ea40f32e71cd30fc1182aca98f209618b9725e001b81928d40
           command:
             - sh
             - -c
@@ -185,9 +185,13 @@ spec:
               readOnly: true
       containers:
         - name: xiaogpt
-          # 多架构 index digest（amd64 + arm64）= 2026-02-24 的 :latest。版本标签停在 v3.23（2025-10-26），
-          # 比 :latest 旧；而 Kyverno 的 disallow-latest-tag 是 Enforce，所以按 digest 钉。
-          image: docker.io/yihong0618/xiaogpt@sha256:e0e464294eacdf79cbedfd70aaa021e41cb015d9297f962825af8b3b78dec0b4
+          # 多架构 index digest（amd64 + arm64）= 2026-11-20 的 :latest（比 v3.24 标签新）。Kyverno 的
+          # disallow-latest-tag 是 Enforce，所以按 digest 钉。
+          # 2026-12-07 从 02-24 的 :latest 升上来：Critical 34 → 6（imagemagick / h11 / langchain-core
+          # 等清掉，剩 libopenexr 等上游未重建）。新版重写了模型层（`provider:model` 写法），但
+          # gpt_options.model 会自动补成 openai:studio/main、key 仍读 OPENAI_API_KEY；miservice 2.9→3.0
+          # 的 token 字段不变、路径仍是 $HOME/.mi.token —— 都在镜像里实测过，PVC 上的旧 token 能直接用。
+          image: docker.io/yihong0618/xiaogpt@sha256:ed9a3cca08e512ea40f32e71cd30fc1182aca98f209618b9725e001b81928d40
           # 绕开镜像入口的 `pdm run`：直接用 venv 的 python，非 root 下不用给 pdm 可写目录。
           command: ["/app/.venv/bin/python", "/app/xiaogpt.py", "--config", "/config/xiaogpt.json"]
           workingDir: /app

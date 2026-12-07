@@ -1,6 +1,12 @@
 # Prometheus + Grafana + Alertmanager
 grafana:
   enabled: true
+  # 2026-12-07：chart 87.6.0 默认的 13.1.0 带 brotli-libs CVE-2026-111497（Critical），同 minor
+  # 的 13.1.11 已修（本地 Trivy 0.72.0 复扫为 0）。sha 填 index digest 的十六进制，模板自带 `@sha256:`。
+  # ⚠️ 升 chart 时看新 chart 默认版本是否已 ≥ 这里，是就删掉本块，别让它把 Grafana 钉回旧版。
+  image:
+    tag: "13.1.11"
+    sha: "599fc11cf9e71f326f12b7626de3e878c9e40d366dcfb56cb65725a153efab80"
   admin:
     existingSecret: "grafana-admin-credentials" # ✅ 使用预先创建的 Secret
     userKey: ""              # ✅ 显式设置为空，覆盖默认值
@@ -13,6 +19,12 @@ grafana:
   #    grafana_folder 注解分文件夹（sidecar 写入 /tmp/dashboards/<注解值>/）
   #  - annotations.grafana_folder: chart 自带的内置面板统一归档，避免污染顶层
   sidecar:
+    # 2026-12-07：chart 默认 k8s-sidecar 2.8.1 带 certifi CVE-2026-144304（Critical），2.14.3 已修。
+    # 2.9 起改用 ENTRYPOINT，chart 只靠 env 配 sidecar、不设 command，不受影响。与 oracle 的
+    # loki-sc-rules（cloud/oracle/values/loki.yaml）同版本。
+    image:
+      tag: "2.14.3"
+      sha: "52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880"
     # 2026-08-10：两个 sidecar 此前都没有 resources（KRR 报告里的 "unset" 行）。
     # 本块对 dashboards + datasources **同时**生效（helm template 实证命中 2 处）。
     # 实测 7d 峰值 dashboard 98Mi / datasource 91Mi，CPU p95 ≤4m。

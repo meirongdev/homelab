@@ -146,7 +146,8 @@ spec:
               # 停在 3.3.2-r4，带 CVE-2026-31789(Critical，需 ≥3.3.7-r0)，长期把
               # TrivyImageCriticalVulnerabilities 顶成 firing。8.21.0 实测为 3.5.7-r0。
               # 仍是 alpine/BusyBox 基底，上面 find -size 的 POSIX 写法不受影响。
-              image: docker.io/curlimages/curl:8.21.0
+              # 2026-12-07 → 8.23.0（钉多架构 digest）：8.21.0 的 brotli-libs 带 CVE-2026-111497。
+              image: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
               command: ["sh", "/scripts/ingest.sh"]
               envFrom:
                 - configMapRef:

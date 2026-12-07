@@ -114,9 +114,12 @@ resultsCache:
   # allocatedMemory: 256  # MB
 
 # k8s-sidecar 版本 — 覆盖 chart 默认值 (2.5.0)，修复 CVE-2026-31789
+# 2026-12-07 2.8.1 → 2.14.3：2.8.1 的 certifi 带 CVE-2026-144304（Critical）。钉多架构 index digest
+# （设了 sha 就按 digest 渲染，tag 只作标注）。与 homelab Grafana 的 sidecar 同版本。
 sidecar:
   image:
-    tag: 2.8.1
+    tag: 2.14.3
+    sha: 52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880
   # 2026-08-24: chart 默认 `resources: {}`，于是 loki-0 里的 loki-sc-rules 容器
   # 一直裸奔 —— 实测常驻 ~85Mi / 峰值 101Mi 对调度器完全隐身（oracle 内存 requests
   # 已 73%），且无 limit 可以无限涨。

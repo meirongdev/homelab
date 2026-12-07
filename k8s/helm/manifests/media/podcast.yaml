@@ -43,8 +43,9 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: nginx
-          # nginx:stable-alpine multi-arch index @ 2026-08-16
-          image: nginx@sha256:97d490c12ba55b4946b01546d1c3ed324e8d41ab1c9fcb2a616aa470620e5b46
+          # nginx:stable-alpine（1.30.8）multi-arch index @ 2026-12-07：1.30.4 带 4 条 nginx Critical
+          # （修在 1.30.7-r0）+ brotli-libs CVE-2026-111497，本地 Trivy 0.72.0 复扫为 0。
+          image: docker.io/library/nginx@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
           ports:
             - containerPort: 80
               name: http
