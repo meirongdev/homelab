@@ -76,7 +76,7 @@ TF state `terraform-state.md`（走 `just tf`）。出事先查 [runbooks/](runb
   轻量无状态 → oracle）。⚠️ 两边都不宽裕，requests 按实测填，别照搬上游。
 - 新服务的硬性要求（错了通常静默失效）：arm64 先确认镜像有 `linux/arm64` 并钉**多架构 index digest** ·
   同 ns 后端**不需要** ReferenceGrant（真跨 ns 才要，写 `v1beta1`）· 可写 PVC 一律 `local-path` ·
-  要 apps-pg 的库：凭据走 Vault 动态凭据（`vault/terraform/database.tf` 加 role/消费方 + `VaultDynamicSecret`，Secret 打 `reloader.stakater.com/watch` 标签；☠️ 登录 token TTL 必须 ≥ 凭据 TTL，否则凭据随 token 过期被吊销），别往 KV 写口令 ·
+  要 apps-pg 的库：凭据走 Vault 动态凭据（`vault/terraform/database.tf` 加 role/消费方 + `VaultDynamicSecret` 及同文件的 `eso-token-<sa>` Role，Secret 打 `reloader.stakater.com/watch` 标签；☠️ 登录 token TTL 必须 ≥ 凭据 TTL，否则凭据随 token 过期被吊销），别往 KV 写口令 ·
   oracle 密钥放 `secret/oracle-k3s/<service>` · 非核心挂 `priorityClassName: bulk`。
 - ⚠️ **判断内存余量看 `free -m` 的 available 或 `rssBytes`，别信 `kubectl top node`**（requests 只是申报）。
   → [k8s-qos-resource-management.md](reference/k8s-qos-resource-management.md)
@@ -108,7 +108,8 @@ TF state `terraform-state.md`（走 `just tf`）。出事先查 [runbooks/](runb
 `Namespace` 会连带删光同 ns 下别的应用的数据（PVC 的 `Prune=false` 拦不住）。反过来，退役服务时 PVC 不会自动删，得手工清。
 
 `check-manifests.py` 强制 **H1** Namespace/CRD 独占文件 · **H2** Application 的 path/values 与 destination 同集群 ·
-**H3** ReferenceGrant 用 `v1beta1` · **H4** 新增 PVC 必须有备份归属 · **H5** Namespace 显式写 PSA 等级。
+**H3** ReferenceGrant 用 `v1beta1` · **H4** 新增 PVC 必须有备份归属 · **H5** Namespace 显式写 PSA 等级 ·
+**H6** ESO 引用的 SA 同文件带 `eso-token-<sa>` Role（ESO 已不能给任意 SA 签 token）。
 `check-embedded-scripts.py` 的 **E1**：改了 ConfigMap 内嵌脚本的 `.py` 源，要在 `k8s/helm/` 跑 `just gen-embedded-scripts`。
 细节与静态查不出的那几类 → [manifest-safety-checks.md](reference/manifest-safety-checks.md)；
 搬有状态服务照 [stateful-service-cross-cluster-migration.md](runbooks/stateful-service-cross-cluster-migration.md)。

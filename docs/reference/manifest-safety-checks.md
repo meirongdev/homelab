@@ -3,7 +3,7 @@
 > Last updated: 2026-12-07
 > Status: 生效事实
 > Scope: CI 强制的仓库规则，本文是 source of truth。四个检查器：
-> `scripts/check-manifests.py` 的 **H1-H5**（清单结构）、
+> `scripts/check-manifests.py` 的 **H1-H6**（清单结构）、
 > `scripts/check-version-pairs.py` 的 **V1-V4**（版本配对）、
 > `scripts/check-embedded-scripts.py` 的 **E1**（内嵌脚本一致性）与
 > `scripts/render-manifests.py` 的**渲染检查**。
@@ -103,6 +103,18 @@
 - 收紧前先问准入（会列出现存违规 Pod）：
   `kubectl --context <ctx> label ns <ns> pod-security.kubernetes.io/enforce=restricted --overwrite --dry-run=server`
   ⚠️ 只评估当下存在的 Pod：周期性 Job（trivy 的 node-collector 要 hostPath）不在场，dry-run 干净 ≠ 收紧安全。
+
+### H6：ESO 引用的每个 ServiceAccount，同文件必须有授权 ESO 给它签 token 的 Role + RoleBinding
+
+- 判据：GitOps 树里的 ESO 对象（`SecretStore` / `ClusterSecretStore` / `generators.external-secrets.io` 的各类 generator）
+  只要出现 `serviceAccountRef`，**同一个文件**里就必须有一个 `Role`（`serviceaccounts/token` 的 `create`，`resourceNames`
+  含该 SA）和一个把它绑给 `external-secrets/external-secrets` 的 `RoleBinding`。照抄现有文件末尾的 `eso-token-<sa>` 那一对。
+  `ClusterSecretStore` 的 `serviceAccountRef` 必须写 `namespace`，否则会落到各 ExternalSecret 自己的 ns，静态上没法逐个授权。
+- 为什么：2026-12-07 起两集群 ESO 的 `rbac.serviceAccountTokenCreate: false`（values 里有注释）。chart 自带的那条规则不带
+  `resourceNames`，ESO 能给任意 SA 签 token，包括 `kube-system` 下等价 cluster-admin 的 SA。关掉后授权只能逐个给，
+  而漏给**不会在部署当下失败**：已有 Secret 照常可用，到下一次刷新领 token 才被拒，与
+  [2026-12-02 动态凭据被吊销](../records/2026-12-02-vault-dynamic-creds-revoked-by-token-ttl.md)同一形状。
+- 放同一文件是刻意的：删服务、改 SA 名时授权跟着走，不会留下没人用的授权或缺授权。
 
 ### V1：同一 chart 出现在多个 Application 里必须同版本
 
@@ -240,7 +252,7 @@ terraform -chdir=<root> providers lock -platform=linux_amd64 -platform=darwin_ar
 
 ```bash
 # 仓库根目录
-uv run --with pyyaml python scripts/check-manifests.py             # H1-H5（--list 看规则与出处）
+uv run --with pyyaml python scripts/check-manifests.py             # H1-H6（--list 看规则与出处）
 uv run --with pyyaml python scripts/check-version-pairs.py         # V1-V4（--list 同上）
 uv run --with pyyaml python scripts/check-embedded-scripts.py      # E1（--write 修复 = cd k8s/helm && just gen-embedded-scripts）
 uv run --with pyyaml python scripts/render-manifests.py            # 渲染检查（需 kubectl/helm/kubeconform + 联网）

@@ -354,3 +354,59 @@ spec:
             - name: sql
               configMap:
                 name: blog-stats-rollup-sql
+---
+# ESO 给 `vault-db-blogstats-rollup` 签 token（拿去换 Vault 凭据）只靠这一对 Role/RoleBinding：ESO chart 那条
+# 全集群 `serviceaccounts/token` create 已关（rbac.serviceAccountTokenCreate: false，2026-12-07，
+# K3s 身份方案 P1 ③）。删 / 改名这个 SA 时一起改；check-manifests 的 H6 守着这层对应。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eso-token-vault-db-blogstats-rollup
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["vault-db-blogstats-rollup"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eso-token-vault-db-blogstats-rollup
+  namespace: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: eso-token-vault-db-blogstats-rollup
+subjects:
+  - kind: ServiceAccount
+    name: external-secrets
+    namespace: external-secrets
+---
+# ESO 给 `vault-db-grafana` 签 token（拿去换 Vault 凭据）只靠这一对 Role/RoleBinding：ESO chart 那条
+# 全集群 `serviceaccounts/token` create 已关（rbac.serviceAccountTokenCreate: false，2026-12-07，
+# K3s 身份方案 P1 ③）。删 / 改名这个 SA 时一起改；check-manifests 的 H6 守着这层对应。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eso-token-vault-db-grafana
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["vault-db-grafana"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eso-token-vault-db-grafana
+  namespace: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: eso-token-vault-db-grafana
+subjects:
+  - kind: ServiceAccount
+    name: external-secrets
+    namespace: external-secrets

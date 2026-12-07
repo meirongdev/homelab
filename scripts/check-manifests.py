@@ -7,6 +7,7 @@
     H3  ReferenceGrant 必须声明 v1beta1   ← 声明集群未提供的版本会炸掉整个 App
     H4  清单里的 PVC 必须有备份归属        ← 备份脚本是显式白名单，漏了静默无声
     H5  Namespace 必须显式声明 PSA 等级    ← 漏写 = 静默吃内置默认 privileged，且无 warn/audit
+    H6  ESO 引用的 SA 同文件必须有签 token 的 Role ← 漏了到下一次刷新凭据才失败（12-02 同形状）
 
 设计原则（与 check-docs.py 同）: **本脚本能查的，和
 docs/reference/manifest-safety-checks.md 写的规则必须一一对应。**
@@ -116,6 +117,16 @@ REFERENCEGRANT_APIVERSION = "gateway.networking.k8s.io/v1beta1"
 # 三个等级都算「显式声明」——privileged 是显式豁免，写出来就有人能审。
 PSA_ENFORCE_LABEL = "pod-security.kubernetes.io/enforce"
 PSA_LEVELS = {"privileged", "baseline", "restricted"}
+
+# ── H6 ────────────────────────────────────────────────────────────────────
+# 2026-12-07 起两集群 ESO chart 的 `rbac.serviceAccountTokenCreate: false`（K3s 身份方案 P1 ③）：
+# 那条全集群规则让 ESO 能给**任意** SA 签 token，包括 kube-system 下等价 cluster-admin 的 SA。
+# 关掉之后，每个被 ESO 引用的 SA（SecretStore / ClusterSecretStore / generator 里的 serviceAccountRef）
+# 都要一对 Role（serviceaccounts/token create，resourceNames 写死该 SA）+ RoleBinding（绑 ESO controller）。
+# 漏了**不会在部署当下显眼地失败**：已有 Secret 照常可用，直到下一次刷新领 token 被拒——
+# 与 2026-12-02 动态凭据随 token 过期被吊销同一形状（docs/records/2026-12-02-vault-dynamic-creds-revoked-by-token-ttl.md）。
+# 所以把对应关系钉在**同一个文件**里：删 / 改名 SA 时 Role 跟着走。
+ESO_CONTROLLER_SA = ("external-secrets", "external-secrets")  # (namespace, name)
 
 # ── H4 ────────────────────────────────────────────────────────────────────
 # 清单树 → 负责备份它的 overlay。
@@ -288,6 +299,57 @@ def check_h3(p, docs):
             )
 
 
+def _sa_refs(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == "serviceAccountRef" and isinstance(v, dict):
+                yield v
+            else:
+                yield from _sa_refs(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _sa_refs(v)
+
+
+def check_h6(p, docs):
+    """H6 —— ESO 对象引用的每个 serviceAccountRef，同文件必须有 Role + RoleBinding 授权 ESO 给它签 token。"""
+    need = []
+    for d in docs:
+        if "external-secrets.io" not in str(d.get("apiVersion", "")):
+            continue
+        meta = d.get("metadata") or {}
+        for ref in _sa_refs(d.get("spec") or {}):
+            need.append((ref.get("namespace") or meta.get("namespace"), ref.get("name"),
+                         f"{d.get('kind')} `{meta.get('name')}`"))
+    if not need:
+        return
+    allowed = {}  # (ns, role) -> 允许签 token 的 SA 名
+    bound = set()  # 绑给 ESO controller 的 (ns, role)
+    for d in docs:
+        meta = d.get("metadata") or {}
+        key = (meta.get("namespace"), meta.get("name"))
+        if d.get("kind") == "Role":
+            names = set()
+            for r in d.get("rules") or []:
+                if "serviceaccounts/token" in (r.get("resources") or []) and "create" in (r.get("verbs") or []):
+                    names |= set(r.get("resourceNames") or [])
+            allowed[key] = names
+        elif d.get("kind") == "RoleBinding" and (d.get("roleRef") or {}).get("kind") == "Role":
+            if any(s.get("kind") == "ServiceAccount" and (s.get("namespace"), s.get("name")) == ESO_CONTROLLER_SA
+                   for s in d.get("subjects") or []):
+                bound.add((meta.get("namespace"), d["roleRef"].get("name")))
+    for ns, sa, owner in need:
+        if ns is None and owner.startswith("ClusterSecretStore"):
+            fail("H6", p, f"{owner} 的 serviceAccountRef `{sa}` 没写 namespace——会落到各 ExternalSecret 自己的 ns，"
+                          f"静态上无法逐个授权。写明 namespace。")
+            continue
+        if not any(k[0] == ns and sa in names and k in bound for k, names in allowed.items()):
+            fail("H6", p, f"{owner} 引用 SA `{ns or '<kustomize ns>'}/{sa}`，同文件里却没有授权 ESO 给它签 token 的"
+                          f" Role（serviceaccounts/token create，resourceNames 含 `{sa}`）+ 绑给"
+                          f" `{ESO_CONTROLLER_SA[0]}/{ESO_CONTROLLER_SA[1]}` 的 RoleBinding。部署当下不报错，"
+                          f"到下一次刷新凭据才失败。照抄同类文件末尾的 `eso-token-<sa>` 那一对。")
+
+
 def check_h5(p, docs):
     """H5 —— Namespace 必须显式声明 PSA enforce 等级。"""
     for d in docs:
@@ -366,6 +428,7 @@ RULES = [
     ("H3", "ReferenceGrant 必须 v1beta1", "v1beta1 仍是 CRD 的 storage 版本；声明集群未提供的版本会让整个 App ComparisonError 不可用"),
     ("H4", "PVC 必须有备份归属", "备份脚本是显式白名单；trends-data 曾因此静默未备份 2 个月（45MB）"),
     ("H5", "Namespace 必须显式声明 PSA 等级", "漏写不是没定级，是静默吃内置默认 privileged；zitadel ns 就这样敞了一个多月（2026-07-06→08-10）"),
+    ("H6", "ESO 引用的 SA 同文件必须有签 token 的 Role + RoleBinding", "2026-12-07 关掉 ESO 的全集群 token 签发后，漏授权要到下一次刷新凭据才失败——与 2026-12-02 动态凭据被吊销同形状"),
 ]
 
 
@@ -387,11 +450,12 @@ def main():
         check_h2(p, docs)
         check_h3(p, docs)
         check_h5(p, docs)
+        check_h6(p, docs)
     check_h4()
 
     total = sum(len(v) for v in violations.values())
     if not total:
-        print("✅ 清单安全检查通过（H1-H5）")
+        print("✅ 清单安全检查通过（H1-H6）")
         print("   注意：结构合规 ≠ 行为正确。值写错层级、改了不生效这类问题只能实测。")
         return 0
 
