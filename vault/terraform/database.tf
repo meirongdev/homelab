@@ -42,7 +42,7 @@ locals {
     "litellm"        = "litellm"
     "multica"        = "multica"
     "nakama"         = "nakama"
-    "exam"           = "exam" # exam-website（2026-12-07），从一开始就只有动态凭据，属主组 NOLOGIN
+    "exam"           = "exam"          # exam-website（2026-12-07），从一开始就只有动态凭据，属主组 NOLOGIN
     "backup-homelab" = "backup_reader" # NOLOGIN，pg_read_all_data + 各租户库 CONNECT
   }
 
