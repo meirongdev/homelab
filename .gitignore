@@ -93,3 +93,7 @@ __pycache__/
 
 # Login users that are real names of family members (public repo): see macbook/ansible/inventory.yaml `family`
 macbook/ansible/host_vars/
+
+# 本地专用：还没修好的安全发现明细（凭据在哪台机器、可疑 key 的指纹、具体提权链）。仓库是公开的，
+# plans 里只写概括，细节放这里；修好后以「已处理」的形式写进公开文档，随对应 plan 一起删。
+.private/

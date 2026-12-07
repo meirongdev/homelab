@@ -152,10 +152,8 @@
 
 ## 8. 阶段 F：人员 kubectl 改走 ZITADEL OIDC
 
-- 先立 ADR，结构同 [vault-human-access-oidc](../decisions/vault-human-access-oidc.md)：apiserver 用结构化认证配置
-  （`--kube-apiserver-arg=authentication-config=…`）接 ZITADEL，Mac 上用 kubelogin，ZITADEL 角色映射到 ClusterRoleBinding。
-- ☠️ break-glass：现有 admin kubeconfig 移出日常机器、离线保存。ZITADEL 在 oracle 上，oracle 或 ZITADEL 挂掉时 OIDC 登录也跟着挂。
-- 两个集群都要改 apiserver 参数、重启 k3s。
+已展开为独立方案 [K3s 身份与权限](2026-12-07-k8s-identity-and-access.md)（人员 OIDC、RBAC 模型、agent 身份、审计、准入、break-glass），
+这里不再重复。
 
 ## 9. 阶段 G：零散项（互不依赖）
 
@@ -163,7 +161,7 @@
 |---|---|---|
 | trends 的 GitHub PAT | GitHub App + ESO `GithubAccessToken` 生成器，每次领 1h 的 installation token | 你在 GitHub 上建 App；一个 installation 的额度起步约 5000 次/h，现在用多个 PAT 轮询就是为了凑额度，先看实际用量 |
 | OCI Terraform 的 API 签名私钥 | `oci session authenticate` 领会话 token（1h，最长可刷新到 24h），provider 配 `auth = "SecurityToken"` | 每次跑 Terraform 前要浏览器登录 |
-| multica-agent 只读 kubeconfig 的旧式 SA token | playbook 下发时用 TokenRequest 领有时效的 token | 要定期重跑 playbook |
+| multica-agent 只读 kubeconfig 的旧式 SA token | 移交 [K3s 身份与权限](2026-12-07-k8s-identity-and-access.md) P3：改用 ZITADEL 服务用户换 1h token | — |
 | Tailscale 入网 key | 现在是 `tailscale/terraform` 里的 3 个 `tailscale_tailnet_key` 资源（一次性、90 天），值存在 state 里，用过一次就成了废资源。改为 `just setup-tailscale` 用时经 Tailscale OAuth client 现签一枚（带 tag、一次性、几分钟过期），Terraform 只留 ACL / DNS。2026-12-04 已先把 key 移出 argv（环境变量 + `--auth-key=file:`） | OAuth client 要有 `auth_keys` 写权限和对应 tag 的所有权；这枚 client secret 本身是长期凭据，放 Vault |
 | Proxmox `root@pam` 口令 | 即 ROADMAP #16 ①，不在这里重复 | — |
 | apps-pg 超管口令 | Vault static role 定期轮换。ADR 否掉 static role 的理由是应用会遇到认证空窗，超管没有在线使用方，这条理由不成立 | 先确认 Vault 不在时的 break-glass 路径（pod 内本地 socket 登录） |
