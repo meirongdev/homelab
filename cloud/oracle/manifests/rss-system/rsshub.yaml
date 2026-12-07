@@ -21,7 +21,9 @@ spec:
           # 2026-10-11 digest 刷新（原 sha256:2580aabb…）。动因：旧 digest 带 vm2 CVE-2026-100721
           # Critical；新 digest 实测 vm2 升至 3.12.2（修复版本），多架构 index digest（amd64 + arm64）
           # 本地 Trivy 扫描验证 Critical 为 0。
-          image: diygod/rsshub@sha256:0b6576b501f8562def759bc76c5829a030409a099960cbe492a88d99ac9973e4  # 当前 :latest 的多架构 index digest（amd64 + arm64）
+          # 2026-12-07 再刷新到当日 :latest 的多架构 index digest：清掉 cross-spawn / libbrotli1 两条
+          # Critical（本地 Trivy 0.72.0 按 digest 复扫为 0）。
+          image: docker.io/diygod/rsshub@sha256:764fd933dc5ab5fa45e71cf74205de58d06c70a9b60b6018a4b233fcbca72bea
           ports:
             - containerPort: 1200
               name: http
@@ -32,7 +34,12 @@ spec:
               value: redis
             - name: REDIS_URL
               value: redis://rsshub-redis:6379/
-            - name: PUPPETEER_WS_ENDPOINT
+            # ☠️ 用 CDP，不用 PUPPETEER_WS_ENDPOINT。rsshub 现在的浏览器客户端是 patchright（Playwright
+            # 分支），PUPPETEER_WS_ENDPOINT 只是 PLAYWRIGHT_WS_ENDPOINT 的后备，走的是 Playwright 自己的
+            # connect 协议 —— 对 browserless 根路径实测报 `Cannot find object`，即此前要浏览器的路由
+            # 一直是坏的。CDP（connectOverCDP）不要求两边 Playwright 版本对齐，2026-12-07 本地用
+            # 本 digest 的 rsshub + 下面的 browserless v2 实测连通、开页正常。
+            - name: PLAYWRIGHT_CDP_ENDPOINT
               value: ws://rsshub-browserless:3000
           resources:
             requests:
@@ -134,17 +141,21 @@ spec:
       priorityClassName: bulk
       containers:
         - name: browserless
-          image: browserless/chrome@sha256:57d19e414d9fe4ae9d2ab12ba768c97f38d51246c5b31af55a009205c136012f  # 当前运行 digest 固定（原 :latest）
+          # 2026-12-07 browserless/chrome（v1，2024-02 起停更，116 条 Critical：linux-libc-dev、vm2、
+          # go-getter 等）→ 官方后继 ghcr.io/browserless/chromium v2.65.0 的多架构 index digest，
+          # 本地 Trivy 0.72.0 按 digest 复扫为 0。v2 把 MAX_CONCURRENT_SESSIONS 改名为 CONCURRENT；
+          # 不设 TOKEN = 不鉴权（只有 ClusterIP，同 v1）。空载实测约 324Mi（v1 约 90Mi），requests 跟着上调。
+          image: ghcr.io/browserless/chromium@sha256:784631e25cb9648655e7d559c22be917e7e849db496b0f1761520522be2a9208
           ports:
             - containerPort: 3000
               name: http
           env:
-            - name: MAX_CONCURRENT_SESSIONS
+            - name: CONCURRENT
               value: "10"
           resources:
             requests:
               cpu: 25m
-              memory: 256Mi
+              memory: 384Mi
             limits:
               cpu: 1000m
               memory: 1Gi

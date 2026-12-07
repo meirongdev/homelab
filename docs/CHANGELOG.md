@@ -184,6 +184,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-07 | **readlist 孤儿行 12 → 0，`ReadlistOrphanRowsHigh` 恢复**：不是 id 漂移，是 calibre-web 之外删书（calibredb 不清 app.db）留下的已读 / 下载记录。11 本书现库都没有同一本的新 id，删行前备份 app.db；告警文案改成真实成因与处置 |
 | 2026-12-07 | **exam-website 上 homelab**（`exam.meirong.dev`，`personal-services`）：Garage 的第一个消费方。库是 apps-pg 新租户 `exam`，只走 Vault 动态凭据（属主组 NOLOGIN）；夜备加 `pg_dump exam`；清单从应用仓库的参照复制，镜像钉多架构 index digest；homepage 与 Uptime Kuma 各加一条
 | 2026-12-07 | **两集群一批镜像升到已修复的多架构 digest**：podcast 的 nginx 1.30.8、curl 8.23.0、krr v1.31.3、Grafana 13.1.11、k8s-sidecar 2.14.3、opencost-ui 1.121.5、scalar 0.6.36、xiaogpt 11-20 版（34→6）。候选都先用 Trivy 0.72.0 + 集群 ignore 文件本地扫过 |
+| 2026-12-07 | **rsshub 的 browserless 换成 v2，浏览器路由恢复**：browserless/chrome 2024-02 停更、116 条 Critical，换官方后继 ghcr.io/browserless/chromium。rsshub 已改用 patchright，原 PUPPETEER_WS_ENDPOINT 走 Playwright 协议连 v1 必失败，改用 PLAYWRIGHT_CDP_ENDPOINT，本地实测连通 |
 
 ### 审计与清理（历史）
 

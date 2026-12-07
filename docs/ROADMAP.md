@@ -76,15 +76,6 @@
   Open Notebook + oracle calibre **四处一起回退**，外加虚拟 key 白名单，见
   [litellm-gateway.md](reference/litellm-gateway.md) 坑 A。
 
-- **oracle-k3s：1 个 Docker Hub 镜像仍未被 Trivy 扫过**（`rsshub-browserless`，扫描 Job 因匿名
-  拉取配额 FATAL）。**失败的扫描不会自动重试**，配额恢复后须人工推一次
-  `kubectl --context oracle-k3s -n trivy-system rollout restart deploy/trivy-operator`。
-  ⚠️ 在此之前 `TrivyCriticalCVE` 读到的「没有」不覆盖这个镜像（告警只看现存
-  报告，缺报告按 0 计入）。根治办法（给扫描 Job 配 Docker Hub 认证）已评估但刻意没做。
-  ⚠️ 2026-11-06 补充：配额已不是卡点。放宽 `scanJobTimeout` 后它拉完了镜像（949 MiB），死在
-  Trivy 自己的 5m `--timeout`（静默失败 ⑥ 的里层），`trivy.timeout` 已调到 15m，部署后看它能否回填。
-  → [reference/trivy-cve-ops.md](reference/trivy-cve-ops.md)
-
 - **trivy-operator 的报告 TTL 删除器只对 `VulnerabilityReport` 生效，成因未查**。
   0 副本 ReplicaSet 上的三类报告都永不重扫，但只有漏洞报告会被 TTL 删掉（实测 oracle：VR 最老一份
   恰好压在 24h 边界；CA 带 `report-ttl: 24h0m0s` 注解却过期 43 天照挂，111 份里含最老
