@@ -42,7 +42,7 @@
 | PostgreSQL (`apps-pg`, CNPG 共享应用库) | oracle-k3s | `databases` | Internal only | 当前租户只有 miniflux。加库见 [决策](../decisions/shared-postgres-platform.md) |
 | PostgreSQL (`zitadel-pg`, CNPG) | oracle-k3s | `zitadel` | Internal only | 身份面**刻意独立**，不并入 `apps-pg` |
 | PostgreSQL (`apps-pg`, 共享应用库) | homelab | `databases` | Internal only | ☠️ 与 oracle 那个**同名同角色但形态不同**，见备忘 |
-| Garage (S3 对象存储) | homelab | `garage` | Internal only | `garage.garage.svc:3900`，单实例、钉控制面 `k8s-node`、无版本控制，restic 是唯一安全网；开桶 / 恢复见 [runbook](../runbooks/garage-s3.md) |
+| Garage (S3 对象存储) | homelab | `garage` | Internal only | `garage.garage.svc:3900`，单实例、钉控制面 `k8s-node`、无版本控制，restic 是唯一安全网；自带管理 UI 但不对外（不接 OIDC，只经 port-forward + 临时 token）；开桶 / 恢复 / 开 UI 见 [runbook](../runbooks/garage-s3.md) |
 
 ## 集群外托管的 meirong.dev 站点
 

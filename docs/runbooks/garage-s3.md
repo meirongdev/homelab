@@ -3,7 +3,7 @@
 > Last updated: 2026-12-07
 >
 > **触发条件**：① 首次部署 Garage（或 PVC 丢失后重建）；② 给新应用开桶和 key；③ 怀疑备份没覆盖到
-> Garage；④ Garage 起不来 / 元数据库损坏 / 数据卷丢失，需要从快照或 restic 恢复。
+> Garage；④ Garage 起不来 / 元数据库损坏 / 数据卷丢失，需要从快照或 restic 恢复；⑤ 要用管理 UI 看一眼。
 > **成功判定**：`kubectl --context k3s-homelab -n garage rollout status deploy/garage` 完成（Ready 就是
 > `/health` 200，即 layout 已生效）；第 3 步的冒烟测试 PUT/GET/DELETE 都对；夜备日志里有
 > `[backup]   garage snapshot fresh: <时间戳>`，且没有任何 `[warn] garage` 行。
@@ -187,6 +187,26 @@ kubectl --context k3s-homelab -n garage exec deploy/garage -- /garage bucket lis
 
 再跑第 3 步的冒烟测试。快照之后才写进去的对象会丢（RPO = 距上一份快照的时间）；
 它们的数据块可能还在 `data/` 里但没有元数据引用，Garage 的后台任务会当作孤块回收。
+
+## 打开管理 UI（只经 port-forward）
+
+v2.6.0 自带 Web 管理界面「Garage Web Admin」，在管理端口 3903 的 `/ui/`，能看集群状态、桶和 key。它**不对外开放**，
+原因和各入口的鉴权方式见 [ADR](../decisions/self-hosted-s3-garage.md#鉴权面与管理-ui)。要用时在 Mac 上：
+
+```bash
+kubectl --context k3s-homelab -n garage port-forward svc/garage 3903:3903      # 前台挂着，用完 Ctrl-C
+# 另开一个终端：发一个 1 小时后失效的临时 token（-q 只打印 token），在 http://localhost:3903/ui/ 登录时粘贴
+kubectl --context k3s-homelab -n garage exec deploy/garage -- /garage admin-token create --expires-in 1h -q ui-tmp 2>/dev/null
+# 用完删掉，再确认只剩配置里的两个
+kubectl --context k3s-homelab -n garage exec deploy/garage -- /garage admin-token delete --yes ui-tmp
+kubectl --context k3s-homelab -n garage exec deploy/garage -- /garage admin-token list 2>/dev/null   # 只剩 admin_token、metrics_token 两行
+```
+
+- **别拿 Vault 里的 `admin_token` 登录**：UI 会把 token 存在浏览器里，而 `admin_token` 全权、永不过期。临时 token 到点就作废。
+- 临时 token 默认 scope 是 `*`，全权，能发 key、删桶。只想看的话，用 `--scope` 限成只读的那几个管理 API 函数
+  （函数名见 `admin-token create --help`）。
+- 忘了删的，过期后可以用 `admin-token delete-expired` 一次清掉。
+- 2026-12-07 线上实测过：临时 token 调 `/v2/GetClusterHealth` 返回 200，不带 token 返回 403，`delete --yes` 能删掉。
 
 ## 升级 Garage
 
