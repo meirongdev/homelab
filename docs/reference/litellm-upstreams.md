@@ -70,8 +70,41 @@ DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名�
 - ☠️ **`mac/*` 与 `studio/*` 的 `api_key: dummy` 能用，是 Mac 上一个开关的结果**：OMLX 0.7 起非回环监听必须配 key，
   现行配法是 key + `allow_unauthenticated_inference: true`。开关一丢就全部 401，而网关清单正确、ArgoCD Synced。
   → [omlx-inference-metrics.md 的「鉴权」](omlx-inference-metrics.md#鉴权omlx-07-起)
-- ⚠️ 网关里没有任何文生图模型：`studio/qwen-image-2.1` 2026-10-03 同日上线同日撤下，原因与当时的实现 →
+- 文生图只有 M2 一个上游，见下节。Studio 上的 `studio/qwen-image-2.1` 2026-10-03 同日上线同日撤下（抢对话的 GPU）→
   [decisions/studio-image-generation.md](../decisions/studio-image-generation.md)。
+
+## M2 文生图：`m2/flux.2-klein-4b`（mlx-serve，2026-12-07 起）
+
+M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studio 那次缺的前提。上游是 M2 上的
+[mlx-serve](https://github.com/ddalcu/mlx-serve)（`:11234`，第三方 brew tap），由 `cd macbook/ansible && just mlx-serve`
+管成 LaunchAgent `com.meirongdev.mlx-serve`；模型、内存账与基准在 [mlx-learning 仓的 serving 文档](https://github.com/meirongdev/mlx-learning/blob/main/docs/serving.md#mlx-serve-image-video-music)。
+
+| 项 | 现状 |
+|---|---|
+| 调用 | `POST /v1/images/generations`，`model: m2/flux.2-klein-4b`、`prompt`、`size`；`seed` / `steps` 放 `extra_body`。只回 `b64_json` |
+| 速度 | 512² 约 12s（2026-12-07 经网关同版本 Router 实测，含冷装载 12.7s）。上游同时只驻留一个模型、串行出图 |
+| 谁能调 | 只有三台 Mac 共用的 `LITELLM_VK`（白名单显式加的）。外发 key 不给：内容风险，且排队会超 Cloudflare 的 100s |
+| 网络 | mlx-serve 只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11234` 转发进来（mlx-learning 的 `make mlxserve-tailnet` 建，Tailscale 自己持久化），局域网用不了 |
+| 鉴权 | 自托管上游里唯一要真 key 的。Vault `secret/homelab/mlx-serve` → `api_key`，M2 上写进 `~/.mlx-serve/api-key`，网关经 ESO（`litellm-mlx-serve-secret`）拿同一把 |
+
+- ☠️ **mlx-serve 必须带 `--api-key-strict`**：它默认对回环免 key，而经 `tailscale serve` 转发进来的连接在它看来就是回环。
+  只配 key 不配 strict，整个 tailnet（ACL `*:*`）照样免 key。`just mlx-serve` 的验收在回环和 tailnet 上都断言无 key 401。
+- ☠️ **这条 deployment 的 `drop_params: true` 不能删**（12-07 在 pod 内用 1.103.1 复测）：LiteLLM 不认识这个模型名，
+  把 `response_format` 当成不支持的参数直接 400，连显式写 `b64_json` 也拒，而 OpenAI SDK 常这么写。代价是要 `url` 的客户端静默拿到 `b64_json`。
+- ⚠️ **轮换 key 两边要一起动**：改 Vault → ESO 刷新（≤1h）并重启 LiteLLM，同时在 M2 上重跑 `just mlx-serve`。只动一边就出图全 401。
+- ⚠️ 别再用 mlx-learning 的 `make mlxserve-start/stop`：start 会因端口被占退出，stop 只认它自己的 pid 文件，停不掉 LaunchAgent 的进程。
+- **M2 上有、网关没接的**：Qwen-Image-2.1-Turbo（中文字渲染唯一准的，但 mlx-serve 现在的 17G 天花板下预检要 ~18.8G，装不进；
+  当初的基准是在 20G 下测的）· ACE-Step 1.5 作曲（`/v1/audio/music-generations` 不是 OpenAI 接口，LiteLLM 没有对应路由）·
+  OMLX 上的 Ming-3.0-tts（还没评估）。
+
+```bash
+# 经 tailnet NodePort 出一张图（不经 Cloudflare，没有 100s 限制）；key 不进 argv
+curl -s http://100.94.186.7:31400/v1/images/generations \
+  --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"m2/flux.2-klein-4b","prompt":"a red fox in snow, watercolor","size":"1024x1024","seed":7}' \
+  | python3 -c 'import sys,json,base64; open("out.png","wb").write(base64.b64decode(json.load(sys.stdin)["data"][0]["b64_json"]))'
+```
 
 ## 看图：哪些上游认 image 输入（2026-12-06 实测）
 

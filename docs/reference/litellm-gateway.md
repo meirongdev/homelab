@@ -37,6 +37,7 @@
 | `studio/main` | Mac Studio 的 OMLX，当前是 Qwen4-35B-A3B（见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）。名字不带模型（2026-12-05 起）：Studio 换模型只改 deployment，白名单、aliases、客户端都不动 | 外发 key：无（同一份权重是裸别名的第 2 级）。内部 key：被改道到 `homelab/studio-first`，多了 DGX 兜底 |
 | `studio/qwen3.8-27b` | **兼容别名**（2026-12-05）：`studio/main` 的旧名，上游始终一致，外发 key 的客户端里还写着它。spend log 连续两周没有旧名调用再删，删时同步从各 key 白名单与 7 把内部 key 的 `aliases` 里拿掉 | 与上一行一致 |
 | OMLX 模型 ID 原文 ×3：`mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（embedding）、`mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（TTS）、`mlx-community__Qwen3-ASR-1.7B-8bit`（ASR）| M2 的 OMLX | 给 open-notebook：它的模型按名字绑在凭据上、改名要删了重建，所以网关按原名建别名（2026-11-11）。M2 上 2026-12-07 起只有这几个加一个未接入的 TTS，没有对话模型 |
+| `m2/flux.2-klein-4b` | 文生图（`/v1/images/generations`，2026-12-07 起）：M2 上的 mlx-serve，自托管上游里唯一要真 key 的。只进三台 Mac 共用的 `LITELLM_VK` 的白名单。用法、鉴权与没接的模型见 [litellm-upstreams.md](litellm-upstreams.md)「M2 文生图」 | 无（只有一个上游）|
 | `openrouter/*` | OpenRouter 全量透传 | 免费档不能当兜底（见 [litellm-upstreams.md](litellm-upstreams.md)「哪些模型能免费用」）|
 
 ## ☠️ 坑 A：虚拟 key 的模型白名单在 Postgres 里，git 完全管不到
@@ -250,7 +251,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | 消费方 | 用哪个别名 | 配置在哪 |
 |---|---|---|
 | 三台 Mac 的 Qwen Code 与 codex | 默认 `studio/main`（`LITELLM_VK` 带 `aliases`，Studio 首选、DGX 兜底），可指名 `dgx/main`。codex 默认仍是 ChatGPT 登录，经网关用 `codex -p litellm\|studio`（profile 里的推理档位对这些模型是空操作，见 [litellm-upstreams.md](litellm-upstreams.md)「推理档位经网关」）| `cd macbook/ansible && just llm-clients` 统一下发（2026-11-15 起；直连上游的旧 profile 已清掉，指名 M2 的 `mac` profile 2026-12-07 退役）|
-| 本机任意 OpenAI 兼容客户端 | `studio/main` | 读 `LITELLM_VK`；目前没有固定消费方 |
+| 本机任意 OpenAI 兼容客户端 | `studio/main`；出图 `m2/flux.2-klein-4b`（2026-12-07 起）| 读 `LITELLM_VK`；目前没有固定消费方，也还没有给 agent 配出图的工具 |
 | 家人的 MacBook Air（`mba-m1`）的 Qwen Code | 只有 `studio/main`，专用 key `key_alias=mba-m1`（带 `aliases`，Studio 首选、DGX 兜底；rpm 60、并发 8，不过期），2026-12-05 起。并发 12-06 从 2 提到 8：机主同时开几个 Qwen Code 会话，2 路时大部分请求 429。不拿三台共用的 `LITELLM_VK` | key 原文在 Vault `secret/homelab/llm-clients`（字段 `mba-m1`）；`cd macbook/ansible && just llm-clients mba-m1` 写进那台的 `~/.secrets.sh` |
 | k8sgpt（默认 `--backend openai`，唯一的后端）| `studio/main`（`LITELLM_VK`，改道 Studio → DGX）| `~/Library/Application Support/k8sgpt/k8sgpt.yaml`（本机）。⚠️ k8sgpt 实际按 2048 token 截断（无视 `maxtokens: 4096`），思维链模型想太久就 explain 为空（网关记 `success`、`completion_tokens=2048`，10 月 DGX 那次就是）。网关上没有关思考的别名可退：Studio 的 Qwen4-35B-A3B 实测一条 explain 连思考约 400 token，够用；换模型后 explain 变空，先查 spend log 是不是顶到 2048 |
 | oracle 上的 calibre 元数据作业 | `studio/main`（2026-12-05 起；经 `litellm-external` NodePort；key 带 `aliases`，Studio 首选、DGX 兜底）。⚠️ 护栏没在 Studio 的 Qwen4-35B-A3B（12-05 起）上复验过，下次跑先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |

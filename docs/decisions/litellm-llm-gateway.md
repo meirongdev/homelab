@@ -64,6 +64,10 @@
 >   另起的 mlx-serve 只跑图像 / 音乐生成，未接入网关）。两个降级组去掉第 3 级 M2，回到两级（DGX ↔ Studio，按调用方分首选不变）；
 >   `mac/ornith`、`mac/ornith-fast` 与对话模型原名别名删除，不留兼容（没有可指向的模型）。代价：DGX 和 Studio 同时不可用时
 >   对话请求直接失败；不再有关思考的别名，k8sgpt 改用 `studio/main`（实测思考长度在它的 2048 截断之内）。
+> 修订: 2026-12-07（二）：M2 的 mlx-serve 接进网关，文生图 `m2/flux.2-klein-4b`（用户决定）。M2 不跑对话，
+>   10 月 Studio 出图撤下的原因（抢对话的 GPU）在这里不成立。这是第一个要真 key 的自托管上游：mlx-serve 只听回环、
+>   经 `tailscale serve` 转发，回环默认免 key，所以开了 strict；key 在 Vault，M2 与网关各取一份。只进 `LITELLM_VK` 的白名单，
+>   外发 key 不给。没接：Qwen-Image-2.1-Turbo（现有内存天花板下装不进）、ACE-Step 作曲（不是 OpenAI 接口）。
 
 ## Context
 
