@@ -176,18 +176,26 @@ spec:
         # ⚠️ Threshold from the 2026-08-05/06 measured baseline: **3 orphans out of 63
         # reading rows**. >10 is a clear step change, but re-tune once there is a week of
         # data rather than treating 10 as derived from anything.
+        # 2026-12-07: the only real firing so far (11-27 → 12-07, 12 rows) was NOT id drift.
+        # Books deleted outside calibre-web (calibredb remove / cleanup-duplicates.py) leave
+        # their app.db rows behind — calibredb only cleans metadata.db. All 12 rows pointed at
+        # deleted books with no surviving copy; they were deleted (backup
+        # /config/app.db.bak-20261207-readlist-orphans) and the baseline is now 0.
         - alert: ReadlistOrphanRowsHigh
           expr: readlist_orphan_rows > 10
           for: 1h
           labels:
             severity: warning
           annotations:
-            summary: "readlist: {{ $value }} 行阅读状态 join 不上书目（book id 漂移）"
+            summary: "readlist: {{ $value }} 行阅读状态 join 不上书目（删过书或 book id 漂移）"
             description: >-
-              readlist_orphan_rows = {{ $value }}，基线是 3（全库阅读状态约 63 行）。
-              calibre 的 book id 发生漂移，阅读状态与书目对不上 → to-read-next /
-              read-and-loved 会失真而不会报错。核对 CALIBRE_USER_ID 与最近一次
-              calibre 元数据导入（`calibre-metadata` App 的 enrich Job）。
+              readlist_orphan_rows = {{ $value }}（2026-12-07 清理后基线 0）：calibre-web
+              app.db 里库主人的已读 / 书架 / 下载记录，指向 metadata.db 已不存在的 book id。
+              常见原因是在 calibre-web 之外删了书（calibredb remove、去重脚本），calibredb
+              不清 app.db；先用旧 metadata.db（restic 或 ~/.local/share/calibre-cleanup）
+              对出书名，现库没有同一本的新 id 就删掉这几行（book_read_link /
+              book_shelf_link / downloads，user_id 取 CALIBRE_USER_ID），删前备份 app.db。
+              若是重导元数据改写了 id，to-read-next / read-and-loved 会失真，要把行改指新 id。
 
         # (3c) The COMMUNITY dimension has no evidence at all. Unlike D/P (no production
         # data source until LLM labelling ships), C has one — HN Algolia — and `timeless`,
