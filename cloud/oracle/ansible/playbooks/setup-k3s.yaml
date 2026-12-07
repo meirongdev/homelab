@@ -570,6 +570,8 @@
       ansible.builtin.copy:
         dest: /etc/rancher/k3s/config.yaml
         mode: '0644'
+        # apiserver 的 OIDC 认证、审计日志、Secret 静态加密在 /etc/rancher/k3s/config.yaml.d/ 的 drop-in 里，
+        # 由 playbooks/apiserver-identity.yaml 管（-e activate=true 才放），不写进本文件。
         content: |
           # 600：节点上的 admin kubeconfig 只给 root（2026-12-07 从 644 收紧，此前节点上任何本地用户都能读）。
           # 节点上用 `sudo k3s kubectl`；本机 kubeconfig 由 fetch-kubeconfig.yaml 以 become 读取，不受影响。

@@ -245,10 +245,41 @@ Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，po
 | 段 | 内容 | 前提 | 代价 |
 |---|---|---|---|
 | **P0** 当天 | ① ✅ 清点两个集群节点的 SSH 授权 key，只留在用的（12-07；三个节点现在都只剩 vgio）<br>② ✅ oracle `k3s.yaml` 改 600（Ansible + 节点上 chmod，12-07）<br>③ ✅ 撤出 agent 主机上人员的高权限凭据：两个集群的 admin context、Vault 凭据，连同 dotfiles 里下发它们的那一份（12-07）；撤下的 token 按 [Vault 去 root plan](2026-12-02-vault-oidc-and-dynamic-db-creds.md) 吊销<br>④ ✅ ArgoCD 关本地 `admin`（12-07）<br>⑤ main ruleset：禁 force push / 删除 | 无 | 约 1 小时，不重启任何东西 |
-| **P1** 审计与收窄 | ① 两集群开审计日志 + 4 条告警，观察一周调噪声<br>② Secret 静态加密<br>③ ✅ ESO / Grafana / loki / KSM 的 Secret 权限收窄（12-07） | 维护窗口（重启 k3s） | 每节点约 80MB 磁盘；k3s 重启两次 |
+| **P1** 审计与收窄 | ① 两集群开审计日志 + 4 条告警，观察一周调噪声（12-07 k3s 演练通过、playbook 已备，待窗口，§4.1）<br>② Secret 静态加密（同上，用 `rotate-keys`）<br>③ ✅ ESO / Grafana / loki / KSM 的 Secret 权限收窄（12-07） | 维护窗口（重启 k3s） | 每节点约 80MB 磁盘；k3s 重启两次 |
 | **P2** 人员 OIDC | ① ✅ kind 演练（12-07，v1.36.4）：ZITADEL 项目 + Native 应用 + 结构化认证 + kubelogin；CEL 取角色键（草案三处错误已改，§3.1）、人员 operator / `--as=sudo:admin` 正负测试、refresh token 续期不弹浏览器、ZITADEL 不可达时 apiserver 照常启动且恢复后自愈（§6）<br>② ✅ RBAC 清单（viewer / operator / sudo）+ VAP 进 Git，先 Warn（12-07 上线：homelab `k8s/helm/manifests/rbac/` + `rbac` App，oracle `cloud/oracle/manifests/rbac/`；impersonation 模拟三角色 15 项 × 两集群全对，VAP 对违规 dry-run 出 Warning、合规的不出）<br>③ homelab 先切，M5 改用 kubelogin，跑满一周；再切 oracle<br>④ M5 的 kubeconfig 去掉 admin 条目，break-glass 离线保存并演练 | P1 的审计已在（才能验证归属） | 每集群重启一次 k3s |
 | **P3** agent 与 Git | ① ✅ kind 验证 ZITADEL 服务用户 JWT 被 apiserver 接受（12-07，§3.3；token 12h 见 §7 #7）<br>② 三个 agent 身份上线，删 `multica-agent` 旧式 token（接手 12-04 阶段 G 那一行）<br>③ SA token 默认不挂（homelab Kyverno、oracle 清单）<br>④ GitHub App 给 agent，agent 主机登出本人的 `gh`；main ruleset 要求 PR + CI，bypass 只留你 | P2 | agent 改用 PR 工作流 |
 | **P4** 持续验证 | ① CI 检查 H7 / H8<br>② 每周权限复核 CronJob<br>③ 执行 Tailscale ACL 收紧（#25）<br>④ 可选：轮换 client CA，让旧 admin 证书立即作废 | P2、P3 | ④ 需要单独的维护窗口与演练 |
+
+### 4.1 维护窗口：apiserver 的认证、审计、静态加密（P1 ①②、P2 ③ 的 apiserver 部分）
+
+三项都是 apiserver 启动参数，合在一次重启里做，每集群一次。文件在 `k8s/ansible/files/apiserver/`，
+下发用两集群各自的 `playbooks/apiserver-identity.yaml`。2026-12-07 已在 k3s v1.36.6 容器里按下面的顺序完整演练：
+
+- ☠️ **必须显式关匿名访问**：k3s 一见到 `authentication-config` 就不再替 apiserver 设 `--anonymous-auth=false`
+  （启动日志 `Not setting kube-apiserver 'anonymous-auth' flag`），而 apiserver 默认开着。演练里 `/version` `/livez` `/readyz`
+  匿名变 200、`/api` 从 401 变 403。`authn.yaml` 里的 `anonymous: {enabled: false}` 就是为此加的，改回全部 401。
+- 静态加密：`secrets-encryption: true` 重启后只有**新写入**的 Secret 加密；`k3s secrets-encrypt reencrypt` 在 `start`
+  阶段会报 `incorrect stage`，要用 `rotate-keys`（一步换 key 并重加密全部 Secret，在线、不用再重启）。
+  演练里 6 个 Secret 全部变成 `k8s:enc:aescbc:v1:` 前缀、经 API 照常读出，再重启后仍正常。
+- 审计：Secret 读写只有元数据、整份日志搜不到明文；RBAC 写记请求体。加进 `system:k3s-supervisor` 后，重启后 45s 内的事件 315 → 17。
+
+每个集群（先 oracle、后 homelab）：
+
+1. 事前（不影响运行）：`ansible-playbook playbooks/apiserver-identity.yaml`，只放 `authn.yaml`、`audit-policy.yaml`、审计目录。
+2. `ansible-playbook playbooks/apiserver-identity.yaml -e activate=true`，放两个 drop-in：
+   `50-identity-audit.yaml`（认证 + 审计参数）和 `51-secrets-encryption.yaml`。☠️ 放完之后任何一次 k3s 重启都会让它们生效，所以紧接着做第 3 步。
+3. 节点上 `sudo systemctl restart k3s`，等 `kubectl --context <ctx> get --raw /readyz` 回 ok（演练里约 15s）。
+4. 验收，逐项：
+   - 匿名：`curl -sk -o /dev/null -w '%{http_code}' https://<TS IP>:6443/version` 必须是 **401**；
+   - `sudo k3s secrets-encrypt status` 为 Enabled → `sudo k3s secrets-encrypt rotate-keys` → 状态 `reencrypt_finished`；
+   - 业务不受影响：ArgoCD 全部 App Synced/Healthy、ExternalSecret 全部 Ready（加密对 API 读写透明）；
+   - 审计：`sudo tail -n1 /var/log/kubernetes/audit/audit.log` 是 JSON、在增长；
+   - OIDC：M5 用 kubelogin 的 context 做一次 `kubectl auth whoami`，应为 `oidc:<sub>` + `zitadel:k8s-admin`。
+5. 回滚（只限认证与审计）：删 `config.yaml.d/50-identity-audit.yaml`，`systemctl restart k3s`。
+   ☠️ **不要**在跑过 `rotate-keys` 之后删 `51-secrets-encryption.yaml`，否则 apiserver 读不出任何 Secret（见该文件头）。
+
+窗口之后（GitOps，不用重启）：审计日志经 otel filelog 进 Loki、§3.6 的 5 条告警、观察一周调噪声；M5 的 kubeconfig 加 OIDC context
+（P2 ③ 的客户端部分），跑满一周再去掉 admin 条目（P2 ④）。
 
 ## 5. 验收
 

@@ -156,9 +156,8 @@
           # ⚠️ 现有节点改此项不会自动生效：需在维护窗口 `systemctl restart k3s` 或重启，
           #    重启后用 `kubectl get nodes` 确认 Ready（详见 docs/runbooks/security-hardening.md）。
           protect-kernel-defaults: true
-          # API 审计日志：本阶段刻意延后（节点 eviction 阈值紧、磁盘吃紧）。如需开启，
-          # 加 kube-apiserver-arg: audit-log-path / audit-policy-file(Metadata 级) / 严格 maxsize-maxbackup，
-          # 并先确认磁盘余量。见 docs/runbooks/security-hardening.md。
+          # apiserver 的 OIDC 认证、审计日志、Secret 静态加密不写在这里：在 /etc/rancher/k3s/config.yaml.d/ 的
+          # drop-in 里，由 playbooks/apiserver-identity.yaml 管（-e activate=true 才放，见该文件头）。
           disable:
             - traefik
             - servicelb

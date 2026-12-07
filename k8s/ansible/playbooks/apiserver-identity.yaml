@@ -1,0 +1,74 @@
+# apiserver 的认证 / 审计 / Secret 静态加密（K3s 身份方案 P1 ①② + P2 ③，docs/plans/2026-12-07-k8s-identity-and-access.md）。
+# 文件两集群共用，在 k8s/ansible/files/apiserver/（2026-12-07 k3s v1.36.6 容器里完整演练过）。
+#
+# 两段式，**不会自己重启 k3s**：
+#   ansible-playbook playbooks/apiserver-identity.yaml                    # 只放 authn.yaml / audit-policy.yaml / 审计目录（无引用即不生效）
+#   ansible-playbook playbooks/apiserver-identity.yaml -e activate=true   # 维护窗口里：再放两个 config.yaml.d drop-in
+# ☠️ drop-in 一落盘，**下一次 k3s 重启就生效**（包括机器意外重启），所以只在维护窗口里 activate，
+#    放完立刻按方案 §4 的窗口步骤手动 systemctl restart k3s 并逐项验收。
+- name: Stage apiserver identity, audit and encryption config
+  hosts: k8s_masters
+  become: true
+  vars:
+    src_dir: "{{ playbook_dir }}/../files/apiserver"
+    activate: false
+  tasks:
+    - name: Require k3s v1.36 (what the files were rehearsed on)
+      ansible.builtin.command: k3s --version
+      register: k3s_version
+      changed_when: false
+      check_mode: false   # 只读，--check 时也要真跑，否则下面的 assert 拿不到版本
+
+    - name: Assert k3s version
+      ansible.builtin.assert:
+        that: ["'v1.36.' in k3s_version.stdout"]
+        fail_msg: "rehearsed on v1.36.6; re-run the rehearsal before applying to {{ k3s_version.stdout_lines[0] }}"
+
+    - name: Authentication config (inert until 50-identity-audit.yaml references it)
+      ansible.builtin.copy:
+        src: "{{ src_dir }}/authn.yaml"
+        dest: /etc/rancher/k3s/authn.yaml
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Audit policy (inert until 50-identity-audit.yaml references it)
+      ansible.builtin.copy:
+        src: "{{ src_dir }}/audit-policy.yaml"
+        dest: /etc/rancher/k3s/audit-policy.yaml
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Audit log directory
+      ansible.builtin.file:
+        path: /var/log/kubernetes/audit
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: config.yaml.d directory
+      ansible.builtin.file:
+        path: /etc/rancher/k3s/config.yaml.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: activate | bool
+
+    - name: Activate drop-ins (take effect on the next k3s restart)
+      ansible.builtin.copy:
+        src: "{{ src_dir }}/{{ item }}"
+        dest: "/etc/rancher/k3s/config.yaml.d/{{ item }}"
+        owner: root
+        group: root
+        mode: "0600"
+      loop: [50-identity-audit.yaml, 51-secrets-encryption.yaml]
+      when: activate | bool
+
+    - name: Next step
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'drop-ins are in place: restart k3s now and run the window checks (plan §4)' if activate | bool
+             else 'inert files staged; nothing changes until -e activate=true and a k3s restart' }}

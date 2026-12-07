@@ -1,0 +1,49 @@
+# apiserver 审计策略（K3s 身份方案 P1 ①，§3.6）。first-match：顺序就是语义。
+# 由 apiserver-identity playbook 下发到 /etc/rancher/k3s/audit-policy.yaml。
+# 2026-12-07 k3s v1.36.6 演练：Secret 读写只有元数据、日志里搜不到明文；RBAC 写记请求体；
+# 加 system:k3s-supervisor 进第 3 条之后，重启后 45s 内的事件从 315 降到 17。上线后观察一周再调噪声。
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: ["RequestReceived"]
+rules:
+  # 1) 纯噪声：健康检查、发现文档、指标
+  - level: None
+    nonResourceURLs: ["/healthz*", "/livez*", "/readyz*", "/metrics", "/version", "/openapi/*", "/api", "/api/*", "/apis", "/apis/*"]
+  # 2) 高频且无归属价值的对象
+  - level: None
+    resources:
+      - { group: "", resources: ["events"] }
+      - { group: "events.k8s.io" }
+      - { group: "coordination.k8s.io", resources: ["leases"] }
+  # 3) 节点与控制面组件的流量（kubelet 状态上报、控制器循环）
+  - level: None
+    userGroups: ["system:nodes"]
+  - level: None
+    users: ["system:kube-controller-manager", "system:kube-scheduler", "system:apiserver", "system:kube-proxy",
+            "system:k3s-controller", "system:k3s-supervisor", "kube-apiserver", "k3s-cloud-controller-manager"]
+  # 4) ServiceAccount 的只读（ESO、ArgoCD、operator 的 list/watch）
+  - level: None
+    userGroups: ["system:serviceaccounts"]
+    verbs: ["get", "list", "watch"]
+  # 5) 凭据类对象：永远只记元数据，绝不记正文（放在 Request 规则之前，first-match）
+  - level: Metadata
+    resources:
+      - { group: "", resources: ["secrets", "configmaps", "serviceaccounts/token"] }
+      - { group: "authentication.k8s.io" }
+      - { group: "authorization.k8s.io" }
+  # 6) 权限与入口类写操作：记请求体
+  - level: Request
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
+    resources:
+      - { group: "rbac.authorization.k8s.io" }
+      - { group: "admissionregistration.k8s.io" }
+      - { group: "certificates.k8s.io" }
+      - { group: "", resources: ["pods/exec", "pods/attach", "pods/portforward", "serviceaccounts"] }
+  # 7) 其余所有写操作：元数据
+  - level: Metadata
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
+  # 8) 人的读操作：元数据（有了 OIDC 之后每一行都能归属到 oidc:<sub>）
+  - level: Metadata
+    userGroups: ["system:masters", "zitadel:k8s-viewer", "zitadel:k8s-operator", "zitadel:k8s-admin"]
+  # 9) 剩下的都不记
+  - level: None

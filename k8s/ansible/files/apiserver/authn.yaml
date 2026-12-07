@@ -1,0 +1,28 @@
+# apiserver 结构化认证（K3s 身份方案 P2 ③，docs/plans/2026-12-07-k8s-identity-and-access.md §3.1）。
+# 两集群共用，由 k8s/ansible/playbooks/apiserver-identity.yaml 与 cloud/oracle/ansible/playbooks/apiserver-identity.yaml
+# 下发到 /etc/rancher/k3s/authn.yaml；只有 config.yaml.d/50-identity-audit.yaml 引用它时才生效。
+# 2026-12-07 在 kind（v1.36.4）与 k3s 容器（v1.36.6）里逐条验证过。改完不用重启：apiserver 会自动重载本文件。
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+# ☠️ 必须显式关匿名：k3s 看到 authentication-config 就不再替 apiserver 设 --anonymous-auth=false
+#    （启动日志 "Not setting kube-apiserver 'anonymous-auth' flag"），而 apiserver 默认是开的。
+#    不写这段，/version /livez /readyz 匿名 200、/api 从 401 变 403（2026-12-07 k3s v1.36.6 演练实测）。
+anonymous:
+  enabled: false
+jwt:
+  - issuer:
+      url: https://auth.meirong.dev
+      # kubectl native app client id, Kubernetes project id (service users get the project as aud)
+      audiences: ["402911716620435534", "402911700346470478"]
+      audienceMatchPolicy: MatchAny
+    claimMappings:
+      username:
+        expression: '"oidc:" + claims.sub'
+      groups:
+        expression: 'claims[?"urn:zitadel:iam:org:project:402911700346470478:roles"].hasValue() ? dyn(claims["urn:zitadel:iam:org:project:402911700346470478:roles"]).map(r, "zitadel:" + r) : []'
+      extra:
+        - key: meirong.dev/username
+          valueExpression: 'has(claims.preferred_username) ? claims.preferred_username : ""'
+    userValidationRules:
+      - expression: "!user.username.startsWith('system:') && !user.username.startsWith('sudo:')"
+        message: OIDC identities must not use reserved username prefixes
