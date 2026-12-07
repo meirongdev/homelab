@@ -108,7 +108,10 @@ spec:
           # → 丢掉的只有 "Real Browser" 监控类型，本实例 16 个监控是 15 http + 1 push，
           # 且 db-config.json 为 sqlite（内置 mariadb-server 同样从未启用），故不受影响。
           # 若将来要用 Real Browser 监控，得换回裸镜像并连带接受 chromium 那 102 条。
-          image: louislam/uptime-kuma:2.5.0-slim
+          # 2026-12-07 2.5.0 → 2.5.13-slim（钉多架构 index digest）：同 minor 的补丁版，release note
+          # 只有安全与 bug 修复、无迁移说明。Critical 2 → 1（libbrotli1 清掉；cross-spawn 上游未修）。
+          # ⚠️ 它是死人开关的接收端：上线后核对 push monitor（alertmanager-watchdog-homelab）仍是 UP。
+          image: docker.io/louislam/uptime-kuma:2.5.13-slim@sha256:4028be66c425621731407e992343d486f7b74e4e28956de032ce85552285beaa
           ports:
             - containerPort: 3001
               name: http
