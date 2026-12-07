@@ -132,7 +132,10 @@ metadata:
   labels:
     app: xiaogpt
 spec:
-  replicas: 1
+  # ⏸️ 2026-12-07 临时停掉：升到 11-20 的镜像（8e89c728）后，启动时的小米登录走到短信验证，
+  #    被小米回「用户行为被限制」（code 20024）；CrashLoopBackOff 每次重启都再登录一次，会加重风控。
+  #    先止血：等风控解除、查清 PVC 上的 token 有没有被新版轮换或作废，再决定回滚镜像还是修配置，然后改回 1。
+  replicas: 0
   strategy:
     type: Recreate   # ☠️ 不能滚动更新：新旧两个实例同时在线 = 每个问题回答两遍 + 互相轮换 passToken
   selector:
