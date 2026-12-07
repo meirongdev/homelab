@@ -81,8 +81,8 @@ M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studi
 
 | 项 | 现状 |
 |---|---|
-| 调用 | `POST /v1/images/generations`，`model: m2/flux.2-klein-4b`、`prompt`、`size`；`seed` / `steps` 放 `extra_body`。只回 `b64_json` |
-| 速度 | 512² 约 12s（2026-12-07 经网关同版本 Router 实测，含冷装载 12.7s）。上游同时只驻留一个模型、串行出图 |
+| 调用 | `POST /v1/images/generations`，`model: m2/flux.2-klein-4b`、`prompt`、`size`；`seed` / `steps` 直接写在请求体顶层（OpenAI SDK 里放 `extra_body`），同 seed 出图逐字节相同。只回 `b64_json` |
+| 速度 | 512² 13–16s，1024² 约 45s（2026-12-07 经 tailnet NodePort 实测；冷装载只多 1s 左右）。上游同时只驻留一个模型、串行出图 |
 | 谁能调 | 只有三台 Mac 共用的 `LITELLM_VK`（白名单显式加的）。外发 key 不给：内容风险，且排队会超 Cloudflare 的 100s |
 | 网络 | mlx-serve 只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11234` 转发进来（mlx-learning 的 `make mlxserve-tailnet` 建，Tailscale 自己持久化），局域网用不了 |
 | 鉴权 | 自托管上游里唯一要真 key 的。Vault `secret/homelab/mlx-serve` → `api_key`，M2 上写进 `~/.mlx-serve/api-key`，网关经 ESO（`litellm-mlx-serve-secret`）拿同一把 |
