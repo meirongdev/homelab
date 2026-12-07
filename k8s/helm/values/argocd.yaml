@@ -26,7 +26,7 @@ configs:
   #      ArgoCD 读不了 ZITADEL 的角色 claim（嵌套对象，ArgoCD 只认字符串数组），所以不按 groups 映射。
   #      用 sub 不用 email：仓库是公开的。
   # 加一个管理员：ZITADEL「ArgoCD」项目授予 argocd-user → 下面加一行 → `cd k8s/helm && just deploy-argocd`
-  # （ArgoCD 本体是 manual-helm，提交 ≠ 生效）。本地 `admin` 账号不受影响，SSO 坏了时用它（内置 g, admin, role:admin）。
+  # （ArgoCD 本体是 manual-helm，提交 ≠ 生效）。本地 `admin` 账号 2026-12-07 起关闭（见下方 cm.admin.enabled）。
   rbac:
     policy.default: role:readonly
     policy.csv: |
@@ -35,8 +35,13 @@ configs:
   # 允许通过 cm.url 让 OAuth/回调走外部 URL（即使没用 SSO 也保留 URL 自洽）
   cm:
     url: https://argocd.meirong.dev
-    # --- ZITADEL native OIDC SSO (no dex). Local `admin` account stays enabled as a
-    # fallback (no lockout). clientID/clientSecret are pulled from the ESO-managed
+    # 本地 `admin` 账号关闭（2026-12-07）：它是绕过 ZITADEL MFA 的口令入口。SSO 坏了时 break-glass
+    # 走 kubectl（ArgoCD 的状态全是 CR / ConfigMap，`kubectl --context oracle-k3s -n argocd …`
+    # 足以查看和同步），真要临时开回来：`kubectl -n argocd patch cm argocd-cm --type merge
+    # -p '{"data":{"admin.enabled":"true"}}'`，用完重跑 `just deploy-argocd` 收回（kubectl 改过的字段
+    # helm 会报 field manager 冲突，照 justfile 里 argocd_chart_version 上方的注释加 --force-conflicts）。
+    admin.enabled: "false"
+    # --- ZITADEL native OIDC SSO (no dex). clientID/clientSecret are pulled from the ESO-managed
     # secret `argocd-oidc` (labeled app.kubernetes.io/part-of=argocd) via ArgoCD's
     # $<secret>:<key> value reference. Client provisioned by
     # zitadel/scripts/configure-oidc-app.sh (app "argocd", redirects

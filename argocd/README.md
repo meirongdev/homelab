@@ -22,7 +22,7 @@ argocd/
 
 - 安装控制面: `cd k8s/helm && just deploy-argocd`（幂等；装 chart + bootstrap 两个 AppProject，**不含** Application 注册）
 - 注册 Application: `just deploy-argocd-apps`（单独一步）
-- 初始 admin 密码: `just argocd-password`
+- 登录: 只走 ZITADEL SSO，本地 `admin` 账号 2026-12-07 起关闭；SSO 坏了用 kubectl（见 `k8s/helm/values/argocd.yaml` 里 `admin.enabled` 的注释）
 - 加服务: 走 skill `.claude/skills/add-service/SKILL.md`（要点见 [docs/AGENTS.md · Working Conventions](../docs/AGENTS.md)）
 
 ## ☠️ destination 语义（最容易踩的一条）

@@ -1,6 +1,6 @@
 # ArgoCD 控制面运行在 oracle-k3s
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-07
 > Status: 生效事实 + 迁移 SOP
 > 触发条件：重装/升级 ArgoCD、集群凭据过期、需要回滚到 homelab 控制面、
 > 或要完成 2026-08-02 迁移的收尾步骤。
@@ -44,9 +44,11 @@
 cd k8s/helm
 just argocd-status        # 全部 App 的 Sync/Health（条数对 argocd/applications/ 的文件数）
 just argocd-sync          # 触发全量 refresh
-just argocd-password      # 初始 admin 密码
 just deploy-argocd        # 重装/升级 chart（幂等）
 ```
+
+登录只走 ZITADEL SSO：本地 `admin` 账号 2026-12-07 起关闭（`k8s/helm/values/argocd.yaml` 的 `admin.enabled`），
+SSO 坏了时 break-glass 用 kubectl，临时开回本地 admin 的命令写在那条注释里。
 
 改配置仍然是 `git push` → 3 分钟轮询。`root` App 自管 Application 对象，
 新增 App 只需往 `argocd/applications/` 放文件。

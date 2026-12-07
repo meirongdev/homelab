@@ -461,7 +461,7 @@ deploy-argocd: add-repos
     #      见 cloud/oracle/manifests/argocd/route-argocd.yaml）
     kubectl --context {{argocd_ctx}} apply -f ../../argocd/projects/
     @echo "✅ ArgoCD deployed on oracle-k3s! Access at https://argocd.meirong.dev"
-    @echo "Initial password: run 'just argocd-password'"
+    @echo "登录走 ZITADEL SSO；本地 admin 已关（values/argocd.yaml 的 cm.admin.enabled）"
     @echo "⚠️ Applications 是单独一步：just deploy-argocd-apps"
 
 # 注册 Application 对象（与 deploy-argocd 分开的原因见下）
@@ -480,11 +480,6 @@ deploy-argocd-apps:
 # 更新 Cloudflare DNS（添加 argocd.meirong.dev）
 deploy-argocd-dns:
     cd ../../cloudflare/terraform && just apply
-
-# 获取 ArgoCD 初始管理员密码
-argocd-password:
-    @kubectl --context {{argocd_ctx}} -n {{argocd_ns}} get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
-    @echo ""
 
 # 触发全量同步（通过 kubectl annotation，无需 argocd CLI）
 argocd-sync:
