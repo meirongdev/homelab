@@ -123,7 +123,9 @@ spec:
         - name: excalidraw-room
           # 自建多架构镜像(images/excalidraw-room),arm64+amd64 manifest-list digest。
           # 源 tag ghcr.io/meirongdev/excalidraw-room:03ff435(GH Actions 构建,包已 public)。
-          image: ghcr.io/meirongdev/excalidraw-room@sha256:dba0901ceb97a0bfcff08764010a7b834339c42d80554e30df75f5da45a24d23
+          # 2026-12-07 重建：Node 24 + 剪掉开发工具依赖（23822017），Critical 5→1（剩 express 带的 proxy-addr 2.0.6，
+          # 上游 lockfile 锁死）。本地 arm64 冒烟通过（Node v24.23.0，GET / 返回 up）。
+          image: ghcr.io/meirongdev/excalidraw-room@sha256:74744bfcf74eebb6972c8750a2875ff1e243f15de9991bb636a11b8bcdc8d46f
           ports:
             - containerPort: 80
               name: http
