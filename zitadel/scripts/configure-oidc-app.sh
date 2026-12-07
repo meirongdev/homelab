@@ -31,6 +31,10 @@
 # Optional (all default off; existing callers behave exactly as before):
 #   ID_TOKEN_ROLE_ASSERTION=true  put the user's project roles into the ID token
 #                                 (needed when the RP authorizes on roles, e.g. Vault)
+#   APP_TYPE=native               a public NATIVE client instead of WEB + BASIC: no client secret,
+#                                 auth code + PKCE, refresh token and device code grants. For CLIs
+#                                 that log in on the user's machine (kubelogin / kubectl). Nothing
+#                                 secret is created, so VAULT_PATH / WRITE_VAULT do not apply.
 #   DEV_MODE=true                 ZITADEL "development mode": relaxes the https-only rule
 #                                 for redirect URIs (only if ZITADEL flags an http://localhost one)
 #   WRITE_VAULT=1                 store the new client id/secret in Vault at VAULT_PATH instead
@@ -49,6 +53,11 @@ VAULT_PATH="${VAULT_PATH:-secret/homelab/${APP_NAME}-oidc}"
 ID_TOKEN_ROLE_ASSERTION="${ID_TOKEN_ROLE_ASSERTION:-false}"
 DEV_MODE="${DEV_MODE:-false}"
 WRITE_VAULT="${WRITE_VAULT:-}"
+APP_TYPE="${APP_TYPE:-web}"
+case "$APP_TYPE" in web|native) ;; *) echo "APP_TYPE must be web or native" >&2; exit 1 ;; esac
+if [[ "$APP_TYPE" == native && -n "$WRITE_VAULT" ]]; then
+  echo "APP_TYPE=native has no client secret; drop WRITE_VAULT" >&2; exit 1
+fi
 
 # Load zitadel/.env if the vars aren't already exported.
 ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/.env"
@@ -116,19 +125,21 @@ for a in (d.get('result') or []):
   exit 0
 fi
 
-echo "==> creating OIDC web app '${APP_NAME}' ..."
-BODY=$(python3 - "$APP_NAME" "$REDIRECT_URIS" "$POST_LOGOUT_URIS" "$ID_TOKEN_ROLE_ASSERTION" "$DEV_MODE" <<'PY'
+echo "==> creating OIDC ${APP_TYPE} app '${APP_NAME}' ..."
+BODY=$(python3 - "$APP_NAME" "$REDIRECT_URIS" "$POST_LOGOUT_URIS" "$ID_TOKEN_ROLE_ASSERTION" "$DEV_MODE" "$APP_TYPE" <<'PY'
 import json,sys
-_, name, redirects, logouts, id_token_roles, dev_mode = sys.argv
+_, name, redirects, logouts, id_token_roles, dev_mode, app_type = sys.argv
 def split(s): return [x.strip() for x in s.split(',') if x.strip()]
+native = app_type == "native"
 print(json.dumps({
   "name": name,
   "redirectUris": split(redirects),
   "postLogoutRedirectUris": split(logouts),
   "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
-  "grantTypes": ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"],
-  "appType": "OIDC_APP_TYPE_WEB",
-  "authMethodType": "OIDC_AUTH_METHOD_TYPE_BASIC",
+  "grantTypes": ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN",
+                 "OIDC_GRANT_TYPE_DEVICE_CODE"] if native else ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"],
+  "appType": "OIDC_APP_TYPE_NATIVE" if native else "OIDC_APP_TYPE_WEB",
+  "authMethodType": "OIDC_AUTH_METHOD_TYPE_NONE" if native else "OIDC_AUTH_METHOD_TYPE_BASIC",
   "accessTokenType": "OIDC_TOKEN_TYPE_BEARER",
   "idTokenRoleAssertion": id_token_roles == "true",
   "devMode": dev_mode == "true",
@@ -149,6 +160,12 @@ if d.get("noneCompliant"):
     for p in d.get("complianceProblems") or []:
         print("      -", p.get("key", ""), p.get("localizedMessage", ""))
 '
+
+if [[ "$APP_TYPE" == native ]]; then
+  echo ""
+  echo "    created native OIDC app '${APP_NAME}' (clientId=${CLIENT_ID}); public client, no secret"
+  exit 0
+fi
 
 if [[ -n "$WRITE_VAULT" ]]; then
   printf '%s' "$CLIENT_SECRET" | vault kv put "$VAULT_PATH" oauth_client_id="$CLIENT_ID" oauth_client_secret=- >/dev/null
