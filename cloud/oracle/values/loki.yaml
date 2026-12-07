@@ -116,7 +116,18 @@ resultsCache:
 # k8s-sidecar 版本 — 覆盖 chart 默认值 (2.5.0)，修复 CVE-2026-31789
 # 2026-12-07 2.8.1 → 2.14.3：2.8.1 的 certifi 带 CVE-2026-144304（Critical）。钉多架构 index digest
 # （设了 sha 就按 digest 渲染，tag 只作标注）。与 homelab Grafana 的 sidecar 同版本。
+# RBAC 收成 monitoring 内的 Role（2026-12-07，K3s 身份方案 P1 ③）。chart 默认 namespaced: false，
+# 给 loki SA 一个**全集群读 configmaps + secrets** 的 ClusterRole——而规则 sidecar 本来就只看本 ns
+# （searchNamespace 为空 = 自己的 ns），唯一的规则 ConfigMap loki-alerting-rules 也在 monitoring。
+# ⚠️ 规则 ConfigMap 放到别的 ns 不会被加载（静默）。
+rbac:
+  namespaced: true
+
 sidecar:
+  # 只看 ConfigMap：没有任何规则放在 Secret 里（2026-12-07 实测）。chart 的 Role 模板仍写死 configmaps + secrets，
+  # 收不掉，但范围已从全集群缩到 monitoring。
+  rules:
+    resource: configmap
   image:
     tag: 2.14.3
     sha: 52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880

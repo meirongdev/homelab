@@ -18,6 +18,11 @@ grafana:
   #  - folderAnnotation + provider.foldersFromFilesStructure: 按 ConfigMap 的
   #    grafana_folder 注解分文件夹（sidecar 写入 /tmp/dashboards/<注解值>/）
   #  - annotations.grafana_folder: chart 自带的内置面板统一归档，避免污染顶层
+  # RBAC 收成 monitoring 内的 Role（2026-12-07）：两个 sidecar 都只看本 ns。datasource sidecar 仍要读
+  # Secret（grafana-datasource-blogstats 带动态 DB 凭据），所以 Role 里还有 monitoring 的 Secret 读权限——
+  # 残余面见 docs/plans/2026-12-07-k8s-identity-and-access.md §3.7。
+  rbac:
+    namespaced: true
   sidecar:
     # 2026-12-07：chart 默认 k8s-sidecar 2.8.1 带 certifi CVE-2026-144304（Critical），2.14.3 已修。
     # 2.9 起改用 ENTRYPOINT，chart 只靠 env 配 sidecar、不设 command，不受影响。与 oracle 的
@@ -34,6 +39,12 @@ grafana:
     dashboards:
       enabled: true
       label: grafana_dashboard
+      # 只看 monitoring 的 ConfigMap（2026-12-07，K3s 身份方案 P1 ③）。kps 默认 searchNamespace: ALL +
+      # resource: both，于是 chart 给 Grafana 一个**全集群读 Secret** 的 ClusterRole——而 Grafana 有公网入口，
+      # pod 失陷 = 全集群 Secret 可读。实测 44 个面板 ConfigMap 全在 monitoring、没有任何面板放在 Secret 里。
+      # ⚠️ 面板 ConfigMap 放到别的 ns 不会被加载（静默）；要跨 ns 就在这里列出来，并确认 rbac 跟着放开。
+      searchNamespace: monitoring
+      resource: configmap
       multicluster:
         global:
           enabled: true
@@ -853,6 +864,37 @@ kube-state-metrics:
     limits:
       cpu: 200m
       memory: 128Mi
+  # 去掉 secrets 采集器（2026-12-07，K3s 身份方案 P1 ③）：它只导出 kube_secret_* 元数据，却要求 ClusterRole
+  # 全集群 list/watch secrets——RBAC 给的是整份 Secret 内容。全仓库没有任何面板 / 告警用 kube_secret_*。
+  # 列表 = 子 chart kube-state-metrics 7.5.1 的默认值去掉 secrets；chart 升级时对一下默认值有没有新增采集器。
+  collectors:
+    - certificatesigningrequests
+    - configmaps
+    - cronjobs
+    - daemonsets
+    - deployments
+    - endpointslices
+    - horizontalpodautoscalers
+    - ingresses
+    - jobs
+    - leases
+    - limitranges
+    - mutatingwebhookconfigurations
+    - namespaces
+    - networkpolicies
+    - nodes
+    - persistentvolumeclaims
+    - persistentvolumes
+    - poddisruptionbudgets
+    - pods
+    - replicasets
+    - replicationcontrollers
+    - resourcequotas
+    - services
+    - statefulsets
+    - storageclasses
+    - validatingwebhookconfigurations
+    - volumeattachments
 
 prometheus-node-exporter:
   # textfile collector（2026-08-12）：读宿主机脚本落盘的自定义指标。目前唯一的写入方是

@@ -205,11 +205,14 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
 - oracle `write-kubeconfig-mode` 改回 `600`（先查清当初为什么设 644，有没有非 root 进程读它）。
 - **收窄读 Secret 的组件**：
   - Grafana：dashboard sidecar 只看 ConfigMap、只看 `monitoring` ns；datasource sidecar 只看 `monitoring`，chart 随之改用 ns 级 Role。
+    🚧 2026-12-07 values 已改（`grafana.rbac.namespaced`、dashboards `searchNamespace: monitoring` + `resource: configmap`），实测 44 个面板 ConfigMap、1 个数据源 ConfigMap + 1 个数据源 Secret 全在 `monitoring`。残余：Role 仍含 `monitoring` 的 Secret 读权限（chart 模板写死，datasource sidecar 也确实要读那个带动态凭据的 Secret），Grafana 失陷仍能读到 `monitoring` 里的 Alertmanager 通知凭据等。进一步收：把数据源 Secret 挪到专用 ns，或改成 env 注入 + reloader 重启 Grafana。
   - ESO：`serviceaccounts/token` 的 `create` 加 `resourceNames`，只留 `VaultDynamicSecret` 实际引用的那几个 SA
     （chart 不支持就关掉 chart 自带的这条规则，自己补一个按 ns 的 Role）。
     ✅ 2026-12-07 两集群已 helm upgrade：chart 有开关 `rbac.serviceAccountTokenCreate`，两边 values 已关；被引用的 11 个 SA（homelab 8、oracle 4，`backup/vault-db-backup` 两边各一）各在自己的清单里带 `eso-token-<sa>` Role，check-manifests H6 守对应。顺序：Role 先经 GitOps 同步，再 helm upgrade ESO。
     验收：`auth can-i` 12 个放行、`kube-system/argocd-manager` 等被拒；两边各强制刷新一个 KV 与 `backup-pg` 动态凭据均 Ready，51 个 ExternalSecret 全 Ready。第一个自然刷新边界是 oracle `argocd/homelab-cluster`（8h，12-07 21:40 前后）。
   - loki sidecar、reloader、kube-state-metrics：按各自 chart 能力收到实际 ns；做不到的记入白名单并写理由。
+    🚧 2026-12-07：oracle Loki `rbac.namespaced: true` + 规则 sidecar 只看 ConfigMap（唯一的规则 ConfigMap 在 `monitoring`）；homelab 上 Loki 迁走后遗留的 `loki-clusterrole` / `-binding`（绑的 SA 已不存在，但谁建了同名 SA 谁就能读全集群 Secret）已删；KSM 去掉 `secrets` 采集器（全仓库无人用 `kube_secret_*`）。
+    白名单（读 Secret 是本职，保留并写明）：reloader（监听 Secret 变更触发滚动）、trivy-operator（读 imagePullSecrets 拉镜像扫描）、Prometheus operator（生成 Alertmanager / Prometheus 配置 Secret）、ESO（写 Secret）、cilium-operator（Gateway TLS 等）、oracle 的 cnpg-operator（数据库凭据）与 argocd-server（集群凭据、仓库凭据）。P4 的每周复核以此为基线。
 - `helm-zitadel` 的 cluster-admin：k3s helm-controller 的固有行为，只在 HelmChart 安装 / 升级 Job 运行时使用，记为已接受风险。
 
 ### 3.8 网络
