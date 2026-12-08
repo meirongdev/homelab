@@ -1,7 +1,8 @@
 # apiserver 审计策略（K3s 身份方案 P1 ①，§3.6）。first-match：顺序就是语义。
 # 由 apiserver-identity playbook 下发到 /etc/rancher/k3s/audit-policy.yaml。
 # 2026-12-07 k3s v1.36.6 演练：Secret 读写只有元数据、日志里搜不到明文；RBAC 写记请求体；
-# 加 system:k3s-supervisor 进第 3 条之后，重启后 45s 内的事件从 315 降到 17。上线后观察一周再调噪声。
+# 加 system:k3s-supervisor 进第 3 条之后，重启后 45s 内的事件从 315 降到 17。
+# ⚠️ 改了本文件要重启 k3s 才生效：apiserver 只在启动时读审计策略，没有热加载（authn.yaml 则是自动重载的）。
 apiVersion: audit.k8s.io/v1
 kind: Policy
 omitStages: ["RequestReceived"]
@@ -25,6 +26,42 @@ rules:
   - level: None
     userGroups: ["system:serviceaccounts"]
     verbs: ["get", "list", "watch"]
+  # 4a～4c 是 2026-12-08 上线首日按实测加的降噪（homelab 约 21MB/h，4×20MB 的轮转只够留 4 小时）：
+  # 4a) ServiceAccount 发起的委托认证 / 鉴权检查：metrics-server 与 Kyverno 的 SAR/SSAR、Vault 的 TokenReview。
+  #     是认证授权机制本身的流量，不是对谁的对象做了什么。首日 homelab 68% 的字节是 kyverno-cleanup-controller
+  #     每秒约 3 次的 SelfSubjectAccessReview。人发起的这类请求仍落到第 5 条。
+  - level: None
+    userGroups: ["system:serviceaccounts"]
+    verbs: ["create"]
+    resources:
+      - { group: "authentication.k8s.io", resources: ["tokenreviews"] }
+      - { group: "authorization.k8s.io", resources: ["subjectaccessreviews", "selfsubjectaccessreviews",
+                                                     "localsubjectaccessreviews", "selfsubjectrulesreviews"] }
+  # 4b) 控制器反复回写自己的对象：Kyverno 每分钟约 6 次更新自己的 webhook 配置（落第 6 条就是带 caBundle 的
+  #     整份请求体，首日 homelab 24% 的字节）；ArgoCD controller 回写 Application 的状态（首日 oracle 66%）。
+  #     只按「哪个 SA + 哪类对象」排除，别的主体改 webhook 配置照记请求体。
+  - level: None
+    users: ["system:serviceaccount:kyverno:kyverno-admission-controller",
+            "system:serviceaccount:kyverno:kyverno-cleanup-controller"]
+    verbs: ["update", "patch"]
+    resources:
+      - { group: "admissionregistration.k8s.io", resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"] }
+  - level: None
+    users: ["system:serviceaccount:argocd:argocd-application-controller"]
+    verbs: ["update", "patch"]
+    resources:
+      - { group: "argoproj.io", resources: ["applications", "applications/status"] }
+  # 4c) ServiceAccount 写 status 子资源（ESO、Job / Deployment 控制器、CNPG）。审计规则的 group 不支持通配，
+  #     只列首日实测有量的几个组，其余组的 status 写入照常按第 7 条记元数据。
+  - level: None
+    userGroups: ["system:serviceaccounts"]
+    verbs: ["update", "patch"]
+    resources:
+      - { group: "", resources: ["*/status"] }
+      - { group: "apps", resources: ["*/status"] }
+      - { group: "batch", resources: ["*/status"] }
+      - { group: "external-secrets.io", resources: ["*/status"] }
+      - { group: "postgresql.cnpg.io", resources: ["*/status"] }
   # 5) 凭据类对象：永远只记元数据，绝不记正文（放在 Request 规则之前，first-match）
   - level: Metadata
     resources:
