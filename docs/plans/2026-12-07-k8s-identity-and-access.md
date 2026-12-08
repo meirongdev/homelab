@@ -1,7 +1,7 @@
 # K3s 身份与权限：从共享 admin 证书到身份化、短时、可审计的访问
 
 > 日期: 2026-12-07
-> 状态: 🚧 P0 ①–④ 完成（⑤ 是 GitHub 设置，待你操作）· P1 ② ③ 完成、① 审计已开（进 Loki 与告警未做）· P2 ①② 完成、③ apiserver 侧两集群已接（12-08，M5 客户端未切）· P3 ① 演练完成 · 其余未实施（展开 [平台凭据动态化](2026-12-04-dynamic-platform-credentials.md) 的阶段 F，并接手其阶段 G 里 multica-agent 只读 token 那一行；入网 token 仍归那份 plan 的阶段 E）
+> 状态: 🚧 P0 ①–④ 完成（⑤ 是 GitHub 设置，待你操作）· P1 ② ③ 完成、① 审计进 Loki + 4 条告警（12-08，观察一周调噪声）· P2 ①② 完成、③ apiserver 侧两集群已接（12-08，M5 客户端未切）· P3 ① 演练完成 · 其余未实施（展开 [平台凭据动态化](2026-12-04-dynamic-platform-credentials.md) 的阶段 F，并接手其阶段 G 里 multica-agent 只读 token 那一行；入网 token 仍归那份 plan 的阶段 E）
 > 结论: 两个集群里，人用的是一张多处共用、**不可吊销**的 `system:masters` 证书；没有任何人类 RBAC 身份，
 > 没有 apiserver 审计，Secret 没有静态加密，而推 main 就能经 GitOps 改两个集群。实测明细只记在本地（§1），不入库。
 > 目标形态：**人**走 ZITADEL OIDC（apiserver 原生结构化认证 + kubelogin，日常 operator 权限，管理员动作显式 `--as` 提权并留痕）；
@@ -205,6 +205,18 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
   | `K8sSecretReadByHuman` | `oidc:` 身份 get / list Secret | warning |
   | `K8sExecIntoPod` | `pods/exec` 创建 | info，进每日汇总 |
 
+  ✅ **2026-12-08 落地**（`cloud/oracle/manifests/monitoring/loki-rules.yaml` 的 `k8s-audit` 组）：
+  - 实际是 4 条：`K8sBreakGlassUsed` / `K8sRBACChangedOutsideGitOps` / `K8sSecretReadByHuman`，外加 `K8sAuditLogMissing`
+    （管道断了另三条会静默不响）。两条 info 没做成告警：info 在 Alertmanager 落 null，仓库里也没有每日汇总，
+    改成 `security.md` §7 里的两条现成查询。
+  - 四条都在本地 Loki 3.6.8（与线上同版本）里用真实审计行加改造样本测过：3 个正例各出 1 条序列、8 个应排除的样本
+    （M5 / 节点本机的 admin、403、helm release Secret、dry-run、ArgoCD / CNPG 写 RBAC）全部不出，流缺失时按集群报。
+  - ⚠️ 过渡期 `K8sBreakGlassUsed` 排除了 M5 的 Tailscale IP（它还在用 admin 证书），P2 ④ 时必须删掉这个排除。
+  - 策略加了 4a–4c 三类降噪（SA 的委托鉴权、Kyverno 回写 webhook 配置、ArgoCD 回写 Application、SA 写 status）：
+    首日 homelab 21MB/h，按 4×20MB 轮转本地只够留 4 小时；用新策略重放首日事件降到 0.8MB/h（oracle 2.0 → 0.3）。
+  - 顺带发现：homelab 的 kyverno-cleanup-controller 每秒约 3 次 SelfSubjectAccessReview，Kyverno admission controller
+    每分钟约 6 次更新自己的 webhook 配置。审计里已不记，但对笔记本控制面是持续的 apiserver / etcd 负载，另查。
+
 - **每周权限复核**：实测时用的 RBAC 分析脚本落成 `scripts/rbac-review.py`，CronJob 每周一跑（复用 KRR 那套 Telegram 附件发送），
   输出「高危权限主体清单」与上周的 diff；新增一行就是要看的东西。Trivy 的 RBAC 评估作为第二信号。
 
@@ -245,7 +257,7 @@ Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，po
 | 段 | 内容 | 前提 | 代价 |
 |---|---|---|---|
 | **P0** 当天 | ① ✅ 清点两个集群节点的 SSH 授权 key，只留在用的（12-07；三个节点现在都只剩 vgio）<br>② ✅ oracle `k3s.yaml` 改 600（Ansible + 节点上 chmod，12-07）<br>③ ✅ 撤出 agent 主机上人员的高权限凭据：两个集群的 admin context、Vault 凭据，连同 dotfiles 里下发它们的那一份（12-07）；撤下的 token 按 [Vault 去 root plan](2026-12-02-vault-oidc-and-dynamic-db-creds.md) 吊销<br>④ ✅ ArgoCD 关本地 `admin`（12-07）<br>⑤ main ruleset：禁 force push / 删除 | 无 | 约 1 小时，不重启任何东西 |
-| **P1** 审计与收窄 | ① 两集群开审计日志 + 4 条告警，观察一周调噪声（审计日志 12-08 已开，§4.1；进 Loki 与告警未做）<br>② ✅ Secret 静态加密（12-08，两集群 `rotate-keys` 后全部为 `aescbc` 密文）<br>③ ✅ ESO / Grafana / loki / KSM 的 Secret 权限收窄（12-07） | 维护窗口（重启 k3s） | 每节点约 80MB 磁盘；k3s 重启两次 |
+| **P1** 审计与收窄 | ① 两集群开审计日志 + 4 条告警，观察一周调噪声（12-08 审计日志开、首日降噪、进 Loki 留 30 天、Loki ruler 4 条告警上线，§3.6；观察到 12-15）<br>② ✅ Secret 静态加密（12-08，两集群 `rotate-keys` 后全部为 `aescbc` 密文）<br>③ ✅ ESO / Grafana / loki / KSM 的 Secret 权限收窄（12-07） | 维护窗口（重启 k3s） | 每节点约 80MB 磁盘；k3s 重启两次 |
 | **P2** 人员 OIDC | ① ✅ kind 演练（12-07，v1.36.4）：ZITADEL 项目 + Native 应用 + 结构化认证 + kubelogin；CEL 取角色键（草案三处错误已改，§3.1）、人员 operator / `--as=sudo:admin` 正负测试、refresh token 续期不弹浏览器、ZITADEL 不可达时 apiserver 照常启动且恢复后自愈（§6）<br>② ✅ RBAC 清单（viewer / operator / sudo）+ VAP 进 Git，先 Warn（12-07 上线：homelab `k8s/helm/manifests/rbac/` + `rbac` App，oracle `cloud/oracle/manifests/rbac/`；impersonation 模拟三角色 15 项 × 两集群全对，VAP 对违规 dry-run 出 Warning、合规的不出）<br>③ apiserver 侧 ✅ 两集群 12-08 同一窗口接上（kind 与 k3s 演练已覆盖，没再分先后）；线上 kubelogin 登录、三档权限边界、`--as=sudo:admin`、审计里的 `oidc:<sub>` 与 `impersonatedUser` 都已核对。待做：M5 的 kubeconfig 经 `macbook/ansible` 加 OIDC context 并改用它，跑满一周<br>④ M5 的 kubeconfig 去掉 admin 条目，break-glass 离线保存并演练 | P1 的审计已在（才能验证归属） | 每集群重启一次 k3s |
 | **P3** agent 与 Git | ① ✅ kind 验证 ZITADEL 服务用户 JWT 被 apiserver 接受（12-07，§3.3；token 12h 见 §7 #7）<br>② 三个 agent 身份上线，删 `multica-agent` 旧式 token（接手 12-04 阶段 G 那一行）<br>③ SA token 默认不挂（homelab Kyverno、oracle 清单）<br>④ GitHub App 给 agent，agent 主机登出本人的 `gh`；main ruleset 要求 PR + CI，bypass 只留你 | P2 | agent 改用 PR 工作流 |
 | **P4** 持续验证 | ① CI 检查 H7 / H8<br>② 每周权限复核 CronJob<br>③ 执行 Tailscale ACL 收紧（#25）<br>④ 可选：轮换 client CA，让旧 admin 证书立即作废 | P2、P3 | ④ 需要单独的维护窗口与演练 |
@@ -284,7 +296,7 @@ Reloader 没有触发重载。线上比演练多踩到一处：`/readyz` 回 ok 
 5. 回滚（只限认证与审计）：删 `config.yaml.d/50-identity-audit.yaml`，`systemctl restart k3s`。
    ☠️ **不要**在跑过 `rotate-keys` 之后删 `51-secrets-encryption.yaml`，否则 apiserver 读不出任何 Secret（见该文件头）。
 
-窗口之后（GitOps，不用重启）：审计日志经 otel filelog 进 Loki、§3.6 的 5 条告警、观察一周调噪声；M5 的 kubeconfig 加 OIDC context
+窗口之后（GitOps，不用重启）：✅ 审计日志经 otel filelog 进 Loki 与告警（12-08，§3.6；降噪改了审计策略，又各重启一次 k3s）、观察一周调噪声；M5 的 kubeconfig 加 OIDC context
 （P2 ③ 的客户端部分），跑满一周再去掉 admin 条目（P2 ④）。
 
 线上发现的小尾巴：审计事件里 `user.extra` 没有 `meirong.dev/username`。ZITADEL 默认不把 profile 类 claim 放进 ID token

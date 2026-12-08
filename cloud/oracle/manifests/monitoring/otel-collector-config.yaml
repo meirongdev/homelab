@@ -56,6 +56,26 @@ receivers:
         field: resource["service.name"]
         value: hubble-verdicts
 
+  # apiserver 审计日志 → Loki 的 {service_name="kube-apiserver-audit"}。与 homelab 侧
+  # （k8s/helm/values/opentelemetry-collector.yaml）同一段配置，改一边要同步另一边，取舍写在那边。
+  filelog/apiserver-audit:
+    include: [/var/log/kubernetes/audit/audit*.log]
+    start_at: end
+    include_file_name: false
+    storage: file_storage
+    operators:
+      - type: regex_parser
+        regex: '"requestReceivedTimestamp":"(?P<ts>[^"]+)"'
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: gotime
+          layout: "2006-01-02T15:04:05.999999999Z07:00"
+      - type: remove
+        field: attributes.ts
+      - type: add
+        field: resource["service.name"]
+        value: kube-apiserver-audit
+
   # cloudflared metrics — ClusterIP within cloudflare namespace
   prometheus/cloudflared:
     config:
@@ -530,6 +550,11 @@ service:
     # 流量日志不是 pod 日志，不过 k8sattributes
     logs/hubble:
       receivers: [filelog/hubble-flows, filelog/hubble-verdicts]
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlphttp]
+    # 审计日志同样不是 pod 日志，不过 k8sattributes
+    logs/apiserver-audit:
+      receivers: [filelog/apiserver-audit]
       processors: [memory_limiter, resource, batch]
       exporters: [otlphttp]
     traces:

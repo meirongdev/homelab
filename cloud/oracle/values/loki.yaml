@@ -24,6 +24,11 @@ loki:
       - selector: '{service_name=~"hubble-flows|hubble-verdicts"}'
         priority: 1
         period: 720h
+      # apiserver 审计日志留 30 天（2026-12-08）：事后追查「谁什么时候提的权、读了哪个 Secret」，一周不够。
+      # 降噪后两集群合计约 27MB / 天原始量（实测重放，见 k8s/ansible/files/apiserver/audit-policy.yaml 的 4a–4c）。
+      - selector: '{service_name="kube-apiserver-audit"}'
+        priority: 1
+        period: 720h
     otlp_config:
       resource_attributes:
         attributes_config:

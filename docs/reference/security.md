@@ -106,7 +106,10 @@
 - **节点加固**（`setup-k3s.yaml`）：先落盘 `/etc/sysctl.d/31-k8s-protect-kernel.conf`，再在 config.yaml 开 `protect-kernel-defaults:true`。**现网需维护窗口 `systemctl restart k3s` 才生效**。
 - **API 审计日志与 Secret 静态加密**（2026-12-08 起，两集群）：apiserver 参数以 drop-in 放在节点 `/etc/rancher/k3s/config.yaml.d/`，
   源文件与下发 playbook 见 `k8s/ansible/files/apiserver/`。审计策略对 Secret / ConfigMap 只记元数据，RBAC、准入、exec 类写操作记请求体，
-  日志在节点 `/var/log/kubernetes/audit/`，按大小轮转、保留 7 天，**还没进 Loki**。静态加密是 k3s `secrets-encryption`（aescbc）；
+  节点 `/var/log/kubernetes/audit/` 按大小轮转，经两集群 OTel 的 `filelog/apiserver-audit` 进 Loki（`{service_name="kube-apiserver-audit"}`，
+  留 30 天），告警见 §9。⚠️ 审计策略只在 apiserver 启动时读，改了要重启 k3s。没做成告警的两类用现成查询看：
+  `sudo` 提权 `{service_name="kube-apiserver-audit"} |= "impersonatedUser" | json imp="impersonatedUser.username", user="user.username" | imp="sudo:admin"`；
+  进容器 `{service_name="kube-apiserver-audit"} |= "\"subresource\":\"exec\""`。静态加密是 k3s `secrets-encryption`（aescbc）；
   ☠️ 跑过 `rotate-keys` 之后不能再删 `51-secrets-encryption.yaml`，否则 apiserver 读不出任何 Secret。
 
 ## 8. 网络安全 (Network) — Cilium + Hubble
@@ -131,7 +134,8 @@ Loki ruler（策略命中 / 应用起 shell / 无文件执行 / 攻击工具命�
 
 - **告警链路**（Alertmanager → Telegram、`Watchdog` 死人开关）的唯一真相源是 [observability-alerting-slo.md](observability-alerting-slo.md)；⚠️ 死人开关有已证实的失明盲区（[dead-mans-switch.md](dead-mans-switch.md)）。运行时检测（两集群 Tetragon）经 Loki ruler 进同一个 Alertmanager（§8.5）；Falcosidekick 那条绕过 Alertmanager 的直推通路随 Falco 于 2026-11-24 退役，Alertmanager 本身的失效靠死人开关兜。Gotify 与旧 bridge 已退役（[决策](../decisions/alerting-telegram-migration.md)）。
 - **新增 `PrometheusRule`/`ServiceMonitor` 必须带 `release:kube-prometheus-stack`**，否则 operator selector 忽略。
-- **安全相关规则**：`eso-alerts.yaml`、`trivy-alerts.yaml`、`tetragon-alerts.yaml`（Prometheus）+ `loki-rules.yaml` 的 tetragon-runtime 组（Loki ruler），多集群靠 `cluster` 标签区分。
+- **安全相关规则**：`eso-alerts.yaml`、`trivy-alerts.yaml`、`tetragon-alerts.yaml`（Prometheus）+ `loki-rules.yaml` 的 tetragon-runtime 组与 `k8s-audit` 组（Loki ruler；后者 4 条：审计管道断流 / admin 证书在节点外被用 /
+  GitOps 之外改 RBAC / 人提权读 Secret），多集群靠 `cluster` 标签区分。
 - **看板**：Grafana `Security` 文件夹 3 张：Trivy 漏洞概览（Prometheus）、Kyverno 准入策略（Prometheus，各 controller ServiceMonitor）、运行时与审计事件（两集群 Tetragon + kube-bench，Loki）。网络流用 Hubble CLI。
 - **别处的可见性**：Kyverno 存量违规看 `kubectl get polr -A`（counter 指标只适合看趋势）；PSA violation 在 `kubectl get events`。
 
@@ -148,6 +152,7 @@ Loki ruler（策略命中 / 应用起 shell / 无文件执行 / 攻击工具命�
 | 配置劣化（无 limits/probes/不可信仓库） | Kyverno Audit + LimitRange 护栏 | 🟡 Audit + 护栏 |
 | 镜像已知 CVE | Trivy（HIGH/CRITICAL）→ Telegram + 看板 | ✅ |
 | 节点/控制面配置不合规 | kube-bench 周巡检 + protect-kernel-defaults | ✅ |
+| 集群内越权 / 绕过 GitOps | apiserver 审计 → Loki ruler（admin 证书离开节点、GitOps 之外改 RBAC、人提权读 Secret） | 🟡 观察期 |
 | 容器内运行时入侵 | Tetragon（两集群：2 条观察版 TracingPolicy + Loki ruler 的应用起 shell / 无文件执行 / 攻击工具命令行 → Telegram） | ✅ 观察版，调优持续 |
 | 东西向横向移动 | 网络默认拒绝 | ❌ 延后（仅 Hubble 可见性） |
 | 数据丢失 | restic 双集群 CronJob（Vault raft / pg_dump / sqlite）→ 106 ZFS + 恢复演练通过 | 🟡 本地单副本，无离站 |
@@ -156,7 +161,8 @@ Loki ruler（策略命中 / 应用起 shell / 无文件执行 / 攻击工具命�
 
 1. **运行时检测调优**（观察版已部署，§8.5）：① Tetragon 还没做的：异常外联、ServiceAccount token 读取（都要先有「谁该读 / 该连谁」的基线，否则满屏误报）；`kubectl exec` 起的 shell 有意不报；观察一段时间后再评估是否提严，**拦截型策略要先写 ADR**；② 有意未移植的 Falco 规则（访问 K8s API、packet socket、release_agent、链接覆盖敏感文件、非标端口 SSH，理由见 [ADR](../decisions/runtime-detection-tetragon-both-clusters.md)）；③ oracle 的「应用起 shell」基线只有上线后数小时。
 2. **网络默认拒绝（门控灰度）**：Hubble 基线流量 → 每端点 `PolicyAuditMode` 只记不拦 → 单个无状态叶子 ns（personal-services/homepage）试点 CiliumNetworkPolicy（放行 DNS/Envoy/必要 egress）→ soak → 逐 ns 评估，**建议只对对外暴露 ns 做**。
-3. **API 审计日志只在节点本地**：2026-12-08 已开（§7），还没经 otel 进 Loki，也没有告警，节点失陷时日志可被一并抹掉。
+3. **审计告警在观察期**：`k8s-audit` 组的放行清单（会自己写 RBAC 的组件、admin 证书的合法来源）是 2026-12-08 上线首日按实测定的；
+   M5 的 kubeconfig 改用 OIDC 之前，admin 证书那条对 M5 本机是盲的（ROADMAP #29）。
 4. **Kyverno Audit→Enforce**（[admission-control.md](admission-control.md) §2）：`require-requests-limits` 已于 2026-11-18 提升，剩 `require-probes`（先按 ns 豁免批处理）与 `restrict-image-registries`（长期保持 Audit——它抓的是镜像串写法，不是来源）。提下一条之前有两个前置：① 打开并实测 PolicyException 通道（现在是关的）；② 顺手把 `disallow-latest-tag` 改成原生 ValidatingAdmissionPolicy，填上 oracle 零引擎的空子——`--generateValidatingAdmissionPolicy=true` 已开，per-rule 开关是 `rules[].validate.cel.generate: true`，两集群都 v1.35（VAP 自 1.30 GA，homelab 已有 Cilium 的一条在跑）。⚠️ Kyverno 生成的 VAP 是否真生效**尚未实测**，先拿一个 ns 试一条并 `kubectl get vap` 核对。
 5. **离站备份**：restic 仓库只有 106 本地 ZFS 单副本，未同步到云端（OCI always-free / B2）。见 [backup-recovery.md](../runbooks/backup-recovery.md)、[ROADMAP.md](../ROADMAP.md)。
 6. **oracle 节点 OS 层防火墙口子过多**（未处理）：firewalld `public` zone 开着 `10250 / 2380 / 4240 / 4244 / 32379 / 16443 / 25000 / 19001 / 12379 / 10248-10259 / 7800 / 1338 / …`，多为早期 CNI（`cali+`、`flannel.1`、`cni0` 仍挂在 `trusted` zone）与 microk8s 试验残留，只靠 OCI Security List 一层挡（2026-11-24～12-04 firewalld 因开机依赖环整个没在运行，所有端口都只剩这一层；已修，`just oracle verify-node` 现在会查它在不在运行，见 [records/2026-12-04](../records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md)）。收口前逐端口确认归属：`enp0s3` 也在 `public` zone，误删可能切断节点到 API 的路径；有 direct 配置时 `firewall-cmd --reload` 会冲掉 Cilium iptables（[records/2026-10-01](../records/2026-10-01-oracle-firewalld-flushes-cilium-iptables.md)；现为 0 条，verify-node 断言）。在那之前**别往 Security List 加任何 `0.0.0.0/0` 规则**。背后真在监听的 3 个手工遗留（Dante SOCKS `:10080`、WireGuard `wg0 :51420`、root 的 node_exporter `:19898`）已停用，文件在节点 `/root/decommissioned-2026-10-24/`（0700）（[records/2026-10-24](../records/2026-10-24-intrusion-sweep-argv-secrets-in-loki.md)）。

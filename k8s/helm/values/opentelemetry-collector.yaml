@@ -48,14 +48,23 @@ presets:
 # Cilium 流量日志（2026-11-15）：agent 的 hubble 导出器写在节点的 /var/run/cilium/hubble
 # （k8s/cilium/values.yaml 的 hubble.export），下面的 filelog/hubble-* 读它。
 # DirectoryOrCreate：collector 先于导出器起来也不卡 ContainerCreating。
+# apiserver 审计日志（2026-12-08）：只有控制面 k8s-node 上有，目录 0700 root（collector 以 root 跑，读得到）。
+# worker 上 DirectoryOrCreate 只会建一个空目录，filelog 匹配不到文件，无副作用。
 extraVolumes:
   - name: hubble-flowlogs
     hostPath:
       path: /var/run/cilium/hubble
       type: DirectoryOrCreate
+  - name: apiserver-audit
+    hostPath:
+      path: /var/log/kubernetes/audit
+      type: DirectoryOrCreate
 extraVolumeMounts:
   - name: hubble-flowlogs
     mountPath: /var/run/cilium/hubble
+    readOnly: true
+  - name: apiserver-audit
+    mountPath: /var/log/kubernetes/audit
     readOnly: true
 
 config:
@@ -83,6 +92,28 @@ config:
         - type: add
           field: resource["service.name"]
           value: hubble-verdicts
+    # apiserver 审计日志 → Loki 的 {service_name="kube-apiserver-audit"}。与 oracle 侧同一段配置，改一边要同步另一边。
+    # 每行一条 JSON 事件，原样送、查询时 `| json`；策略与降噪在 k8s/ansible/files/apiserver/audit-policy.yaml。
+    # · include 带上轮转出的 audit-<时间>.log：apiserver 轮转是改名，只盯 audit.log 会丢改名前没读完的尾巴。
+    # · start_at: end：首次启动不回灌已有文件（降噪之前的旧日志、且会让告警对着旧事件误触发）；之后靠 checkpoint 续读。
+    # · 记录时间取事件自己的 requestReceivedTimestamp，不用采集时间：跨 Tailscale 断线后补发的事件时间才对。
+    filelog/apiserver-audit:
+      include: [/var/log/kubernetes/audit/audit*.log]
+      start_at: end
+      include_file_name: false
+      storage: file_storage
+      operators:
+        - type: regex_parser
+          regex: '"requestReceivedTimestamp":"(?P<ts>[^"]+)"'
+          timestamp:
+            parse_from: attributes.ts
+            layout_type: gotime
+            layout: "2006-01-02T15:04:05.999999999Z07:00"
+        - type: remove
+          field: attributes.ts
+        - type: add
+          field: resource["service.name"]
+          value: kube-apiserver-audit
   processors:
     # 顺序约定：memory_limiter 必须最前，batch 必须最后
     memory_limiter:
@@ -136,6 +167,11 @@ config:
       # 流量日志不是 pod 日志，不过 k8sattributes
       logs/hubble:
         receivers: [filelog/hubble-flows, filelog/hubble-verdicts]
+        processors: [memory_limiter, resource, batch]
+        exporters: [otlphttp/loki]
+      # 审计日志同样不是 pod 日志，不过 k8sattributes
+      logs/apiserver-audit:
+        receivers: [filelog/apiserver-audit]
         processors: [memory_limiter, resource, batch]
         exporters: [otlphttp/loki]
       traces:

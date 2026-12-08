@@ -166,6 +166,10 @@ spec:
             - name: hubble-flowlogs
               mountPath: /var/run/cilium/hubble
               readOnly: true
+            # apiserver 审计日志（filelog/apiserver-audit，见 otel-collector-config.yaml）
+            - name: apiserver-audit
+              mountPath: /var/log/kubernetes/audit
+              readOnly: true
           env:
             - name: K8S_NODE_NAME
               valueFrom:
@@ -199,6 +203,11 @@ spec:
         - name: hubble-flowlogs
           hostPath:
             path: /var/run/cilium/hubble
+            type: DirectoryOrCreate
+        # apiserver 审计日志（2026-12-08，k8s/ansible/files/apiserver/ 的 drop-in 打开），目录 0700 root。
+        - name: apiserver-audit
+          hostPath:
+            path: /var/log/kubernetes/audit
             type: DirectoryOrCreate
       tolerations:
         - operator: Exists

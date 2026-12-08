@@ -277,3 +277,126 @@ data:
                   {k8s_namespace_name="tetragon", k8s_container_name="export-stdout", cluster="{{ $labels.cluster }}"} |= "process_exec" |= "{{ $labels.pod }}" |= "{{ $labels.binary }}"
                   kubectl --context {{ if eq $labels.cluster "homelab" }}k3s-homelab{{ else }}{{ $labels.cluster }}{{ end }} -n {{ $labels.ns }} describe pod {{ $labels.pod }}
                 规则写法与边界见 cloud/oracle/manifests/monitoring/loki-rules.yaml 里这条规则上方的注释。
+  # ───────────────────────────────────────────────────────────────────────────
+  # apiserver 审计（2026-12-08，K3s 身份方案 §3.6）。两集群的审计日志经各自的 OTel filelog/apiserver-audit
+  # 进本 Loki：{service_name="kube-apiserver-audit"}，靠 `cluster` 区分；每行一条 JSON 事件，查询时 `| json`。
+  # 记什么、不记什么在 k8s/ansible/files/apiserver/audit-policy.yaml（Secret 永远只有元数据）。
+  #
+  # 方案里另两条「sudo 提权」「kubectl exec」原定 info 级进每日汇总，但 info 在 Alertmanager 落 null、仓库里
+  # 没有每日汇总，所以没做成告警，查询写在 docs/reference/security.md §7。
+  # ⚠️ 白名单是上线首日按实测定的，观察一周还会调（方案 P1 ①）。新的合法主体在告警里出现时加进对应 regex，
+  #    同时写一行理由。
+  k8s-audit.yaml: |
+    groups:
+      - name: k8s-audit
+        interval: 1m
+        rules:
+          # 管道本身断了（collector 挂、hostPath 没挂上、apiserver 不再写审计）时，下面三条都会静默不响。
+          # 降噪后两集群都还有 ESO 每分钟数次的 token 申请，30 分钟一条都没有只能是管道断了。
+          - alert: K8sAuditLogMissing
+            expr: |
+              absent_over_time({service_name="kube-apiserver-audit", cluster="homelab"}[30m])
+              or
+              absent_over_time({service_name="kube-apiserver-audit", cluster="oracle-k3s"}[30m])
+            for: 5m
+            labels:
+              severity: warning
+              component: audit
+            annotations:
+              summary: "{{ $labels.cluster }} 的 apiserver 审计日志 30 分钟没有进 Loki，审计类告警全部失明"
+              description: |
+                逐段查：
+                  1. 节点上还在写吗：ssh 到控制面，`sudo tail -n1 /var/log/kubernetes/audit/audit.log`
+                     （没在写 → 看 /etc/rancher/k3s/config.yaml.d/50-identity-audit.yaml 还在不在，k3s 是否重启过）
+                  2. collector 读到了吗：控制面节点上那个 otel-collector pod 的日志里搜 apiserver-audit
+                  3. homelab 的还要过 Tailscale 到 oracle 的 Loki（NodePort 31080），跟 homelab 其他日志一起断的话先查链路
+
+          # ☠️ system:admin 是 k3s 的 admin 证书（system:masters），不可吊销。节点本机用（k3s kubectl、ansible）是设计内的
+          #    break-glass；别处出现就是证书被拿走了。
+          # ☠️ 过渡期例外：M5（mbp-m5 的 Tailscale IP）的 kubeconfig 还在用这张证书，方案 P2 ④ 去掉 admin 条目后
+          #    **必须**把 100.114.53.49 从下面的排除里删掉，否则这条对 M5 永远是盲的。
+          - alert: K8sBreakGlassUsed
+            expr: |
+              sum by (cluster, src, ua) (
+                count_over_time(
+                  {service_name="kube-apiserver-audit"}
+                  |= "\"username\":\"system:admin\""
+                  | json user="user.username", src="sourceIPs[0]", ua="userAgent"
+                  | user="system:admin"
+                  | src!~"127\\.0\\.0\\.1|::1|10\\.10\\.10\\.10|100\\.94\\.186\\.7|10\\.0\\.0\\.26|100\\.107\\.166\\.37|100\\.114\\.53\\.49"
+                  [5m]
+                )
+              ) > 0
+            labels:
+              severity: critical
+              component: audit
+            annotations:
+              summary: "{{ $labels.cluster }} 的 admin 证书（system:admin）从 {{ $labels.src }} 被使用"
+              description: |
+                k3s admin 证书属于 system:masters，绕过 RBAC、不可吊销；除了节点本机，只有过渡期的 M5 还持有它。
+                来源 {{ $labels.src }}，客户端 {{ $labels.ua }}。先确认是不是你自己在别的机器上用了：
+                  {service_name="kube-apiserver-audit", cluster="{{ $labels.cluster }}"} |= "system:admin" |= "{{ $labels.src }}"
+                不是你 → 按证书泄露处理：查这个 IP 属于哪台 tailnet 机器（`tailscale status`），看它做了什么（上面的查询按 verb /
+                objectRef 展开），然后轮换 client CA（方案 P4 ④，要维护窗口）。
+
+          # 两集群的 RBAC 都该只经 GitOps 写：homelab 由 ArgoCD 以 kube-system/argocd-manager 写入，oracle 由
+          # argocd-application-controller 写入。下面排除的其余几个是会自己写 RBAC 的组件：
+          #   cnpg-operator         给每个 PG 集群建 Role / RoleBinding（首日实测）
+          #   clusterrole-aggregation-controller  聚合 ClusterRole（admin / edit / view）随 CRD 安装更新
+          #   kube-system/helm-*    k3s 自带 helm-controller 的安装 Job（oracle）
+          # 手工 `helm upgrade`（Cilium / Vault / ESO / ArgoCD 本体）改到 RBAC 时也会触发：那本来就在 GitOps 之外，响一次是对的。
+          # dry-run（ArgoCD 的 server-side diff、`kubectl apply --dry-run=server`）不改任何东西，排除。
+          - alert: K8sRBACChangedOutsideGitOps
+            expr: |
+              sum by (cluster, user, verb, resource, ns, name) (
+                count_over_time(
+                  {service_name="kube-apiserver-audit"}
+                  |= "\"apiGroup\":\"rbac.authorization.k8s.io\""
+                  | json user="user.username", verb="verb", resource="objectRef.resource", ns="objectRef.namespace", name="objectRef.name", code="responseStatus.code", uri="requestURI"
+                  | verb=~"create|update|patch|delete|deletecollection"
+                  | code < 400
+                  | uri!~".*dryRun=.*"
+                  | user!~"system:serviceaccount:kube-system:argocd-manager|system:serviceaccount:argocd:argocd-application-controller|system:serviceaccount:cnpg-system:cnpg-operator-cloudnative-pg|system:serviceaccount:kube-system:clusterrole-aggregation-controller|system:serviceaccount:kube-system:helm-.*"
+                  [5m]
+                )
+              ) > 0
+            labels:
+              severity: warning
+              component: audit
+            annotations:
+              summary: "{{ $labels.cluster }} 的 RBAC 被 GitOps 之外的 {{ $labels.user }} 改了：{{ $labels.verb }} {{ $labels.resource }} {{ $labels.ns }}/{{ $labels.name }}"
+              description: |
+                RBAC 写操作的审计级别是 Request，事件里有完整请求体：
+                  {service_name="kube-apiserver-audit", cluster="{{ $labels.cluster }}"} |= "rbac.authorization.k8s.io" |= "{{ $labels.name }}"
+                是手工 helm upgrade 或新上的 operator → 确认后把主体加进本规则的排除清单（写理由）。
+                都不是 → 看这个主体还做了什么，并对照 Git 把对象恢复（ArgoCD 管的对象 selfHeal 会改回去，不归 ArgoCD 的要手工删）。
+
+          # 人（oidc:<sub>）读到 Secret。日常人员身份读不到（operator / viewer 都没有 secrets 权限），能读到只可能是
+          # `--as=sudo:admin` 提权，所以这条等于「有人提权读了 Secret」。impersonatedUser 一并带出。
+          # helm 的 release 记录存在 Secret 里（sh.helm.release.v1.*，list 时带 owner=helm），切到 OIDC + sudo 之后
+          # 每次 helm 操作都会读它们，排除。
+          - alert: K8sSecretReadByHuman
+            expr: |
+              sum by (cluster, user, imp, verb, ns, name) (
+                count_over_time(
+                  {service_name="kube-apiserver-audit"}
+                  |= "\"resource\":\"secrets\""
+                  |= "\"username\":\"oidc:"
+                  | json user="user.username", imp="impersonatedUser.username", verb="verb", ns="objectRef.namespace", name="objectRef.name", code="responseStatus.code", uri="requestURI"
+                  | user=~"oidc:.*"
+                  | verb=~"get|list|watch"
+                  | code < 400
+                  | name!~"sh\\.helm\\.release\\.v1\\..*"
+                  | uri!~".*labelSelector=owner%3Dhelm.*"
+                  [5m]
+                )
+              ) > 0
+            labels:
+              severity: warning
+              component: audit
+            annotations:
+              summary: "{{ $labels.cluster }} 上 {{ $labels.user }}（以 {{ $labels.imp }} 身份）{{ $labels.verb }} 了 Secret {{ $labels.ns }}/{{ $labels.name }}"
+              description: |
+                是你自己排障时提权读的就忽略。不是 → 这个 ZITADEL 账号的会话可能被盗：在 ZITADEL 里停用该用户（`oidc:` 后面是 sub），
+                再查它提权后还做了什么：
+                  {service_name="kube-apiserver-audit", cluster="{{ $labels.cluster }}"} |= "{{ $labels.user }}" |= "impersonatedUser"

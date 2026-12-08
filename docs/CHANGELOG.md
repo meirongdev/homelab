@@ -197,6 +197,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-07 | **k8s-node 关掉 cloud-init**：VM 的 cloud-init 没钉 nameserver，instance-id 随 pve 的 resolv.conf（Tailscale 会改写）漂移，pve 重启后被当成新实例：SSH 主机密钥全部重生成（经 pve 内网核对指纹，非中间人），还尝试了全量 apt 升级。同 oracle 写 `/etc/cloud/cloud-init.disabled` |
 | 2026-12-07 | **apiserver 认证 / 审计 / 静态加密的维护窗口演练通过**（k3s v1.36.6 容器）：抓到 k3s 见到 authentication-config 就不再关匿名访问（`/version` 匿名 200），authn 里显式 `anonymous.enabled: false`；存量 Secret 要用 `rotate-keys` 重加密。两集群 playbook 已备，待窗口 |
 | 2026-12-08 | **两集群 apiserver 接 ZITADEL OIDC、开审计日志与 Secret 静态加密**：一个窗口各重启 k3s 一次，`rotate-keys` 后全部 Secret 为 aescbc 密文；匿名 401、App 与 ExternalSecret 全绿、无 pod 重启。线上 kubelogin 登录核对三档权限与 `--as=sudo:admin`。新坑：readyz ok 时 runtime core 可能未就绪，`rotate-keys` 要重试 |
+| 2026-12-08 | **apiserver 审计进 Loki，4 条审计告警上线**：两集群 OTel 加 `filelog/apiserver-audit`（事件时间取自身时间戳），Loki 留 30 天；Loki ruler 报 admin 证书在节点外被用、GitOps 之外改 RBAC、人提权读 Secret、管道断流。策略先降噪：homelab 首日 21MB/h（本地只够留 4 小时）→ 0.8MB/h |
 | 2026-12-07 | **pve 的 USB 上行网卡晚到或重新枚举后自动挂回 vmbr0**：ifupdown2 只在开机那刻配 bridge-ports，换硅脂那次网卡晚到约 90s，宿主开着却 20 分钟不在网上。新 `just pve-network` 挂单元到网卡的 device 上，顺带把 `/etc/hosts` 的 `.3` 改成 `.4` ([记录](records/2026-12-07-pve-usb-uplink-late-enumeration.md)) |
 
 ### 审计与清理（历史）

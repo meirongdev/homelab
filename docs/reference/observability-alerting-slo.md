@@ -31,6 +31,8 @@
 - 运行时检测（两集群 Tetragon）走 **Loki ruler → 本 Alertmanager → Telegram**（`loki-rules.yaml` 的 tetragon-runtime 组，
   4 条：策略命中 / 应用起 shell / 无文件执行 / 攻击工具命令行），见 [tetragon-runtime-detection.md](tetragon-runtime-detection.md)。2026-11-24 之前 oracle 的
   Falco 经 Falcosidekick 绕过 Alertmanager 直推，那条独立通路已随 Falco 退役。
+- apiserver 审计（两集群，2026-12-08）同走 Loki ruler：`loki-rules.yaml` 的 `k8s-audit` 组 4 条，数据源与查询见
+  [security.md §7](security.md#7-cis-合规与节点加固)。其中 `K8sAuditLogMissing` 管管道本身：审计 30 分钟没进 Loki 就报。
 
 ☠️ 判投递健康只看指标，不看 AM 日志：默认 `info` 级别下首次投递成功只打 DEBUG（重试成功才 INFO，
 失败打 WARN），日志连日空白只说明没有投递失败，别据此重启 AM。
@@ -111,7 +113,7 @@ yq '.spec' k8s/helm/manifests/monitoring/alerts/<file>.yaml \
   否则整数桶全部漏过（离线实验实测：留下 4424 个桶而不是 632 个）；`_sum` 不能丢，丢了 otel 会合成一个全 0 的 `_sum`。
   `apiserver_request_sli_duration_seconds` 不含 webhook 与 APF 排队时间，慢的只可能是 apiserver 自己或存储。
   单元测试在 `scripts/alert-rule-tests/apiserver-alerts.test.yaml`（23 组，`just test-alert-rules`，CI 必跑）。
-  已知缺口：两集群的审计日志只在节点本地、没进 Loki（[security.md §11](security.md)）；oracle 的慢请求阈值沿用 homelab 的 5%，
+  已知缺口：oracle 的慢请求阈值沿用 homelab 的 5%，
   已用它自己上线后 9.5 小时的数据复核：慢请求占比最大 0.21%（p99 0.11%）、5xx 全程为 0、流量 p50 约 4.1 req/s，余量约 23 倍；
   样本仍只有半天，遇到升级重启或长时间负载后再看一次。
 - `eso-alerts.yaml`：`externalsecret`/`(cluster)secretstore` `Ready=False` 即报，堵「Vault 封印或
