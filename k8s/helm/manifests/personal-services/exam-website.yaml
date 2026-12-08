@@ -128,7 +128,9 @@ spec:
         - name: exam-website
           # 按多架构 index digest 固定（linux/amd64 + linux/arm64；应用仓库 image workflow 的 job summary
           # 打印整行）。发新版本 = 改这一行 → push。Image Updater 已退役，不会自动跟新。
-          image: ghcr.io/meirongdev/exam-website:sha-66bcd0cd70a4ea26cc3a0f451341cd50c98b93d6@sha256:596780e347cf981ff15e9c8855064389c7e26fdd784c4d8c69b9eecb889a583b
+          # ⚠️ 新版本带 drizzle 迁移时，先对线上 exam 库跑完 `pnpm db:migrate` 再改这一行（应用仓库
+          # deploy/README.md §5）：readiness 只查连通，表结构落后时探针照样绿，报错只在请求里出现。
+          image: ghcr.io/meirongdev/exam-website:sha-dd37f708f00b6bb8230598b21f25d702dc2b20e2@sha256:fd12fb547fef467f2a7fbb9939afb8e493a54d940bafb23f1a0777a61f3d80a6
           ports:
             - { name: http, containerPort: 3000 }
           env:
