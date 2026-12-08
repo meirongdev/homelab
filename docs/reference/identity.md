@@ -140,6 +140,21 @@ apiserver 用原生结构化认证，配置在 `k8s/ansible/files/apiserver/auth
   项目里收回角色或停用用户；apiserver 只验签名和过期时间，已签出的 token 最长还能用 12h。
 - ID token 不带 `preferred_username`（应用没开 User Info inside ID Token），审计里只有 sub，对人要回 ZITADEL 查。
 - ⚠️ 过渡期：admin 证书的 context（`k3s-homelab` / `oracle-k3s`）还在，仓库里的配方和文档也还写它们。
+- **agent 的身份**（2026-12-08）：每个执行端一个 ZITADEL 机器用户（Access Token Type = JWT），client_credentials 换 12h 的 JWT，
+  apiserver 用同一个认证器验它，**人和 agent 一个 IdP、一处停用**。agent 只读，要改集群就改 Git、开 PR。
+
+  | 执行端 | 服务用户 | 角色 | 范围 |
+  |---|---|---|---|
+  | Studio、M2 登录用户（全权限 profile） | `svc-agent-studio` / `svc-agent-m2` | `k8s-viewer` | 两个集群只读，看不到 Secret |
+  | Studio 受限用户 `multica`（接 Telegram / 告警 webhook） | `svc-agent-triage` | `k8s-viewer-homelab` | 只在 homelab 绑定，oracle 上没有任何权限 |
+
+  建 / 对齐 / 换 secret：`AGENT=<名> [ROLE=…] [ROTATE=1] ./zitadel/scripts/configure-k8s-agent.sh`（secret 只进 Vault
+  `secret/homelab/k8s-agent/<名>`）；下发到主机：`macbook/ansible` 的 `just k8s-agent-access` 与 `just multica-studio`。
+  主机上是 exec 插件 `kube-zitadel-token`，没用 kubelogin：它的 client-credentials 只能把 secret 放进 argv。
+  ☠️ 改角色、停用账号都要等已签出的 token 过期（最长 12h）才生效：apiserver 只验签名和过期时间，插件也会用缓存的 token
+  用到过期前 5 分钟（2026-12-08 实测改角色后旧 token 仍带旧组）。要立刻生效只能删主机上的 `token.json` 并在 ZITADEL 停用。
+  项目角色由 `PROJECT_NAME=Kubernetes ROLES=k8s-viewer,k8s-operator,k8s-admin,k8s-viewer-homelab ROLE_ASSERTION=true
+  ROLE_CHECK=true ./zitadel/scripts/configure-project-roles.sh` 下发（两个开关必须带上，脚本默认会把它们改成 false）。
 
 ## 无法直连 OIDC 的应用：per-app oauth2-proxy
 

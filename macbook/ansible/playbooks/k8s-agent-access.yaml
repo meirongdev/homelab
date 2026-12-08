@@ -1,0 +1,144 @@
+---
+# agent 主机上全权限 profile 的 K8s 只读身份（K3s 身份方案 P3 ②，§3.3）。入口：`just k8s-agent-access`。
+#
+# 每台机器一个 ZITADEL 服务用户（inventory 里的 k8s_agent_identity），角色 k8s-viewer：两个集群都能看
+# pod / 日志 / CRD，看不到 Secret，不能 exec、不能写。要改集群就改 Git、开 PR（agent 的定位是「读 + 提 PR」）。
+# 停用一台：ZITADEL 里停用它的服务用户，已签出的 token 最长还能用 12h。
+# Studio 受限用户 multica 的那份不在这里，在 multica-daemon-restricted.yaml（角色 k8s-viewer-homelab，只看 homelab）。
+#
+# 往登录用户的 ~/.kube/config 里**增量**写（那份文件里还有别的集群，不能整份覆盖），用 kubectl config set-*：
+#   cluster k3s-homelab / oracle-k3s   server + CA（CA 由 justfile 从 M5 的 kubeconfig 取，是公开信息）
+#   user    zitadel-<agent>            exec 插件 ~/.local/bin/kube-zitadel-token（files/kube-zitadel-token）
+#   context k3s-homelab / oracle-k3s   与仓库约定的 context 名一致，agent 照 CLAUDE.md 的命令就能跑，只是只读
+# ☠️ 同名 context 原先若指向别的用户（比如有人又拷了 admin kubeconfig 过来）会被改成这个只读身份：P0 ③ 起
+#    agent 主机上就不该有 admin 凭据，这里是故意覆盖的。
+# 凭据目录 ~/.config/kube-zitadel/<agent>/（0700）：client_id / client_secret 由 justfile 从 Vault
+# secret/homelab/k8s-agent/<agent> 现取，经 0600 临时 vars 文件传入，不上命令行。
+#
+# justfile 传入的 vars：
+#   k8s_agent_creds   {<agent>: {client_id, client_secret}}（每台只用到自己那一个）
+#   k8s_clusters      [{name, server, ca}]
+#   k8s_oidc_issuer / k8s_project_id   取自 k8s/ansible/files/apiserver/authn.yaml
+- name: K8s read-only agent identity (ZITADEL service user)
+  hosts: k8s_agents
+  gather_facts: false
+  vars:
+    ka_kubectl: /opt/homebrew/bin/kubectl
+    ka_user: "zitadel-{{ k8s_agent_identity }}"
+  tasks:
+    - name: Require the inputs from the justfile
+      ansible.builtin.assert:
+        that:
+          - k8s_agent_identity is defined
+          - k8s_agent_creds[k8s_agent_identity].client_secret | default('') | length > 0
+          - k8s_clusters | length == 2
+          - k8s_oidc_issuer is match('https://')
+          - k8s_project_id is match('^[0-9]+$')
+        fail_msg: "从仓库 macbook/ansible 跑 `just k8s-agent-access`（它从 Vault 取凭据），别直接跑 playbook。"
+        quiet: true
+
+    - name: Find the login user's home
+      ansible.builtin.command: printenv HOME
+      register: ka_home_out
+      changed_when: false
+      check_mode: false
+
+    - name: Paths
+      ansible.builtin.set_fact:
+        ka_plugin: "{{ ka_home_out.stdout }}/.local/bin/kube-zitadel-token"
+        ka_cred_dir: "{{ ka_home_out.stdout }}/.config/kube-zitadel/{{ k8s_agent_identity }}"
+
+    - name: Directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ ka_home_out.stdout }}/.local/bin", mode: "0755" }
+        - { path: "{{ ka_home_out.stdout }}/.config/kube-zitadel", mode: "0700" }
+        - { path: "{{ ka_cred_dir }}", mode: "0700" }
+
+    - name: Exec credential plugin
+      ansible.builtin.copy:
+        src: ../files/kube-zitadel-token
+        dest: "{{ ka_plugin }}"
+        mode: "0755"
+
+    - name: Credential files
+      ansible.builtin.copy:
+        dest: "{{ ka_cred_dir }}/{{ item.name }}"
+        content: "{{ item.value }}"
+        mode: "0600"
+      loop:
+        - { name: client_id, value: "{{ k8s_agent_creds[k8s_agent_identity].client_id }}" }
+        - { name: client_secret, value: "{{ k8s_agent_creds[k8s_agent_identity].client_secret }}" }
+        - { name: issuer, value: "{{ k8s_oidc_issuer }}" }
+        - { name: project_id, value: "{{ k8s_project_id }}" }
+      loop_control:
+        label: "{{ item.name }}"
+      no_log: true
+      register: ka_creds
+
+    # 换了 secret（ROTATE=1）或 issuer 后，缓存里的旧 token 还会用到过期，删掉让下次重新领。
+    - name: Drop the cached token when the credentials changed
+      ansible.builtin.file:
+        path: "{{ ka_cred_dir }}/token.json"
+        state: absent
+      when: ka_creds is changed
+
+    # 先删后建 user（--exec-arg 对已有用户是追加还是替换不好断言）；changed 看前后快照，只比本剧本管的条目。
+    - name: Kubeconfig entries (clusters, exec user, contexts)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        k={{ ka_kubectl }}
+        snap() {
+          $k config view --raw -o json | /usr/bin/jq -S --arg u "{{ ka_user }}" \
+            '[(.clusters // [])[], (.users // [])[], (.contexts // [])[]]
+             | map(select(.name == $u or .name == "k3s-homelab" or .name == "oracle-k3s"))'
+        }
+        before=$(snap)
+        {% for c in k8s_clusters %}
+        $k config set-cluster {{ c.name }} --server={{ c.server }} >/dev/null
+        $k config set clusters.{{ c.name }}.certificate-authority-data {{ c.ca }} >/dev/null
+        $k config set-context {{ c.name }} --cluster={{ c.name }} --user={{ ka_user }} >/dev/null
+        {% endfor %}
+        $k config unset users.{{ ka_user }} >/dev/null 2>&1 || true
+        $k config set-credentials {{ ka_user }} \
+          --exec-api-version=client.authentication.k8s.io/v1 \
+          --exec-command={{ ka_plugin }} \
+          --exec-arg={{ ka_cred_dir }} \
+          --exec-interactive-mode=Never >/dev/null
+        after=$(snap)
+        if [ "$before" = "$after" ]; then echo unchanged; else echo changed; fi
+      args:
+        executable: /bin/bash
+      register: ka_kubeconfig
+      changed_when: ka_kubeconfig.stdout == 'changed'
+
+    # 隔离要实测，不能只看 RBAC 清单：身份对、能看、看不到 Secret、进不了容器、不能写。
+    - name: Verify the identity on both clusters
+      ansible.builtin.command: "{{ ka_kubectl }} --context {{ item.name }} auth whoami -o json"
+      loop: "{{ k8s_clusters }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: ka_whoami
+      changed_when: false
+      check_mode: false
+      failed_when: >-
+        not (ka_whoami.stdout | from_json).status.userInfo.username.startswith('oidc:')
+        or 'zitadel:k8s-viewer' not in (ka_whoami.stdout | from_json).status.userInfo.groups
+
+    - name: Verify read-only
+      ansible.builtin.command: "{{ ka_kubectl }} --context {{ item.0.name }} auth can-i {{ item.1.check }}"
+      loop: "{{ k8s_clusters | product([
+                 {'check': 'list pods -A', 'want': 'yes'},
+                 {'check': 'get secrets -A', 'want': 'no'},
+                 {'check': 'create pods --subresource=exec -n personal-services', 'want': 'no'},
+                 {'check': 'delete pods -n personal-services', 'want': 'no'},
+                 {'check': 'patch deployments -A', 'want': 'no'}]) | list }}"
+      loop_control:
+        label: "{{ item.0.name }}: {{ item.1.check }}"
+      register: ka_cani
+      changed_when: false
+      check_mode: false
+      failed_when: ka_cani.stdout | trim != item.1.want

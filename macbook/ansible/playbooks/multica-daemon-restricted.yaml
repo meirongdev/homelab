@@ -7,8 +7,9 @@
 #   "the boundary is the daemon user"：任务能用 daemon 用户拿得到的一切凭据。
 #   M2 那份跑在 matthew 下（2026-08-18 接受的取舍）；这份要接 Telegram 和告警 webhook，
 #   入口更多，所以凭据只给这些：
-#     ✅ homelab 只读 kubeconfig（SA multica-agent：view + 只读查 Prometheus，
-#        k8s/helm/manifests/personal-services/multica-agent-rbac.yaml）
+#     ✅ homelab 只读 kubeconfig（2026-12-08 起是 ZITADEL 服务用户 svc-agent-triage，角色 k8s-viewer-homelab：
+#        view + 只读查 Prometheus，只在 homelab 绑定，oracle 上没有任何权限；RBAC 在
+#        k8s/helm/manifests/rbac/human-access.yaml。此前是不过期的 SA token multica-agent）
 #     ✅ Qwen Code → 本机 OMLX 的 Qwen3.8-27B（allow_unauthenticated_inference，无密钥）
 #     ✅（可选）Claude Code 长效 OAuth token（`claude setup-token` 生成，个人 Pro 额度）。
 #        Vault 里没有 studio_claude_oauth_token 就不装 Claude Code，这台只跑 Qwen；
@@ -33,8 +34,9 @@
 # 凭据由 justfile 从 Vault / 集群现取，经 0600 临时 vars 文件传进来（不上命令行）：
 #   mr_pat            Vault secret/homelab/multica → daemon_pat
 #   mr_claude_token   Vault secret/homelab/multica → studio_claude_oauth_token（可为空）
-#   mr_kube_token     Secret personal-services/multica-agent-token → token
-#   mr_kube_ca        同上 → ca.crt（保持 base64）
+#   mr_kube_client_id / mr_kube_client_secret   Vault secret/homelab/k8s-agent/svc-agent-triage
+#   mr_kube_ca        M5 kubeconfig 里 k3s-homelab 的 certificate-authority-data（保持 base64）
+#   mr_kube_issuer / mr_kube_project_id          k8s/ansible/files/apiserver/authn.yaml
 #
 # 幂等：重复跑安全。升级 CLI：改 vars/multica.yaml 后重跑。
 - name: Multica restricted daemon (dedicated user, LaunchDaemon)
@@ -60,6 +62,9 @@
     mr_workspaces_root: "{{ mr_home }}/multica_workspaces"
     # 与 M5 的 k3s-homelab context 同一入口（Tailscale），证书 SAN 覆盖这个地址。
     mr_kube_server: https://100.94.186.7:6443
+    # exec 凭据插件与它的凭据目录（files/kube-zitadel-token，同 k8s-agent-access.yaml）
+    mr_kube_plugin: "{{ mr_home }}/.local/bin/kube-zitadel-token"
+    mr_kube_cred_dir: "{{ mr_home }}/.config/kube-zitadel/svc-agent-triage"
     mr_tarball: "/tmp/multica-cli-{{ md_version }}-darwin-arm64.tar.gz"
     mr_stage: "/tmp/multica-cli-{{ md_version }}-restricted"
     as_mr: "sudo -u {{ mr_user }} -H"
@@ -72,8 +77,10 @@
       ansible.builtin.assert:
         that:
           - mr_pat | default('') | length > 0
-          - mr_kube_token | default('') | length > 0
+          - mr_kube_client_secret | default('') | length > 0
           - mr_kube_ca | default('') | length > 0
+          - mr_kube_issuer | default('') is match('https://')
+          - mr_kube_project_id | default('') is match('^[0-9]+$')
         fail_msg: 缺凭据。别直接跑本 playbook，用 `just multica-studio`（它从 Vault 和集群现取）。
         quiet: true
 
@@ -170,6 +177,8 @@
         - "{{ mr_home }}/.kube"
         - "{{ mr_home }}/.qwen"
         - "{{ mr_home }}/.config/multica-daemon"
+        - "{{ mr_home }}/.config/kube-zitadel"
+        - "{{ mr_kube_cred_dir }}"
         - "{{ mr_workspaces_root }}"
 
     # ── multica CLI（版本与 sha256 在 vars/multica.yaml）────────────────────
@@ -264,6 +273,38 @@
           env: { OMLX_LOCAL_API_KEY: dummy }
 
     # ── 凭据 ────────────────────────────────────────────────────────────────
+    - name: Exec credential plugin (ZITADEL client_credentials -> JWT)
+      ansible.builtin.copy:
+        src: ../files/kube-zitadel-token
+        dest: "{{ mr_kube_plugin }}"
+        owner: "{{ mr_user }}"
+        group: "{{ mr_user }}"
+        mode: "0755"
+
+    - name: Cluster identity credential files
+      ansible.builtin.copy:
+        dest: "{{ mr_kube_cred_dir }}/{{ item.name }}"
+        content: "{{ item.value }}"
+        owner: "{{ mr_user }}"
+        group: "{{ mr_user }}"
+        mode: "0600"
+      loop:
+        - { name: client_id, value: "{{ mr_kube_client_id }}" }
+        - { name: client_secret, value: "{{ mr_kube_client_secret }}" }
+        - { name: issuer, value: "{{ mr_kube_issuer }}" }
+        - { name: project_id, value: "{{ mr_kube_project_id }}" }
+      loop_control:
+        label: "{{ item.name }}"
+      no_log: true
+      register: mr_kube_creds
+
+    - name: Drop the cached cluster token when the credentials changed
+      ansible.builtin.file:
+        path: "{{ mr_kube_cred_dir }}/token.json"
+        state: absent
+      when: mr_kube_creds is changed
+
+    # context 名两个：原来的 homelab（任务里可能已经这么写了）和仓库约定的 k3s-homelab，同一个身份。
     - name: Write the read-only kubeconfig
       ansible.builtin.copy:
         dest: "{{ mr_home }}/.kube/config"
@@ -272,7 +313,7 @@
         mode: "0600"
         content: |
           # Managed by Ansible (macbook/ansible/playbooks/multica-daemon-restricted.yaml).
-          # SA personal-services/multica-agent：view + 只读查 Prometheus，看不到 Secret。
+          # ZITADEL 服务用户 svc-agent-triage（k8s-viewer-homelab）：view + 只读查 Prometheus，看不到 Secret。
           apiVersion: v1
           kind: Config
           clusters:
@@ -281,14 +322,19 @@
                 server: {{ mr_kube_server }}
                 certificate-authority-data: {{ mr_kube_ca }}
           users:
-            - name: multica-agent
+            - name: zitadel-svc-agent-triage
               user:
-                token: {{ mr_kube_token }}
+                exec:
+                  apiVersion: client.authentication.k8s.io/v1
+                  command: {{ mr_kube_plugin }}
+                  args: ["{{ mr_kube_cred_dir }}"]
+                  interactiveMode: Never
           contexts:
             - name: homelab
-              context: { cluster: homelab, user: multica-agent }
+              context: { cluster: homelab, user: zitadel-svc-agent-triage }
+            - name: k3s-homelab
+              context: { cluster: homelab, user: zitadel-svc-agent-triage }
           current-context: homelab
-      no_log: true
 
     # 没配 Claude 时也写这个文件（runner 要 source 它）。⚠️ 从「有 token」改成「没 token」
     # 时 Claude Code 本体不会被卸掉：daemon 仍会注册 claude runtime，但它没认证、跑不起来，
@@ -382,14 +428,25 @@
       delay: 3
       until: (mr_status.stdout | default('{}') | from_json).get('status') == 'running'
 
-    # 隔离是否成立要实测，不能只看 RBAC 清单：能看 pod、看不到 Secret、进不了容器。
+    # 隔离是否成立要实测，不能只看 RBAC 清单：身份对、能看 pod、看不到 Secret、进不了容器。
+    - name: Verify the cluster identity
+      ansible.builtin.command: "{{ as_mr }} /opt/homebrew/bin/kubectl auth whoami -o json"
+      register: mr_whoami
+      changed_when: false
+      failed_when: >-
+        not (mr_whoami.stdout | from_json).status.userInfo.username.startswith('oidc:')
+        or 'zitadel:k8s-viewer-homelab' not in (mr_whoami.stdout | from_json).status.userInfo.groups
+
+    # ☠️ exec 要写 `create pods --subresource=exec`：写成 `create pods/exec` 会被当成「名叫 exec 的 pod」，
+    #    永远回 no——2026-12-08 之前这一项就是这么假绿的。
     - name: Verify the kubeconfig is read-only
       ansible.builtin.command: "{{ as_mr }} /opt/homebrew/bin/kubectl auth can-i {{ item.verb }}"
       loop:
         - { verb: "list pods -A", want: "yes" }
         - { verb: "get secrets -A", want: "no" }
-        - { verb: "create pods/exec -n personal-services", want: "no" }
+        - { verb: "create pods --subresource=exec -n personal-services", want: "no" }
         - { verb: "delete deployments -A", want: "no" }
+        - { verb: "get services/kube-prometheus-stack-prometheus:9090 --subresource=proxy -n monitoring", want: "yes" }
       register: mr_cani
       changed_when: false
       failed_when: mr_cani.stdout | trim != item.want

@@ -79,8 +79,8 @@ rules:
   # 7) 其余所有写操作：元数据
   - level: Metadata
     verbs: ["create", "update", "patch", "delete", "deletecollection"]
-  # 8) 人的读操作：元数据（有了 OIDC 之后每一行都能归属到 oidc:<sub>）
+  # 8) 人与 agent（ZITADEL 服务用户）的读操作：元数据（有了 OIDC 之后每一行都能归属到 oidc:<sub>）
   - level: Metadata
-    userGroups: ["system:masters", "zitadel:k8s-viewer", "zitadel:k8s-operator", "zitadel:k8s-admin"]
+    userGroups: ["system:masters", "zitadel:k8s-viewer", "zitadel:k8s-viewer-homelab", "zitadel:k8s-operator", "zitadel:k8s-admin"]
   # 9) 剩下的都不记
   - level: None

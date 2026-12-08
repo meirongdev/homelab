@@ -2,6 +2,8 @@
 #
 # 三个 ZITADEL 角色（项目 Kubernetes）经 apiserver 结构化认证映射成组 zitadel:<角色>：
 #   viewer   = 内置 view（不含 Secret）+ homelab:viewer-extra（节点、PV、CRD、RBAC 的只读）
+#   viewer-homelab = 同 viewer，**只在本集群**绑定（oracle 不绑）：给 Studio 受限 agent svc-agent-triage，
+#              保住它原来「只看 homelab」的边界（它接 Telegram / 告警 webhook 的输入，暴露面最大）。
 #   operator = viewer + 应用 ns 里的 homelab:operator（删 pod、重启、exec、从 CronJob 起 Job）
 #   admin    = operator + 只能 impersonate 用户 sudo:admin；cluster-admin 只绑给 sudo:admin，
 #              所以管理员动作必须显式 `kubectl --as=sudo:admin`，审计里留真实身份 + impersonatedUser。
@@ -71,6 +73,7 @@ roleRef:
   name: view
 subjects:
   - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-viewer" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-viewer-homelab" }
   - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-operator" }
   - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-admin" }
 ---
@@ -84,6 +87,37 @@ roleRef:
   name: "homelab:viewer-extra"
 subjects:
   - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-viewer" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-viewer-homelab" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-operator" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-admin" }
+---
+# 查 Prometheus（2026-12-08，P3 ②，接替 multica-agent 的同名 Role）：只给 Prometheus 这一个 Service 的
+# services/proxy get，viewer 不用 port-forward 就能查询：
+#   kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=up'
+# Prometheus 的写 / 管理接口都是 POST（也没开 --web.enable-admin-api），GET 代理只能查询。只在 homelab：Prometheus 在这里。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: "homelab:prometheus-query"
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: ["services/proxy"]
+    resourceNames: ["kube-prometheus-stack-prometheus:9090", "kube-prometheus-stack-prometheus"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: oidc-viewers-prometheus-query
+  namespace: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: "homelab:prometheus-query"
+subjects:
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-viewer" }
+  - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-viewer-homelab" }
   - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-operator" }
   - { kind: Group, apiGroup: rbac.authorization.k8s.io, name: "zitadel:k8s-admin" }
 ---

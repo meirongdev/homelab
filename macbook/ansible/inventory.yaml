@@ -17,6 +17,7 @@
 #   herdr   → herdr server LaunchAgent + agent integrations               (Studio + M2 + Air: run M5's tasks)
 #   qwen    → ai-clis: Qwen Code, pinned version                          (Studio + M2 + Air)
 #   multica_restricted → multica-daemon-restricted (dedicated user `multica`) (Studio)
+#   k8s_agents → k8s-agent-access: read-only kubeconfig, one ZITADEL service user per host (Studio + M2)
 #   family  → ping; os-update read-only (just os-updates <host>), never installs;
 #             llm-clients: Qwen Code → LiteLLM with its own key (no chezmoi there);
 #             ai-clis: Antigravity CLI (agy)                                  (the Air)
@@ -26,6 +27,7 @@ macs:
   hosts:
     mbp-m2-pro:
       ansible_host: 100.89.15.120   # Tailscale IP (stable per-node); job node-exporter-macbook
+      k8s_agent_identity: svc-agent-m2   # ZITADEL service user, k8s-viewer (k8s-agent-access.yaml)
     mac-studio:
       ansible_host: 100.98.220.75   # Tailscale IP; job node-exporter-mac-studio
       ansible_user: matstudio       # NOT matthew — macOS short name on this machine
@@ -33,6 +35,7 @@ macs:
       # default profile's port 19514), so this one needs its own profile + device name.
       multica_profile: full
       multica_device_name: mac-studio-full
+      k8s_agent_identity: svc-agent-studio   # login user's profile; the restricted `multica` user has svc-agent-triage
       # Desktop, no battery: a power cut leaves it off until someone presses the button.
       pmset_autorestart: true
 
@@ -119,6 +122,13 @@ qwen:
     mbp-m2-pro:
     mac-studio:
     mba-m1:                         # gateway config + its own key: just llm-clients mba-m1
+
+# Agent hosts' login users get a read-only cluster identity of their own (ZITADEL service user named by
+# k8s_agent_identity above; K3s identity plan P3). No admin kubeconfig on these hosts since 2026-12-07.
+k8s_agents:
+  hosts:
+    mac-studio:
+    mbp-m2-pro:
 
 # Multica executor running as a dedicated, credential-poor macOS user (read-only kubeconfig,
 # no git/ssh/Vault). Not the `macbook` group: that one runs as the login user with everything.

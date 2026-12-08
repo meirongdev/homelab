@@ -1,0 +1,47 @@
+#!/bin/bash
+# kubectl exec 凭据插件：ZITADEL 服务用户 client_credentials → JWT（K3s 身份方案 P3 ②）。
+# 由 macbook/ansible/playbooks/k8s-agent-access.yaml 装到 agent 主机（以及 Studio 受限用户 multica）的 ~/.local/bin。
+#
+#   kubeconfig: users[].user.exec = { command: ~/.local/bin/kube-zitadel-token, args: [<凭据目录>] }
+#   凭据目录（0700）：client_id、client_secret（0600，从 Vault secret/homelab/k8s-agent/<agent> 写入）、issuer、project_id
+#   缓存：同目录 token.json（0600），离过期不到 5 分钟才重新领，kubectl 每次调用不必都打 ZITADEL。
+#
+# 为什么不用 kubelogin（M5 人员登录用的就是它）：它的 client-credentials 只能把 secret 写进
+# `--oidc-client-secret`（argv，同机其它进程看得到）；这里 secret 只经 curl 的 --variable 从文件读。
+# 只依赖系统自带的 bash 3.2、/usr/bin/curl（≥ 8.3，要 --variable）、/usr/bin/jq（macOS 15 起自带）。
+#
+# 拿到的 token：aud = Kubernetes 项目，组 zitadel:k8s-viewer（apiserver 的 authn.yaml 映射），有效期 = ZITADEL 实例默认（12h）。
+set -euo pipefail
+dir="${1:?usage: kube-zitadel-token <credential dir>}"
+umask 077
+cache="$dir/token.json"
+now=$(date +%s)
+tok=""
+exp=0
+
+if [ -s "$cache" ]; then
+  exp=$(/usr/bin/jq -r '.exp // 0' "$cache" 2>/dev/null || echo 0)
+  if [ "$exp" -gt $((now + 300)) ]; then
+    tok=$(/usr/bin/jq -r '.token // empty' "$cache")
+  fi
+fi
+
+if [ -z "$tok" ]; then
+  issuer=$(cat "$dir/issuer")
+  project=$(cat "$dir/project_id")
+  resp=$(/usr/bin/curl -fsS --max-time 20 "$issuer/oauth/v2/token" \
+    --variable "cid@$dir/client_id" --variable "csec@$dir/client_secret" \
+    --expand-user '{{cid:trim}}:{{csec:trim}}' \
+    --data-urlencode grant_type=client_credentials \
+    --data-urlencode "scope=openid urn:zitadel:iam:org:project:id:${project}:aud urn:zitadel:iam:org:projects:roles")
+  tok=$(printf '%s' "$resp" | /usr/bin/jq -r '.access_token // empty')
+  ttl=$(printf '%s' "$resp" | /usr/bin/jq -r '.expires_in // 3600')
+  [ -n "$tok" ] || { echo "kube-zitadel-token: no access_token from $issuer" >&2; exit 1; }
+  exp=$((now + ttl))
+  # token 只经环境变量交给 jq，不进 argv
+  TOK="$tok" EXP="$exp" /usr/bin/jq -n '{token: env.TOK, exp: (env.EXP | tonumber)}' > "$cache.$$"
+  mv -f "$cache.$$" "$cache"
+fi
+
+TOK="$tok" TS="$(date -u -r "$exp" +%Y-%m-%dT%H:%M:%SZ)" /usr/bin/jq -n \
+  '{apiVersion: "client.authentication.k8s.io/v1", kind: "ExecCredential", status: {token: env.TOK, expirationTimestamp: env.TS}}'

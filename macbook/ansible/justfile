@@ -140,6 +140,32 @@ multica-daemon:
       ansible-playbook playbooks/multica-daemon.yaml -e "md_pat=$pat"
     fi
 
+# agent 主机（Studio、M2 的登录用户）的 K8s 只读身份：每台一个 ZITADEL 服务用户，写进 ~/.kube/config 的
+# k3s-homelab / oracle-k3s context（增量，不动别的集群）。服务用户由 zitadel/scripts/configure-k8s-agent.sh 建，
+# client secret 在 Vault secret/homelab/k8s-agent/<agent>；这里现取，经 0600 临时 vars 文件交给 playbook（不上命令行）。
+# 部署/更新 agent 主机的只读 kubeconfig（幂等，结尾实测身份与只读边界）
+k8s-agent-access target="k8s_agents":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export VAULT_ADDR="${VAULT_ADDR:-https://vault.meirong.dev}"
+    authn="$(git rev-parse --show-toplevel)/k8s/ansible/files/apiserver/authn.yaml"
+    creds='{}'
+    for a in $(ansible-inventory --list | jq -r '._meta.hostvars | to_entries[] | .value.k8s_agent_identity // empty'); do
+      CID="$(vault kv get -field=client_id "secret/homelab/k8s-agent/$a")"
+      CSEC="$(vault kv get -field=client_secret "secret/homelab/k8s-agent/$a")"
+      creds="$(CID="$CID" CSEC="$CSEC" jq -c --arg a "$a" '. + {($a): {client_id: env.CID, client_secret: env.CSEC}}' <<<"$creds")"
+    done
+    CREDS="$creds"; unset CID CSEC creds
+    CLUSTERS="$(kubectl config view --raw -o json | jq -c '[.clusters[] | select(.name == "k3s-homelab" or .name == "oracle-k3s")
+      | {name, server: .cluster.server, ca: .cluster["certificate-authority-data"]}]')"
+    [ "$(jq length <<<"$CLUSTERS")" = 2 ] || { echo "本机 kubeconfig 缺 k3s-homelab / oracle-k3s 的 cluster 条目：先 just ansible fetch-kubeconfig / just oracle fetch-kubeconfig" >&2; exit 1; }
+    ISSUER="$(yq '.jwt[0].issuer.url' "$authn")"; PROJECT="$(yq '.jwt[0].issuer.audiences[1]' "$authn")"
+    export CREDS CLUSTERS ISSUER PROJECT
+    vars="$(mktemp)"; chmod 600 "$vars"; trap 'rm -f "$vars"' EXIT
+    jq -n '{k8s_agent_creds: (env.CREDS | fromjson), k8s_clusters: (env.CLUSTERS | fromjson),
+            k8s_oidc_issuer: env.ISSUER, k8s_project_id: env.PROJECT}' > "$vars"
+    ansible-playbook playbooks/k8s-agent-access.yaml --limit {{target}} -e "@$vars"
+
 # Studio 上的受限 Multica daemon：专用用户 multica，只读 kubeconfig，没有 git/ssh/Vault 凭据。
 # 四份凭据现取，写进 0600 临时 vars 文件传给 playbook（不上命令行，退出即删）。
 # 模型默认只有本机 OMLX 的 Qwen；想加 Claude Code 就先在 Vault 放
@@ -149,22 +175,25 @@ multica-studio:
     #!/usr/bin/env bash
     set -euo pipefail
     export VAULT_ADDR="${VAULT_ADDR:-https://vault.meirong.dev}"
-    ctx="${KUBE_CONTEXT:-k3s-homelab}"
     MR_PAT="$(vault kv get -field=daemon_pat secret/homelab/multica)"
     MR_CLAUDE_TOKEN="$(vault kv get -field=studio_claude_oauth_token secret/homelab/multica 2>/dev/null || true)"
     if [ -z "$MR_CLAUDE_TOKEN" ]; then
       echo "ℹ️  Vault 里没有 studio_claude_oauth_token：不装 Claude Code，这台只跑 Qwen（本机 OMLX）。" >&2
       echo "    以后要加：\`claude setup-token\` → \`vault kv patch secret/homelab/multica studio_claude_oauth_token=-\` → 重跑本配方。" >&2
     fi
-    MR_KUBE_TOKEN="$(kubectl --context "$ctx" -n personal-services get secret multica-agent-token -o jsonpath='{.data.token}' | base64 -d)"
-    MR_KUBE_CA="$(kubectl --context "$ctx" -n personal-services get secret multica-agent-token -o jsonpath='{.data.ca\.crt}')"
-    if [ -z "$MR_KUBE_TOKEN" ] || [ -z "$MR_KUBE_CA" ]; then
-      echo "⚠️  集群里还没有 personal-services/multica-agent-token（ArgoCD 还没同步 multica-agent-rbac.yaml？）。" >&2
-      exit 1
-    fi
-    export MR_PAT MR_CLAUDE_TOKEN MR_KUBE_TOKEN MR_KUBE_CA
+    # 集群只读身份：ZITADEL 服务用户 svc-agent-triage（角色 k8s-viewer-homelab，只在 homelab 有权限），
+    # 由 zitadel/scripts/configure-k8s-agent.sh 建；CA / server 取本机 kubeconfig 的 k3s-homelab 条目。
+    authn="$(git rev-parse --show-toplevel)/k8s/ansible/files/apiserver/authn.yaml"
+    MR_KUBE_CLIENT_ID="$(vault kv get -field=client_id secret/homelab/k8s-agent/svc-agent-triage)"
+    MR_KUBE_CLIENT_SECRET="$(vault kv get -field=client_secret secret/homelab/k8s-agent/svc-agent-triage)"
+    MR_KUBE_CA="$(kubectl config view --raw -o jsonpath='{.clusters[?(@.name=="k3s-homelab")].cluster.certificate-authority-data}')"
+    MR_KUBE_ISSUER="$(yq '.jwt[0].issuer.url' "$authn")"; MR_KUBE_PROJECT="$(yq '.jwt[0].issuer.audiences[1]' "$authn")"
+    if [ -z "$MR_KUBE_CA" ]; then echo "本机 kubeconfig 没有 k3s-homelab 的 cluster 条目：先 just ansible fetch-kubeconfig" >&2; exit 1; fi
+    export MR_PAT MR_CLAUDE_TOKEN MR_KUBE_CLIENT_ID MR_KUBE_CLIENT_SECRET MR_KUBE_CA MR_KUBE_ISSUER MR_KUBE_PROJECT
     vars="$(mktemp)"; chmod 600 "$vars"; trap 'rm -f "$vars"' EXIT
-    jq -n '{mr_pat: env.MR_PAT, mr_claude_token: env.MR_CLAUDE_TOKEN, mr_kube_token: env.MR_KUBE_TOKEN, mr_kube_ca: env.MR_KUBE_CA}' > "$vars"
+    jq -n '{mr_pat: env.MR_PAT, mr_claude_token: env.MR_CLAUDE_TOKEN, mr_kube_client_id: env.MR_KUBE_CLIENT_ID,
+            mr_kube_client_secret: env.MR_KUBE_CLIENT_SECRET, mr_kube_ca: env.MR_KUBE_CA,
+            mr_kube_issuer: env.MR_KUBE_ISSUER, mr_kube_project_id: env.MR_KUBE_PROJECT}' > "$vars"
     ansible-playbook playbooks/multica-daemon-restricted.yaml --ask-become-pass -e "@$vars"
 
 # 应用 headless 电源策略（disablesleep；Studio 另加断电恢复自动开机；逐台问 sudo 密码）
