@@ -1,6 +1,6 @@
 # K3s 集群安全架构 (Security Architecture)
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-08
 > Status: 生效事实
 > Scope: 双集群（homelab + oracle-k3s）的纵深防御模型，本文是 source of truth。
 > 部署/验证/回滚步骤见 [../runbooks/security-hardening.md](../runbooks/security-hardening.md)；
@@ -55,6 +55,9 @@
 - **刻意公开无认证**：`pdf.meirong.dev`(BentoPDF，纯客户端 WASM，文件不出浏览器)、`draw.meirong.dev`(Excalidraw)。
 - **GitHub 联邦锁定注册**：`isCreationAllowed/isAutoCreation=false` + `autoLinking=EMAIL`，GitHub 身份只能按已验证邮箱链接到既有用户。
 - **MFA**（2026-12-02 起）：密码登录强制第二因子（`forceMfaLocalOnly`），GitHub 登录靠 GitHub 自己的 2FA（[identity.md](identity.md)）。
+- **Kubernetes API**（2026-12-08 起）：两集群 apiserver 用结构化认证（`k8s/ansible/files/apiserver/authn.yaml`）接 ZITADEL，
+  用户名 `oidc:<sub>`、组 `zitadel:<角色>`，匿名访问显式关闭；RBAC 分 viewer / operator / 经 `--as=sudo:admin` 提权三档，
+  清单在 `k8s/helm/manifests/rbac/` 与 `cloud/oracle/manifests/rbac/`，另有三条 Warn 级 VAP 看守 RBAC 写法。人员客户端的切换见 ROADMAP #29。
 - 部署形态与各 app 接入的唯一真相源是 [identity.md](identity.md)。
 
 ## 4. 密钥管理 (Secrets) — Vault + ESO
@@ -100,7 +103,11 @@
   - ⚠️ 必须钉 control-plane（`nodeSelector: node-role.kubernetes.io/control-plane`）：控制面检查项只在控制面节点上有意义，排到 `k8s-worker-106` 会「看起来通过」而实际没审控制面。
   - 残余缺口（有意接受）：worker 的 node 级检查项（kubelet 文件权限等）无覆盖。要补就改 DaemonSet 式逐节点审计，或给 worker 加一个 `--targets node` 的第二 CronJob。
 - **主机 SSH 与防火墙**：全舰队 sshd 只认 key。三台 Ubuntu 节点（k8s-node / worker / oracle）cloud-init 出厂即如此；两台 PVE 宿主（pve-1 / storage-106）由 `proxmox/ansible` 的 `just sshd-harden` 落 drop-in `00-homelab-hardening.conf`，盖掉 PVE 安装器写死的 `PermitRootLogin yes`（2026-11-06 起，此前宿主可被局域网爆破 root 密码）。8006 网页的 root 密码走 pveproxy+PAM，不受影响，是 SSH 进不去时的后门。⚠️ 主机防火墙只有 oracle 开着（firewalld + fail2ban，公网实测只通 22）；homelab 四台全关（pve-firewall disabled、k8s 节点的 ufw 被 `setup-k3s.yaml` 故意关），靠「NAT 后无公网入站」挡，局域网与 tailnet 内全端口可达。
-- **节点加固**（`setup-k3s.yaml`）：先落盘 `/etc/sysctl.d/31-k8s-protect-kernel.conf`，再在 config.yaml 开 `protect-kernel-defaults:true`。**现网需维护窗口 `systemctl restart k3s` 才生效**。API 审计日志刻意延后（磁盘紧）。
+- **节点加固**（`setup-k3s.yaml`）：先落盘 `/etc/sysctl.d/31-k8s-protect-kernel.conf`，再在 config.yaml 开 `protect-kernel-defaults:true`。**现网需维护窗口 `systemctl restart k3s` 才生效**。
+- **API 审计日志与 Secret 静态加密**（2026-12-08 起，两集群）：apiserver 参数以 drop-in 放在节点 `/etc/rancher/k3s/config.yaml.d/`，
+  源文件与下发 playbook 见 `k8s/ansible/files/apiserver/`。审计策略对 Secret / ConfigMap 只记元数据，RBAC、准入、exec 类写操作记请求体，
+  日志在节点 `/var/log/kubernetes/audit/`，按大小轮转、保留 7 天，**还没进 Loki**。静态加密是 k3s `secrets-encryption`（aescbc）；
+  ☠️ 跑过 `rotate-keys` 之后不能再删 `51-secrets-encryption.yaml`，否则 apiserver 读不出任何 Secret。
 
 ## 8. 网络安全 (Network) — Cilium + Hubble
 
@@ -149,7 +156,7 @@ Loki ruler（策略命中 / 应用起 shell / 无文件执行 / 攻击工具命�
 
 1. **运行时检测调优**（观察版已部署，§8.5）：① Tetragon 还没做的：异常外联、ServiceAccount token 读取（都要先有「谁该读 / 该连谁」的基线，否则满屏误报）；`kubectl exec` 起的 shell 有意不报；观察一段时间后再评估是否提严，**拦截型策略要先写 ADR**；② 有意未移植的 Falco 规则（访问 K8s API、packet socket、release_agent、链接覆盖敏感文件、非标端口 SSH，理由见 [ADR](../decisions/runtime-detection-tetragon-both-clusters.md)）；③ oracle 的「应用起 shell」基线只有上线后数小时。
 2. **网络默认拒绝（门控灰度）**：Hubble 基线流量 → 每端点 `PolicyAuditMode` 只记不拦 → 单个无状态叶子 ns（personal-services/homepage）试点 CiliumNetworkPolicy（放行 DNS/Envoy/必要 egress）→ soak → 逐 ns 评估，**建议只对对外暴露 ns 做**。
-3. **节点 API 审计日志**：延后（磁盘紧）；如开启用 Metadata 级策略 + 严格 maxsize/maxbackup，先确认磁盘余量。
+3. **API 审计日志只在节点本地**：2026-12-08 已开（§7），还没经 otel 进 Loki，也没有告警，节点失陷时日志可被一并抹掉。
 4. **Kyverno Audit→Enforce**（[admission-control.md](admission-control.md) §2）：`require-requests-limits` 已于 2026-11-18 提升，剩 `require-probes`（先按 ns 豁免批处理）与 `restrict-image-registries`（长期保持 Audit——它抓的是镜像串写法，不是来源）。提下一条之前有两个前置：① 打开并实测 PolicyException 通道（现在是关的）；② 顺手把 `disallow-latest-tag` 改成原生 ValidatingAdmissionPolicy，填上 oracle 零引擎的空子——`--generateValidatingAdmissionPolicy=true` 已开，per-rule 开关是 `rules[].validate.cel.generate: true`，两集群都 v1.35（VAP 自 1.30 GA，homelab 已有 Cilium 的一条在跑）。⚠️ Kyverno 生成的 VAP 是否真生效**尚未实测**，先拿一个 ns 试一条并 `kubectl get vap` 核对。
 5. **离站备份**：restic 仓库只有 106 本地 ZFS 单副本，未同步到云端（OCI always-free / B2）。见 [backup-recovery.md](../runbooks/backup-recovery.md)、[ROADMAP.md](../ROADMAP.md)。
 6. **oracle 节点 OS 层防火墙口子过多**（未处理）：firewalld `public` zone 开着 `10250 / 2380 / 4240 / 4244 / 32379 / 16443 / 25000 / 19001 / 12379 / 10248-10259 / 7800 / 1338 / …`，多为早期 CNI（`cali+`、`flannel.1`、`cni0` 仍挂在 `trusted` zone）与 microk8s 试验残留，只靠 OCI Security List 一层挡（2026-11-24～12-04 firewalld 因开机依赖环整个没在运行，所有端口都只剩这一层；已修，`just oracle verify-node` 现在会查它在不在运行，见 [records/2026-12-04](../records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md)）。收口前逐端口确认归属：`enp0s3` 也在 `public` zone，误删可能切断节点到 API 的路径；有 direct 配置时 `firewall-cmd --reload` 会冲掉 Cilium iptables（[records/2026-10-01](../records/2026-10-01-oracle-firewalld-flushes-cilium-iptables.md)；现为 0 条，verify-node 断言）。在那之前**别往 Security List 加任何 `0.0.0.0/0` 规则**。背后真在监听的 3 个手工遗留（Dante SOCKS `:10080`、WireGuard `wg0 :51420`、root 的 node_exporter `:19898`）已停用，文件在节点 `/root/decommissioned-2026-10-24/`（0700）（[records/2026-10-24](../records/2026-10-24-intrusion-sweep-argv-secrets-in-loki.md)）。
