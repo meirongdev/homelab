@@ -216,6 +216,11 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
     首日 homelab 21MB/h，按 4×20MB 轮转本地只够留 4 小时；用新策略重放首日事件降到 0.8MB/h（oracle 2.0 → 0.3）。
   - 顺带发现：homelab 的 kyverno-cleanup-controller 每秒约 3 次 SelfSubjectAccessReview，Kyverno admission controller
     每分钟约 6 次更新自己的 webhook 配置。审计里已不记，但对笔记本控制面是持续的 apiserver / etcd 负载，另查。
+  - 线上验收（12-08 推送后）：两集群的流都进了 Loki，Loki 里的时间就是事件的 `requestReceivedTimestamp`；ruler 加载 4 条、
+    health ok、未触发（ArgoCD 同步本次推送时写的 ClusterRole 在白名单内）。重启后头 10 分钟实测 1.5–1.7MB/h，
+    但混着部署同步、loki-0 重启和人工查询，不是稳态。**12-09 复核**：
+    `sum by (cluster) (bytes_over_time({service_name="kube-apiserver-audit"}[24h]))`，homelab 持续超过 3MB/h
+    （本地轮转不够留 1 天）就加 `audit-log-maxbackup` 或继续降噪。
 
 - **每周权限复核**：实测时用的 RBAC 分析脚本落成 `scripts/rbac-review.py`，CronJob 每周一跑（复用 KRR 那套 Telegram 附件发送），
   输出「高危权限主体清单」与上周的 diff；新增一行就是要看的东西。Trivy 的 RBAC 评估作为第二信号。
