@@ -1,6 +1,6 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-08
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
@@ -128,7 +128,7 @@ SDK 的 kwarg，从来没生效过，主上游一失败就 500 `LLM Provider NOT
 
 带 `aliases` 的内部 key（2026-11-26 才真正写入，见下方「写完必须回读」）：`LITELLM_VK`（sha256 前缀 2c15baf776…，三台 Mac 的 Qwen Code / codex / k8sgpt）、
 `m2-magpie`、`m5-magpie`、`studio-magpie`、`open-notebook`、`calibre-metadata-llm`、`xiaogpt`，
-以及 2026-12-05 新增的 `mba-m1`（家人的 Air，回读因此是 8 行）。
+以及 2026-12-05 新增的 `mba-m1`（家人的 Air）、2026-12-08 新增的 `exam-website`（回读因此是 9 行）。
 `jobs-sg` 刻意没带：它只用 `dgx/main`（就要打 DGX、不降级），这个名字也不在改道表里。
 
 - ☠️ **白名单查哪个名字随版本变了**，内部 key 的白名单因此必须带 `homelab/studio-first`：
@@ -266,6 +266,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | oracle 上的 calibre 元数据作业 | `studio/main`（2026-12-05 起；经 `litellm-external` NodePort；key 带 `aliases`，Studio 首选、DGX 兜底）。⚠️ 护栏没在 Studio 的 Qwen4-35B-A3B（12-05 起）上复验过，下次跑先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |
 | xiaogpt（小爱音箱，homelab `personal-services`）| `studio/main`，专用 key `key_alias=xiaogpt`（带 `aliases`，改道后多了 DGX 兜底）| [xiaogpt.yaml](../../k8s/helm/manifests/personal-services/xiaogpt.yaml) 的 ConfigMap |
 | Open Notebook（homelab `personal-services`）| `studio/main`（默认位与播客接线，2026-12-05 起；key 带 `aliases`，Studio 首选、DGX 兜底）+ OMLX 原名的 4 个别名（chat / embedding / TTS / ASR），专用 key `key_alias=open-notebook`，2026-11-11 起 | [open-notebook.md](open-notebook.md)；key 由 provisioner 写进两个凭据 |
+| exam-website 写作 AI 预批（homelab `personal-services`）| `studio/main`，专用 key `key_alias=exam-website`（带 `aliases`，Studio 首选、DGX 兜底；rpm 60、并发 1，不过期），2026-12-08 起。并发 1 与应用的串行 worker 一致。☠️ 发的是学生作文，白名单只放自托管别名，不得加 `openrouter/*`。Studio 不可用时由 DGX 作答，但应用的草稿表照样记 `studio/main`，分清谁答的要看 spend log 的 `api_base` | key 原文在 Vault `secret/homelab/exam-website`（字段 `llm_api_key`），ESO 注入；接线见 [exam-website.yaml](../../k8s/helm/manifests/personal-services/exam-website.yaml) 的 `LLM_*` |
 | jobs-sg enrich（homelab `jobs-sg`）| `dgx/main`（刻意不带兜底，2026-12-05 起），专用 key `key_alias=jobs-sg`，2026-11-11 起 | [jobs-sg-enrich.md](jobs-sg-enrich.md) |
 | 外部使用者（UI 账户 `ext-team-1`）| 5 个自托管别名（12-05 加 `studio/main`、删两个 DeepSeek）+ 17 个 OpenRouter `:free` 模型。不带 `aliases`：DGX 首选 | Postgres（账户与 key 各一层白名单），见「发给外部的 key」|
 | M2 / Studio 上的 magpie（`homelab` provider）| `studio/main`（magpie 的 `group/qwen` 唯一成员；组 id 是历史名，换栈没改，免得每个 agent 重设。三把 magpie key 都带 `aliases`，Studio 首选、DGX 兜底，降级由网关做）。⚠️ magpie 0.1.1572 的暴露列表是显式勾选的，网关新名字要 playbook 显式暴露，另暴露若干 `openrouter/*` | 每台一把（`key_alias` 为 `m2-magpie` / `studio-magpie`），值在 Vault `secret/homelab/magpie`，`cd macbook/ansible && just magpie` 下发。☠️ 别写进 playbook：[泄露复盘](../records/2026-10-26-litellm-keys-in-public-repo.md) |

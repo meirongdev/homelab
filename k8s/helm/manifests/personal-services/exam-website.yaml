@@ -12,6 +12,7 @@
 #
 # ── 依赖，缺一个都起不来（顺序见应用仓库部署文档）──────────────────────────────────────────────
 #  · Vault KV  secret/homelab/exam-website   键：auth_secret admin_password s3_access_key_id s3_secret_access_key
+#                                             llm_api_key（LiteLLM 虚拟 key `exam-website`，见下方 LLM_* 环境变量）
 #  · Vault 动态凭据 role `exam`（vault/terraform/database.tf）与 apps-pg 里的租户 `exam`
 #  · Garage 里的 bucket `exam-assets` 与对应的 key
 #  · 库里已有表结构和试卷数据：**部署不负责建表**（没有 initContainer，镜像里也没有迁移），
@@ -73,6 +74,7 @@ spec:
         ADMIN_PASSWORD: "{{ .admin_password }}"
         S3_ACCESS_KEY_ID: "{{ .s3_access_key_id }}"
         S3_SECRET_ACCESS_KEY: "{{ .s3_secret_access_key }}"
+        LLM_API_KEY: "{{ .llm_api_key }}"
   dataFrom:
     - sourceRef:
         generatorRef:
@@ -88,6 +90,8 @@ spec:
       remoteRef: { key: homelab/exam-website, property: s3_access_key_id }
     - secretKey: s3_secret_access_key
       remoteRef: { key: homelab/exam-website, property: s3_secret_access_key }
+    - secretKey: llm_api_key
+      remoteRef: { key: homelab/exam-website, property: llm_api_key }
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -141,6 +145,14 @@ spec:
             - { name: S3_REGION, value: "garage" }
             # 进程内缓存裁剪图/音频的内存上限（MB），要小于下面的 memory limit 留出余量。
             - { name: ASSET_CACHE_MB, value: "48" }
+            # 写作 AI 预批（方案见应用仓库的写作批改方案 §8.3）：两个都设才启用，删掉任一个就关
+            # （已排队的草稿留在表里不起作用）。只给管理员出草稿，老师保存的才算数。
+            # 网关 key `exam-website` 带 key 级 aliases：请求 studio/main 被改道到 homelab/studio-first
+            # （Studio 首选、DGX 兜底，2026-12-08 用户定）；白名单只有自托管别名，☠️ 学生作文不得发给
+            # 云端模型，别往这把 key 加 openrouter/*。key 的白名单与 aliases 在 LiteLLM 的库里，git 管不到
+            # （docs/reference/litellm-gateway.md 坑 A）。不用改 NetworkPolicy：本 ns 只拒私网段，网关是 pod。
+            - { name: LLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
+            - { name: LLM_MODEL, value: "studio/main" }
           envFrom:
             - secretRef:
                 name: exam-website-env
