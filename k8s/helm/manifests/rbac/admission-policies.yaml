@@ -91,3 +91,75 @@ metadata:
 spec:
   policyName: rbac-subject-form
   validationActions: ["Warn", "Audit"]
+---
+# ── P3 ③（2026-12-08）：default ServiceAccount 一律不挂 API token ───────────────────────────
+# CIS 5.1.5 / 5.1.6。两个集群清点下来，用 default SA 的工作负载全都没有任何 RBAC，token 只给了它们
+# 「列 API、看版本、查自己权限」的能力，以及将来有人把权限误绑到 default SA 时的现成凭据（明细在本地 .private/）。
+#
+# 机制是**原生 MutatingAdmissionPolicy（v1.36 GA）改 default SA 本身**，不改 pod：default SA 是控制器自动建的，
+# 仓库里本来就没有它，改它不会让 Git 与线上不一致；而改 pod（方案原设想的 Kyverno）会让每个 Helm chart 的
+# pod 与渲染结果不一致，还得列全「要 token 的 operator」白名单。新建的 ns（含 ArgoCD CreateNamespace、重建的集群）
+# 自动生效；本策略上线前就存在的 default SA 要一次性收敛：scripts/converge-default-sa.sh。
+# 显式写了 automountServiceAccountToken 的（包括 true）一律不动——那是有意的选择，也是例外的入口。
+# k3s v1.36.6 容器实测：新 ns 的 default SA=false；已有 SA 被任何一次 UPDATE 触碰也会改成 false；
+# 显式 true 保留；专用 SA 不受影响；default SA 的 pod 不再有 kube-api-access 卷。
+# ⚠️ 只影响之后新建的 pod：token 卷在 pod 创建时就定了，跑着的 pod 要重建才会去掉。
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: default-sa-no-token-automount
+spec:
+  failurePolicy: Ignore
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["serviceaccounts"]
+  matchConditions:
+    - name: default-sa-without-an-explicit-choice
+      expression: "object.metadata.name == 'default' && !has(object.automountServiceAccountToken)"
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{automountServiceAccountToken: false}"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: default-sa-no-token-automount
+spec:
+  policyName: default-sa-no-token-automount
+---
+# 兜底的发现：用 default SA 的 pod 却挂了 API token。正常情况下不该出现（上面那条把 default SA 都改成 false），
+# 出现就是：上面的策略没生效（failurePolicy Ignore 吞掉了错误）、有人显式把某个 ns 的 default SA 设回 true、
+# 或 pod 自己写了 automountServiceAccountToken: true。pod 多由控制器创建，Warning 没人看得到，靠 Audit：
+# 审计日志里带 validation.policy.admission.k8s.io/validation_failure 注解，进 Loki 可查（security.md §7）。
+# 判据是 ServiceAccount 准入插件加上的 kube-api-access-* 卷：校验阶段在所有变更之后，看得到它。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: default-sa-token-not-mounted
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  validations:
+    - expression: >-
+        !(object.spec.?serviceAccountName.orValue('default') == 'default'
+          && object.spec.?volumes.orValue([]).exists(v, v.name.startsWith('kube-api-access-')))
+      messageExpression: >-
+        'pod in namespace ' + request.namespace + ' uses the default ServiceAccount but mounts an API token'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: default-sa-token-not-mounted
+spec:
+  policyName: default-sa-token-not-mounted
+  validationActions: ["Warn", "Audit"]

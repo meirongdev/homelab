@@ -203,6 +203,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-08 | **Studio 受限 agent 换成 ZITADEL 服务用户，不过期的 `multica-agent` SA token 删除**：新身份 `svc-agent-triage` 的角色 `k8s-viewer-homelab` 只在 homelab 绑定，保住它原来「只看 homelab」的边界；Prometheus 查询改为绑给 viewer 组。playbook 校验里 `can-i create pods/exec` 的假绿一并修掉 |
 | 2026-12-08 | **按 IaC 重建节点不再悄悄丢掉 apiserver 加固**：两集群 `setup-k3s.yaml` 在首次启动 k3s 之前放好 OIDC 认证、审计与静态加密的文件（与现网共用一份任务），容器从零启动实测首装即加密、审计、匿名 401；新增 `verify-node` 一节比对节点文件与仓库、报「改了没重启」 |
 | 2026-12-08 | **k3s 升级回滚点改为 DB 与加密密钥成对**：开了静态加密后只拷 `state.db` 不够。容器演练：备份后跑过 `rotate-keys` 再只还原 DB，k3s 拒绝启动（`encryption-config.json … newer than datastore`）；DB 与 `server/cred/` 两个加密文件一起还原则正常 |
+| 2026-12-08 | **default ServiceAccount 不再挂 API token**：原生 MutatingAdmissionPolicy 把两集群每个 ns 的 default SA 设为 false（新 ns 自动生效，已有的由 `converge-default-sa.sh` 收敛），jobs-sg / Alertmanager / tempo 关掉；VAP 对漏网的只告警。用 default SA 的工作负载清点下来都没有 RBAC |
 | 2026-12-07 | **pve 的 USB 上行网卡晚到或重新枚举后自动挂回 vmbr0**：ifupdown2 只在开机那刻配 bridge-ports，换硅脂那次网卡晚到约 90s，宿主开着却 20 分钟不在网上。新 `just pve-network` 挂单元到网卡的 device 上，顺带把 `/etc/hosts` 的 `.3` 改成 `.4` ([记录](records/2026-12-07-pve-usb-uplink-late-enumeration.md)) |
 
 ### 审计与清理（历史）

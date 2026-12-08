@@ -6,3 +6,5 @@ kind: ServiceAccount
 metadata:
   name: jobs-sg
   namespace: jobs-sg
+# 没有任何权限，token 只剩「列 API、看版本」的用处，不挂（K3s 身份方案 P3 ③，2026-12-08）。
+automountServiceAccountToken: false

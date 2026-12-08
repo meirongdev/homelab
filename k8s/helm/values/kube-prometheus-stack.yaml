@@ -803,7 +803,12 @@ alertmanager:
       - name: "null"
     templates:
       - /etc/alertmanager/config/*.tmpl
+  # Alertmanager 本身和它的 config-reloader 都不调 k8s API，SA 也没有任何 RBAC：token 不挂
+  # （K3s 身份方案 P3 ③，2026-12-08）。两处都要写：SA 上那个管默认值，alertmanagerSpec 的那个落到 pod 上，优先级更高。
+  serviceAccount:
+    automountServiceAccountToken: false
   alertmanagerSpec:
+    automountServiceAccountToken: false
     # PriorityClass 分档补齐（2026-08-10）：`high`(900)。它是告警的**投递**环节——Prometheus 判定
     # 出问题、Alertmanager 才把消息送出去。它掉了的失效形态最阴险：规则照常求值、
     # 看板一切正常，只是没有任何通知到达，而 dead-man's switch 也走同一条路。

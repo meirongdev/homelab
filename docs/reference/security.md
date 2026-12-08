@@ -69,6 +69,13 @@
   Reloader 也帮不上：它把 Secret 第一次出现当作新增，不触发重启（`k8s/helm/values/reloader.yaml`）。写了新 Vault 路径后
   手动 `rollout restart` 这类消费方，验收看容器里变量的长度，不看 ExternalSecret 状态。
 - 本地 `.env` 仅用于 bootstrap token（gitignore）。
+- **ServiceAccount token 默认不挂**（2026-12-08，两集群，CIS 5.1.5 / 5.1.6）：原生 MutatingAdmissionPolicy
+  `default-sa-no-token-automount` 把每个 ns 的 default SA 设为 `automountServiceAccountToken: false`（新建 ns 自动生效；
+  策略之前就有的用 `scripts/converge-default-sa.sh` 收敛），没有 RBAC 的专用 SA 在各自来源里关掉（jobs-sg、Alertmanager、tempo）。
+  兜底的 VAP `default-sa-token-not-mounted` 对「用 default SA 却挂了 token」的 pod 只告警（Warn + Audit），在审计日志里查：
+  `{service_name="kube-apiserver-audit"} |= "default-sa-token-not-mounted"`。要 token 的工作负载用专用 SA，或在 pod / SA 上显式写 `true`。
+  已知例外（有 token、无 RBAC，刻意不动）：ESO webhook（controller-runtime 启动要 in-cluster 配置）、cilium-envoy 与
+  Kyverno 迁移 Job（手工 helm 的平台组件）、zitadel-login（chart 没有这个开关，改 values 要动全站 IdP）。
 - **Vault 的结构性配置在 `vault/terraform/`**（认证方式、policy、audit；KV 的值不在里面）。人员走 ZITADEL OIDC 两档 policy（[identity.md](identity.md)）；
   root token 的退场进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)。
 - **应用数据库凭据是 Vault 动态凭据**（2026-12-02 起，两边 `apps-pg` 的全部租户与夜备；`zitadel-pg` 刻意除外）：ESO `VaultDynamicSecret` 每 48h 领一个 7 天过期的新 PG 用户，Reloader 按 Secret 标签重启消费方。泄漏处置 `just vault db-revoke`（[runbook](../runbooks/db-credential-leak.md)）。

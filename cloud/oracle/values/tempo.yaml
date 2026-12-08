@@ -49,6 +49,10 @@ tempoQuery:
 # high(900)：双集群追踪的唯一汇点，与 loki 同档（2026-08-12 oracle 分档补齐）。
 # ⚠️ 顶层键——chart 的 priorityClassName 不在 tempo: 块里（上面 image 的教训同源：
 # 写错层级不报错、只是不生效；已用 helm template --set 实证本键渲染进 StatefulSet）。
+# tempo 不调 k8s API（memberlist 走 DNS），SA 也没有任何 RBAC：token 不挂（K3s 身份方案 P3 ③，2026-12-08）。
+# chart 1.24.4 的 serviceAccount.automountServiceAccountToken 默认是 true。
+serviceAccount:
+  automountServiceAccountToken: false
 priorityClassName: high
 
 # local-path：trace 数据 7 天保留期，可丢，不用网络存储。
