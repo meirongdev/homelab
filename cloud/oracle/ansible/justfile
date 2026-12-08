@@ -11,6 +11,7 @@ remove-kubeconfig:
     kubectl config delete-cluster oracle-k3s || true
     kubectl config delete-user oracle-k3s-admin || true
     kubectl config delete-context oracle-k3s || true
+    kubectl config delete-context oracle-k3s-oidc || true
     @echo "Removed oracle-k3s configuration from ~/.kube/config"
 
 # 卸载 K3s（重装前执行）

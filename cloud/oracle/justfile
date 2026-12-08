@@ -30,6 +30,10 @@ apply-panic-on-oops-guard *args:
 fetch-kubeconfig:
     cd ansible && just fetch-kubeconfig
 
+# 加 ZITADEL OIDC 的人员 context oracle-k3s-oidc（复用上面拉下来的 cluster 条目，admin 不动），见脚本文件头
+oidc-kubeconfig:
+    ../../scripts/kubeconfig-oidc.sh oracle-k3s
+
 # Install Tailscale on the node（入网 key 由配方现取，见 ansible/justfile）
 setup-tailscale reregister="false":
     cd ansible && just setup-tailscale {{reregister}}

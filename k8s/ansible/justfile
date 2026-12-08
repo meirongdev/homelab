@@ -23,11 +23,16 @@ fetch-kubeconfig:
 update-firewall:
     ansible-playbook playbooks/update-firewall.yaml
 
+# 加 ZITADEL OIDC 的人员 context k3s-homelab-oidc（复用上面拉下来的 cluster 条目，admin 不动），见脚本文件头
+oidc-kubeconfig:
+    ../../scripts/kubeconfig-oidc.sh k3s-homelab
+
 # Remove k3s-homelab config from local kubeconfig
 remove-kubeconfig:
     kubectl config delete-cluster k3s-homelab || true
     kubectl config delete-user k3s-homelab-admin || true
     kubectl config delete-context k3s-homelab || true
+    kubectl config delete-context k3s-homelab-oidc || true
     @echo "✅ Removed k3s-homelab configuration from ~/.kube/config"
 
 # 入网 key 由下面两条配方从 tailscale/terraform 现取、经环境变量 TS_AUTHKEY 交给 role，不进任何 argv

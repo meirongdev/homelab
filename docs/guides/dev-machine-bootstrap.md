@@ -1,6 +1,6 @@
 # 新机器开发环境 bootstrap（配到能改 homelab repo）
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-08
 > 面向「换了一台 Mac，要把本机环境配到能 clone、改、验证这个 repo」的流程。
 > 排障/恢复类走 [runbooks/](../runbooks/README.md)；AI 助手上下文见 [../AGENTS.md](../AGENTS.md)（唯一上下文文件，细节按域在 [reference/](../reference/README.md)）。
 
@@ -69,7 +69,14 @@ cd cloud/oracle && just fetch-kubeconfig
 # 验证
 kubectl --context k3s-homelab get nodes
 kubectl --context oracle-k3s get nodes
+
+# 人员 OIDC context（复用上面两个 cluster 条目；kubelogin 来自 macbook/ansible 的 ops 层）
+cd "$(git rev-parse --show-toplevel)"
+just ansible oidc-kubeconfig && just oracle oidc-kubeconfig
+kubectl --context k3s-homelab-oidc auth whoami   # 首次开浏览器登录 ZITADEL，两个集群共用这次登录
 ```
+
+登录方式、三档权限与 `--as=sudo:admin` 见 [identity.md](../reference/identity.md#kubernetes-apikubectl)。
 
 ⚠️ 两个集群的 kubeconfig 都要能拿。缺一个不影响改 repo，但 `just argocd-status` /
 `just clustermesh-status` 这类跨集群命令会报错。

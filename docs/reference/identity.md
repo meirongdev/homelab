@@ -1,6 +1,6 @@
 # Identity — ZITADEL / OIDC 接入
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-08
 > Status: 生效事实
 >
 > 身份面的部署形态与各应用接入细节。安全视角的摘要在 [security.md §3](security.md)；
@@ -116,6 +116,30 @@ Vault 侧配置全在 `vault/terraform/`（`oidc.tf`、`policies/`），入口 `
 - 机器身份已经不用 root：两边 ESO 走 ServiceAccount 认证（homelab `kubernetes/`、oracle `jwt-oracle/`），
   夜备的 raft 快照用一枚只带 `backup` policy 的 orphan token。root token 只剩一枚（2026-12-02 核实），
   audit 观察期满后吊销，进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)。
+
+## Kubernetes API（kubectl）
+
+人员访问两个集群的 apiserver 走 ZITADEL OIDC（2026-12-08 起；admin 证书退场的进度见 ROADMAP #29）。
+apiserver 用原生结构化认证，配置在 `k8s/ansible/files/apiserver/authn.yaml`（两集群同一份）；RBAC 在
+`k8s/helm/manifests/rbac/` 与 `cloud/oracle/manifests/rbac/`（GitOps）。
+
+- **ZITADEL 侧**：项目 `Kubernetes`，角色 `k8s-viewer` / `k8s-operator` / `k8s-admin`；Native 应用 `kubectl`
+  （公开客户端：授权码 + PKCE、refresh token、device code），由 `zitadel/scripts/configure-oidc-app.sh` 的 `APP_TYPE=native` 下发。
+- **apiserver 侧**：用户名 `oidc:<sub>`，组 `zitadel:<角色>`。角色取项目专属的 claim
+  `urn:zitadel:iam:org:project:<项目 id>:roles`：服务用户的 token 里没有通用的那个。`oidc:` 身份不许用 `system:` / `sudo:` 前缀。
+- **三档权限**：viewer 全集群只读（`view` 不含 Secret，另加节点、存储、RBAC、CRD 的只读）；operator 另在应用 ns
+  删 pod、exec / port-forward、改 Deployment 类、扩缩、建删 Job；admin 再加一项：可以扮演 `sudo:admin`，
+  它是唯一绑 `cluster-admin` 的身份。
+- **怎么登录**：`just ansible oidc-kubeconfig` 与 `just oracle oidc-kubeconfig` 写 context `k3s-homelab-oidc` /
+  `oracle-k3s-oidc`（共用用户 `zitadel-oidc`，登录一次两边都能用），首次 `kubectl --context <ctx> auth whoami` 开浏览器。
+  客户端是 int128 的 kubelogin（`macbook/ansible` ops 层）。☠️ 回调是跑 kubectl 那台机器的 `localhost:8000`，
+  ssh 到别的机器上用要改 `--grant-type=device-code`，同 Vault CLI 的回调问题。
+- **要 cluster-admin**：`kubectl --context <ctx> --as=sudo:admin …`。审计里记为 `impersonatedUser: sudo:admin`，
+  提权读 Secret 会触发 `K8sSecretReadByHuman`（[security.md §9](security.md#9-安全可观测与告警)）。
+- **token**：ZITADEL 实例默认 12h，kubelogin 用 refresh token 续期、不再弹浏览器。**撤人**：在 `Kubernetes`
+  项目里收回角色或停用用户；apiserver 只验签名和过期时间，已签出的 token 最长还能用 12h。
+- ID token 不带 `preferred_username`（应用没开 User Info inside ID Token），审计里只有 sub，对人要回 ZITADEL 查。
+- ⚠️ 过渡期：admin 证书的 context（`k3s-homelab` / `oracle-k3s`）还在，仓库里的配方和文档也还写它们。
 
 ## 无法直连 OIDC 的应用：per-app oauth2-proxy
 
