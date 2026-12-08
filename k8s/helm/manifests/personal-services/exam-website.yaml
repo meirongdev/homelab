@@ -130,11 +130,13 @@ spec:
       # ghcr 包是 public（继承应用仓库的可见性），不需要 imagePullSecrets。
       containers:
         - name: exam-website
-          # 按多架构 index digest 固定（linux/amd64 + linux/arm64；应用仓库 image workflow 的 job summary
-          # 打印整行）。发新版本 = 改这一行 → push。Image Updater 已退役，不会自动跟新。
+          # 按多架构 index digest 固定（linux/amd64 + linux/arm64）。⚠️ image workflow 日志里 merge 的
+          # 「Verify both architectures」那步印出的两行是**单架构** digest，别钉；index digest 以 ghcr 按
+          # index 媒体类型取 manifest 的 Docker-Content-Digest 为准（2026-12-08 第 4 版核对过）。
+          # 发新版本 = 改这一行 → push。Image Updater 已退役，不会自动跟新。
           # ⚠️ 新版本带 drizzle 迁移时，先对线上 exam 库跑完 `pnpm db:migrate` 再改这一行（应用仓库
           # deploy/README.md §5）：readiness 只查连通，表结构落后时探针照样绿，报错只在请求里出现。
-          image: ghcr.io/meirongdev/exam-website:sha-dd37f708f00b6bb8230598b21f25d702dc2b20e2@sha256:fd12fb547fef467f2a7fbb9939afb8e493a54d940bafb23f1a0777a61f3d80a6
+          image: ghcr.io/meirongdev/exam-website:sha-774ba202aa1cb419ff42797e467673d783d455ed@sha256:8d9793c12a1c5489e0edd9eb4ac931537d4cca334bbc6c9f892e855ccc8c88d3
           ports:
             - { name: http, containerPort: 3000 }
           env:
