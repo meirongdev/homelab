@@ -1,0 +1,58 @@
+---
+# 两台 PVE 宿主的 postfix 别名库：把 /etc/aliases 编译成 postfix 真正查的 /etc/aliases.db。
+#
+# 为什么需要这个：postfix 的 alias_maps = hash:/etc/aliases 查的是**编译产物** .db，
+# 不是那个给人改的文本文件。所以「改了 /etc/aliases 但没跑 newaliases」= 改动永远不生效，
+# 而且不报错 —— 这是 Debian/postfix 的经典静默坑。
+#
+# ☠️ .db 缺失比「别名没生效」严重得多：postfix 把「库打不开」判成**暂时性**投递失败
+# （dsn 4.3.0），于是连按普通本地用户投递的路径都不走，整批判 deferred 反复重试。
+# 2026-12-08 pve-1 实测：/etc/aliases.db 从来不存在，队列里躺着一封 Dec 4 的退信，
+# 日志是 `hash:/etc/aliases is unavailable` + `status=deferred (alias database unavailable)`，
+# delay 已经 38 万秒（4.4 天）。106 的 .db 是好的，但它同样会漂移，所以两台都跑。
+#
+# ⚠️ 别拿 sendmail 验收这个 playbook。PVE 的 root 信不是落本地邮箱：
+# /etc/pve/user.cfg 里 root@pam 配了邮箱，/usr/libexec/proxmox-mail-forward 会把它
+# **转发到那个外部地址**。2026-12-08 我跑了一句 `sendmail root` 做验证，当场产生两封
+# 发往个人 Gmail 的队列信（幸好都 deferred 没发出去，删掉了）。本 playbook 只编译 .db，
+# 绝不碰队列（没有 postqueue -f / postsuper），跑它不会发出任何信。
+#
+# 验收：跑完看断言；想手动确认某条别名，`postmap -q <别名> hash:/etc/aliases` 应打印目标。
+- name: Rebuild the postfix alias database when needed
+  hosts: proxmox
+  gather_facts: false
+  tasks:
+    - name: Stat alias source and compiled database
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/aliases
+        - /etc/aliases.db
+      register: alias_stat
+
+    - name: Rebuild the alias database when it is missing or older than the source
+      ansible.builtin.command: newaliases
+      when: >-
+        alias_stat.results[0].stat.exists
+        and (not alias_stat.results[1].stat.exists
+             or alias_stat.results[0].stat.mtime > alias_stat.results[1].stat.mtime)
+
+- name: Assert the alias database is usable
+  hosts: proxmox
+  gather_facts: false
+  tasks:
+    - name: Stat both files again
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/aliases
+        - /etc/aliases.db
+      register: alias_check
+
+    - name: The database must exist and not be older than the source
+      ansible.builtin.assert:
+        that:
+          - alias_check.results[1].stat.exists
+          - alias_check.results[1].stat.mtime >= alias_check.results[0].stat.mtime
+        fail_msg: "/etc/aliases.db 缺失或比 /etc/aliases 旧 —— postfix 会把本地投递整批判 deferred"
+        quiet: true

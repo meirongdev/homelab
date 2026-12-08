@@ -38,6 +38,11 @@ pve-network:
 sshd-harden:
     ansible-playbook playbooks/sshd-harden.yaml
 
+# 两台宿主的 postfix 别名库：postfix 查的是编译产物 /etc/aliases.db，不是 /etc/aliases 源文件。
+# 库缺失时本地投递整批判 deferred（不是「别名没生效」那么简单）。只编译 .db，不碰邮件队列。
+postfix-aliases:
+    ansible-playbook playbooks/postfix-aliases.yaml
+
 # 106 上 restic 仓库的专用用户：非 root、只许 sftp、chroot 到 /srv/restic（仓库 bind 在 /repo）。
 # 终态：同时从 root 的 authorized_keys 删掉 restic-backup@homelab。首次切换先跑下面那条过渡配方。
 restic-sftp-user:
