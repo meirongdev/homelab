@@ -136,7 +136,7 @@ spec:
           # 发新版本 = 改这一行 → push。Image Updater 已退役，不会自动跟新。
           # ⚠️ 新版本带 drizzle 迁移时，先对线上 exam 库跑完 `pnpm db:migrate` 再改这一行（应用仓库
           # deploy/README.md §5）：readiness 只查连通，表结构落后时探针照样绿，报错只在请求里出现。
-          image: ghcr.io/meirongdev/exam-website:sha-774ba202aa1cb419ff42797e467673d783d455ed@sha256:8d9793c12a1c5489e0edd9eb4ac931537d4cca334bbc6c9f892e855ccc8c88d3
+          image: ghcr.io/meirongdev/exam-website:sha-c957a77c75ae6bca1fab647aff7701995e48fb90@sha256:eee29b8d42632d9735566debfc9a6a417bebb8ca45c3c8cdbac2a64f34f39c0f
           ports:
             - { name: http, containerPort: 3000 }
           env:
