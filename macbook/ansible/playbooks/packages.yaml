@@ -154,21 +154,19 @@
       - kubeconform
       - kubectx                             # 含 kubens
       - kubernetes-cli
+      - kubelogin                           # int128 的 kubectl oidc-login，K8s 人员 OIDC 登录（scripts/kubeconfig-oidc.sh）
       - tilt
-    # 只在第三方 tap 里的 formula：HashiCorp 的（homebrew-core 因 BSL 不再收）；kubelogin 要 int128 的那个
-    # （☠️ homebrew-core 里同名的 `kubelogin` 是 Azure 的另一个工具，不提供 `kubectl oidc-login`；
-    # K8s 人员 OIDC 登录用它，见 scripts/kubeconfig-oidc.sh）。
+    # 只在第三方 tap 里的 formula：HashiCorp 的（homebrew-core 因 BSL 不再收）。
+    # kubelogin 不在这里：homebrew-core 的 `kubelogin` 就是 int128 那个项目，第三方 tap 能不信任就不信任。
     # ☠️ Homebrew 2026 起拒绝加载未信任的第三方 tap：`brew info` 只要碰到一个未信任的
     #    formula 就整体失败，community.general.homebrew 正是把整份列表一次交给 `brew info`，
     #    所以这些必须单独一个任务、并先 trust。按 formula 信任而不是整个 tap
     #    （同 multica-daemon.yaml 文件头的考量：信任整个 tap 是无条件的）。
     ops_taps:
       - hashicorp/tap
-      - int128/kubelogin
     ops_tap_packages:
       - hashicorp/tap/terraform
       - hashicorp/tap/vault
-      - int128/kubelogin/kubelogin
   environment:
     PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   tasks:
