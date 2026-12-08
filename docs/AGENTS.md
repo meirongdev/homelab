@@ -59,7 +59,7 @@ docs/                          # 见下方「Documentation Rules」
 - **节点**：homelab 控制面 `k8s-node` `10.10.10.10` / TS `100.94.186.7`（5600H 笔记本）+ worker `k8s-worker-106`
   `192.168.50.107` / TS `100.74.162.97`（106 上的 VM）· oracle-k3s `10.0.0.26` / TS `100.107.166.37` ·
   NAS 106 宿主 `192.168.50.106` / TS `100.110.27.111`。⚠️ worker 与控制面不在同一网段且多一条 ip rule，
-  改它先读 `k8s/ansible/playbooks/setup-k3s-worker.yaml` 文件头。oracle 重启后跑 `just oracle verify-node`。
+  改它先读 `k8s/ansible/playbooks/setup-k3s-worker.yaml` 文件头。节点重启 / 重建后跑 `just oracle verify-node` 与 `just ansible verify-node`（含 apiserver 认证 / 审计 / 静态加密）。
 
 **按域查细节（`docs/reference/`）**：术语 `terminology.md`（写文档/注释前对一眼）· 服务清单 `services.md` ·
 ☠️ LLM 网关 `litellm-gateway.md`（**虚拟 key 的模型白名单在 Postgres 不在 git**，改别名不同步改 key 就「Synced 但调用全挂」）·

@@ -1,0 +1,90 @@
+# apiserver 的 OIDC 认证 / 审计日志 / Secret 静态加密（K3s 身份方案）——两集群共用的任务，三处引用：
+#   1. 两集群的 setup-k3s.yaml（装机 / 重建）：在**首次启动 k3s 之前**放好全部文件，activate=true。
+#      于是重建出来的节点从第一次启动起就是 OIDC + 审计 + 加密（不用再 rotate-keys），
+#      而不是悄悄回到「匿名可访问、无审计、Secret 明文」。
+#   2. 两集群的 apiserver-identity.yaml（现网）：两段式，默认只放无引用的文件，-e activate=true 才放 drop-in。
+# 文件本身在 k8s/ansible/files/apiserver/（v1.36 上演练过）。☠️ 本任务文件**从不重启 k3s**：
+#   - audit-policy.yaml 与两个 drop-in 改了，下一次 k3s 启动才生效（apiserver 不热加载它们）；
+#   - authn.yaml 由 apiserver 自动重载，不用重启。
+# 漂移检查：scripts/verify-apiserver-hardening.sh（两集群的 verify-node）比对节点上这几份文件与仓库的哈希，
+# 并报出「改了但还没重启」的状态。
+#
+# 变量：
+#   apiserver_hardening_src       files/apiserver 目录的路径（调用方给绝对路径）
+#   apiserver_hardening_activate  true = 放 config.yaml.d 的两个 drop-in
+#   k3s_version（首装时）          k3s 还没装时，拿「将要装的版本」过版本闸门
+- name: Is k3s installed yet
+  ansible.builtin.stat:
+    path: /usr/local/bin/k3s
+  register: ah_k3s_bin
+
+- name: Read the installed k3s version
+  ansible.builtin.command: k3s --version
+  register: ah_k3s_version
+  changed_when: false
+  check_mode: false   # 只读，--check 时也要真跑，否则下面的 assert 拿不到版本
+  when: ah_k3s_bin.stat.exists
+
+# 这些文件（结构化认证 v1、CEL 表达式、审计策略、rotate-keys 的行为）是在 v1.36 上演练的；换 minor 前先重新演练。
+- name: Require k3s v1.36 (installed, or about to be installed on a fresh node)
+  ansible.builtin.assert:
+    that:
+      - "'v1.36.' in (ah_k3s_version.stdout if ah_k3s_bin.stat.exists else (k3s_version | default('')))"
+    fail_msg: >-
+      apiserver 的认证 / 审计 / 加密文件是在 v1.36 上演练的，这里是
+      {{ ah_k3s_version.stdout_lines[0] if ah_k3s_bin.stat.exists else (k3s_version | default('未知版本')) }}：
+      先按 docs/plans/2026-12-07-k8s-identity-and-access.md §4.1 重新演练再放。
+    quiet: true
+
+- name: Authentication config (OIDC via ZITADEL; reloaded by the apiserver without a restart)
+  ansible.builtin.copy:
+    src: "{{ apiserver_hardening_src }}/authn.yaml"
+    dest: /etc/rancher/k3s/authn.yaml
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Audit policy (read only when the apiserver starts)
+  ansible.builtin.copy:
+    src: "{{ apiserver_hardening_src }}/audit-policy.yaml"
+    dest: /etc/rancher/k3s/audit-policy.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  register: ah_policy
+
+- name: Audit log directory
+  ansible.builtin.file:
+    path: /var/log/kubernetes/audit
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: config.yaml.d directory
+  ansible.builtin.file:
+    path: /etc/rancher/k3s/config.yaml.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: apiserver_hardening_activate | bool
+
+# ☠️ 51-secrets-encryption.yaml 一旦生效过（库里已是密文）就不能删，见该文件头。
+- name: Drop-ins that switch it all on (authn + audit flags, secrets encryption)
+  ansible.builtin.copy:
+    src: "{{ apiserver_hardening_src }}/{{ item }}"
+    dest: "/etc/rancher/k3s/config.yaml.d/{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: [50-identity-audit.yaml, 51-secrets-encryption.yaml]
+  register: ah_dropins
+  when: apiserver_hardening_activate | bool
+
+- name: Warn that the change only takes effect on the next k3s start
+  ansible.builtin.debug:
+    msg: >-
+      审计策略或 drop-in 变了，但 k3s 已在运行：下一次 k3s 启动才生效（本任务不重启）。
+      要立刻生效就挑时间 `sudo systemctl restart k3s`，之后跑 verify-node 确认。
+  when: ah_k3s_bin.stat.exists and (ah_policy is changed or ah_dropins is changed)

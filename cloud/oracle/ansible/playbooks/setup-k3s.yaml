@@ -571,7 +571,7 @@
         dest: /etc/rancher/k3s/config.yaml
         mode: '0644'
         # apiserver 的 OIDC 认证、审计日志、Secret 静态加密在 /etc/rancher/k3s/config.yaml.d/ 的 drop-in 里，
-        # 由 playbooks/apiserver-identity.yaml 管（-e activate=true 才放），不写进本文件。
+        # 由下面 Install K3s 之前的 apiserver-hardening 任务放（现网改动走 apiserver-identity.yaml），不写进本文件。
         content: |
           # 600：节点上的 admin kubeconfig 只给 root（2026-12-07 从 644 收紧，此前节点上任何本地用户都能读）。
           # 节点上用 `sudo k3s kubectl`；本机 kubeconfig 由 fetch-kubeconfig.yaml 以 become 读取，不受影响。
@@ -631,6 +631,17 @@
     # ⚠️ 描述现网、不是目标版本；升级流程见 docs/runbooks/k3s-cluster-upgrade.md。
     k3s_version: v1.36.6+k3s1
   tasks:
+    # apiserver 的 OIDC 认证 / 审计日志 / Secret 静态加密（2026-12-08）：必须在**首次启动 k3s 之前**放好。
+    # 安装脚本装完立刻启动 k3s；drop-in 引用的 authn.yaml 缺了 apiserver 就起不来，加密也要从第一次启动开着
+    # （之后再开只会加密新写入的 Secret，得补 rotate-keys）。现网节点上重跑时文件不变就什么都不改；
+    # 文件改过则只提示，生效要重启 k3s（本 playbook 不重启）。☠️ 漏掉这一步的后果是静默的：
+    # 重建出的节点匿名可访问、无审计、Secret 明文，只有审计那项有 K8sAuditLogMissing 告警。
+    - name: apiserver identity, audit and encryption (before k3s first starts)
+      ansible.builtin.import_tasks: ../../../../k8s/ansible/tasks/apiserver-hardening.yaml
+      vars:
+        apiserver_hardening_src: "{{ playbook_dir }}/../../../../k8s/ansible/files/apiserver"
+        apiserver_hardening_activate: true
+
     - name: Check if K3s is already installed
       ansible.builtin.stat:
         path: /usr/local/bin/k3s

@@ -301,6 +301,12 @@ Reloader 没有触发重载。线上比演练多踩到一处：`/readyz` 回 ok 
 5. 回滚（只限认证与审计）：删 `config.yaml.d/50-identity-audit.yaml`，`systemctl restart k3s`。
    ☠️ **不要**在跑过 `rotate-keys` 之后删 `51-secrets-encryption.yaml`，否则 apiserver 读不出任何 Secret（见该文件头）。
 
+✅ **2026-12-08 固化进装机路径**：hardening 任务抽成 `k8s/ansible/tasks/apiserver-hardening.yaml`，两集群的 `setup-k3s.yaml`
+在首次启动 k3s 之前就引用它（k3s v1.36.6 容器里从零启动实测：6s 就绪、加密 stage=start 不用 rotate-keys、审计在写、匿名 401），
+`apiserver-identity.yaml` 也改为引用同一份。巡检 `scripts/verify-apiserver-hardening.sh` 接进两边的 `verify-node`
+（文件哈希比仓库、改了没重启的提示、加密、审计新鲜度、匿名 401；反例实测会报错）。升级 runbook 的回滚点改为 DB 与
+`server/cred/` 成对，容器里演练了「rotate-keys 后只还原 DB → k3s 拒绝启动；DB + 密钥一起还原 → 正常」。
+
 窗口之后（GitOps，不用重启）：✅ 审计日志经 otel filelog 进 Loki 与告警（12-08，§3.6；降噪改了审计策略，又各重启一次 k3s）、观察一周调噪声；M5 的 kubeconfig 加 OIDC context
 （P2 ③ 的客户端部分），跑满一周再去掉 admin 条目（P2 ④）。
 

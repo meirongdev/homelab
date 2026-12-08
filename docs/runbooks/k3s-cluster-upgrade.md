@@ -1,10 +1,10 @@
 # k3s 集群版本升级（两集群）
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-08
 > Status: SOP：已按本文完整执行过三次（2026-09 三节点 v1.34.5+k3s1 → v1.35.8+k3s1；2026-11-19 补丁升到
 > v1.35.10+k3s1；2026-11-20 minor 升到 v1.36.6+k3s1，§9 全部通过），顺序均为 oracle → homelab 控制面 → worker。
-> 除 §10 回滚外，每条命令都是实跑验证过的：回滚命令从未真正执行过，2026-11-20 只做了静态核对，
-> 并修掉了其中的 glob 提权 bug（见 §5.2）。
+> 除 §10 回滚外，每条命令都是实跑验证过的：回滚命令没在线上执行过，2026-11-20 只做了静态核对，
+> 并修掉了其中的 glob 提权 bug（见 §5.2）；2026-12-08 加了加密密钥那一环，并在 k3s 容器里演练过 DB + 密钥的还原。
 > 触发条件：要把 `k3s-homelab`（`k8s-node` + `k8s-worker-106`）或 `oracle-k3s` 升到新的
 > k3s/Kubernetes 版本；或发现三处 `k3s_version` pin 与现网跑的版本对不上。
 > 成功判定：三个节点 `kubectl get nodes` 全 `Ready` 且 `VERSION` 是目标版本 ·
@@ -243,12 +243,22 @@ OCI 侧没有做 boot volume 备份策略，所以 oracle 的回滚点只能自�
 ```bash
 ssh -i ~/.ssh/vgio ubuntu@100.107.166.37 '
   sudo systemctl stop k3s
-  sudo mkdir -p /root/k3s-preupgrade
+  sudo install -d -m 700 /root/k3s-preupgrade
   sudo bash -c "cp -a /var/lib/rancher/k3s/server/db/state.db* /root/k3s-preupgrade/"
+  sudo cp -a /var/lib/rancher/k3s/server/cred /root/k3s-preupgrade/cred   # Secret 静态加密的密钥，与 DB 成对
   sudo cp -a /usr/local/bin/k3s /root/k3s-preupgrade/k3s.old      # 装新版会覆盖，先留一份
   sudo ls -la /root/k3s-preupgrade/
 '
 ```
+
+☠️ **DB 与 `server/cred/` 必须成对拷、成对还原**（2026-12-08 起两集群开了 Secret 静态加密）：库里的 Secret 是
+aescbc 密文，密钥在 `server/cred/encryption-config.json`（轮换进度在同目录的 `encryption-state.json`），
+k3s 还在库里存了一份启动数据，启动时拿它和磁盘上的这两个文件互相核对。2026-12-08 在 k3s v1.36.6 容器里按 §10 演练过：
+备份之后跑过 `k3s secrets-encrypt rotate-keys`，再**只还原 DB**，k3s 直接拒绝启动，日志是
+`level=fatal msg="…/encryption-config.json, …/encryption-state.json newer than datastore and could cause a cluster outage…"`；
+DB 与这两个文件一起还原，正常启动，轮换前建的 Secret 照常读出。没轮换过时只还原 DB 也能起，但别赌这个。
+反过来，这个目录现在**等于全部 Secret 的明文**：`install -d -m 700` 建成只有 root 可读，§11 收尾时删掉。
+homelab 两台走 VM 快照（§5.1），`server/cred/` 跟着整机回滚，不用另做。
 
 ☠️ **glob 必须交给 root 的 shell 展开（`sudo bash -c "…"`）**：`server/db/` 与 `/root` 都是 root 专属，
 普通用户的 shell 展开不了 `state.db*`，`sudo cp` 收到字面量报 `cannot stat`（而且此时 k3s 已停，
@@ -273,8 +283,9 @@ ssh -i ~/.ssh/vgio ubuntu@100.107.166.37
 sudo systemctl stop k3s
 
 # ★ 回滚点就在这里做（§5.2），停机窗口从这一刻才开始计
-sudo mkdir -p /root/k3s-preupgrade
+sudo install -d -m 700 /root/k3s-preupgrade
 sudo bash -c "cp -a /var/lib/rancher/k3s/server/db/state.db* /root/k3s-preupgrade/"
+sudo cp -a /var/lib/rancher/k3s/server/cred /root/k3s-preupgrade/cred     # 加密密钥，与 DB 成对（§5.2）
 sudo cp -a /usr/local/bin/k3s /root/k3s-preupgrade/k3s.old
 
 # 全部启动参数都在 /etc/rancher/k3s/config.yaml 里，安装脚本会自己读，无需重传 flag
@@ -419,7 +430,8 @@ done
 # ③ GitOps 与跨集群
 cd k8s/helm     && just argocd-status        # 全 Synced/Healthy，条数对 ls argocd/applications/*.yaml | wc -l
 cd cloud/oracle && just clustermesh-status   # 双集群 connected
-cd cloud/oracle && just verify-node          # oracle 只读不变量（报几条是动态的，别写死）
+cd cloud/oracle && just verify-node          # oracle 只读不变量（报几条是动态的，别写死），含 apiserver 加固一节
+cd k8s/ansible  && just verify-node          # homelab：匿名 401、认证 / 审计 / 加密文件与仓库一致、静态加密、审计在写
 cd cloud/oracle && just check-node-drift     # 配置有没有漂移 —— 重装二进制后正该查这个。基线 changed=1：config.yaml 的 tls-san（模板刻意不含 OCI 公网 IP，现网文件里还有）；若多出 panic_on_oops 那项，见 ⑦
 
 # ④ 密钥链路（Vault 自动解封 + 两集群 ESO）
@@ -529,18 +541,20 @@ print(dict(collections.Counter(x["metadata"].get("annotations",{}).get("gateway.
 | `oracle-k3s` | 见下 |
 
 ```bash
-# oracle：重装旧版本二进制 + 还原 §5.2 拷下的 state.db
+# oracle：重装旧版本二进制 + 还原 §5.2 拷下的 state.db 与加密密钥
 ssh -i ~/.ssh/vgio ubuntu@100.107.166.37 '
   sudo systemctl stop k3s
   curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=<升级前的版本> INSTALL_K3S_SKIP_START=true sh -s -
   sudo bash -c "rm -f /var/lib/rancher/k3s/server/db/state.db*"
   sudo bash -c "cp -a /root/k3s-preupgrade/state.db* /var/lib/rancher/k3s/server/db/"
+  sudo bash -c "cp -a /root/k3s-preupgrade/cred/encryption-config.json /root/k3s-preupgrade/cred/encryption-state.json /var/lib/rancher/k3s/server/cred/"
   sudo systemctl start k3s
 '
+cd cloud/oracle && just verify-node   # 静态加密那一项必须 Enabled / hashes match，否则就是 DB 与密钥没成对
 ```
 
 ☠️ **只装回旧二进制、不还原 DB 是错的**：新版 apiserver 可能已经改写过存储格式，
-旧版本读它属于未定义行为。二进制与 DB 必须**成对**回到升级前。
+旧版本读它属于未定义行为。二进制、DB 与加密密钥必须**一起**回到升级前（密钥那一环见 §5.2）。
 
 回滚后**先把两集群 Cilium 的连通性看一遍**再宣布恢复：ClusterMesh 要求两端 Cilium 同版本，
 而回滚不改 Cilium（它是 manual-helm，不随 k3s 走），所以这里通常没问题：
@@ -575,7 +589,7 @@ ssh -i ~/.ssh/vgio ubuntu@100.107.166.37 '
    ```
 
 2. **删快照**（等至少一轮夜间 restic（02:00/03:00/03:30 UTC）在新版本上跑成功再删：回滚点是唯一能回到升级前的东西，不必抢在验收当晚删）：`qm delsnapshot 100 pre-k3s-upgrade`（pve）、`qm delsnapshot 200 pre-k3s-upgrade`（106）；
-   oracle 上 `sudo rm -rf /root/k3s-preupgrade`。thin 快照留着会持续吃增量。
+   oracle 上 `sudo rm -rf /root/k3s-preupgrade`（里面是 DB + 加密密钥，等于全部 Secret 的明文，别留着）。thin 快照留着会持续吃增量。
 
 3. **回来补本文的 §3 表格**（新的兼容性核查结果）与 Status 行，并把踩到的坑写进
    [records/](../records/README.md)。

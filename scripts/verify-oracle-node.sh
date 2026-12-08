@@ -12,6 +12,7 @@
 # ⚠️ 只读。不改集群、不改节点。
 #
 # 相关：docs/runbooks/oracle-k3s-shape-downsize.md（缩容 SOP，步骤 6 是本脚本的来源）
+#      scripts/verify-apiserver-hardening.sh（apiserver 认证 / 审计 / 加密那一节，与 homelab 共用）
 #      docs/reference/tailscale-network.md（跨集群网络的判据）
 # 静态检查豁免（2026-08-10 补）。⚠️ 说明行不能以「# shellcheck」开头——那样会被当成
 # 指令去解析（SC1072/1073），真正的 disable 指令在本段最后一行。
@@ -234,6 +235,13 @@ for u in https://auth.meirong.dev https://home.meirong.dev; do
     *)     bad "$u → ${code:-无响应}" ;;
   esac
 done
+
+# ── apiserver 加固 ─────────────────────────────────────────────────────
+# 认证 / 审计 / 静态加密 / 匿名访问，与 homelab 共用一份检查（scripts/verify-apiserver-hardening.sh）。
+head_ "apiserver 加固（认证 / 审计 / 静态加密）"
+# shellcheck source=/dev/null
+. "$(dirname "$0")/verify-apiserver-hardening.sh"
+check_apiserver_hardening "ubuntu@${TS_IP}" "https://${TS_IP}:6443"
 
 # ── 结论 ───────────────────────────────────────────────────────────────
 printf '\n\033[1m结论: %d 项通过, %d 项失败\033[0m\n' "$pass" "$fail"

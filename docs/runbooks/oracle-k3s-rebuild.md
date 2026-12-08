@@ -10,7 +10,7 @@
 > 数据一律从 restic 恢复（见 [backup-recovery.md](backup-recovery.md)），
 > 无更早状态可退。注豁免。
 >
-> Last updated: 2026-12-04
+> Last updated: 2026-12-08
 > Status: 生效 SOP
 
 ## 现状（一句话）
@@ -74,6 +74,10 @@ Gateway API CRD v1.2.1（standard channel）、`fs.inotify.max_user_instances=81
 systemd 每次开机随机删掉其中一个（[records/2026-12-04](../records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md)）。
 ⚠️ 新镜像是否默认启用 firewalld 没核实过。如果首启后 SSH 进不去、或 user_data 没生效，先在串行控制台看
 `journalctl -b | grep -i 'ordering cycle'`：首启撞上这个环时，被删的可能是 cloud-init 的网络阶段。
+它也在首次启动 k3s **之前**放好 apiserver 的 OIDC 认证、审计日志与 Secret 静态加密（`k8s/ansible/tasks/apiserver-hardening.yaml`，
+2026-12-08 起），新节点从第一次启动就加密，不用补 `rotate-keys`。认证的 issuer 是本集群上的 ZITADEL：第 5 步把它恢复之前
+OIDC 登录用不了，这段时间用 `just fetch-kubeconfig` 拿到的 admin 证书（apiserver 照常启动，只是 OIDC token 被拒，
+ZITADEL 回来后自动恢复，不用重启）。重建完 `just verify-node` 里的「apiserver 加固」一节必须全绿。
 ⚠️ 不要改 playbook 里 `disable: traefik` 那段：Gateway API CRD 由 playbook 独立安装，
 让 traefik 托管会在 k3s 重启时级联删 CRD、路由全断（2026-06-04 踩过）。
 

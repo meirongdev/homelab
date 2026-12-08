@@ -105,7 +105,8 @@
 - **主机 SSH 与防火墙**：全舰队 sshd 只认 key。三台 Ubuntu 节点（k8s-node / worker / oracle）cloud-init 出厂即如此；两台 PVE 宿主（pve-1 / storage-106）由 `proxmox/ansible` 的 `just sshd-harden` 落 drop-in `00-homelab-hardening.conf`，盖掉 PVE 安装器写死的 `PermitRootLogin yes`（2026-11-06 起，此前宿主可被局域网爆破 root 密码）。8006 网页的 root 密码走 pveproxy+PAM，不受影响，是 SSH 进不去时的后门。⚠️ 主机防火墙只有 oracle 开着（firewalld + fail2ban，公网实测只通 22）；homelab 四台全关（pve-firewall disabled、k8s 节点的 ufw 被 `setup-k3s.yaml` 故意关），靠「NAT 后无公网入站」挡，局域网与 tailnet 内全端口可达。
 - **节点加固**（`setup-k3s.yaml`）：先落盘 `/etc/sysctl.d/31-k8s-protect-kernel.conf`，再在 config.yaml 开 `protect-kernel-defaults:true`。**现网需维护窗口 `systemctl restart k3s` 才生效**。
 - **API 审计日志与 Secret 静态加密**（2026-12-08 起，两集群）：apiserver 参数以 drop-in 放在节点 `/etc/rancher/k3s/config.yaml.d/`，
-  源文件与下发 playbook 见 `k8s/ansible/files/apiserver/`。审计策略对 Secret / ConfigMap 只记元数据，RBAC、准入、exec 类写操作记请求体，
+  源文件在 `k8s/ansible/files/apiserver/`，两集群的 `setup-k3s.yaml` 在首次启动 k3s 之前就放好（重建出的节点从第一次启动起就加密、审计），
+  现网改动用 `apiserver-identity.yaml` 下发；巡检是两边的 `verify-node`（匿名 401、文件与仓库一致、改了没重启、加密状态、审计在写）。审计策略对 Secret / ConfigMap 只记元数据，RBAC、准入、exec 类写操作记请求体，
   节点 `/var/log/kubernetes/audit/` 按大小轮转，经两集群 OTel 的 `filelog/apiserver-audit` 进 Loki（`{service_name="kube-apiserver-audit"}`，
   留 30 天），告警见 §9。⚠️ 审计策略只在 apiserver 启动时读，改了要重启 k3s。没做成告警的两类用现成查询看：
   `sudo` 提权 `{service_name="kube-apiserver-audit"} |= "impersonatedUser" | json imp="impersonatedUser.username", user="user.username" | imp="sudo:admin"`；

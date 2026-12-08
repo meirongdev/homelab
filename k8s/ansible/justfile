@@ -23,6 +23,11 @@ fetch-kubeconfig:
 update-firewall:
     ansible-playbook playbooks/update-firewall.yaml
 
+# 节点重启 / 重建 / 改了 apiserver 文件之后的巡检（只读）：匿名 401、认证 / 审计 / 加密文件与仓库一致、
+# 改了没重启的提示、Secret 静态加密、审计日志在写。oracle 的同一组检查在 just oracle verify-node 里。
+verify-node:
+    bash ../../scripts/verify-apiserver-hardening.sh ubuntu@100.94.186.7 https://100.94.186.7:6443
+
 # 加 ZITADEL OIDC 的人员 context k3s-homelab-oidc（复用上面拉下来的 cluster 条目，admin 不动），见脚本文件头
 oidc-kubeconfig:
     ../../scripts/kubeconfig-oidc.sh k3s-homelab
