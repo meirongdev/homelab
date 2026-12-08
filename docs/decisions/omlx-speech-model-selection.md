@@ -5,7 +5,9 @@
 > 关联：[reference/open-notebook.md](../reference/open-notebook.md)（模型接线的**唯一真相源**）·
 > 真相源清单在 `k8s/helm/manifests/personal-services/open-notebook-provision.yaml`
 > 复现脚本与音频样本是一次性的，未入仓；复现方法见文末（十几行，重跑即得）。
-> 后续（2026-12-07）：四个落选模型已从 M2 删掉。同日 M2 上新出现 `Ming-3.0-tts-0.5B-8bit`，还没按本文的方法评估，未接入。
+> 后续（2026-12-07）：四个落选模型已从 M2 删掉。同日 M2 上新出现 `Ming-3.0-tts-0.5B-8bit`。
+> 后续（2026-12-08）：已按本文方法评估完 Ming（见文末「Ming-3.0-tts 评估」）——结构口径全部通过；
+> 人耳试听确认后同日接入：默认 TTS 与播客 TTS 都换成 Ming，CustomVoice 降为备选。
 
 ## Context
 
@@ -131,3 +133,33 @@ done
 
 判据：词数应接近参考文本；**明显偏少 = 静默截断，明显偏多 = 重复崩塌**，
 两者都返回 HTTP 200，只看转写文本开头一眼是看不出来的。
+
+## Ming-3.0-tts 评估（2026-12-08）
+
+重评触发条件 #1 命中：`mlx-community__Ming-3.0-tts-0.5B-8bit`（audio_tts，ctx 131072）
+2026-12-07 出现在 M2 的 OMLX 上。按本文同一口径实测（tailnet 直打 `100.89.15.120:8000`，
+生产口径 = 只发 text / voice，外加 esperanto 默认的 `response_format=mp3`）：
+
+| 项 | 结果 |
+|---|---|
+| 音色表 | 36 个具名音色，中英混合（`US_Emma` / `UK_George` / `灵小安` / … / `悟空`），非空 |
+| 生产口径合成 | ✅ 中文（灵小安）与英文（US_Emma）都 200；wav 与 mp3 都是真音频（16-bit PCM 44.1kHz / MPEG ADTS 128k） |
+| 长文本（生产口径必测项） | 1273 字 → 286.8s（4.4 字/s，与短句的 3.9 一致）；Qwen3-ASR 回听 6-gram 覆盖率 97.5%，缺口 7 处散布在 33%–87%、逐处核对全是 ASR 同音/误听（挂载→挂在、源→原、ZFS→CFS），无局部漏读；首尾与原文一致、无重复片段——无截断、无重复崩塌 |
+| 速度 | 85s 合成 4.8 分钟音频，约 3.4× 实速；同句比现役慢约 13%（10.3s vs 8.9s） |
+| 并发 | 3 路同时合成全 200 |
+| 非法音色 | ⚠️ HTTP 200，静默用某个默认音色出音频；现役 CustomVoice 是 500 并列出可用音色。播客的音色来自配置白名单，不构成阻断，但配错名字不会报错 |
+| 确定性 | 同输入两次出不同字节（采样式 TTS 的正常行为，不作判据） |
+
+**结论：结构上可被 Open Notebook 驱动**——与 VoiceDesign / chatterbox 的「结构性不可能」
+不同，Ming 满足接入的必要条件。唯一剩下的判据是人耳：音色自然度是否不劣于现役 CustomVoice
+（英文专有名词 ZFS 被 ASR 听成 CFS，是合成问题还是转写问题只有听了才知道）。
+音频样本是一次性的，未入仓（评估机的 `/tmp/ming-tts-eval/`，重启即失，丢了按上面的口径重跑即得）。
+
+**接入（2026-12-08）**：人耳试听确认后接入——open-notebook 的 `default_text_to_speech_model` 与
+`PODCAST_TTS` 换成 Ming，网关按原名新增别名（litellm.yaml「open-notebook 专用」）；CustomVoice 降为
+非默认备选（仍在 MODELS 与网关，不删）。`TTS_VOICES` 现取换成本文 36 个音色全集；`SPEAKER_VOICES`
+重映射：性别与旧映射一致（eric/aiden/ryan/dylan 男、serena/vivian 女），新音色实测基频（男档
+116–127Hz / 女档 ≥188Hz，两档之间有空档）与中英双语覆盖率（全 100%）。皮六/悟空名字像男的、实为
+女档，灵小锋英文覆盖率只有 68%——都没用。☠️ Ming 对非法音色静默回退（200 + 默认音色），不像
+CustomVoice 500 列音色：配错音色名不会报错，`TTS_VOICES` 白名单（provisioner 拒绝写入未知音色）
+是唯一防线。key 白名单（坑 A）是线上操作，git 管不到。

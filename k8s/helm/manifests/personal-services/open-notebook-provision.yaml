@@ -28,6 +28,10 @@
 #     ⚠️ 2026-08-22：这不只是 test 的显示问题 —— 上游 seed 的 speaker profile 里
 #     voice_id 也是 OpenAI 音色名，真去生成播客同样 500。现由 SPEAKER_VOICES 纳管，
 #     白名单从 OMLX 的 /v1/audio/voices 现取（不写死，模型换了不会静默失真）。
+#     ⚠️ 2026-12-08：默认 / 播客 TTS 从 CustomVoice 换成 Ming-3.0-tts-0.5B-8bit（评估 + 人耳试听
+#     通过，见 docs/decisions/omlx-speech-model-selection.md）；CustomVoice 降为备选仍在 MODELS。
+#     TTS_VOICES / SPEAKER_VOICES 已随型号一起换。注意 model test 硬编码 voice='alloy'：
+#     CustomVoice 照旧 WARN（500），Ming 会因静默回退而 200——它的 test 过了不证明音色选择是对的。
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -100,7 +104,11 @@ data:
         {"name": "mlx-community__Qwen3-Embedding-4B-4bit-DWQ", "type": "embedding", "credential": "mac-omlx"},
         {"name": "mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit", "type": "text_to_speech", "credential": "mac-omlx"},
         {"name": "mlx-community__Qwen3-ASR-1.7B-8bit", "type": "speech_to_text", "credential": "mac-omlx"},
-        # M2 上 OMLX 的其余模型（2026-12-07 清理后）：只多一个 Ming-3.0-tts-0.5B-8bit（新 TTS，未评估、未纳管）。
+        # Ming-3.0-tts：2026-12-08 起为默认 / 播客 TTS（评估 + 人耳试听见
+        # docs/decisions/omlx-speech-model-selection.md「Ming-3.0-tts 评估」）。网关别名同日加；key 白名单是线上操作（坑 A）。
+        {"name": "mlx-community__Ming-3.0-tts-0.5B-8bit", "type": "text_to_speech", "credential": "mac-omlx"},
+        # CustomVoice 不退役：降为非默认备选（本 provisioner 只增不删）。M2 上 OMLX 的其余模型
+        # （2026-12-07 清理后）就是上面四个，没有对话模型。
         #   换 TTS / STT 前先读 docs/decisions/omlx-speech-model-selection.md：曾经在盘上、看着像升级的
         #   VoiceDesign / chatterbox（空音色表，播客合成 500）、Mega-ASR / GLM-ASR（长音频崩塌或截断，HTTP 200）
         #   都是实测出局的，同样的坑要先对新模型测一遍。
@@ -116,7 +124,8 @@ data:
         "large_context_model": "studio/main",
         "default_tools_model": "studio/main",
         "default_embedding_model": "mlx-community__Qwen3-Embedding-4B-4bit-DWQ",
-        "default_text_to_speech_model": "mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
+        # 2026-12-08 起是 Ming（评估 + 人耳试听通过）；CustomVoice 降为备选，见 MODELS 里的注释。
+        "default_text_to_speech_model": "mlx-community__Ming-3.0-tts-0.5B-8bit",
         "default_speech_to_text_model": "mlx-community__Qwen3-ASR-1.7B-8bit",
     }
     # 播客 profiles 的接线 —— 与上面 DEFAULTS 是**两套东西**：Podcasts 页的
@@ -130,18 +139,22 @@ data:
         "business_analysis": "studio/main",
         "solo_expert": "studio/main",
     }
-    PODCAST_TTS = "mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
+    PODCAST_TTS = "mlx-community__Ming-3.0-tts-0.5B-8bit"    # 2026-12-08 起；换型号的理由与评估见 docs/decisions/omlx-speech-model-selection.md
     PODCAST_LANGUAGE = None    # None = 沿用上游默认（英文）；要中文播客填 "zh"
     # ☠️ seed 的 speaker.voice_id 是 **OpenAI 音色名**（nova/alloy/echo/shimmer/ash），
     # Qwen3-TTS 收到直接 500 `Speaker 'nova' not supported`。只补 voice_model 会让横幅消失、
     # 播客却在合成那步才炸 —— 音色必须一起换掉，否则修的是症状。
     # 白名单见下面的 TTS_VOICES（2026-11-11 起写死，原因在那里）。
-    # 同 profile 内不重复分配（两人同音色听不出谁在说）。性别是按名字推的，没逐个试听。
+    # 同 profile 内不重复分配（两人同音色听不出谁在说）。
+    # 2026-12-08 换成 Ming 的音色：性别与旧映射一致（eric/aiden/ryan/dylan 男，serena/vivian 女）。
+    # 新音色实测过基频（男档 116–127Hz / 女档 ≥188Hz，两档之间有空档）与中英双语覆盖率（全 100%）；
+    # 音色名不能按名字猜（皮六/悟空名字像男的、实为女档），灵小锋英文覆盖率只有 68%，未进映射。
+    # 细节见 docs/decisions/omlx-speech-model-selection.md 文末「Ming-3.0-tts 评估」。
     SPEAKER_VOICES = {         # speaker profile 名 -> {speaker 名: 音色}
-        "tech_experts": {"Dr. Alex Chen": "eric", "Jamie Rodriguez": "aiden"},
-        "business_panel": {"Marcus Thompson": "ryan", "Elena Vasquez": "serena",
-                           "Johny Bing": "dylan"},
-        "solo_expert": {"Professor Sarah Kim": "vivian"},
+        "tech_experts": {"Dr. Alex Chen": "灵朗", "Jamie Rodriguez": "灵宇"},
+        "business_panel": {"Marcus Thompson": "UK_George", "Elena Vasquez": "灵小安",
+                           "Johny Bing": "灵小川"},
+        "solo_expert": {"Professor Sarah Kim": "US_Emma"},
     }
     # ----------------------------------------------
 
@@ -239,7 +252,9 @@ data:
     # ☠️ 换 TTS 模型时必须一起更新：从能连 tailnet 的机器跑
     #      curl -s "http://100.89.15.120:8000/v1/audio/voices?model=$PODCAST_TTS" | jq -c .voices
     #    换型号前先读 docs/decisions/omlx-speech-model-selection.md。
-    TTS_VOICES = {"aiden", "dylan", "eric", "ono_anna", "ryan", "serena", "sohee", "uncle_fu", "vivian"}
+    # 下面的值 = 2026-12-08 PODCAST_TTS 换成 Ming 当天现取的全部 36 个音色（旧 CustomVoice 的 9 个作废）。
+    # Ming 对非法音色静默回退（200 + 默认音色、不报错），白名单过期不会有任何提示——这张表是唯一的防线。
+    TTS_VOICES = {"US_Emma", "UK_George", "UK_Charlotte", "灵小安", "灵语汐", "灵小萌", "灵小柔", "灵小雅", "花小呗", "灵韵", "妩媚妲己", "灵婉", "灵小月", "灵朵儿", "灵小锋", "灵小川", "灵小甄", "灵小知", "灵小惠", "灵小晴", "灵小琪", "灵梦", "灵恬", "灵小汐", "灵小棠", "灵小梨", "灵小芸", "灵空", "灵宇", "灵朗", "灵楷", "灵旭", "灵江", "悲伤女声", "皮六", "悟空"}
 
     def live_voices():
         return TTS_VOICES

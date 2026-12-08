@@ -1,6 +1,6 @@
 # Open Notebook — AI 研读知识库（架构事实）
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-08
 > Status: 生效事实
 > Scope: Open Notebook（NotebookLM 自托管替代）在 homelab 集群的部署形态、模型接线、
 > 配置真相源地图、备份口径，本文是 source of truth。
@@ -38,7 +38,8 @@ personal-services 的网络策略随之只放行 litellm:4000，不再给 DGX、
 | 对话备选（非默认，UI 手动切） | `studio/main`（12-05 前叫 `studio/qwen3.8-27b`；按 262k 用） | Mac Studio OMLX；也是上面默认那条的兜底（2026-11-15 起）|
 | Embedding | `mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（2560 维） | M2 OMLX |
 | STT | `mlx-community__Qwen3-ASR-1.7B-8bit` | M2 OMLX |
-| TTS | `mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（9 个具名音色）| M2 OMLX |
+| TTS | `mlx-community__Ming-3.0-tts-0.5B-8bit`（36 个具名音色，2026-12-08 起）| M2 OMLX |
+| TTS 备选（非默认，UI 手动切） | `mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（9 个具名音色）| M2 OMLX |
 
 Mac 那四个别名在网关里按 OMLX 的模型 ID **原名**建（litellm.yaml「open-notebook 专用」）：这里的模型按名字
 绑在凭据上、API 没有 PUT，改名得在 UI 删了重建，所以是网关迁就这边。上游模型的事实（served name / 端点 /
@@ -90,7 +91,7 @@ provisioner 所在 ns 碰不到 tailnet，而音色表是 OMLX 自己的端点�
 机器现取，更新 `TTS_VOICES`：
 
 ```bash
-curl -s "http://100.89.15.120:8000/v1/audio/voices?model=mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
+curl -s "http://100.89.15.120:8000/v1/audio/voices?model=mlx-community__Ming-3.0-tts-0.5B-8bit"
 ```
 
 现由同一个 provisioner 的 `EPISODE_PROFILE_LLMS` / `SPEAKER_VOICES` / `PODCAST_LANGUAGE` 纳管。
@@ -98,8 +99,10 @@ curl -s "http://100.89.15.120:8000/v1/audio/voices?model=mlx-community__Qwen3-TT
 只覆盖这几个字段。
 
 - 音色分配以清单的 `SPEAKER_VOICES` 为准（三个 speaker profile `tech_experts` / `business_panel` /
-  `solo_expert`，profile 内不重复；性别按名字推的，没逐个试听）。声明了后端不认的音色时
-  provisioner 拒绝写入只告警（黄条继续亮就是告警本身）；Mac 睡着取不到白名单则跳过校验。
+  `solo_expert`，profile 内不重复）。2026-12-08 起是 Ming 的音色：性别与旧 CustomVoice 映射一致，
+  基频（男档 116–127Hz / 女档 ≥188Hz）与中英双语覆盖率实测过——音色名不能按名字猜（皮六/悟空名字像
+  男的、实为女档），见 [omlx-speech-model-selection.md](../decisions/omlx-speech-model-selection.md)「Ming-3.0-tts 评估」。
+  声明了后端不认的音色时 provisioner 拒绝写入只告警（黄条继续亮就是告警本身）。
 - `PODCAST_LANGUAGE` 目前 `None`（上游默认英文），要中文播客填 `"zh"`。
 
 ### 已知边界

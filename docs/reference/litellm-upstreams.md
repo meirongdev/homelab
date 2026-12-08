@@ -1,6 +1,6 @@
 # LiteLLM 网关的上游与兼容层
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-08
 > Status: 生效事实
 > Scope: 网关背后各上游的生效事实（DGX 主力栈、Mac Studio、思维链模型的共性陷阱、OpenRouter 免费档），
 > 以及两个兼容 hook（坑 D `codex_compat`、坑 E `upstream_compat`）。2026-11-25 从
@@ -94,8 +94,9 @@ M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studi
 - ⚠️ **轮换 key 两边要一起动**：改 Vault → ESO 刷新（≤1h）并重启 LiteLLM，同时在 M2 上重跑 `just mlx-serve`。只动一边就出图全 401。
 - ⚠️ 别再用 mlx-learning 的 `make mlxserve-start/stop`：start 会因端口被占退出，stop 只认它自己的 pid 文件，停不掉 LaunchAgent 的进程。
 - **M2 上有、网关没接的**：Qwen-Image-2.1-Turbo（中文字渲染唯一准的，但 mlx-serve 现在的 17G 天花板下预检要 ~18.8G，装不进；
-  当初的基准是在 20G 下测的）· ACE-Step 1.5 作曲（`/v1/audio/music-generations` 不是 OpenAI 接口，LiteLLM 没有对应路由）·
-  OMLX 上的 Ming-3.0-tts（还没评估）。
+  当初的基准是在 20G 下测的）· ACE-Step 1.5 作曲（`/v1/audio/music-generations` 不是 OpenAI 接口，LiteLLM 没有对应路由）。
+  OMLX 上的 Ming-3.0-tts-0.5B-8bit 已于 2026-12-08 评估并接入为 open-notebook 的默认 / 播客 TTS（CustomVoice 降为备选、仍在网关）→
+  [omlx-speech-model-selection.md](../decisions/omlx-speech-model-selection.md)。
 
 ```bash
 # 经 tailnet NodePort 出一张图（不经 Cloudflare，没有 100s 限制）；key 不进 argv

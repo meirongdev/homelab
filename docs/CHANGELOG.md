@@ -209,6 +209,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-08 | **存量 default SA 收敛完，常驻负载不再挂 API token**：两集群已有的 default SA 全部设为 false，挂着 token 的常驻负载逐个重建（apps-pg 重启时 LiteLLM 短暂未就绪后自愈）；argocd-redis 是 chart 在 pod 上显式要 token，`values/argocd.yaml` 关掉后 helm 升级。MAP / VAP 用 server-side dry-run 实测，VAP 审计注解进 Loki |
 | 2026-12-08 | **exam-website 开写作 AI 预批，有了自己的网关 key**（`key_alias=exam-website`）：Studio 首选、DGX 兜底（带 aliases，白名单只有 `studio/main` 与改道组），并发 1、rpm 60；原文在 Vault，ESO 注入 `LLM_API_KEY`。只给管理员出草稿，老师保存的才算数 ([网关](reference/litellm-gateway.md)) |
 | 2026-12-07 | **pve 的 USB 上行网卡晚到或重新枚举后自动挂回 vmbr0**：ifupdown2 只在开机那刻配 bridge-ports，换硅脂那次网卡晚到约 90s，宿主开着却 20 分钟不在网上。新 `just pve-network` 挂单元到网卡的 device 上，顺带把 `/etc/hosts` 的 `.3` 改成 `.4` ([记录](records/2026-12-07-pve-usb-uplink-late-enumeration.md)) |
+| 2026-12-08 | **M2 新 TTS Ming-3.0-tts 评估通过，接入为 open-notebook 的默认 / 播客 TTS**：结构口径全过 + 人耳确认；音色映射按基频与中英覆盖率重排（音色名不能按名字猜）。⚠️ 非法音色静默回退 200（CustomVoice 是 500 报错）。CustomVoice 降为备选，评估细节见决策 ([决策](decisions/omlx-speech-model-selection.md)) |
 
 ### 审计与清理（历史）
 
