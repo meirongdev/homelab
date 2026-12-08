@@ -200,6 +200,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-08 | **apiserver 审计进 Loki，4 条审计告警上线**：两集群 OTel 加 `filelog/apiserver-audit`（事件时间取自身时间戳），Loki 留 30 天；Loki ruler 报 admin 证书在节点外被用、GitOps 之外改 RBAC、人提权读 Secret、管道断流。策略先降噪：homelab 首日 21MB/h（本地只够留 4 小时）→ 0.8MB/h |
 | 2026-12-08 | **M5 的 kubectl 可以用 ZITADEL 登录两个集群**：kubelogin（int128）进 `macbook/ansible` ops 层，`just ansible oidc-kubeconfig` / `just oracle oidc-kubeconfig` 写 `k3s-homelab-oidc` / `oracle-k3s-oidc`，issuer 与 client id 只取自 apiserver 的 authn.yaml。admin 证书 context 暂留 |
 | 2026-12-08 | **Studio、M2 的 agent 有了自己的只读集群身份**：每台一个 ZITADEL 服务用户（`k8s-viewer`），exec 插件用 client_credentials 换 12h JWT，secret 只经 curl `--variable` 从 0600 文件读、不进 argv；`~/.kube/config` 增量写 `k3s-homelab` / `oracle-k3s`，原有 context 不动 |
+| 2026-12-08 | **Studio 受限 agent 换成 ZITADEL 服务用户，不过期的 `multica-agent` SA token 删除**：新身份 `svc-agent-triage` 的角色 `k8s-viewer-homelab` 只在 homelab 绑定，保住它原来「只看 homelab」的边界；Prometheus 查询改为绑给 viewer 组。playbook 校验里 `can-i create pods/exec` 的假绿一并修掉 |
 | 2026-12-07 | **pve 的 USB 上行网卡晚到或重新枚举后自动挂回 vmbr0**：ifupdown2 只在开机那刻配 bridge-ports，换硅脂那次网卡晚到约 90s，宿主开着却 20 分钟不在网上。新 `just pve-network` 挂单元到网卡的 device 上，顺带把 `/etc/hosts` 的 `.3` 改成 `.4` ([记录](records/2026-12-07-pve-usb-uplink-late-enumeration.md)) |
 
 ### 审计与清理（历史）
