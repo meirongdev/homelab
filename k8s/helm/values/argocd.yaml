@@ -288,6 +288,9 @@ server:
       memory: 256Mi
 
 redis:
+  # chart 默认在 redis 的 pod 上显式要 token（redis.automountServiceAccountToken: true），而它用的是 argocd ns 的
+  # default SA，收敛 default SA 去不掉这个 token；redis 用不到 API（K3s 身份方案 P3 ③）。
+  automountServiceAccountToken: false
   image:
     repository: docker.io/library/redis
     tag: 8.6.4-alpine

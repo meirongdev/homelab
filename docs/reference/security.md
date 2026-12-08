@@ -71,7 +71,10 @@
 - 本地 `.env` 仅用于 bootstrap token（gitignore）。
 - **ServiceAccount token 默认不挂**（2026-12-08，两集群，CIS 5.1.5 / 5.1.6）：原生 MutatingAdmissionPolicy
   `default-sa-no-token-automount` 把每个 ns 的 default SA 设为 `automountServiceAccountToken: false`（新建 ns 自动生效；
-  策略之前就有的用 `scripts/converge-default-sa.sh` 收敛），没有 RBAC 的专用 SA 在各自来源里关掉（jobs-sg、Alertmanager、tempo）。
+  策略之前就有的已用 `scripts/converge-default-sa.sh` 收敛；改 SA 不影响在跑的 pod，重建后才去掉 token），没有 RBAC 的专用 SA
+  在各自来源里关掉（jobs-sg、Alertmanager、tempo）。chart 在 pod 上显式写了 `true` 的，收敛 SA 也去不掉，要在 values 里关：
+  argocd-redis 用 argocd ns 的 default SA，chart 默认 `redis.automountServiceAccountToken: true`，已在
+  `k8s/helm/values/argocd.yaml` 关掉（manual-helm，改了要 `just helm deploy-argocd`）。
   兜底的 VAP `default-sa-token-not-mounted` 对「用 default SA 却挂了 token」的 pod 只告警（Warn + Audit），在审计日志里查：
   `{service_name="kube-apiserver-audit"} |= "default-sa-token-not-mounted"`。要 token 的工作负载用专用 SA，或在 pod / SA 上显式写 `true`。
   已知例外（有 token、无 RBAC，刻意不动）：ESO webhook（controller-runtime 启动要 in-cluster 配置）、cilium-envoy 与
@@ -106,7 +109,10 @@
 
 ## 7. CIS 合规与节点加固
 
-- **kube-bench**：每周日 05:00 UTC CronJob，k3s 基准（`k3s-cis-*`，通用基准会满屏假 FAIL），结果 stdout→Loki（`{k8s_namespace_name="kube-bench"}`，标签是 OTel 风格，写 `namespace=` 查不到）。专用 ns 标 privileged（hostPID + host 挂载）。
+- **kube-bench**：每周日 05:00 UTC CronJob，k3s 基准（`k3s-cis-*`，通用基准会满屏假 FAIL），结果 stdout→Loki（`{k8s_namespace_name="kube-bench"}`，标签是 OTel 风格，写 `namespace=` 查不到）。专用 ns 标 privileged（hostPID + host 挂载）。⚠️ k3s 基准第 1 节（控制面组件）的自动检查靠
+  `journalctl -m -u k3s` 找 `Running kube-apiserver` 那一行读参数，而 CronJob 没挂宿主的 journal：这一批（1.2.1 anonymous-auth、
+  1.2.17 secure-port 等）读不到参数一律 FAIL，不反映 apiserver 的真实配置。apiserver 的认证、审计、静态加密以
+  `just ansible verify-node` / `just oracle verify-node` 为准。
   - ⚠️ 必须钉 control-plane（`nodeSelector: node-role.kubernetes.io/control-plane`）：控制面检查项只在控制面节点上有意义，排到 `k8s-worker-106` 会「看起来通过」而实际没审控制面。
   - 残余缺口（有意接受）：worker 的 node 级检查项（kubelet 文件权限等）无覆盖。要补就改 DaemonSet 式逐节点审计，或给 worker 加一个 `--targets node` 的第二 CronJob。
 - **主机 SSH 与防火墙**：全舰队 sshd 只认 key。三台 Ubuntu 节点（k8s-node / worker / oracle）cloud-init 出厂即如此；两台 PVE 宿主（pve-1 / storage-106）由 `proxmox/ansible` 的 `just sshd-harden` 落 drop-in `00-homelab-hardening.conf`，盖掉 PVE 安装器写死的 `PermitRootLogin yes`（2026-11-06 起，此前宿主可被局域网爆破 root 密码）。8006 网页的 root 密码走 pveproxy+PAM，不受影响，是 SSH 进不去时的后门。⚠️ 主机防火墙只有 oracle 开着（firewalld + fail2ban，公网实测只通 22）；homelab 四台全关（pve-firewall disabled、k8s 节点的 ufw 被 `setup-k3s.yaml` 故意关），靠「NAT 后无公网入站」挡，局域网与 tailnet 内全端口可达。
