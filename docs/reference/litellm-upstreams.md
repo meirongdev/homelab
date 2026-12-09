@@ -92,6 +92,7 @@ M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studi
 - ☠️ **这条 deployment 的 `drop_params: true` 不能删**（12-07 在 pod 内用 1.103.1 复测）：LiteLLM 不认识这个模型名，
   把 `response_format` 当成不支持的参数直接 400，连显式写 `b64_json` 也拒，而 OpenAI SDK 常这么写。代价是要 `url` 的客户端静默拿到 `b64_json`。
 - ⚠️ **轮换 key 两边要一起动**：改 Vault → ESO 刷新（≤1h）并重启 LiteLLM，同时在 M2 上重跑 `just mlx-serve`。只动一边就出图全 401。
+  ☠️ 写进 Vault 的值要字节精确（别把换行带进去），怎么回读、怎么让 ESO 立刻重取见下方「M2 文生视频」。
 - ⚠️ 别再用 mlx-learning 的 `make mlxserve-start/stop`：start 会因端口被占退出，stop 只认它自己的 pid 文件，停不掉 LaunchAgent 的进程。
 - **M2 上有、网关没接的**：Qwen-Image-2.1-Turbo（中文字渲染唯一准的，但 mlx-serve 现在的 17G 天花板下预检要 ~18.8G，装不进；
   当初的基准是在 20G 下测的）· ACE-Step 1.5 作曲（`/v1/audio/music-generations` 不是 OpenAI 接口，LiteLLM 没有对应路由）。
@@ -119,9 +120,9 @@ LiteLLM 1.108.x 本来就实现了 OpenAI 的视频接口，网关侧只是多�
 |---|---|
 | 调用 | ☠️ **只有异步形状**：`POST /v1/videos` 拿 `{id, status:"queued"}` → 轮询 `GET /v1/videos/{id}` → `GET /v1/videos/{id}/content` 取 mp4（H.264+AAC）。上游收 multipart / urlencoded / JSON，字段 `prompt`（必填）、`seconds`、`size`、`seed`、`audio`；网关按 `openai/…` 前缀发 multipart，LiteLLM 会把 provider+model 编进返回的 id 再解出来 |
 | 尺寸与时长 | `size` 默认 768×512，宽高都要是 32 的倍数、256–1280 之间；帧数上限 145（约 6.0s @24fps），超了 400。这条别名的实测点就是 768×512 |
-| 速度 | 2s 约 216s、5.7s 约 618s（约 107s 计算 / 每秒视频）。☠️ 经 `llm.meirong.dev` 走 Cloudflare 有 **100s 源站超时**，同步等就是 524 —— 异步形状正是为绕开它 |
+| 速度 | 2s 约 216s、5.7s 约 618s（约 107s 计算 / 每秒视频）。☠️ 经 `llm.meirong.dev` 走 Cloudflare 有 **100s 源站超时**，同步等就是 524 —— 异步形状正是为绕开它（12-09 经公网实测：POST 0.19s 就回 `queued`，约 204s 后 completed，content 取回 560KB 的 h264+aac）|
 | 谁能调 | 只有 `LITELLM_VK`（白名单显式加的，坑 A）。外发 key 不给：排队 + 分钟级时长 + 内容风险 |
-| 内存 | ☠️ **同时只跑一个**（队满 3 就 429），且开跑前等 mlx-serve 闲置卸载驻留模型（最多 120s），等不到就如实失败不抢内存 —— 一次生成 ~15 GB，和 Qwen-Image-2.1（15.8 GB）同框会爆 27 GB wired 上限。也就是说**出图和出片在这台机器上互斥**，没有降级路径 |
+| 内存 | ☠️ **同时只跑一个**（队满 3 就 429），且开跑前等 mlx-serve 闲置卸载驻留模型（最多 120s），等不到就如实失败不抢内存 —— 一次生成 ~15 GB，和 Qwen-Image-2.1（15.8 GB）同框会爆 27 GB wired 上限。也就是说**出图和出片在这台机器上互斥**，没有降级路径。判据是 mlx-serve 报的 `loaded`/`state`，**不看驻留多大**：12-09 实测 FLUX.2 只驻 4.6 GB 也照样让路，等到 120s 后任务 `failed`，error 里点名是哪个模型 |
 | 网络 | 同 mlx-serve：只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11235` 转发（mlx-learning 的 `make ltxs-tailnet` 建），局域网用不了 |
 | 鉴权 | Vault `secret/homelab/ltx-serve` → `api_key`，M2 上写进 `~/.ltx-serve/api-key`（0600），网关经 ESO（`litellm-ltx-serve-secret`）拿同一把。**对回环也要 key**：转发进来的连接在它看来就是回环 |
 
@@ -132,6 +133,11 @@ LiteLLM 1.108.x 本来就实现了 OpenAI 的视频接口，网关侧只是多�
   亮着时杀掉持续 Metal 负载（macOS 26.x + MLX 0.31.x 回归，mlx#3267）；子进程 PATH 补上 Homebrew 前缀，否则最后一步
   ffmpeg 混流失败（LaunchAgent 的 PATH 是极简的）。mp4 留 24h / 20 个，取更早的 410。
 - ⚠️ **轮换 key 两边一起动**：改 Vault → ESO 刷新（≤1h）并重启 LiteLLM，同时在 M2 上重跑 `just ltx-serve`。
+  ☠️ **Vault 里的值要字节精确**：`vault kv put … api_key=-` 会把 stdin 里的换行一起存进去，而 ESO 原样写进 Secret、
+  ansible 那边经命令替换又把它去掉，于是网关多一个 `\n`、两边对不上（12-09 首次接线就中了：网关 65 字节 / M2 64 字节）。
+  写完回读 `vault kv get -field=… \| wc -c`；改完不用等 1h，删掉那份 Secret ESO 会立刻按新值重建，再重启 LiteLLM 即可。
+- 网关这边记两行 spend log：`avideo_generation`（POST）与 `avideo_status`（轮询），`model_group` 是别名、
+  `model_id` 是 deployment 哈希。查法同坑 A 里的 psql（表 `LiteLLM_SpendLogs`）。
 
 ```bash
 # 经 tailnet NodePort 下一条片子（key 从环境取、不进 argv；也不走 Cloudflare，那条路 100s 就断）
