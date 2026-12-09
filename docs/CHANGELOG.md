@@ -217,6 +217,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-09 | **`K8sRBACChangedOutsideGitOps` 不再被 GC 误报**：ArgoCD 以 Foreground 删 hook 等 RBAC 对象后，由 `generic-garbage-collector` 摘 finalizer，上线首日因此响了两次。排除它（删除另有发起方的审计事件，它不授予权限）；改后回放近 26 小时，只剩手工升级 ArgoCD 那一批 |
 | 2026-12-09 | **凭据地图**：新增 [credentials.md](reference/credentials.md)，写明每把凭据存在哪、谁能拿、怎么拿，含只在 M5 的 provider token 怎么重建；AGENTS.md 写明 agent 的权限边界，break-glass 限人执行；两份凭据方案、ROADMAP、external-dns ADR 与换机指南里过期的描述一并改正 |
 | 2026-12-09 | **Qwen-Image-2.1-Turbo 接进网关**（`m2/qwen-image-2.1-turbo`）：M2 上唯一能画中文字的出图模型，1024² 约 120s。M2 的 27G 改分成 mlx-serve 19G + OMLX 8G（它的预检要 ~18.8G，17G 时 InsufficientMemory）；它驻留时出片必失败 ([上游](reference/litellm-upstreams.md)) |
+| 2026-12-09 | **网关撤掉 `m2/flux.2-klein-4b`**（用户决定）：出图只留 `m2/qwen-image-2.1-turbo`，唯一放行它的 `LITELLM_VK` 白名单同步去掉。不要字的配图也得等约 120s，只能走 tailnet NodePort ([上游](reference/litellm-upstreams.md)) |
 | 2026-12-09 | **SearXNG 上线（homelab，仅集群内）**：`personal-services/searxng.yaml`，无路由无 DNS；settings 内联进 pod 模板（Reloader 忽略 ConfigMap）、secret_key 启动时现生成。wikipedia 等三个引擎要联系方式暂缺席 ([services.md](reference/services.md#searxng--仅集群内无认证)) |
 | 2026-12-09 | **LiteLLM 网关接上 SearXNG 搜索**：`search_tools` 加 `searxng-search`，对外 `/v1/search/searxng-search`。按用户决定所有 key 默认可用（没开 deny_by_default），本地用线上同 digest 镜像 + 现网 config + 三个 callback 实测 ([litellm-gateway.md](reference/litellm-gateway.md#搜索searxng-经网关2026-12-09-起)) |
 

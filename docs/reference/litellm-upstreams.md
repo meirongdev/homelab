@@ -73,7 +73,7 @@ DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名�
 - 文生图只有 M2 一个上游，见下节。Studio 上的 `studio/qwen-image-2.1` 2026-10-03 同日上线同日撤下（抢对话的 GPU）→
   [decisions/studio-image-generation.md](../decisions/studio-image-generation.md)。
 
-## M2 文生图：`m2/flux.2-klein-4b`（2026-12-07 起）与 `m2/qwen-image-2.1-turbo`（2026-12-09 起），都在 mlx-serve
+## M2 文生图：`m2/qwen-image-2.1-turbo`（2026-12-09 起），在 mlx-serve
 
 M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studio 那次缺的前提。上游是 M2 上的
 [mlx-serve](https://github.com/ddalcu/mlx-serve)（`:11234`，第三方 brew tap），由 `cd macbook/ansible && just mlx-serve`
@@ -81,11 +81,11 @@ M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studi
 
 | 项 | 现状 |
 |---|---|
-| 调用 | `POST /v1/images/generations`，`model: m2/flux.2-klein-4b` 或 `m2/qwen-image-2.1-turbo`、`prompt`、`size`；`seed` / `steps` 直接写在请求体顶层（OpenAI SDK 里放 `extra_body`），同 seed 出图逐字节相同。只回 `b64_json` |
-| 速度 | FLUX：512² 13–16s，1024² 约 45s（2026-12-07 经 tailnet NodePort 实测；冷装载只多 1s 左右）。Qwen-Image：1024² 约 120s（8 步写死在权重里；2026-12-09 在 M2 回环上实测，含冷装载 121s），☠️ 超过 Cloudflare 的 100s，经 `llm.meirong.dev` 必 524。上游同时只驻留一个模型、串行出图，两个模型轮流用会来回装卸 |
-| 选哪个 | 图里要有字（尤其中文）用 Qwen-Image，M2 上只有它能画中文字，但不是逐字准确（12-09 一张黑板图 12 个字错 1 个）；只要配图、不要字用 FLUX，快约 3 倍、画中文必乱码 |
+| 调用 | `POST /v1/images/generations`，`model: m2/qwen-image-2.1-turbo`、`prompt`、`size`；`seed` / `steps` 直接写在请求体顶层（OpenAI SDK 里放 `extra_body`），同 seed 出图逐字节相同。只回 `b64_json` |
+| 速度 | 1024² 约 120s（8 步写死在权重里；2026-12-09 在 M2 回环上实测，含冷装载 121s），☠️ 超过 Cloudflare 的 100s，经 `llm.meirong.dev` 必 524。上游串行出图 |
+| 画字 | 能画中文字，但不是逐字准确（12-09 一张黑板图 12 个字错 1 个）|
 | 内存 | Qwen-Image 驻留 15.8G，预检要「模型 + 预热缓冲」约 18.8G。M2 的 27G GPU wired 上限分成 mlx-serve 19G + OMLX 8G 才装得下（12-09 从 17G + 10G 调过来；17G 时日志报 `InsufficientMemory`）。分配写在 `macbook/ansible/playbooks/mlx-serve.yaml` 文件头，OMLX 那半在 M2 的 `~/.omlx/settings.json`，不归本仓库管 |
-| 谁能调 | 只有三台 Mac 共用的 `LITELLM_VK`（白名单显式加的，两个别名各加一次，坑 A）。外发 key 不给：内容风险，且排队会超 Cloudflare 的 100s |
+| 谁能调 | 只有三台 Mac 共用的 `LITELLM_VK`（白名单显式加的，坑 A）。外发 key 不给：内容风险，且排队会超 Cloudflare 的 100s |
 | 网络 | mlx-serve 只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11234` 转发进来（mlx-learning 的 `make mlxserve-tailnet` 建，Tailscale 自己持久化），局域网用不了 |
 | 鉴权 | 自托管上游里唯一要真 key 的。Vault `secret/homelab/mlx-serve` → `api_key`，M2 上写进 `~/.mlx-serve/api-key`，网关经 ESO（`litellm-mlx-serve-secret`）拿同一把 |
 
@@ -104,11 +104,11 @@ M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studi
   [omlx-speech-model-selection.md](../decisions/omlx-speech-model-selection.md)。
 
 ```bash
-# 经 tailnet NodePort 出一张图（不经 Cloudflare，没有 100s 限制）；key 不进 argv
+# 经 tailnet NodePort 出一张图（不经 Cloudflare，没有 100s 限制；约 2 分钟）；key 不进 argv
 curl -s http://100.94.186.7:31400/v1/images/generations \
   --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}' \
   -H 'Content-Type: application/json' \
-  -d '{"model":"m2/flux.2-klein-4b","prompt":"a red fox in snow, watercolor","size":"1024x1024","seed":7}' \
+  -d '{"model":"m2/qwen-image-2.1-turbo","prompt":"a red fox in snow, watercolor","size":"1024x1024","seed":7}' \
   | python3 -c 'import sys,json,base64; open("out.png","wb").write(base64.b64decode(json.load(sys.stdin)["data"][0]["b64_json"]))'
 ```
 

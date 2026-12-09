@@ -71,6 +71,8 @@
 > 修订: 2026-12-09：Qwen-Image-2.1-Turbo 接进网关（`m2/qwen-image-2.1-turbo`，用户决定），M2 上唯一能画中文字的出图模型。
 >   代价在 M2 的内存分配：mlx-serve 17G → 19G（它的预检要 ~18.8G），OMLX 10G → 8G（4 个语音 / embedding 小模型合计约 8.4G，
 >   同时都在用时会有一个被换出），合计仍是 27G wired 上限；另外它驻留时出片必失败。白名单同 FLUX，只进 `LITELLM_VK`。
+> 修订: 2026-12-09（二）：`m2/flux.2-klein-4b` 撤出网关（用户决定），出图只留 `m2/qwen-image-2.1-turbo`，`LITELLM_VK` 白名单同步去掉。
+>   代价：不要字的配图也要等约 120s（FLUX 1024² 约 45s），经 Cloudflare 必 524，只能走 tailnet NodePort。
 
 ## Context
 
