@@ -174,6 +174,9 @@ NAKAMA_HOST=game.meirong.dev NAKAMA_PORT=443 NAKAMA_TLS=1 \
   用法、权限与限制见 [litellm-gateway.md](litellm-gateway.md#搜索searxng-经网关2026-12-09-起)。
 - ☠️ **改 settings 的方式**：settings 内联在 Deployment 的 `SEARXNG_SETTINGS` 环境变量里，不是 ConfigMap
   （Reloader 配了 `ignoreConfigMaps`，改 ConfigMap 不会重启 pod）。改它即改 pod 模板，自动滚动。
+- ⚠️ **出结果的通用网页引擎只有两个**：google cse 和 mojeek（mojeek 是 2026-12-09 加的冗余）。上游默认的 duckduckgo
+  在家宽出口上一律 CAPTCHA，已禁用；brave、bing、startpage 实测不可用，刻意不开，理由见清单里 settings 的注释。
+  两个都被拦时搜索**静默返回 0 条、不报错**，网关那边也看不出来：结果突然变少先查这里。
 - ⚠️ **wikipedia / wikidata / openstreetmap 不会注册**：新版要求实例声明 `general.contact_url`，它会随请求发给
   Wikimedia / OSM，是运维者的联系方式，没填。其余 70 多个引擎照常。要启用见清单头注释。
 - `secret_key` 每次启动现生成、不入 Git 也不入 Vault：限流与图片代理都关着，没有东西依赖它跨重启不变。

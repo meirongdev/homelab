@@ -220,6 +220,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-09 | **网关撤掉 `m2/flux.2-klein-4b`**（用户决定）：出图只留 `m2/qwen-image-2.1-turbo`，唯一放行它的 `LITELLM_VK` 白名单同步去掉。不要字的配图也得等约 120s，只能走 tailnet NodePort ([上游](reference/litellm-upstreams.md)) |
 | 2026-12-09 | **SearXNG 上线（homelab，仅集群内）**：`personal-services/searxng.yaml`，无路由无 DNS；settings 内联进 pod 模板（Reloader 忽略 ConfigMap）、secret_key 启动时现生成。wikipedia 等三个引擎要联系方式暂缺席 ([services.md](reference/services.md#searxng--仅集群内无认证)) |
 | 2026-12-09 | **LiteLLM 网关接上 SearXNG 搜索**：`search_tools` 加 `searxng-search`，对外 `/v1/search/searxng-search`。按用户决定所有 key 默认可用（没开 deny_by_default），本地用线上同 digest 镜像 + 现网 config + 三个 callback 实测 ([litellm-gateway.md](reference/litellm-gateway.md#搜索searxng-经网关2026-12-09-起)) |
+| 2026-12-09 | **SearXNG 换引擎：关 duckduckgo、开 mojeek**：duckduckgo 在家宽出口上一律 CAPTCHA 且不触发暂停，只剩 google cse 出结果、再被拦就静默 0 条。brave（URL 是没有主机名的跳转链接）、bing（0 条）、startpage（CAPTCHA）实测不可用，不开 ([services.md](reference/services.md#searxng--仅集群内无认证)) |
 
 ### 审计与清理（历史）
 

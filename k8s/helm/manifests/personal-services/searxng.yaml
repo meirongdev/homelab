@@ -88,6 +88,19 @@ spec:
                   limiter: false
                   public_instance: false
                   image_proxy: false
+                # 通用网页引擎（2026-12-09 实测后定）：上游默认只开 duckduckgo 与 google cse，现在是 google cse + mojeek。
+                #  · duckduckgo 关掉：在家宽出口上一律 CAPTCHA，上线后一条结果都没出过。它的 CAPTCHA 不触发暂停
+                #    （suspended_time=0），开着等于每次搜索都从家宽 IP 白打一次。IP 信誉恢复了想再试，删掉这一条即可。
+                #  · mojeek 打开做冗余：只剩 google cse 一个时，它被拦搜索就静默返回 0 条。上游把 mojeek 设成 inactive
+                #    是因为偶尔要解耗算力的工作量证明验证码，实测几次查询都没触发、CPU 很小。
+                #  · 同批测过、刻意不开：brave（结果 URL 是没有主机名的反爬跳转链接 http:///go/v1/…，混进结果有害，
+                #    上游正因此停用）、bing（静默返回 0 条）、startpage（CAPTCHA）。
+                engines:
+                  - name: duckduckgo
+                    disabled: true
+                  - name: mojeek
+                    inactive: false
+                    disabled: false
           ports:
             - containerPort: 8080
               name: http
