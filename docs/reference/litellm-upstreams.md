@@ -73,7 +73,7 @@ DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名�
 - 文生图只有 M2 一个上游，见下节。Studio 上的 `studio/qwen-image-2.1` 2026-10-03 同日上线同日撤下（抢对话的 GPU）→
   [decisions/studio-image-generation.md](../decisions/studio-image-generation.md)。
 
-## M2 文生图：`m2/flux.2-klein-4b`（mlx-serve，2026-12-07 起）
+## M2 文生图：`m2/flux.2-klein-4b`（2026-12-07 起）与 `m2/qwen-image-2.1-turbo`（2026-12-09 起），都在 mlx-serve
 
 M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studio 那次缺的前提。上游是 M2 上的
 [mlx-serve](https://github.com/ddalcu/mlx-serve)（`:11234`，第三方 brew tap），由 `cd macbook/ansible && just mlx-serve`
@@ -81,9 +81,11 @@ M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studi
 
 | 项 | 现状 |
 |---|---|
-| 调用 | `POST /v1/images/generations`，`model: m2/flux.2-klein-4b`、`prompt`、`size`；`seed` / `steps` 直接写在请求体顶层（OpenAI SDK 里放 `extra_body`），同 seed 出图逐字节相同。只回 `b64_json` |
-| 速度 | 512² 13–16s，1024² 约 45s（2026-12-07 经 tailnet NodePort 实测；冷装载只多 1s 左右）。上游同时只驻留一个模型、串行出图 |
-| 谁能调 | 只有三台 Mac 共用的 `LITELLM_VK`（白名单显式加的）。外发 key 不给：内容风险，且排队会超 Cloudflare 的 100s |
+| 调用 | `POST /v1/images/generations`，`model: m2/flux.2-klein-4b` 或 `m2/qwen-image-2.1-turbo`、`prompt`、`size`；`seed` / `steps` 直接写在请求体顶层（OpenAI SDK 里放 `extra_body`），同 seed 出图逐字节相同。只回 `b64_json` |
+| 速度 | FLUX：512² 13–16s，1024² 约 45s（2026-12-07 经 tailnet NodePort 实测；冷装载只多 1s 左右）。Qwen-Image：1024² 约 120s（8 步写死在权重里；2026-12-09 在 M2 回环上实测，含冷装载 121s），☠️ 超过 Cloudflare 的 100s，经 `llm.meirong.dev` 必 524。上游同时只驻留一个模型、串行出图，两个模型轮流用会来回装卸 |
+| 选哪个 | 图里要有字（尤其中文）用 Qwen-Image，M2 上只有它能画中文字，但不是逐字准确（12-09 一张黑板图 12 个字错 1 个）；只要配图、不要字用 FLUX，快约 3 倍、画中文必乱码 |
+| 内存 | Qwen-Image 驻留 15.8G，预检要「模型 + 预热缓冲」约 18.8G。M2 的 27G GPU wired 上限分成 mlx-serve 19G + OMLX 8G 才装得下（12-09 从 17G + 10G 调过来；17G 时日志报 `InsufficientMemory`）。分配写在 `macbook/ansible/playbooks/mlx-serve.yaml` 文件头，OMLX 那半在 M2 的 `~/.omlx/settings.json`，不归本仓库管 |
+| 谁能调 | 只有三台 Mac 共用的 `LITELLM_VK`（白名单显式加的，两个别名各加一次，坑 A）。外发 key 不给：内容风险，且排队会超 Cloudflare 的 100s |
 | 网络 | mlx-serve 只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11234` 转发进来（mlx-learning 的 `make mlxserve-tailnet` 建，Tailscale 自己持久化），局域网用不了 |
 | 鉴权 | 自托管上游里唯一要真 key 的。Vault `secret/homelab/mlx-serve` → `api_key`，M2 上写进 `~/.mlx-serve/api-key`，网关经 ESO（`litellm-mlx-serve-secret`）拿同一把 |
 
@@ -94,8 +96,10 @@ M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studi
 - ⚠️ **轮换 key 两边要一起动**：改 Vault → ESO 刷新（≤1h）并重启 LiteLLM，同时在 M2 上重跑 `just mlx-serve`。只动一边就出图全 401。
   ☠️ 写进 Vault 的值要字节精确（别把换行带进去），怎么回读、怎么让 ESO 立刻重取见下方「M2 文生视频」。
 - ⚠️ 别再用 mlx-learning 的 `make mlxserve-start/stop`：start 会因端口被占退出，stop 只认它自己的 pid 文件，停不掉 LaunchAgent 的进程。
-- **M2 上有、网关没接的**：Qwen-Image-2.1-Turbo（中文字渲染唯一准的，但 mlx-serve 现在的 17G 天花板下预检要 ~18.8G，装不进；
-  当初的基准是在 20G 下测的）· ACE-Step 1.5 作曲（`/v1/audio/music-generations` 不是 OpenAI 接口，LiteLLM 没有对应路由）。
+- ☠️ **Qwen-Image 驻留时出片必失败**：它出完图要闲置 900s 才卸载，而 ltx-serve 开跑前只等 mlx-serve 卸载 120s（见下方「M2 文生视频」的内存行）。
+  出图和出片排在同一段时间里，先出片。
+- **M2 上有、网关没接的**：ACE-Step 1.5 作曲（`/v1/audio/music-generations` 不是 OpenAI 接口，LiteLLM 没有对应路由；
+  pass-through 路由能转发，但用虚拟 key 鉴权（`auth: true`）在 LiteLLM 文档里标的是 Enterprise，不鉴权就是公网网关上一条谁都能调的路由）。
   OMLX 上的 Ming-3.0-tts-0.5B-8bit 已于 2026-12-08 评估并接入为 open-notebook 的默认 / 播客 TTS（CustomVoice 降为备选、仍在网关）→
   [omlx-speech-model-selection.md](../decisions/omlx-speech-model-selection.md)。
 

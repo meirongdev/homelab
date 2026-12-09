@@ -13,9 +13,13 @@
 #     mlx-serve 要求属主是自己、权限 0600，否则拒绝启动）。没拿到 key 而文件已在：照常；文件也没有：启动前失败。
 #   本机的 Qwen Code 等要直连它也得带 key（strict 不放过回环），一般应经网关调。
 #
-# 内存（M2 Pro 32G，GPU wired 上限约 27G，与 OMLX 共用）：OMLX 在 admin 面板压到 10G，这里
-# --gpu-ceiling-gib 17、同时只驻留 1 个模型、闲置 900s 卸载。17 是 Qwen-Image-2.1 定的（驻留 15.8G，15 时被拒）；
-# 两边加起来别超过 27。来源与实测：mlx-learning 仓的 serving 文档
+# 内存（M2 Pro 32G，GPU wired 上限 27G = iogpu.wired_limit_mb 27648，与 OMLX 共用）：这里
+# --gpu-ceiling-gib 19、同时只驻留 1 个模型、闲置 900s 卸载；OMLX 压到 8G（~/.omlx/settings.json 的
+# memory_guard_custom_ceiling_gb，不归本仓库管，改完要在 M2 的 mlx-learning 里 `make omlx-restart`）。
+# 19 是 Qwen-Image-2.1-Turbo 定的：驻留 15.8G，但预检要「模型 + 预热缓冲」约 18.8G，17 时日志报
+# `needs ~18.8 GB free … only 17.0 GB is available` 并 InsufficientMemory（2026-12-09 核）。
+# 两边加起来别超过 27：要再往上调，只能从 OMLX 那 8G 里挪（它的 4 个小模型合计约 8.4G，再压就频繁换入换出）。
+# 来源与实测：mlx-learning 仓的 serving 文档
 #   https://github.com/meirongdev/mlx-learning/blob/main/docs/serving.md#mlx-serve-image-video-music
 #
 # ⚠️ 管起来以后别再用 mlx-learning 的 `make mlxserve-start/stop`：start 会因端口被占直接退出，stop 只认它自己的
@@ -38,7 +42,7 @@
     mlxs_label: com.meirongdev.mlx-serve
     mlxs_bin: "{{ homebrew_prefix }}/bin/mlx-serve"
     mlxs_port: 11234              # LiteLLM 的 api_base 与 tailscale serve 的转发都写死了这个端口
-    mlxs_gpu_ceiling_gib: 17
+    mlxs_gpu_ceiling_gib: 19       # Qwen-Image-2.1-Turbo 预检要 ~18.8G；与 OMLX 的 8G 合计 27G，见文件头
     mlxs_idle_evict_secs: 900
     mlxs_home: "{{ ansible_facts.user_dir }}/.mlx-serve"
     mlxs_model_dir: "{{ mlxs_home }}/models"

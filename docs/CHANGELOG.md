@@ -216,6 +216,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-09 | **exam-website 进了 apps-pg 的入口白名单**：12-07 上线时漏加，audit 期间它每次新建连接都记一次 audit，`CiliumPolicyAuditVerdicts` 一天响很多次，网络策略翻 enforce 就会断库。补上 `app: exam-website`，homelab 的 72h 零判决从同步后重新计时 |
 | 2026-12-09 | **`K8sRBACChangedOutsideGitOps` 不再被 GC 误报**：ArgoCD 以 Foreground 删 hook 等 RBAC 对象后，由 `generic-garbage-collector` 摘 finalizer，上线首日因此响了两次。排除它（删除另有发起方的审计事件，它不授予权限）；改后回放近 26 小时，只剩手工升级 ArgoCD 那一批 |
 | 2026-12-09 | **凭据地图**：新增 [credentials.md](reference/credentials.md)，写明每把凭据存在哪、谁能拿、怎么拿，含只在 M5 的 provider token 怎么重建；AGENTS.md 写明 agent 的权限边界，break-glass 限人执行；两份凭据方案、ROADMAP、external-dns ADR 与换机指南里过期的描述一并改正 |
+| 2026-12-09 | **Qwen-Image-2.1-Turbo 接进网关**（`m2/qwen-image-2.1-turbo`）：M2 上唯一能画中文字的出图模型，1024² 约 120s。M2 的 27G 改分成 mlx-serve 19G + OMLX 8G（它的预检要 ~18.8G，17G 时 InsufficientMemory）；它驻留时出片必失败 ([上游](reference/litellm-upstreams.md)) |
 
 ### 审计与清理（历史）
 

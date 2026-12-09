@@ -8,7 +8,7 @@
 # Config: config.yaml in git (model_list); keys/spend live in Postgres —— 2026-08-25 起
 #   是共享实例 `databases/apps-pg` 的 litellm 租户，不再是本 ns 自带的 litellm-pg。
 # 自托管上游: DGX（dgx/main 不降级；qwen3.8-flash-next-tp2 两级，2026-11-17 起实际跑 Qwen3.8-Flash-Next）+ Mac Studio OMLX（指名别名 studio/main，2026-12-05 起跑 Qwen4-35B-A3B）+ MacPro M2 OMLX（2026-12-07 起只剩 embedding / TTS / ASR，没有对话模型）
-#   + M2 mlx-serve（文生图 m2/flux.2-klein-4b，2026-12-07）+ M2 ltx-serve（文生视频 m2/ltx-2.5-22b-q8，2026-12-09）。
+#   + M2 mlx-serve（文生图 m2/flux.2-klein-4b 2026-12-07、m2/qwen-image-2.1-turbo 2026-12-09）+ M2 ltx-serve（文生视频 m2/ltx-2.5-22b-q8，2026-12-09）。
 #   qwen3.8-flash-next-tp2 = 同组两级 DGX → Studio，按 order 降级 + 健康检查剔除（2026-11-15 起，
 #   见 docs/reference/litellm-gateway.md「自动降级」）；各上游另有指名别名。
 #   homelab 内部的 key 经 key 级 aliases（在 Postgres）改道 homelab/studio-first = Studio → DGX（2026-11-15 起；12-05 前组名是 homelab/qwen3.8-27b）。
@@ -195,10 +195,23 @@ data:
       # seed / steps 用 extra_body 传（同一 pod 实测：同 seed 两次输出逐字节相同）。
       # ⚠️ 1024² 约 40s、512² 约 12s；上游同时只驻留一个模型、串行出图。经 llm.meirong.dev 走 Cloudflare 有 100s 源站超时（524），
       #    排队或大图走 tailnet NodePort。
-      # Qwen-Image-2.1-Turbo 也在 M2 上，但在 mlx-serve 现在的 17G 天花板下装不进（预检要 ~18.8G），没接。
       - model_name: m2/flux.2-klein-4b
         litellm_params:
           model: openai/Runpod/FLUX.2-klein-4B-mflux-4bit
+          api_base: http://100.89.15.120:11234/v1
+          api_key: os.environ/MLX_SERVE_API_KEY
+          timeout: 600
+          drop_params: true
+        model_info:
+          mode: image_generation
+      # Qwen-Image-2.1-Turbo（2026-12-09）：同一个 mlx-serve、同一把 key，drop_params 的理由同上。
+      # M2 上唯一能画中文字的（12-09 实测 12 个字错 1 个，不是逐字准确），代价是慢：1024² 约 120s（8 步写死在权重里），
+      #   ☠️ 比 Cloudflare 的 100s 源站超时还长，经 llm.meirong.dev 必 524，只能走 tailnet NodePort 或集群内 Service。
+      # 驻留 15.8G、预检要 ~18.8G：靠 M2 上 mlx-serve 19G / OMLX 8G 的分配才装得下（macbook/ansible mlx-serve.yaml 文件头）。
+      # ☠️ 它驻留时（出完图闲置 900s 才卸载）出片必失败：ltx-serve 只等 120s。和 FLUX 也互相挤（同时只驻留一个）。
+      - model_name: m2/qwen-image-2.1-turbo
+        litellm_params:
+          model: openai/ddalcu/Qwen-Image-2.1-Turbo-MLX-Serve-4bit
           api_base: http://100.89.15.120:11234/v1
           api_key: os.environ/MLX_SERVE_API_KEY
           timeout: 600
@@ -297,7 +310,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 M2 的别名后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "c43f56a890a5ce1b"
+        checksum/config: "84386e8ce7c0d4b0"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"

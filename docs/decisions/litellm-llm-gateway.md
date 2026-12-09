@@ -68,6 +68,9 @@
 >   10 月 Studio 出图撤下的原因（抢对话的 GPU）在这里不成立。这是第一个要真 key 的自托管上游：mlx-serve 只听回环、
 >   经 `tailscale serve` 转发，回环默认免 key，所以开了 strict；key 在 Vault，M2 与网关各取一份。只进 `LITELLM_VK` 的白名单，
 >   外发 key 不给。没接：Qwen-Image-2.1-Turbo（现有内存天花板下装不进）、ACE-Step 作曲（不是 OpenAI 接口）。
+> 修订: 2026-12-09：Qwen-Image-2.1-Turbo 接进网关（`m2/qwen-image-2.1-turbo`，用户决定），M2 上唯一能画中文字的出图模型。
+>   代价在 M2 的内存分配：mlx-serve 17G → 19G（它的预检要 ~18.8G），OMLX 10G → 8G（4 个语音 / embedding 小模型合计约 8.4G，
+>   同时都在用时会有一个被换出），合计仍是 27G wired 上限；另外它驻留时出片必失败。白名单同 FLUX，只进 `LITELLM_VK`。
 
 ## Context
 

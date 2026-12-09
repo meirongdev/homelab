@@ -14,7 +14,7 @@
 #     由 `just ltx-serve` 现取、经环境变量 LTX_SERVE_API_KEY 传入，写进 ~/.ltx-serve/api-key（0600）。
 #     没拿到 key 而文件已在：照常；文件也没有：启动前失败。
 #
-# 内存（M2 Pro 32G，GPU wired 上限约 27G）：一次生成峰值约 15 GB Metal，够和 OMLX 的 10G 上限共存，
+# 内存（M2 Pro 32G，GPU wired 上限约 27G）：一次生成峰值约 15 GB Metal，够和 OMLX 的 8G 上限共存，
 # 但**不能**和 mlx-serve 驻留的模型（Qwen-Image-2.1 是 15.8G）同框。服务自己守这条：
 # 开跑前查 mlx-serve 有没有模型驻留，等它闲置卸载（默认 120s），等不到就如实失败，不抢内存。
 # 同时只跑一个，多出来的排队（默认队满 3 就 429）。实测 49 帧约 216s、137 帧约 618s，
