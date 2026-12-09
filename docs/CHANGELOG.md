@@ -211,6 +211,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-07 | **pve 的 USB 上行网卡晚到或重新枚举后自动挂回 vmbr0**：ifupdown2 只在开机那刻配 bridge-ports，换硅脂那次网卡晚到约 90s，宿主开着却 20 分钟不在网上。新 `just pve-network` 挂单元到网卡的 device 上，顺带把 `/etc/hosts` 的 `.3` 改成 `.4` ([记录](records/2026-12-07-pve-usb-uplink-late-enumeration.md)) |
 | 2026-12-08 | **M2 新 TTS Ming-3.0-tts 评估通过，接入为 open-notebook 的默认 / 播客 TTS**：结构口径全过 + 人耳确认；音色映射按基频与中英覆盖率重排（音色名不能按名字猜）。⚠️ 非法音色静默回退 200（CustomVoice 是 500 报错）。CustomVoice 降为备选，评估细节见决策 ([决策](decisions/omlx-speech-model-selection.md)) |
 | 2026-12-09 | **M2 文生视频接进网关**：`m2/ltx-2.5-22b-q8` → M2 上的 ltx-serve（:11235），把只有 CLI 的 ltx-2-mlx 包成 OpenAI `/v1/videos`（异步：建任务 → 轮询 → 取 mp4，绕开 Cloudflare 的 100s）。同时只跑一个、开跑前等 mlx-serve 让出内存；只给 `LITELLM_VK` ([现状](reference/litellm-upstreams.md)) |
+| 2026-12-09 | **exam-website 第 5 版：听力音频上线**：先对 `exam` 库跑迁移 0006（`parts.audio_plays`，只加列）再换镜像；M2 上用 Ming-3.0-tts 合成的 18 套听力（90 个 mp3）存进 Garage `exam-assets`，18 份听力卷已发布。桶 1196 个对象 / 429 MB，夜备整目录进 restic 会带上（含音频的那次备份还没看过）。详见应用仓库 `docs/release-log.md` 第 5 版 |
 
 ### 审计与清理（历史）
 
