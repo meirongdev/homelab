@@ -100,7 +100,7 @@ homelab 服务用公网 URL）。`git push` → ArgoCD PostSync hook 自动重�
 
 ### Multica — 服务是两半的
 
-☠️ **这里只有 service 端，执行任务的 daemon 在 k8s 外**：M2 和 Studio 上各有一份以登录用户跑的（凭据齐全），
+☠️ **这里只有 service 端，执行任务的 daemon 在 k8s 外**：M2 和 Studio 上各有一份以登录用户跑的（集群只读、没有 Vault，见 [credentials.md](credentials.md)），
 Studio 上另有一份以专用用户 `multica` 跑的（只读 kubeconfig，接 Telegram/告警）。daemon 离线时页面照常
 200、Uptime Kuma 全绿、任务静默堆积。安装/重建见 [runbooks/multica-install.md](../runbooks/multica-install.md)。
 部署用官方 OCI Helm chart（本仓库唯一的 OCI chart 源）。

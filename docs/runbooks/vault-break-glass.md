@@ -7,8 +7,10 @@
 > （`vault token lookup` 报 `permission denied` / `bad token`）。
 > **回滚**：本流程只新增一枚临时 token。中途放弃就 `vault operator generate-root -cancel`；
 > 已经生成的 token 用 `vault token revoke -self` 作废。
+> **执行者**：只能是人。agent（任何执行端）不得发起，也不得为此读 unseal key 所在的文件或 Secret；
+> agent 的 token 过期不是触发条件，请用户自己 `just vault login`（[凭据地图](../reference/credentials.md)）。
 >
-> Last updated: 2026-12-02
+> Last updated: 2026-12-09
 > Status: 生效 SOP（⚠️ 尚未实际演练，演练记录见文末）
 
 日常不需要 root：人员走 `just vault login`（[identity.md](../reference/identity.md)），

@@ -87,6 +87,8 @@ TF state `terraform-state.md`（走 `just tf`）。出事先查 [runbooks/](runb
   ArgoCD 状态在 oracle 上查：`kubectl --context oracle-k3s -n argocd get applications`。
 - Vault：`export VAULT_ADDR=https://vault.meirong.dev`，人员 token 靠 `just vault login`（默认 `admin`，或 `operator`），
   回调是跑 CLI 那台机器的 `localhost:8250`、CLI 只等 2 分钟，别放后台跑；ssh 到别的机器或回调打不开用 `just vault login-token`。认证方式 / policy / 引擎改 `vault/terraform/`，走 `just vault plan` → `just vault apply`。
+- **凭据**（在哪、谁能拿、怎么拿 → [credentials.md](reference/credentials.md)）：同名 context 权限因机器而异，Studio / M2 上是只读 agent 身份、没有 Vault。
+  `Forbidden` / 没 token 是设计如此：改 Git，或请用户自己跑（`! just vault login`）。☠️ 不许拿本机找得到的其他凭据绕过分配给你的身份；break-glass 只能由人发起。
 - 验收逐层走，前一层绿不代表后一层：`just check`（就是 pre-push 钩子；缺 promtool / gitleaks / terraform 只提示跳过）→
   CI（另跑 shellcheck、全量渲染、告警单测）→ ArgoCD 同步到新 revision → 线上实测。
   ☠️ 带时效的改动（token、租约、证书、刷新间隔）要跨过第一个过期边界再验一次，切换当下的绿灯只证明「领得到」。
@@ -124,7 +126,7 @@ TF state `terraform-state.md`（走 `just tf`）。出事先查 [runbooks/](runb
   `169.254.169.254:80`（☠️ 同址 `:53` 是 VCN DNS，整址封掉 = CoreDNS 转发断）。
 - 🚫 **不提交密钥**（gitleaks 全量扫）：放 Vault，配方现取经 env 传入（范例 `just omlx`）。
 - ☠️ **密钥别进命令行参数**：Tetragon 把进程 argv 送进 Loki。口令走 stdin / 文件 / heredoc，curl 用 `--variable` +
-  `--expand-header`；别写 `psql -v pw=…`、`env TOKEN=… cmd`、`-H "X-Vault-Token: $T"`。→ [tetragon-runtime-detection.md](reference/tetragon-runtime-detection.md)
+  `--expand-header`；别写 `psql -v pw=…`、`env TOKEN=… cmd`、`-H "X-Vault-Token: $T"`。判断变量在不在只写 `${VAR:+set}`（`${VAR:-…}` 会展开出密钥本身）。→ [tetragon-runtime-detection.md](reference/tetragon-runtime-detection.md)
 - 🚫 **不提交公网 IP**（`check-public-ips.py`）：用 Tailscale 或内网地址；文档写 `<ORACLE_PUBLIC_IP>`，真值现取
   `cd cloud/oracle/terraform && just tf output -raw instance_public_ip`；第三方 anycast DNS 写行内 `public-ip-ok: <理由>`。
 - **硬约束**：homelab 控制面是会发热的 5600H 笔记本（→ [homelab-host-power-thermal.md](reference/homelab-host-power-thermal.md)），

@@ -180,6 +180,9 @@ The API token needs these permissions:
 - **Zone** → `Zone Settings` → **Edit**
 - **Account** → `Cloudflare Tunnel` → **Edit**
 
+That is the minimum for this root; `cloud/oracle/cloudflare` uses the same token. Where it is kept, how to
+recreate it, and how to probe its permissions: [docs/reference/credentials.md](../../docs/reference/credentials.md#32-基础设施-provider).
+
 ## State Management
 
 State lives in Cloudflare R2 since 2026-11-09 (bucket `homelab-tfstate`, key

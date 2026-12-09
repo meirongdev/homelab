@@ -1,6 +1,6 @@
 # 新机器开发环境 bootstrap（配到能改 homelab repo）
 
-> Last updated: 2026-12-08
+> Last updated: 2026-12-09
 > 面向「换了一台 Mac，要把本机环境配到能 clone、改、验证这个 repo」的流程。
 > 排障/恢复类走 [runbooks/](../runbooks/README.md)；AI 助手上下文见 [../AGENTS.md](../AGENTS.md)（唯一上下文文件，细节按域在 [reference/](../reference/README.md)）。
 
@@ -10,7 +10,8 @@
   现有机器的 `~/.ssh/vgio` + `~/.ssh/vgio.pub` 拷过来，权限 `600`/`644`。
 - **GitHub**：`meirongdev` 账号、能 push `homelab` repo 的 key（⚠️ 这是**公开仓库**，所以下面的 gitleaks 必须装）。
 - **Tailscale**：加入 tailnet（设备归属 `meirongdev@`），否则跨集群路由/裸机抓取不通。
-- **Cloudflare / OCI / Proxmox** 账号（按需，改对应 terraform 时才要）。
+- **Cloudflare / Tailscale / OCI / Proxmox / Aiven** 账号（按需，改对应 terraform 时才要；各自的凭据见
+  [credentials.md](../reference/credentials.md)）。
 
 ## 2. 工具链
 
@@ -108,8 +109,13 @@ git config core.hooksPath .githooks
 
 ## 5. 需要从旧机器带过来的东西（gitignored，新 clone 没有）
 
-- `cloudflare/terraform/.env`：Cloudflare token（justfile `dotenv-load` 注入；裸跑
-  `terraform plan` 会读到 tfvars 里的失效值而报错）。
+每把凭据的真相源、丢了怎么重建，见 [credentials.md](../reference/credentials.md#32-基础设施-provider)。
+要带的文件如下，`.env` 一律 `chmod 600`：
+
+- `cloudflare/terraform/.env` 与 `cloud/oracle/cloudflare/.env`：同一枚 Cloudflare token（justfile `dotenv-load` 注入）。
+- `tailscale/terraform/.env`：Tailscale OAuth client。
+- OCI API 私钥：`~/.oci/` 下，路径与指纹写在 `cloud/oracle/terraform/terraform.tfvars`。
+- `zitadel/.env` 不用拷：从 Vault `secret/homelab/zitadel-terraform` 重建。
 - `aiven/terraform/.env`：Aiven **个人账号** API key（同样 `dotenv-load` 注入，
   `just aiven plan` 从根跑也会读到 —— `mod` 会切到该目录再找 `.env`）。☠️ 换机时
   **别顺手拷 `~/.config/aiven/`**：那是**公司**账号的 CLI 凭据，与本仓库无关，
@@ -122,7 +128,7 @@ git config core.hooksPath .githooks
   旧机器上的 `terraform.tfstate.pre-r2*.backup` 与 `.tfstate-snapshots/` 是本地历史副本，
   含明文密钥，不必带走。
 - 各 terraform root 的 `terraform.tfvars`（含明文密钥，勿提交）：对着
-  `terraform.tfvars.example` 重建或直接拷。
+  `terraform.tfvars.example` 重建或直接拷。两份 Proxmox 的 tfvars 里分别是 pve 的 root 口令和 106 的 API token。
 
 ## 6. 可选：Vault 操作
 

@@ -1,7 +1,7 @@
 # 平台凭据动态化：夜备 SSH key 与 Vault token、ArgoCD 纳管 token 及其余长期凭据
 
 > 日期: 2026-12-04
-> 状态: 🚧 阶段 A–C 已于 2026-12-04 切换，待跨过期边界复验（见下表）；D–G 未开始（ROADMAP #26）
+> 状态: 🚧 阶段 A–C 已于 2026-12-04 切换，待跨过期边界复验（见下表）；F 已转入 [K3s 身份与权限](2026-12-07-k8s-identity-and-access.md)（人员 OIDC 12-08 上线）；D、E、G 未开始，G 里 multica-agent 那一行已由该方案做完（ROADMAP #26）
 > 结论: apps-pg 之外，还有几把高权限、永不过期的平台凭据。按「先收权限，再缩寿命」的顺序处理：
 > ① 夜备的 SSH key 实际上能登 106 的 root shell，先改成非 root、只许 sftp、chroot 的专用用户；
 > ② 夜备拍 Vault 快照用的 periodic token 改为每次用 SA 登录；
@@ -18,7 +18,7 @@
 | 夜备 SSH 私钥（`secret/homelab/restic` → `ssh_private_key_b64`） | **两个集群**的 `backup` ns | 106 的 **root shell**：`/root/.ssh/authorized_keys` 里 `restic-backup@homelab` 那行没有任何选项，sshd 是 `prohibit-password` | 永久 | oracle 被拿下 = 106 root：`zfs destroy` 掉 restic 数据集连同 sanoid 快照，控制 worker VM，读全部 `/storage` |
 | 夜备 Vault token（同一路径的 `vault_token`） | homelab `backup` ns | `sys/storage/raft/snapshot` 读 | period 720h，每晚 renew-self，等于永不过期 | orphan token，#23 吊销 root 不会连带吊销它；之后它是全库唯一的长期机器 token |
 | ArgoCD 纳管 homelab 的 `bearerToken`（`secret/homelab/argocd-homelab-cluster`） | oracle `argocd` ns | homelab **cluster-admin** | 旧式 SA token Secret，不过期 | 见下面的攻击链 |
-| 人员 kubeconfig（两个 context） | 本机 | `system:masters` 客户端证书 | k3s 自动续期 | 吊销不了，只能轮换 CA |
+| 人员 kubeconfig（两个 context） | 本机 | `system:masters` 客户端证书 | k3s 自动续期 | 吊销不了，只能轮换 CA（12-08 起人员另有 OIDC context，见阶段 F） |
 | k3s worker 入网 token | 控制面 `/var/lib/rancher/k3s/server/node-token` | 能以 **server** 身份加入集群 | 永久 | `just join-worker` 把它拼进 shell 任务，进了 worker 上 `/bin/sh -c` 的 argv（Tetragon → Loki）；安装脚本还把它写进 worker 的 `k3s-agent.service.env` |
 | trends 的 GitHub PAT、OCI Terraform 的 API 私钥、multica-agent 只读 SA token、Proxmox `root@pam` 口令、apps-pg 超管口令 | 各处 | 中低 | 长期 | 见阶段 G |
 
@@ -38,7 +38,7 @@
 | C | ArgoCD 纳管 homelab 的 token 改由 Vault Kubernetes secrets 引擎签发（24h） | — | 已切换，旧 token Secret 已删（实测 401）；⏳ 12-05 05:40Z 后复验 |
 | D | 夜备 SSH 改用 Vault SSH CA 签的短期证书 | A、B | 📐 |
 | E | k3s worker 入网改用短期引导 token，token 不进 argv | 下次重装 worker | 📐 |
-| F | 人员 kubectl 改走 ZITADEL OIDC | 先立 ADR | 📐 |
+| F | 人员 kubectl 改走 ZITADEL OIDC | 先立 ADR | 已转入 [K3s 身份与权限](2026-12-07-k8s-identity-and-access.md)：两集群 apiserver 12-08 接 OIDC，剩 M5 去掉 admin 证书 |
 | G | 零散项（GitHub App、OCI 会话 token 等） | 各自 | 📐 |
 
 ## 3. 阶段 A：106 上的夜备改用非 root、只许 sftp 的专用用户
@@ -161,7 +161,7 @@
 |---|---|---|
 | trends 的 GitHub PAT | GitHub App + ESO `GithubAccessToken` 生成器，每次领 1h 的 installation token | 你在 GitHub 上建 App；一个 installation 的额度起步约 5000 次/h，现在用多个 PAT 轮询就是为了凑额度，先看实际用量 |
 | OCI Terraform 的 API 签名私钥 | `oci session authenticate` 领会话 token（1h，最长可刷新到 24h），provider 配 `auth = "SecurityToken"` | 每次跑 Terraform 前要浏览器登录 |
-| multica-agent 只读 kubeconfig 的旧式 SA token | 移交 [K3s 身份与权限](2026-12-07-k8s-identity-and-access.md) P3：改用 ZITADEL 服务用户换 1h token | — |
+| multica-agent 只读 kubeconfig 的旧式 SA token | ✅ 12-08 由 [K3s 身份与权限](2026-12-07-k8s-identity-and-access.md) P3 ② 做完：改用 ZITADEL 服务用户 `svc-agent-triage`（换 12h 的 JWT），旧 token 已删 | — |
 | Tailscale 入网 key | 现在是 `tailscale/terraform` 里的 3 个 `tailscale_tailnet_key` 资源（一次性、90 天），值存在 state 里，用过一次就成了废资源。改为 `just setup-tailscale` 用时经 Tailscale OAuth client 现签一枚（带 tag、一次性、几分钟过期），Terraform 只留 ACL / DNS。2026-12-04 已先把 key 移出 argv（环境变量 + `--auth-key=file:`） | OAuth client 要有 `auth_keys` 写权限和对应 tag 的所有权；这枚 client secret 本身是长期凭据，放 Vault |
 | Proxmox `root@pam` 口令 | 即 ROADMAP #16 ①，不在这里重复 | — |
 | apps-pg 超管口令 | Vault static role 定期轮换。ADR 否掉 static role 的理由是应用会遇到认证空窗，超管没有在线使用方，这条理由不成立 | 先确认 Vault 不在时的 break-glass 路径（pod 内本地 socket 登录） |

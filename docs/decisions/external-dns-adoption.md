@@ -38,7 +38,7 @@
 
 **Cloudflare token**：复用 `cloud/oracle/cloudflare/terraform.tfvars` 里那份已验证有效的 Zone 级 API Token，经 Vault `secret/homelab/external-dns` → ESO 落地为 secret `external-dns/external-dns-cloudflare`（ExternalSecret 归 ArgoCD `external-dns` App；chart 本体是 manual-helm，同 Vault/ESO/kube-prometheus-stack）。
 > 说明：external-dns 的 secret 复用 oracle 那份 token 只是图省事（一份已知可用的 Zone token）。**不是**因为 homelab 没有可用 token。homelab 真正有效的 Cloudflare API Token 一直在 gitignored 的 `cloudflare/terraform/.env` 里，`justfile`（`set dotenv-load`）经 `-var` 注入使用，`just plan/apply` 从未真的被卡住（详见下方 Remaining Work 第 1 项的更正）。
-> ⚠️ **仍待清理（2026-07-31 复核）**：`cloudflare/terraform/terraform.tfvars` 里 `cloudflare_api_token` 那段 Tunnel connector token（`eyJhIjoi...`）误值**至今还在**。它不影响 `just` 路径（CLI `-var` 优先级高于 tfvars），但**裸跑 `terraform plan/apply` 会读到它并报鉴权错误**。两份文件都是 gitignored，误值从未进过 git。
+> ✅ **已清理（2026-12-09 复核）**：2026-07-31 时 `cloudflare/terraform/terraform.tfvars` 里还是那段 Tunnel connector token（`eyJhIjoi...`）误值；现在两个 root 的 `terraform.tfvars` 都是有效的 Zone token，与 `.env` 里是同一枚。两份文件都是 gitignored，误值从未进过 git。这枚 token 存在哪、怎么重建见 [凭据地图](../reference/credentials.md)。
 
 ## Verification（2026-07-19 端到端）
 
@@ -62,7 +62,7 @@
 
 原文把它列为第 2 项的"硬前提"，称 tfvars 的 token 是 Tunnel connector 格式、导致 `plan`/`apply`/`state rm` 全报错，需去 Dashboard 建新 token。复核推翻了这个判断：真正有效的 Zone token 一直在 gitignored 的 `cloudflare/terraform/.env`，`justfile` 用 `-var` 注入，`just plan/apply` 从来正常；`terraform.tfvars` 那段 `eyJhIjoi...` 误值被 `-var` 覆盖、从不生效。`terraform state rm` 与 `just plan`（No changes）均实测通过。**无需再建 token**。（`.env`/`*.tfvars` 均 gitignored，误值从未进过 git。）
 
-> **2026-07-31 复核更正**：本节原先还写了"2026-07-20 已把本地 tfvars 的该值改回正确 token"。**这一句不成立**，复核时 `terraform.tfvars` 里仍是那段 `eyJhIjoi...`。结论（`just` 路径一直正常、无需新建 token）不变，但"误导已消除"是假的：裸跑 `terraform` 仍会踩。清理动作待做，见上方 Cloudflare token 小节的告警框。
+> **2026-07-31 复核更正**：本节原先还写了"2026-07-20 已把本地 tfvars 的该值改回正确 token"。**这一句不成立**，复核时 `terraform.tfvars` 里仍是那段 `eyJhIjoi...`。结论（`just` 路径一直正常、无需新建 token）不变，但"误导已消除"是假的：裸跑 `terraform` 仍会踩。后来已清理（2026-12-09 复核），见上方 Cloudflare token 小节。
 
 ### 2. ✅ 已完成（2026-07-20）：5 条记录归属权转交 external-dns + terraform 解耦收缩
 

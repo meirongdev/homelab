@@ -1,6 +1,6 @@
 # Identity — ZITADEL / OIDC 接入
 
-> Last updated: 2026-12-08
+> Last updated: 2026-12-09
 > Status: 生效事实
 >
 > 身份面的部署形态与各应用接入细节。安全视角的摘要在 [security.md §3](security.md)；
@@ -139,9 +139,12 @@ apiserver 用原生结构化认证，配置在 `k8s/ansible/files/apiserver/auth
 - **token**：ZITADEL 实例默认 12h，kubelogin 用 refresh token 续期、不再弹浏览器。**撤人**：在 `Kubernetes`
   项目里收回角色或停用用户；apiserver 只验签名和过期时间，已签出的 token 最长还能用 12h。
 - ID token 不带 `preferred_username`（应用没开 User Info inside ID Token），审计里只有 sub，对人要回 ZITADEL 查。
-- ⚠️ 过渡期：admin 证书的 context（`k3s-homelab` / `oracle-k3s`）还在，仓库里的配方和文档也还写它们。
+- ⚠️ 过渡期：admin 证书的 context（`k3s-homelab` / `oracle-k3s`）还在（只在 M5 上），仓库里的配方和文档也还写它们。
 - **agent 的身份**（2026-12-08）：每个执行端一个 ZITADEL 机器用户（Access Token Type = JWT），client_credentials 换 12h 的 JWT，
   apiserver 用同一个认证器验它，**人和 agent 一个 IdP、一处停用**。agent 只读，要改集群就改 Git、开 PR。
+  agent 主机上的 context 名沿用 `k3s-homelab` / `oracle-k3s`（playbook 故意覆盖成只读身份），同一条命令在 M5 和 agent 主机上权限不同。
+  ⚠️ 只读身份只管 apiserver 这一条路；推 main、节点 SSH 这类间接通道，靠的是 agent 主机上不放对应凭据。
+  agent 拿不到权限时怎么办见 [凭据地图](credentials.md#2-agent-的规矩所有执行端)。
 
   | 执行端 | 服务用户 | 角色 | 范围 |
   |---|---|---|---|

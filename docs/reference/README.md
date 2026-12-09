@@ -61,7 +61,9 @@
 - [admission-control.md](admission-control.md) — 准入：PSA 等级矩阵与两条下发路径、Kyverno 4 条 CEL 策略（fail-open 的真实语义、Audit→Deny 的分母、关着的豁免通道）、LimitRange / ResourceQuota 覆盖表
 - [tetragon-runtime-detection.md](tetragon-runtime-detection.md) — 运行时检测（两集群 Tetragon）：只观察不拦截、Loki ruler 四条检测告警与精确放行、换内核闸门、两个方向的验证方法、☠️ argv 里的密钥会进 Loki
 - [trivy-cve-ops.md](trivy-cve-ops.md) — Trivy Operator 配置真相 + 告警语义 + **六类静默失败**（TTL 卡吞吐 / ignoreFile 不触发重扫 / arm64-only 扫不了 / Docker Hub 限流不自愈 / 0 副本 ReplicaSet 报告不衰减 / 扫描 Job 被时限杀掉：扫得慢或调度不上）+ 覆盖率体检
-- [identity.md](identity.md) — ZITADEL 部署形态（HelmChart CR + CNPG）、各应用原生 OIDC 接入、per-app oauth2-proxy、GitHub 联邦 IdP
+- [identity.md](identity.md) — ZITADEL 部署形态（HelmChart CR + CNPG）、各应用原生 OIDC 接入、Vault 与 kubectl 的人员登录、agent 只读身份、MFA、GitHub 联邦 IdP
+- [credentials.md](credentials.md) — **凭据地图唯一真相源**：每把凭据存在哪、怎么拿、哪类执行端能拿（M5 人员 / agent 主机 / CI）；
+  agent 的规矩（拿不到就停、不找替代凭据、☠️ break-glass 只能由人发起）；provider token 只在 M5、丢了怎么重建
 
 ### 存储与备份
 
