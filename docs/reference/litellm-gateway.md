@@ -172,6 +172,35 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
   "$GW/key/update"
 ```
 
+## 搜索：SearXNG 经网关（2026-12-09 起）
+
+`litellm.yaml` 的 `search_tools` 里有一条 `searxng-search`，后端是集群内的 SearXNG（`searxng.personal-services.svc:8080`，仅集群内、
+无认证，见 [services.md](services.md#searxng--仅集群内无认证)）。网关因此多出 Perplexity 形状的搜索接口：
+
+```bash
+# 本机任意目录；VK 是虚拟 key。tailnet 入口不经 Cloudflare WAF（非浏览器 UA 会被 1010 挡）
+GW=http://100.94.186.7:31400
+curl -sS -H "Authorization: Bearer $VK" -H "Content-Type: application/json" \
+  -d '{"query":"cilium clustermesh"}' "$GW/v1/search/searxng-search"
+# → {"object":"search","results":[{"title":…,"url":…,"snippet":…}, …]}
+```
+
+以下用线上同 digest 镜像（1.108.26）+ 现网 config + 三个 callback，本地对真实 SearXNG 实测（2026-12-09）：
+
+- ☠️ **所有虚拟 key 默认都能调**（用户决定，没开 `general_settings.search_tool_deny_by_default`）。仅带模型白名单、没设任何搜索权限的 key
+  （外发 key 的形状）实测 200；模型白名单不拦搜索。后果：外发 key 也能经网关用家宽出口搜索，SearXNG 自己不上公网正是为了不开这个口子。
+  无 key 401。
+- 收紧某把 key：搜索权限是 key 的 `object_permission.search_tools`，列表里没有 `searxng-search` 就是 403
+  （`key_model_access_denied`，`Key not allowed to access search tool`）。实测的是 `/key/generate` 时带；
+  `/key/update` 的语义没测，改之前先 `/key/info` 回读。团队级授权与「默认拒绝」开关的行为只见于官方文档，未实测。
+- ⚠️ `/search_tools/list` 是管理员路由，虚拟 key 调它回错误，调用方得自己知道工具名 `searxng-search`。
+- ⚠️ 每次约 20 条：SearXNG 不支持 `max_results`，LiteLLM 也不截断。结果要塞进模型上下文时记得自己截。
+- ⚠️ spend log 里调用的 `call_type` 是 `asearch`、花费 0、按 key 别名归属，**没有客户端 IP**（`client_ip` 层对搜索也生效，
+  但搜索的日志不记 IP）。要查谁在用，看 key 别名。
+- 没接 `websearch_interception`：那是「对话请求带搜索工具时由网关替模型搜」，需要 DGX / Studio 上的模型稳定输出工具调用，没验证过。
+- 改 `search_tools` 与改任何路由一样，靠 `checksum/config` 自动滚动重启（坑 C）。上线后用主密钥或带搜索权限的 key 打一次，
+  不要只看 pod `Running`。
+
 ## ☠️ 坑 B：`/v1/models` 返回的是「这个 key 能访问什么」，不是 live config
 
 拿虚拟 key 查 `/v1/models`，看到的是白名单过滤后的结果；改完配置用它自查会看到旧别名，从而误判「配置没生效」，

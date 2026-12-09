@@ -1,0 +1,141 @@
+---
+# SearXNG 元搜索引擎（2026-12-09 上线）。
+# **仅集群内**：只有 ClusterIP Service，没有 HTTPRoute、不进 DNS、不挂 homepage / Uptime Kuma。
+#   调用方：http://searxng.personal-services.svc:8080/search?q=<词>&format=json
+#   自己看：kubectl --context k3s-homelab -n personal-services port-forward svc/searxng 8080:8080
+#   调用方：LiteLLM 网关（k8s/helm/manifests/litellm/litellm.yaml 的 search_tools，对外是 /v1/search/searxng-search）。
+#   ⚠️ 所以它虽不上公网，经网关仍间接可达：所有虚拟 key 默认能搜，见 docs/reference/litellm-gateway.md「搜索」。
+#
+# 为什么不上公网：SearXNG 没有任何认证，公网裸挂 = 把家宽出口做成开放搜索代理，Google / Bing 等上游
+# 很快给这个 IP 上验证码或封禁，而这个 IP 同时是整个 homelab 的出口。要开公网，正确的形状是在路由前
+# 加 oauth2-proxy + ZITADEL（identity.md「无法直连 OIDC 的应用」），不是打开 limiter。
+#
+# 为什么落 homelab：搜索请求从出口 IP 发往 Google / Bing 这类上游，oracle 的机房 IP 更容易被识别拦截，
+# 家宽出口则像普通用户；oracle 内存也紧（见 decisions/cluster-placement-for-new-services.md）。
+# 突发 CPU 靠显式 limit 压住，不连累同机的 Prometheus / Vault。
+#
+# 无状态：没有 PVC，不进备份（H4 不适用）。缓存目录只放 favicon 缓存，丢了会自己重建。
+#
+# 两个刻意的写法（都是为了不用碰 Vault，也不留「改了没生效」的坑）：
+#  · secret_key 不落 Git 也不进 Vault：启动时用 /dev/urandom 现生成，经环境变量 SEARXNG_SECRET 交给
+#    SearXNG（环境变量优先于 settings.yml）。能这么做是因为限流关闭、图片代理关闭，没有任何东西依赖它
+#    跨重启保持不变。⚠️ 以后若开 limiter / image_proxy，要改成 ESO 下发的固定值。
+#  · settings.yml 内联在 pod 模板的环境变量里，由启动脚本写进 emptyDir，而不是挂 ConfigMap：Reloader
+#    配了 ignoreConfigMaps: true，改 ConfigMap 不会重启 pod，会出现「ArgoCD Synced 但配置没生效」。
+#    内联后改配置就是改 pod 模板，Deployment 自动滚动。
+#
+# ☠️ 脚本里不要写 `$(...)`：kubelet 会把 command/args 里的 `$(NAME)` 当环境变量引用去展开，所以命令替换
+#    一律用反引号。
+#
+# ⚠️ wikipedia / wikidata / openstreetmap 三个引擎当前**不会注册**（启动日志里 `requires
+#    general.contact_url`）：这个版本起它们要求实例带一个联系方式，会随请求发给 Wikimedia / OSM。
+#    联系方式是运维者的个人信息，没有被授权就不填，所以这三个先缺席，其余 70 多个引擎不受影响。
+#    要启用：在下面 settings 的 `general:` 下加 `contact_url: "mailto:<你愿意对外公布的地址>"`。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+  namespace: personal-services
+  labels:
+    app: searxng
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: searxng
+  template:
+    metadata:
+      labels:
+        app: searxng
+    spec:
+      # 内部、非核心：挂 bulk，节点吃紧时先让路。（公网服务不要这样做，这条不适用于它们。）
+      priorityClassName: bulk
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 977          # 镜像内的 searxng 用户
+        runAsGroup: 977
+        fsGroup: 977            # 让 emptyDir 对 977 可写
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: searxng
+          # 钉多架构 index digest（不是单架构 digest）；tag 只为可读，升级时两者一起换。
+          image: docker.io/searxng/searxng:2026.12.6-410179429@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              printf '%s\n' "$SEARXNG_SETTINGS" > /etc/searxng/settings.yml
+              SEARXNG_SECRET=`head -c 48 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9'`
+              export SEARXNG_SECRET
+              exec /usr/local/searxng/entrypoint.sh
+          env:
+            - name: SEARXNG_SETTINGS
+              value: |
+                # 只写与上游默认不同的项；其余沿用 use_default_settings。
+                use_default_settings: true
+                general:
+                  instance_name: "homelab-searxng"
+                search:
+                  # 调用方（脚本 / LLM 工具）要 JSON；默认只开 html，format=json 会回 403。
+                  formats:
+                    - html
+                    - json
+                  # 关掉自动补全：每次键入都会多打一轮上游请求，白白消耗出口 IP 的信誉。
+                  autocomplete: ""
+                server:
+                  # 仅集群内、没有公网访问者：不需要 limiter（它还依赖 valkey）。
+                  limiter: false
+                  public_instance: false
+                  image_proxy: false
+          ports:
+            - containerPort: 8080
+              name: http
+          resources:
+            # 内存：本地容器实测（arm64）空闲约 97MiB、8 路并发搜索后稳在约 111MiB，requests 取 128Mi。
+            #   ⚠️ homelab 是 amd64、本地数字只是起点，上线后按 rssBytes 复核一次。
+            # CPU：空闲近 0，突发是一次搜索并发打十几个上游引擎。homelab 控制面是会发热的笔记本，
+            #   所以显式 CPU limit 不能省。
+            requests: { cpu: 25m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 384Mi }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/searxng }
+            - { name: cache, mountPath: /var/cache/searxng }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: config
+          emptyDir: { sizeLimit: 8Mi }
+        - name: cache
+          emptyDir: { sizeLimit: 64Mi }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+  namespace: personal-services
+  labels:
+    app: searxng
+spec:
+  type: ClusterIP
+  selector:
+    app: searxng
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8080
+      targetPort: 8080

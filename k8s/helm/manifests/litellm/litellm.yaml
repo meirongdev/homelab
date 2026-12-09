@@ -247,6 +247,19 @@ data:
           api_key: os.environ/OPENROUTER_API_KEY
       # NVIDIA build.nvidia.com（原第四来源 `nvidia/*`）2026-10-04 删除：自 08-25 起全 404、
       # 无消费方，且给 /v1/models 灌进 200+ 个不存在的条目。原因见 docs/reference/litellm-upstreams.md「哪些模型能免费用」。
+    # ── 搜索工具（2026-12-09）：网关多出 POST /v1/search/searxng-search，后端是集群内的 SearXNG ──
+    # 清单：k8s/helm/manifests/personal-services/searxng.yaml（仅集群内、无认证，不上公网）。
+    # LiteLLM 以 GET <api_base>/search?q=…&format=json 调它；SearXNG 那边已开 json。
+    # ☠️ **所有虚拟 key 默认都能调**（用户 2026-12-09 决定，没开 general_settings.search_tool_deny_by_default）：
+    #    权限是 key / team 的 object_permission.search_tools，空或缺省 = 放行全部搜索工具。后果是外发 key
+    #    也能经网关用家宽出口搜索（SearXNG 本身不上公网正是为了不开这个口子）。要收紧某把 key：
+    #    /key/update 传 object_permission.search_tools（做法见 docs/reference/litellm-gateway.md「搜索」）。
+    # ⚠️ SearXNG 不支持 max_results，每次约 20 条，LiteLLM 也不截断。
+    search_tools:
+      - search_tool_name: searxng-search
+        litellm_params:
+          search_provider: searxng
+          api_base: http://searxng.personal-services.svc:8080
     # ── Codex 多 agent 兼容层（2026-09-08）──
     # codex 的 `multi_agent_version: "v2"` 会把 agent 间消息作为私有的 `agent_message`
     # item 发进 `input`；自托管上游（vLLM / OMLX）拿 openai-python 的 union 校验请求体，
@@ -310,7 +323,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 M2 的别名后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "84386e8ce7c0d4b0"
+        checksum/config: "0d964350f969fef6"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"

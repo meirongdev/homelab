@@ -35,6 +35,7 @@
 | Jellyfin (视频) | homelab | `media` | `media.meirong.dev` | 媒体读 106 只读 NFS，config 走 local-path（[OIDC 接入中](identity.md#原生-zitadel-oidc-应用)） |
 | Navidrome (音乐) | homelab | `media` | `music.meirong.dev` | 媒体读 106 只读 NFS，DB 走 local-path |
 | Podcast (自录 RSS 发布) | homelab | `media` | `podcast.meirong.dev` | nginx 伺服 106 只读 NFS 的 mp3 + rss.xml |
+| SearXNG (元搜索引擎) | homelab | `personal-services` | Internal only | `searxng.personal-services.svc:8080`，**无认证所以不上公网**，无 PVC。☠️ wikipedia / wikidata / openstreetmap 三个引擎暂缺，见备忘 |
 | xiaogpt (小爱音箱接 LLM) | homelab | `personal-services` | Internal only | 钉 `k8s-worker-106`；无 Web 界面，走小米云 + 集群内 LiteLLM。☠️ 登录身份看 token 文件不看账号配置，见备忘 |
 | Grafana | homelab | `monitoring` | `grafana.meirong.dev` | |
 | HashiCorp Vault | homelab | `vault` | `vault.meirong.dev` | |
@@ -158,6 +159,25 @@ NAKAMA_HOST=game.meirong.dev NAKAMA_PORT=443 NAKAMA_TLS=1 \
 + 手工建库 + 备份脚本加一行，不是 `Database` CR。homelab 刻意不装 CNPG（operator 自身
 实测开销比省下的 postmaster 还贵），理由见
 [decisions/shared-postgres-platform.md](../decisions/shared-postgres-platform.md) 决策四。
+
+### SearXNG — 仅集群内，无认证
+
+清单与每处写法的理由在 [`searxng.yaml`](../../k8s/helm/manifests/personal-services/searxng.yaml) 文件头。
+
+- **怎么用**：集群内 `http://searxng.personal-services.svc:8080/search?q=<词>&format=json`（`html` 与 `json` 已开，
+  其余格式回 403）；自己看用
+  `kubectl --context k3s-homelab -n personal-services port-forward svc/searxng 8080:8080`。
+- ☠️ **不上公网**：SearXNG 没有任何认证，裸挂 = 家宽出口变成开放搜索代理，上游引擎会给这个 IP 上验证码或封禁，
+  而它同时是整个 homelab 的出口。要开，在路由前加 oauth2-proxy（[identity.md](identity.md#无法直连-oidc-的应用per-app-oauth2-proxy)），
+  不是打开 limiter。因此没有 homepage 磁贴，也没有 Uptime Kuma 监控（oracle 上的 Kuma 探不到 homelab 的集群内地址）。
+- ⚠️ **经 LiteLLM 网关间接可达**：`POST /v1/search/searxng-search`，所有虚拟 key（含外发 key）默认都能调，
+  用法、权限与限制见 [litellm-gateway.md](litellm-gateway.md#搜索searxng-经网关2026-12-09-起)。
+- ☠️ **改 settings 的方式**：settings 内联在 Deployment 的 `SEARXNG_SETTINGS` 环境变量里，不是 ConfigMap
+  （Reloader 配了 `ignoreConfigMaps`，改 ConfigMap 不会重启 pod）。改它即改 pod 模板，自动滚动。
+- ⚠️ **wikipedia / wikidata / openstreetmap 不会注册**：新版要求实例声明 `general.contact_url`，它会随请求发给
+  Wikimedia / OSM，是运维者的联系方式，没填。其余 70 多个引擎照常。要启用见清单头注释。
+- `secret_key` 每次启动现生成、不入 Git 也不入 Vault：限流与图片代理都关着，没有东西依赖它跨重启不变。
+  以后若开 limiter / image_proxy，要改成 ESO 下发的固定值。
 
 ### xiaogpt — 登录身份看 token 文件，不看账号配置
 
