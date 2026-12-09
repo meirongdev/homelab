@@ -1,6 +1,6 @@
 # Storage & Backup — 存储与备份
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-09
 > Status: 生效事实
 >
 > 双集群存储布局（可写卷全 `local-path` + 媒体只读 NFS）、NFS 退役的确切范围、
@@ -42,6 +42,8 @@
 - NFS export 共 7 个，全由 `storage-playbook.yaml` 的 `nfs_exports` 管，客户端一律限定 `192.168.50.0/24`：
   `/storage` 现在只有 pve 的 `backups` 存储在用，`/storage/calibre` 是迁移前遗留、无人挂载；`/storage/{movie,tv,anime,music,podcast}` 是媒体的只读 export
   （`ro` + `all_squash`）。旧数据（`/storage/calibre`、`/storage/nfs/k8s/`）原地保留作迁移前快照。
+  `/storage/generated`（2026-12-09 建）放机器生成的媒体（LTX-2.5 文生视频），**刻意不 export**：没走
+  `nfs_exports`，集群看不见它，要取只能 ssh 到 106；目录里那份 README 写明来路。
   ⚠️ 只读靠服务端 export 的 `ro` 保证，PV 上的 `readOnly: true` 只是给 kubelet 的提示。
   ☠️ 导出只许走 `nfs_exports` 这一处。ZFS 的 `sharenfs` 是绕过 `/etc/exports` 的第二条通道：2026-12-04 查到
   `mrstorage` 被手工设成 `sharenfs=rw`，等于把 `/storage/restic` 等读写导出给任意地址。playbook 现在强制它为 `off`，
