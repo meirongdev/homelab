@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-08
+> Last updated: 2026-12-09
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -210,6 +210,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-08 | **exam-website 开写作 AI 预批，有了自己的网关 key**（`key_alias=exam-website`）：Studio 首选、DGX 兜底（带 aliases，白名单只有 `studio/main` 与改道组），并发 1、rpm 60；原文在 Vault，ESO 注入 `LLM_API_KEY`。只给管理员出草稿，老师保存的才算数 ([网关](reference/litellm-gateway.md)) |
 | 2026-12-07 | **pve 的 USB 上行网卡晚到或重新枚举后自动挂回 vmbr0**：ifupdown2 只在开机那刻配 bridge-ports，换硅脂那次网卡晚到约 90s，宿主开着却 20 分钟不在网上。新 `just pve-network` 挂单元到网卡的 device 上，顺带把 `/etc/hosts` 的 `.3` 改成 `.4` ([记录](records/2026-12-07-pve-usb-uplink-late-enumeration.md)) |
 | 2026-12-08 | **M2 新 TTS Ming-3.0-tts 评估通过，接入为 open-notebook 的默认 / 播客 TTS**：结构口径全过 + 人耳确认；音色映射按基频与中英覆盖率重排（音色名不能按名字猜）。⚠️ 非法音色静默回退 200（CustomVoice 是 500 报错）。CustomVoice 降为备选，评估细节见决策 ([决策](decisions/omlx-speech-model-selection.md)) |
+| 2026-12-09 | **M2 文生视频接进网关**：`m2/ltx-2.5-22b-q8` → M2 上的 ltx-serve（:11235），把只有 CLI 的 ltx-2-mlx 包成 OpenAI `/v1/videos`（异步：建任务 → 轮询 → 取 mp4，绕开 Cloudflare 的 100s）。同时只跑一个、开跑前等 mlx-serve 让出内存；只给 `LITELLM_VK` ([现状](reference/litellm-upstreams.md)) |
 
 ### 审计与清理（历史）
 

@@ -35,5 +35,5 @@ spec:
           # ☠️ deny 压过一切 allow：放行只能写在这里。except 不能限定端口。
           except:
             - 100.97.87.120/32   # DGX rank0 :8000（litellm.yaml 的模型后端）
-            - 100.89.15.120/32   # M2 OMLX :8000 + mlx-serve :11234（litellm.yaml 的模型后端）
+            - 100.89.15.120/32   # M2 OMLX :8000 + mlx-serve :11234 + ltx-serve :11235（litellm.yaml 的模型后端）
             - 100.98.220.75/32   # Mac Studio OMLX :8000（litellm.yaml 的模型后端）

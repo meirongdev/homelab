@@ -1,0 +1,194 @@
+---
+# ltx-serve：M2 上的 LTX-2.5 文生视频 HTTP 包装（:11235），是 LiteLLM 网关 m2/ltx-* 别名的上游。
+#
+# 为什么要有这一层：视频在这台机器上只有 CLI（ltx-2-mlx，`--low-ram` 从 SSD 流式读 22B transformer；
+# mlx-serve 拒 LTX 的 pack，要 ~25.6 GB 常驻，32 GB 装不下）。CLI 没有端口，网关无从指向，
+# 所以 mlx-learning 仓的 src/mlx_learning/ltx_serve.py 把它包成 OpenAI 的 /v1/videos 形状
+# （POST 建任务 → GET 状态 → GET /content 取 mp4），由本 playbook 管成 LaunchAgent。
+#
+# 网络与鉴权（与 mlx-serve 同一套理由）：
+#   - 只听 127.0.0.1。tailnet 经 `tailscale serve --tcp=11235` 转发进来，局域网用不了这条转发。
+#   - 服务对回环也要求 key：转发进来的连接在它看来就是回环，回环免 key = 整个 tailnet 免 key（ACL 是 *:*）。
+#     验收在回环上断言「无 key 401」就是为了这个。
+#   - key = Vault secret/homelab/ltx-serve → api_key，网关经 ESO 拿同一把（litellm-ltx-serve-secret）。
+#     由 `just ltx-serve` 现取、经环境变量 LTX_SERVE_API_KEY 传入，写进 ~/.ltx-serve/api-key（0600）。
+#     没拿到 key 而文件已在：照常；文件也没有：启动前失败。
+#
+# 内存（M2 Pro 32G，GPU wired 上限约 27G）：一次生成峰值约 15 GB Metal，够和 OMLX 的 10G 上限共存，
+# 但**不能**和 mlx-serve 驻留的模型（Qwen-Image-2.1 是 15.8G）同框。服务自己守这条：
+# 开跑前查 mlx-serve 有没有模型驻留，等它闲置卸载（默认 120s），等不到就如实失败，不抢内存。
+# 同时只跑一个，多出来的排队（默认队满 3 就 429）。实测 49 帧约 216s、137 帧约 618s，
+# 基准记录在上游 mlx-learning 仓（本仓库的口径见 docs/reference/litellm-upstreams.md「M2 文生视频」）。
+#
+# ⚠️ 时长：一条 2s 的片子约 4 分钟、6s 约 10 分钟。经 llm.meirong.dev 走 Cloudflare 有 100s 源站超时，
+#    所以调用方必须用异步形状（建任务拿 id、轮询状态、再取 mp4），别指望同步返回。
+#
+# 幂等：key 文件与 plist 都没变、参数没变就什么都不改、不重启。NO sudo。
+- name: ltx-serve (LTX-2.5 video generation behind the gateway)
+  hosts: ltx_serve
+  gather_facts: true            # 需要 ansible_facts.user_dir
+  vars:
+    ltxs_label: com.meirongdev.ltx-serve
+    ltxs_port: 11235              # LiteLLM 的 api_base 与 tailscale serve 的转发都写死了这个端口
+    ltxs_repo: "{{ ansible_facts.user_dir }}/projects/meirongdev/mlx-learning"
+    ltxs_python: "{{ ltxs_repo }}/.venv/bin/python"
+    ltxs_script: "{{ ltxs_repo }}/src/mlx_learning/ltx_serve.py"
+    ltxs_cli: "{{ ltxs_repo }}/vendor/ltx-2-mlx/.venv/bin/ltx-2-mlx"
+    ltxs_model_dir: "{{ ltxs_repo }}/models-ltx/dgrauet__ltx-2.5-mlx-q8"
+    ltxs_lora: "{{ ltxs_repo }}/models-ltx/Lightricks__LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler/ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
+    ltxs_out_dir: "{{ ltxs_repo }}/artifacts/ltx/served"
+    ltxs_model_label: ltx-2.5-22b-q8
+    ltxs_max_frames: 145          # 这台机器的实测上限（约 6s @24fps）；再长会撑爆 32G
+    ltxs_max_queue: 3
+    ltxs_mlxserve_grace_secs: 120
+    ltxs_home: "{{ ansible_facts.user_dir }}/.ltx-serve"
+    ltxs_key_file: "{{ ltxs_home }}/api-key"
+    ltxs_log_dir: "{{ ansible_facts.user_dir }}/.local/var/log"
+    ltxs_plist: "{{ ansible_facts.user_dir }}/Library/LaunchAgents/{{ ltxs_label }}.plist"
+    ltxs_api_key: "{{ lookup('ansible.builtin.env', 'LTX_SERVE_API_KEY') }}"
+
+  tasks:
+    # stat 而不是 `is exists`：那套 Jinja 测试在新版 ansible-core 里已经没了（对真存在的路径也返回 false）。
+    - name: Check the video stack is installed
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+      loop:
+        - { what: "venv python", path: "{{ ltxs_python }}" }
+        - { what: "ltx_serve.py", path: "{{ ltxs_script }}" }
+        - { what: "ltx-2-mlx CLI", path: "{{ ltxs_cli }}" }
+        - { what: "LTX-2.5 q8 weights", path: "{{ ltxs_model_dir }}" }
+        - { what: "detailing LoRA", path: "{{ ltxs_lora }}" }
+      loop_control:
+        label: "{{ item.what }}"
+      register: ltxs_stack
+
+    - name: Refuse without the mlx-learning stack
+      ansible.builtin.assert:
+        that: ltxs_stack.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: >-
+          {{ ltxs_repo }} 里缺视频栈：{{ ltxs_stack.results | rejectattr('stat.exists')
+          | map(attribute='item.what') | join(' / ') }}。
+          先在 M2 上的 mlx-learning 仓跑 `make ltx-install` 与 `make ltx-model-download`，再跑 just ltx-serve。
+        quiet: true
+
+    - name: Ensure directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ ltxs_home }}", mode: "0750" }
+        - { path: "{{ ltxs_out_dir }}", mode: "0750" }
+        - { path: "{{ ltxs_log_dir }}", mode: "0755" }
+        - { path: "{{ ansible_facts.user_dir }}/Library/LaunchAgents", mode: "0755" }
+
+    - name: Check for an existing key file
+      ansible.builtin.stat:
+        path: "{{ ltxs_key_file }}"
+      register: ltxs_key_stat
+
+    - name: Refuse to start without a key
+      ansible.builtin.assert:
+        that: (ltxs_api_key | length > 0) or ltxs_key_stat.stat.exists
+        fail_msg: >-
+          这次没拿到 key（Vault 取不到？），{{ ltxs_key_file }} 也不存在。服务不带 key 就是整个 tailnet 免 key，
+          所以不启动。先确认 `vault kv get -field=api_key secret/homelab/ltx-serve` 能取到，再跑 just ltx-serve。
+        quiet: true
+
+    - name: Write the key file
+      ansible.builtin.copy:
+        content: "{{ ltxs_api_key }}"
+        dest: "{{ ltxs_key_file }}"
+        mode: "0600"
+      when: ltxs_api_key | length > 0
+      no_log: true
+      notify: reload ltx-serve
+
+    - name: Keep the key file private
+      ansible.builtin.file:
+        path: "{{ ltxs_key_file }}"
+        mode: "0600"
+
+    - name: Install LaunchAgent plist
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/{{ ltxs_label }}.plist.j2"
+        dest: "{{ ltxs_plist }}"
+        mode: "0644"
+      notify: reload ltx-serve
+
+    # 手工 nohup 起的那份还占着端口时，LaunchAgent 的进程会绑不上、每 10s 重试一次。不替人杀：它可能正在出片。
+    - name: Look for a listener on the port that this LaunchAgent does not own
+      ansible.builtin.shell: |
+        agent_pid=$(launchctl print "gui/$(id -u)/{{ ltxs_label }}" 2>/dev/null | awk '$1 == "pid" {print $3; exit}')
+        for p in $(lsof -nP -iTCP:{{ ltxs_port }} -sTCP:LISTEN -t 2>/dev/null | sort -u); do
+          [ "$p" = "$agent_pid" ] || echo "pid $p: $(ps -o command= -p "$p")"
+        done
+      register: ltxs_foreign
+      changed_when: false
+
+    - name: Refuse to run beside a hand-started ltx-serve
+      ansible.builtin.assert:
+        that: ltxs_foreign.stdout | length == 0
+        fail_msg: >-
+          :{{ ltxs_port }} 被不归本 LaunchAgent 管的进程占着（{{ ltxs_foreign.stdout_lines | join('; ') }}）。
+          那是手工起的 ltx-serve，先停掉它再跑 just ltx-serve —— 它手上可能有正在跑的生成。
+        quiet: true
+
+    - name: Ensure LaunchAgent is loaded (bootstrap into the GUI domain)
+      ansible.builtin.shell: |
+        uid=$(id -u)
+        if ! launchctl print "gui/${uid}/{{ ltxs_label }}" >/dev/null 2>&1; then
+          launchctl bootstrap "gui/${uid}" "{{ ltxs_plist }}"
+          echo BOOTSTRAPPED
+        fi
+      register: ltxs_load
+      changed_when: "'BOOTSTRAPPED' in ltxs_load.stdout"
+
+    - name: Apply pending restarts before verifying
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for /health
+      ansible.builtin.command: >-
+        /usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:{{ ltxs_port }}/health
+      register: ltxs_health
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: ltxs_health.stdout == '200'
+
+    # 在本机回环上断言无 key 401：回环都拦得住，tailscale serve 转发进来的（同样是回环）才拦得住。
+    # 带 key 那次的 key 从文件读进 curl 变量，不进 argv。
+    - name: Verify the key is required, on loopback too
+      ansible.builtin.shell: |
+        printf 'nokey=%s ' "$(/usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:{{ ltxs_port }}/v1/videos)"
+        printf 'key=%s' "$(/usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 \
+          --variable 'K@{{ ltxs_key_file }}' --expand-header {% raw %}'Authorization: Bearer {{K:trim}}'{% endraw %} \
+          http://127.0.0.1:{{ ltxs_port }}/v1/videos)"
+      register: ltxs_auth
+      changed_when: false
+      failed_when: ltxs_auth.stdout != 'nokey=401 key=200'
+
+    # 从跑 playbook 的机器经 tailnet 打一次：既证明 tailscale serve 的转发在，也证明转发进来的照样要 key。
+    # 000 = 连不上，多半是转发没建（mlx-learning 的 `make ltxs-tailnet`）。
+    - name: Verify tailnet peers reach it and still need the key
+      ansible.builtin.command: >-
+        /usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 http://{{ ansible_host }}:{{ ltxs_port }}/v1/videos
+      delegate_to: localhost
+      register: ltxs_tailnet
+      changed_when: false
+      failed_when: ltxs_tailnet.stdout != '401'
+
+  handlers:
+    # bootout 是异步的，没退干净就 bootstrap 会报 "Bootstrap failed: 5: Input/output error"。
+    # ☠️ 这会掐掉正在跑的生成（服务收到 SIGTERM 会 terminate 子进程并把那条任务记成 failed），
+    #    所以只在 key / plist 真变了的时候才会走到这里。
+    - name: reload ltx-serve
+      ansible.builtin.shell: |
+        uid=$(id -u)
+        label="{{ ltxs_label }}"
+        launchctl bootout "gui/${uid}/${label}" 2>/dev/null || true
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+          launchctl print "gui/${uid}/${label}" >/dev/null 2>&1 || break
+          sleep 1
+        done
+        launchctl bootstrap "gui/${uid}" "{{ ltxs_plist }}"

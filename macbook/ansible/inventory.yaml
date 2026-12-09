@@ -88,6 +88,13 @@ mlx_serve:
   hosts:
     mbp-m2-pro:                     # 只有 M2：不跑对话模型，图像 / 音乐生成放这里（网关 m2/* 的上游）
 
+# LTX-2.5 文生视频的 HTTP 包装（:11235，网关 m2/ltx-* 的上游）。栈本身（权重、CLI、服务代码）在
+# M2 的 mlx-learning 仓里，这里只管 LaunchAgent。与 mlx_serve 分开：两者共用 27G wired 上限，
+# 服务自己守「开跑前 mlx-serve 必须没有模型驻留」，不是靠这两个组互斥。
+ltx_serve:
+  hosts:
+    mbp-m2-pro:
+
 base:
   hosts:
     m5:

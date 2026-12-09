@@ -1,6 +1,6 @@
 # LiteLLM 网关的上游与兼容层
 
-> Last updated: 2026-12-08
+> Last updated: 2026-12-09
 > Status: 生效事实
 > Scope: 网关背后各上游的生效事实（DGX 主力栈、Mac Studio、思维链模型的共性陷阱、OpenRouter 免费档），
 > 以及两个兼容 hook（坑 D `codex_compat`、坑 E `upstream_compat`）。2026-11-25 从
@@ -105,6 +105,45 @@ curl -s http://100.94.186.7:31400/v1/images/generations \
   -H 'Content-Type: application/json' \
   -d '{"model":"m2/flux.2-klein-4b","prompt":"a red fox in snow, watercolor","size":"1024x1024","seed":7}' \
   | python3 -c 'import sys,json,base64; open("out.png","wb").write(base64.b64decode(json.load(sys.stdin)["data"][0]["b64_json"]))'
+```
+
+## M2 文生视频：`m2/ltx-2.5-22b-q8`（ltx-serve，2026-12-09 起）
+
+上游不是 mlx-serve：LTX 的 pack 要 ~25.6 GB 常驻，32 GB 的 M2 装不下，视频在这台机器上只有 CLI（`ltx-2-mlx`，
+`--low-ram` 从 SSD 流式读 22B transformer，峰值 ~15 GB Metal）。CLI 没有端口，网关无从指向，所以
+mlx-learning 仓的 `src/mlx_learning/ltx_serve.py` 把它包成 OpenAI 的 `/v1/videos` 形状，由
+`cd macbook/ansible && just ltx-serve` 管成 LaunchAgent `com.meirongdev.ltx-serve`（`:11235`）。
+LiteLLM 1.108.x 本来就实现了 OpenAI 的视频接口，网关侧只是多一条 deployment。
+
+| 项 | 现状 |
+|---|---|
+| 调用 | ☠️ **只有异步形状**：`POST /v1/videos` 拿 `{id, status:"queued"}` → 轮询 `GET /v1/videos/{id}` → `GET /v1/videos/{id}/content` 取 mp4（H.264+AAC）。上游收 multipart / urlencoded / JSON，字段 `prompt`（必填）、`seconds`、`size`、`seed`、`audio`；网关按 `openai/…` 前缀发 multipart，LiteLLM 会把 provider+model 编进返回的 id 再解出来 |
+| 尺寸与时长 | `size` 默认 768×512，宽高都要是 32 的倍数、256–1280 之间；帧数上限 145（约 6.0s @24fps），超了 400。这条别名的实测点就是 768×512 |
+| 速度 | 2s 约 216s、5.7s 约 618s（约 107s 计算 / 每秒视频）。☠️ 经 `llm.meirong.dev` 走 Cloudflare 有 **100s 源站超时**，同步等就是 524 —— 异步形状正是为绕开它 |
+| 谁能调 | 只有 `LITELLM_VK`（白名单显式加的，坑 A）。外发 key 不给：排队 + 分钟级时长 + 内容风险 |
+| 内存 | ☠️ **同时只跑一个**（队满 3 就 429），且开跑前等 mlx-serve 闲置卸载驻留模型（最多 120s），等不到就如实失败不抢内存 —— 一次生成 ~15 GB，和 Qwen-Image-2.1（15.8 GB）同框会爆 27 GB wired 上限。也就是说**出图和出片在这台机器上互斥**，没有降级路径 |
+| 网络 | 同 mlx-serve：只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11235` 转发（mlx-learning 的 `make ltxs-tailnet` 建），局域网用不了 |
+| 鉴权 | Vault `secret/homelab/ltx-serve` → `api_key`，M2 上写进 `~/.ltx-serve/api-key`（0600），网关经 ESO（`litellm-ltx-serve-secret`）拿同一把。**对回环也要 key**：转发进来的连接在它看来就是回环 |
+
+- ☠️ **改 mlx-learning 的 `ltx_serve.py` 之后要重跑 `just ltx-serve`**：plist 里写死的是仓里的路径，LaunchAgent
+  不会自己捡新代码；而手工 `make ltxs-start` 起的那份会占住端口，playbook 会拒绝启动并提示先停掉它（它手上可能有正在跑的生成）。
+- **上游自己守的两条**（网关侧看不到，出问题先看上游日志 `~/.local/var/log/ltx-serve.{out,err}.log` 与
+  `artifacts/ltx/served/<id>.log`）：子进程带 `AGX_RELAX_CDM_CTXSTORE_TIMEOUT=1`，否则 macOS 的 GPU watchdog 会在屏幕
+  亮着时杀掉持续 Metal 负载（macOS 26.x + MLX 0.31.x 回归，mlx#3267）；子进程 PATH 补上 Homebrew 前缀，否则最后一步
+  ffmpeg 混流失败（LaunchAgent 的 PATH 是极简的）。mp4 留 24h / 20 个，取更早的 410。
+- ⚠️ **轮换 key 两边一起动**：改 Vault → ESO 刷新（≤1h）并重启 LiteLLM，同时在 M2 上重跑 `just ltx-serve`。
+
+```bash
+# 经 tailnet NodePort 下一条片子（key 从环境取、不进 argv；也不走 Cloudflare，那条路 100s 就断）
+ID="$(curl -s http://100.94.186.7:31400/v1/videos \
+  --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}' \
+  -F model=m2/ltx-2.5-22b-q8 -F prompt='a red fox crossing snow, watercolor' -F seconds=2 \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')"
+# 2s 的片子约 216s；status 从 queued → in_progress → completed，failed 时 error 里有原因
+curl -s "http://100.94.186.7:31400/v1/videos/$ID" \
+  --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}'
+curl -s "http://100.94.186.7:31400/v1/videos/$ID/content" \
+  --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}' -o out.mp4
 ```
 
 ## 看图：哪些上游认 image 输入（2026-12-06 实测）
