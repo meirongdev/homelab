@@ -213,6 +213,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-09 | **M2 文生视频接进网关**：`m2/ltx-2.5-22b-q8` → M2 上的 ltx-serve（:11235），把只有 CLI 的 ltx-2-mlx 包成 OpenAI `/v1/videos`（异步：建任务 → 轮询 → 取 mp4，绕开 Cloudflare 的 100s）。同时只跑一个、开跑前等 mlx-serve 让出内存；只给 `LITELLM_VK` ([现状](reference/litellm-upstreams.md)) |
 | 2026-12-09 | **106 上新目录 `/storage/generated`**：放机器生成的媒体，现在躺着视频链路的两条验收片子（LTX-2.5，各 1.7s）。刻意不进 `nfs_exports`、不进 Jellyfin，也不在 restic 面内，只有 106 的 ZFS 快照保护 ([现状](reference/storage.md)) |
 | 2026-12-09 | **exam-website 第 5 版：听力音频上线**：先对 `exam` 库跑迁移 0006（`parts.audio_plays`，只加列）再换镜像；M2 上用 Ming-3.0-tts 合成的 18 套听力（90 个 mp3）存进 Garage `exam-assets`，18 份听力卷已发布。桶 1196 个对象 / 429 MB，夜备整目录进 restic 会带上（含音频的那次备份还没看过）。详见应用仓库 `docs/release-log.md` 第 5 版 |
+| 2026-12-09 | **exam-website 进了 apps-pg 的入口白名单**：12-07 上线时漏加，audit 期间它每次新建连接都记一次 audit，`CiliumPolicyAuditVerdicts` 一天响很多次，网络策略翻 enforce 就会断库。补上 `app: exam-website`，homelab 的 72h 零判决从同步后重新计时 |
 
 ### 审计与清理（历史）
 

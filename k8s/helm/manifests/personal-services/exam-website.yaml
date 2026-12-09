@@ -8,7 +8,8 @@
 #
 # 落在 personal-services：公网服务，不设 priorityClassName（bulk 会让它成为节点吃紧时第一个被驱逐的）。
 # 该 ns 的 guard-private-egress 只拒绝私网段，Pod/Service CIDR 已例外，所以访问 Garage（garage ns）与
-# apps-pg（databases ns）不受影响。
+# apps-pg（databases ns）的出口不受影响。入口那侧 apps-pg 有白名单（../databases/network-policy.yaml 的
+# apps-pg-ingress），本应用要在里面有一条，否则网络策略翻 enforce 后连不上库。
 #
 # ── 依赖，缺一个都起不来（顺序见应用仓库部署文档）──────────────────────────────────────────────
 #  · Vault KV  secret/homelab/exam-website   键：auth_secret admin_password s3_access_key_id s3_secret_access_key
