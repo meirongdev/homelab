@@ -344,6 +344,9 @@ data:
           #   cnpg-operator         给每个 PG 集群建 Role / RoleBinding（首日实测）
           #   clusterrole-aggregation-controller  聚合 ClusterRole（admin / edit / view）随 CRD 安装更新
           #   kube-system/helm-*    k3s 自带 helm-controller 的安装 Job（oracle）
+          #   generic-garbage-collector  删除的收尾：ArgoCD 以 Foreground 删 hook 等 RBAC 对象后，由它 patch 掉
+          #                         finalizer（12-08 的审计事件，请求体 `{"metadata":{"finalizers":null}}`）。删除由别的
+          #                         主体发起、另有审计事件；它只摘 finalizer / ownerReference、做级联删除，不会授予权限
           # 手工 `helm upgrade`（Cilium / Vault / ESO / ArgoCD 本体）改到 RBAC 时也会触发：那本来就在 GitOps 之外，响一次是对的。
           # dry-run（ArgoCD 的 server-side diff、`kubectl apply --dry-run=server`）不改任何东西，排除。
           - alert: K8sRBACChangedOutsideGitOps
@@ -356,7 +359,7 @@ data:
                   | verb=~"create|update|patch|delete|deletecollection"
                   | code < 400
                   | uri!~".*dryRun=.*"
-                  | user!~"system:serviceaccount:kube-system:argocd-manager|system:serviceaccount:argocd:argocd-application-controller|system:serviceaccount:cnpg-system:cnpg-operator-cloudnative-pg|system:serviceaccount:kube-system:clusterrole-aggregation-controller|system:serviceaccount:kube-system:helm-.*"
+                  | user!~"system:serviceaccount:kube-system:argocd-manager|system:serviceaccount:argocd:argocd-application-controller|system:serviceaccount:cnpg-system:cnpg-operator-cloudnative-pg|system:serviceaccount:kube-system:clusterrole-aggregation-controller|system:serviceaccount:kube-system:helm-.*|system:serviceaccount:kube-system:generic-garbage-collector"
                   [5m]
                 )
               ) > 0

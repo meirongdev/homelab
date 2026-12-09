@@ -221,6 +221,10 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
     但混着部署同步、loki-0 重启和人工查询，不是稳态。**12-09 复核**：
     `sum by (cluster) (bytes_over_time({service_name="kube-apiserver-audit"}[24h]))`，homelab 持续超过 3MB/h
     （本地轮转不够留 1 天）就加 `audit-log-maxbackup` 或继续降噪。
+  - ✅ **12-09 复核**：近 12 小时两集群都远低于 3MB/h，本地轮转够留好几天，不加 `audit-log-maxbackup`。
+    同日第一次调白名单：`K8sRBACChangedOutsideGitOps` 排除 `generic-garbage-collector`（ArgoCD 以 Foreground 删 hook
+    的 RBAC 对象后由它摘 finalizer，首日因此响了两次；理由写在 `loki-rules.yaml`）。改后的表达式回放近 26 小时，只剩手工
+    `helm upgrade` ArgoCD 那一批，按设计该响。
 
 - **每周权限复核**：实测时用的 RBAC 分析脚本落成 `scripts/rbac-review.py`，CronJob 每周一跑（复用 KRR 那套 Telegram 附件发送），
   输出「高危权限主体清单」与上周的 diff；新增一行就是要看的东西。Trivy 的 RBAC 评估作为第二信号。
