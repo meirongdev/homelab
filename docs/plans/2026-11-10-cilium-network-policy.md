@@ -19,7 +19,7 @@
 >          oracle 翻 enforce 仍排在 homelab 之后。
 >       §11 的 4 条按默认处理：tailnet 例外照表开，2b 和阶段 4 不做。
 >       ⏳ 2026-12-02 核对：两集群仍是全局 audit，已过最早翻 enforce 日，等拍板；近 7 天的判决都已解释（§7.3）。
->       ⏳ 2026-12-09：exam-website → apps-pg 漏进入口白名单（12-07 上线起告警反复响），已补；homelab 的 72h 零判决从同步后重新计时（§7.3）。
+>       ⏳ 2026-12-09：exam-website → apps-pg 漏进入口白名单（12-07 上线起告警反复响），已补并核实；homelab 的 72h 零判决从同步后重新计时（§7.3）。
 > 关联: [security.md §8 / §11-2](../reference/security.md) · [security-hardening 末节](../runbooks/security-hardening.md) ·
 >       [tailscale-network.md](../reference/tailscale-network.md) · [networking-ingress.md](../reference/networking-ingress.md)
 
@@ -469,7 +469,8 @@ TCP 连接核实：计入 `forwarded`（`match=l3-l4`），audit 计数不变。
 oracle 那条跨集群连接（13:50）建在规则之后，没有 audit。
 2026-12-07 14:24（UTC+8）起 `personal-services/exam-website → databases/apps-pg`（ingress）：exam-website 上线时没进
 `apps-pg-ingress`（它的清单头注只核了本 ns 的出口护栏，漏了 apps-pg 这侧的入口白名单）。连接池不断新建连接，每次都记 audit，
-告警一天响很多次。12-09 补规则，72h 零判决从同步后重新计时；验收看新连接计入 `forwarded`（`match=l3-l4`）、audit 计数不再涨。
+告警一天响很多次。12-09 补规则（11:23 同步），72h 零判决从这时重新计时。之后一个多小时它没开新连接，
+13:17 的第一次新连接计入 `forwarded`（`match=l3-l4`），audit 计数不变，两集群同步后都没有新的 audit。
 
 **oracle soak 记录**：2026-11-11 00:14（UTC+8）12 条 CNP 同步完成（6 个 App 在 `67471ea` 上 Synced / Healthy，全部 `Valid=True`，
 目标 ns 的 21 个 endpoint 都处于 audit），soak 从这时算起，**最早 2026-11-19 可翻，且排在 homelab 翻 enforce 之后**。
