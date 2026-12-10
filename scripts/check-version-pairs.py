@@ -5,8 +5,9 @@
     V2  声明为「同一事实」的版本变量组 → 取值必须一致
     V3  cilium_version 与 gateway_api_version 必须符合兼容表
     V4  versions.just 里的共享变量不得被 import 方重新定义（会静默覆盖）
+    V5  cloudflare/zones.yaml 的 zone 列表 = 每个 external-dns 的 domainFilters
 
-每条都对应真实故障：
+V1-V4 都对应真实故障（V5 是预防性的，理由在它的常量旁边）：
 
   V3/V2 ← **2026-08-11 的 30 小时静默 stall**：Cilium 1.20 升级时漏配 Gateway API CRD
           （现网 v1.2.1 vs 要求的 v1.6.1），operator 的 Gateway API 控制器整个不初始化，
@@ -92,6 +93,20 @@ CILIUM_GATEWAY_API = {
 # 消灭的漂移，且比原来更隐蔽：文件里明明写着 import，读的人会以为值来自共享文件。
 SHARED_VERSIONS = "versions.just"
 IMPORTERS = ["k8s/helm/justfile", "cloud/oracle/justfile"]
+
+# ── V5：Cloudflare zone 列表 ↔ external-dns 的 domainFilters ───────────────────
+# 不是事故反推：2026-12-10 把 zone 列表抽成 cloudflare/zones.yaml 时一并加上。两个 terraform
+# root 都读那个文件（隧道通配路由 + 每个 zone 的 WAF），但 external-dns 的 domainFilters 在 Helm
+# values 里，读不到它，只能靠断言。两个方向漏改都不报错：
+#   zones 有、domainFilters 没有 → 该 zone 下的 HTTPRoute 永远建不出 DNS 记录（external-dns 视为
+#                                   不归自己管，直接跳过，不算错误）
+#   domainFilters 有、zones 没有 → 记录建得出来、指向隧道，但隧道没有这个 zone 的通配路由
+#                                   （落到 404 兜底），zone 也没有 WAF
+ZONES_FILE = "cloudflare/zones.yaml"
+DOMAIN_FILTER_FILES = [
+    "k8s/helm/values/external-dns.yaml",
+    "cloud/oracle/values/external-dns.yaml",
+]
 
 VAR_RE = {
     # justfile: name := "1.2.3"
@@ -245,11 +260,65 @@ def check_v3():
         )
 
 
+def load_yaml(rel):
+    """读整份 YAML，返回 dict；文件缺失（read_lines 已记 V0）或解析失败返回 None。"""
+    lines = read_lines(rel)
+    if not lines:
+        return None
+    try:
+        doc = yaml.safe_load("\n".join(lines))
+    except yaml.YAMLError as e:
+        violations["V5"].append(f"{rel}: YAML 解析失败 {e}")
+        return None
+    return doc if isinstance(doc, dict) else {}
+
+
+def check_v5():
+    """cloudflare/zones.yaml 的 zone 列表必须与每个 external-dns 的 domainFilters 相同。"""
+    doc = load_yaml(ZONES_FILE)
+    if doc is None:
+        return
+    zones = doc.get("zones")
+    if not isinstance(zones, list) or not zones or not all(isinstance(z, str) for z in zones):
+        violations["V5"].append(
+            f"{ZONES_FILE}: 顶层 `zones` 必须是非空的字符串列表（两个 terraform root 都按这个结构读）"
+        )
+        return
+    dups = sorted({z for z in zones if zones.count(z) > 1})
+    if dups:
+        violations["V5"].append(f"{ZONES_FILE}: zone 重复 {dups}（隧道会出现重复的 ingress 规则）")
+    want = set(zones)
+
+    for rel in DOMAIN_FILTER_FILES:
+        values = load_yaml(rel)
+        if values is None:
+            continue
+        got = values.get("domainFilters")
+        if not isinstance(got, list):
+            violations["V5"].append(
+                f"{rel}: 没有 domainFilters 列表 —— 不加过滤的 external-dns 会去管 token 看得见的所有 zone"
+            )
+            continue
+        missing, extra = sorted(want - set(got)), sorted(set(got) - want)
+        if missing:
+            violations["V5"].append(
+                f"{rel}: domainFilters 缺 {missing} —— 这些 zone 下的 HTTPRoute 建不出 DNS 记录"
+                f"（external-dns 直接跳过、不报错）。把它们补进 domainFilters"
+            )
+        if extra:
+            violations["V5"].append(
+                f"{rel}: domainFilters 多出 {extra}，{ZONES_FILE} 里没有 —— 记录建得出来，但隧道"
+                f"没有这个 zone 的通配路由（404），zone 也没有 WAF。按 docs/reference/networking-ingress.md"
+                f" 的「新增顶级域名」把它加进 {ZONES_FILE}，或从 domainFilters 删掉"
+            )
+
+
 RULES = {
     "V1": "同一 chart 在多个 Application 里必须同版本",
     "V2": "声明为同一事实的版本变量组必须取值一致",
     "V3": "cilium_version 与 gateway_api_version 必须符合兼容表",
     "V4": "versions.just 的共享变量不得被 import 方重新定义",
+    "V5": "cloudflare/zones.yaml 的 zone 列表必须与每个 external-dns 的 domainFilters 相同",
 }
 
 
@@ -264,12 +333,14 @@ def main():
     check_v2()
     check_v3()
     check_v4()
+    check_v5()
 
     total = sum(len(v) for v in violations.values())
     if not total:
-        print("✅ 版本配对检查通过（V1-V4）")
+        print("✅ 版本配对检查通过（V1-V5）")
         print("   注意：本检查只保证「多处副本互相一致」与「配对符合表」，")
         print("   保证不了这些值与**现网实际跑的版本**一致 —— 那只能实测。")
+        print("   V5 同理：Cloudflare 上有没有这些 zone、token 看不看得见，由 terraform plan 的 zone 读取把关。")
         return 0
 
     print(f"❌ {total} 项违规\n")

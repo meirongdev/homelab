@@ -1,6 +1,6 @@
 # Networking & Ingress — 入口链路与 DNS 自动化
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-10
 > Status: 生效事实
 >
 > 南北向入口（Cloudflare → Cilium Gateway）与 DNS 自动化（external-dns）。
@@ -66,9 +66,9 @@ Security List 另有 3 条管理入站，见 [security.md §2](security.md)（WA
 
 ## DNS 自动化（external-dns）
 
-**新增子域名只需要写一个 HTTPRoute**：记录由 external-dns 建，隧道的单条 `*.meirong.dev` 通配路由
-负责转发，`cloudflare/terraform` 不需要任何改动。采纳理由与迁移过程见
-[../decisions/external-dns-adoption.md](../decisions/external-dns-adoption.md)。
+**新增子域名只需要写一个 HTTPRoute**：记录由 external-dns 建，隧道里每个 zone 一条 `*.<zone>` 通配路由
+（目前只有 `meirong.dev`）负责转发，`cloudflare/terraform` 不需要任何改动。采纳理由与迁移过程见
+[../decisions/external-dns-adoption.md](../decisions/external-dns-adoption.md)。新增的是顶级域名时见下一节。
 
 - **实例**：两个 ArgoCD App，homelab `external-dns` + oracle `external-dns-oracle`（多源 + `$values`，
   chart 版本见 `argocd/applications/external-dns*.yaml`；homelab 实例同时管 `manifests/external-dns/`
@@ -85,6 +85,33 @@ Security List 另有 3 条管理入站，见 [security.md §2](security.md)（WA
   `-var` 注入，必须 `cd cloudflare/terraform && just plan`/`just apply`；裸跑 `terraform plan` 读到
   `terraform.tfvars` 里的无效值而报错，看着像 token 失效，其实不是（且如今会先因缺 R2 后端凭据失败，
   见 [terraform-state.md](terraform-state.md)）。
+
+## 新增顶级域名（Cloudflare zone）
+
+zone 列表只有一处：[`cloudflare/zones.yaml`](../../cloudflare/zones.yaml)，两个 terraform root 共读。
+每个 zone 在两条隧道上各得一条 `*.<zone>` 通配路由，并在 `cloudflare/terraform/waf.tf` 得到一整套
+zone 设置、WAF 自定义规则与限流。四处配置要一起改，顺序如下：
+
+1. **控制台接入**：把域名加进隧道所在的**同一个** Cloudflare 账号（注册商处改 NS），等 zone 变 Active。
+   橙云 CNAME 指向别的账号的隧道会被 Cloudflare 拒绝（1014）。
+2. **token 范围**：把新 zone 加进 Zone 级 API token 的资源范围。只改范围不换 token 值，external-dns 和
+   两个 root 共用的是同一枚（[credentials.md](credentials.md)）。
+3. **改仓库**：`cloudflare/zones.yaml` 末尾追加（顺序即 ingress 顺序，插中间会让隧道配置无谓重写）；
+   两个 external-dns 的 `domainFilters` 同步加上（`k8s/helm/values/external-dns.yaml`、
+   `cloud/oracle/values/external-dns.yaml`，push 后 ArgoCD 同步）。两边对不上时 `just check` 和 CI 的
+   **V5**（[manifest-safety-checks.md](manifest-safety-checks.md#v5cloudflarezonesyaml-的-zone-列表必须与每个-external-dns-的-domainfilters-相同)）会拦。
+4. **apply**：先 `cd cloudflare/terraform && just plan`。token 看不到的 zone 会在读 zone 那步报
+   `failed to find exactly one result`，什么都不写（2026-12-10 实测）。正常的 plan 是新 zone 的 8 个 zone
+   设置 + 2 个 ruleset 新增、隧道配置 1 处修改；`just apply` 后再对 `cloud/oracle/cloudflare` 做同样的
+   plan / apply（那个 root 不读 zone，查不出第 2 步漏做）。
+
+验收：新 zone 下建一条 HTTPRoute 并拿到 `.status` → external-dns 日志里有建记录 → `curl` 通 →
+`curl -A sqlmap https://<host>/` 得 403（证明 WAF 规则在新 zone 生效，不只是 meirong.dev 上有）。
+
+- ⚠️ `*.<zone>` 不匹配裸域。裸域要从集群出，得在两份 `main.tf` 的 ingress 里单独加一条 hostname 规则。
+- ⚠️ Universal SSL 只覆盖裸域和一级子域；`a.b.<zone>` 浏览器会报证书错，要 Advanced Certificate Manager。
+- WAF 规则每个 zone 一模一样。规则里写死的 meirong.dev 主机（规则 2 的 `security.txt` 例外、限流里的
+  `draw.meirong.dev`）在别的 zone 上永不命中，属预期；Free 档配额（5 条自定义、1 条限流）按 zone 计。
 
 ## 不走这条链的 meirong.dev 主机名（集群外托管）
 

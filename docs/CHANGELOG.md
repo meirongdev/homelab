@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-09
+> Last updated: 2026-12-10
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -221,6 +221,8 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-09 | **SearXNG 上线（homelab，仅集群内）**：`personal-services/searxng.yaml`，无路由无 DNS；settings 内联进 pod 模板（Reloader 忽略 ConfigMap）、secret_key 启动时现生成。wikipedia 等三个引擎要联系方式暂缺席 ([services.md](reference/services.md#searxng--仅集群内无认证)) |
 | 2026-12-09 | **LiteLLM 网关接上 SearXNG 搜索**：`search_tools` 加 `searxng-search`，对外 `/v1/search/searxng-search`。按用户决定所有 key 默认可用（没开 deny_by_default），本地用线上同 digest 镜像 + 现网 config + 三个 callback 实测 ([litellm-gateway.md](reference/litellm-gateway.md#搜索searxng-经网关2026-12-09-起)) |
 | 2026-12-09 | **SearXNG 换引擎：关 duckduckgo、开 mojeek**：duckduckgo 在家宽出口上一律 CAPTCHA 且不触发暂停，只剩 google cse 出结果、再被拦就静默 0 条。brave（URL 是没有主机名的跳转链接）、bing（0 条）、startpage（CAPTCHA）实测不可用，不开 ([services.md](reference/services.md#searxng--仅集群内无认证)) |
+| 2026-12-10 | **Cloudflare 的 zone 列表抽成 `cloudflare/zones.yaml`**：两个 terraform root 共读，隧道每个 zone 一条 `*.<zone>`，`waf.tf` 的 zone 设置与 ruleset 每个 zone 一套。state 经 moved 块搬到 `["meirong.dev"]`，apply 无资源变动 ([新增顶级域名](reference/networking-ingress.md#新增顶级域名cloudflare-zone)) |
+| 2026-12-10 | **新检查 V5**：`cloudflare/zones.yaml` 的 zone 列表必须等于两个 external-dns 的 `domainFilters`，漏改哪边都是静默失效（建不出记录，或记录指向没有通配路由、没有 WAF 的 zone）。预防性规则，不是事故反推 ([规则](reference/manifest-safety-checks.md#v5cloudflarezonesyaml-的-zone-列表必须与每个-external-dns-的-domainfilters-相同)) |
 
 ### 审计与清理（历史）
 

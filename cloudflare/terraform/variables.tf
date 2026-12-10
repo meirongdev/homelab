@@ -21,7 +21,7 @@ variable "tunnel_name" {
 }
 
 variable "gateway_service" {
-  description = "Internal service the tunnel's wildcard route forwards *.meirong.dev to — the Cilium gateway, which host-routes by HTTPRoute. (Replaced the old per-subdomain ingress_rules map on 2026-07-20 when the wildcard route was introduced.)"
+  description = "Internal service the tunnel's wildcard routes (*.<zone> for every zone in cloudflare/zones.yaml) forward to — the Cilium gateway, which host-routes by HTTPRoute. (Replaced the old per-subdomain ingress_rules map on 2026-07-20 when the wildcard route was introduced.)"
   type        = string
   default     = "http://cilium-gateway-homelab-gateway.kube-system.svc:80"
 }

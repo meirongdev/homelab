@@ -7,6 +7,7 @@ Terraform 管 DNS 记录、隧道与 WAF；集群侧 ingress 入口是 Cilium Ga
 
 ```
 cloudflare/
+├── zones.yaml     # 服务哪些顶级域名：本目录与 cloud/oracle/cloudflare 的 terraform 共读
 └── terraform/     # DNS + Tunnel + WAF（入口见 terraform/README.md）
 ```
 
@@ -20,6 +21,8 @@ cd cloudflare/terraform && just init && just apply
 ```
 
 > ⚠️ 新加子域名**不需要**动这里：写一个 HTTPRoute 即可（external-dns 建记录 + 通配隧道路由转发）。
+> 新加**顶级域名**才改 `zones.yaml`，另有几步在仓库外，见
+> [networking-ingress.md](../docs/reference/networking-ingress.md#新增顶级域名cloudflare-zone)。
 
 ## 详见
 

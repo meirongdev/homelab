@@ -12,7 +12,7 @@ All subdomains point to the same Cloudflare Tunnel, which forwards traffic to th
 
 ## Prerequisites
 
-- Cloudflare account with `meirong.dev` zone
+- Cloudflare account holding every zone listed in [`../zones.yaml`](../zones.yaml) (today: `meirong.dev`)
 - An existing Cloudflare Tunnel (created via Zero Trust dashboard)
 - A Cloudflare API Token with:
   - **Zone** → `DNS` → **Edit**
@@ -56,7 +56,7 @@ just apply  # Apply changes
 **Don't touch this module** — *if the site runs in one of the clusters*. Write an `HTTPRoute`;
 that's the whole procedure. (Cluster-**external** sites are the one exception → next section.)
 
-Since 2026-07-20 the tunnel has a single wildcard route (`*.meirong.dev` → Cilium gateway,
+Since 2026-07-20 the tunnel has one wildcard route per zone (`*.meirong.dev` → Cilium gateway,
 see `main.tf`) and **external-dns owns subdomain DNS** (`gateway-httproute` source, one
 instance per cluster with distinct `txtOwnerId`). So:
 
@@ -72,6 +72,14 @@ Editing this module for a new subdomain now means **fighting external-dns over o
 >
 > Full mechanism: [docs/reference/networking-ingress.md](../../docs/reference/networking-ingress.md) ·
 > decision: [docs/decisions/external-dns-adoption.md](../../docs/decisions/external-dns-adoption.md)
+
+## Adding a New Domain (zone)
+
+Append it to [`../zones.yaml`](../zones.yaml); both this root and `cloud/oracle/cloudflare` read
+that list. Here it expands into a `*.<zone>` tunnel route plus the zone's own copy of every
+resource in `waf.tf`. The out-of-band steps (account, token scope, external-dns
+`domainFilters`) and the order to apply in:
+[networking-ingress.md](../../docs/reference/networking-ingress.md#新增顶级域名cloudflare-zone).
 
 ## Adding a Cluster-External Site (GitHub Pages / Cloudflare Pages)
 
@@ -107,14 +115,14 @@ should show `/assets/...`, never `/<repo>/assets/...`.
 
 | Resource | Notes |
 |----------|-------|
-| Tunnel config (homelab) | one wildcard ingress `*.meirong.dev` → `var.gateway_service`, plus a `http_status:404` catch-all |
-| Zone security settings + WAF | see below — zone-wide, covers **both** tunnels (⚠️ *not* DNS-only hostnames — those bypass the edge entirely) |
+| Tunnel config (homelab) | one wildcard ingress `*.<zone>` per zone in `../zones.yaml` → `var.gateway_service`, plus a `http_status:404` catch-all |
+| Zone security settings + WAF | see below — one set per zone, each covering **both** tunnels (⚠️ *not* DNS-only hostnames — those bypass the edge entirely) |
 | Subdomain CNAMEs (tunnel) | **none** (`terraform_managed_dns = []`) — owned by external-dns. Current service list: [docs/reference/services.md](../../docs/reference/services.md) |
 | Cluster-external CNAMEs | `local.external_origin_dns`: `playgrounds` → `meirongdev.github.io` (GitHub Pages, DNS-only, 2026-08-13). ⚠️ The apex `meirong.dev` → `meirongdevblog.pages.dev` (blog, Cloudflare Pages) is **not** in this state — Cloudflare Pages created it. |
 
 ## WAF & Security Configuration
 
-Zone-level security settings and WAF rules are defined in `waf.tf`. These are zone-wide — they protect **all** subdomains across both tunnels (homelab + oracle-k3s).
+Zone-level security settings and WAF rules are defined in `waf.tf`, instantiated once per zone in `../zones.yaml` with identical rules. Within a zone they protect **all** subdomains across both tunnels (homelab + oracle-k3s). Quotas below are per zone.
 
 ### Zone Security Settings
 
@@ -201,8 +209,8 @@ Details, break-glass and snapshots: [docs/reference/terraform-state.md](../../do
 cloudflare/terraform/
 ├── .env                     # API token (gitignored)
 ├── .env.example             # Template for .env
-├── main.tf                  # Tunnel config + DNS records
-├── waf.tf                   # WAF rules + zone security settings
+├── main.tf                  # Zone list (from ../zones.yaml) + tunnel config + DNS records
+├── waf.tf                   # WAF rules + zone security settings, one set per zone
 ├── provider.tf              # Cloudflare provider + R2 backend config
 ├── variables.tf             # Variable definitions
 ├── terraform.tfvars         # Actual values (gitignored)

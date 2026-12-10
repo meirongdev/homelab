@@ -1,10 +1,10 @@
 # 清单安全规则 (Manifest Safety Checks)
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-10
 > Status: 生效事实
 > Scope: CI 强制的仓库规则，本文是 source of truth。四个检查器：
 > `scripts/check-manifests.py` 的 **H1-H6**（清单结构）、
-> `scripts/check-version-pairs.py` 的 **V1-V4**（版本配对）、
+> `scripts/check-version-pairs.py` 的 **V1-V5**（版本配对与同一事实多处一致）、
 > `scripts/check-embedded-scripts.py` 的 **E1**（内嵌脚本一致性）与
 > `scripts/render-manifests.py` 的**渲染检查**。
 > 每条规则都对应一次真实发生过的事故或静默失效，不是风格偏好。
@@ -153,6 +153,18 @@
   chart 的 `targetRevision`（真相源是 `argocd/applications/<app>.yaml`）。
 - ⚠️ oracle ansible 剧本里的 `gateway_api_version` 是 YAML 变量、`import` 不进来，仍归 V2 管。
 
+### V5：`cloudflare/zones.yaml` 的 zone 列表必须与每个 external-dns 的 `domainFilters` 相同
+
+- 判据：[`cloudflare/zones.yaml`](../../cloudflare/zones.yaml) 的 `zones` 是非空、无重复的字符串列表；
+  `k8s/helm/values/external-dns.yaml` 与 `cloud/oracle/values/external-dns.yaml` 的 `domainFilters`
+  作为集合与它相等（顺序不论）。
+- 为什么：zone 列表两个 terraform root 都读（隧道通配路由 + 每个 zone 的 WAF），external-dns 的 Helm
+  values 读不到，只能断言。两个方向漏改都不报错：`domainFilters` 缺 → 该 zone 的 HTTPRoute 永远建不出
+  DNS 记录；`domainFilters` 多 → 记录指向隧道，但隧道没有这个 zone 的通配路由（404），zone 也没有 WAF。
+- ⚠️ 与上面几条不同，这条**不是事故反推**：2026-12-10 抽出 zone 列表时由用户要求一并加上。
+- 不设豁免：两边本就该同一次提交里一起改（步骤见 [networking-ingress.md](networking-ingress.md#新增顶级域名cloudflare-zone)）。
+- 查不到：Cloudflare 上是否真有这些 zone、token 看不看得见。那由 `cloudflare/terraform` plan 时的 zone 读取把关。
+
 ### E1：ConfigMap 内嵌的脚本必须与同目录的源文件一致，且 pod 模板带它的 checksum
 
 适用于「通用镜像 + ConfigMap 挂脚本」的负载，目标清单见 `check-embedded-scripts.py` 的 `TARGETS`。
@@ -253,7 +265,7 @@ terraform -chdir=<root> providers lock -platform=linux_amd64 -platform=darwin_ar
 ```bash
 # 仓库根目录
 uv run --with pyyaml python scripts/check-manifests.py             # H1-H6（--list 看规则与出处）
-uv run --with pyyaml python scripts/check-version-pairs.py         # V1-V4（--list 同上）
+uv run --with pyyaml python scripts/check-version-pairs.py         # V1-V5（--list 同上）
 uv run --with pyyaml python scripts/check-embedded-scripts.py      # E1（--write 修复 = cd k8s/helm && just gen-embedded-scripts）
 uv run --with pyyaml python scripts/render-manifests.py            # 渲染检查（需 kubectl/helm/kubeconform + 联网）
 ```

@@ -1,0 +1,12 @@
+# 本仓库在 Cloudflare 上服务的 zone（顶级域名）。两个 terraform root 共读这一份：
+#   cloudflare/terraform     — homelab 隧道 ingress 每个 zone 一条 *.<zone>，外加每个 zone 一套
+#                              zone 设置、WAF 自定义规则与限流（waf.tf）
+#   cloud/oracle/cloudflare  — oracle 隧道 ingress，同样每个 zone 一条 *.<zone>
+# 两条隧道都路由全部 zone。主机名进哪个集群由它的 CNAME 指向哪条隧道决定，与本文件无关。
+#
+# ⚠️ 新 zone 追加到末尾：列表顺序就是隧道 ingress 的顺序，插到中间会让两条隧道配置无谓地重写。
+# ⚠️ 加 zone 不止改这里（控制台接入、token 范围、external-dns domainFilters、两个 root 各 apply 一次），
+#    完整步骤见 docs/reference/networking-ingress.md 的「新增顶级域名」。
+#    两个 external-dns 的 domainFilters 必须与本列表相同，scripts/check-version-pairs.py 的 V5 强制。
+zones:
+  - meirong.dev

@@ -1,6 +1,6 @@
 # Oracle K3s Cluster
 
-> Last updated: 2026-10-24
+> Last updated: 2026-12-10
 >
 > 本文只讲**这个目录里有什么、怎么跑**。架构事实不在这里：集群角色与对比见
 > [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md)，服务清单见
@@ -58,8 +58,8 @@ just logs <deploy> [ns] # 默认 ns rss-system
 ## 加子域名
 
 在对应的 `manifests/<app>/` 目录写一条 HTTPRoute（并登记进 `kustomization.yaml`），push 即可：
-DNS 记录由 external-dns 自动创建，隧道是 `*.meirong.dev` 通配路由。**不要改 `cloudflare/` 的
-terraform**。机制见 [docs/reference/networking-ingress.md](../../docs/reference/networking-ingress.md)。
+DNS 记录由 external-dns 自动创建，隧道是每个 zone 一条 `*.<zone>` 通配路由（zone 列表在
+`cloudflare/zones.yaml`）。**不要改 `cloudflare/` 的 terraform**。机制见 [docs/reference/networking-ingress.md](../../docs/reference/networking-ingress.md)。
 
 ## 网络备忘（只放指针）
 

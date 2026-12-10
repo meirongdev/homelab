@@ -1,6 +1,6 @@
 # K3s 集群安全架构 (Security Architecture)
 
-> Last updated: 2026-12-08
+> Last updated: 2026-12-10
 > Status: 生效事实
 > Scope: 双集群（homelab + oracle-k3s）的纵深防御模型，本文是 source of truth。
 > 部署/验证/回滚步骤见 [../runbooks/security-hardening.md](../runbooks/security-hardening.md)；
@@ -45,7 +45,7 @@
 
 - **应用流量零暴露**：外部流量只经 Tunnel 进来（cloudflared 出站连边缘），DNS 全是 proxied 的 `CNAME → <tunnel_id>.cfargotunnel.com`，无 A 记录指向节点公网 IP。链路见 [networking-ingress.md](networking-ingress.md)。
 - ⚠️ **「零暴露」只指应用流量**。homelab 在 NAT 后无公网 IP；oracle 的 OCI Security List 现存 3 条入站：`22/tcp`（tailnet 全挂时唯一入口，密钥认证）· `41641/udp`（Tailscale 穿透，缺了全走 DERP）· `ICMP 3/4`（PMTU）。6443 不开公网（`tailscale0` 属 firewalld `trusted` zone，tailnet 访问不受影响）。依据在 `cloud/oracle/terraform/main.tf` 注释。
-- **WAF**（zone 级，覆盖两条隧道全部子域；`cd cloudflare/terraform && just apply`）：自定义规则 4 条（WordPress/PHP 扫描 · 敏感文件 · 漏扫 UA · 非标方法），Free 额度 5、**剩 1 槽**。新敏感路径并进「敏感文件」，term 一律套 `lower()`（`contains` 区分大小写）；刻意不拦的见行内注释。限流 1 条（Free 上限，共用计数器）：认证端点（`/login`,`/oauth2`,`/api/login`,`/signin`,`/v1/auth`）+ `draw.meirong.dev` 的 `/socket.io/`（Excalidraw 公开协作中继），30 req/10s/IP+colo → 封 10s。Managed Ruleset / OWASP CRS / 泄漏凭据检测要 Pro。
+- **WAF**（zone 级，`cloudflare/zones.yaml` 里每个 zone 一套相同规则，覆盖两条隧道全部子域；`cd cloudflare/terraform && just apply`）：自定义规则 4 条（WordPress/PHP 扫描 · 敏感文件 · 漏扫 UA · 非标方法），Free 额度 5、**剩 1 槽**。新敏感路径并进「敏感文件」，term 一律套 `lower()`（`contains` 区分大小写）；刻意不拦的见行内注释。限流 1 条（Free 上限，共用计数器）：认证端点（`/login`,`/oauth2`,`/api/login`,`/signin`,`/v1/auth`）+ `draw.meirong.dev` 的 `/socket.io/`（Excalidraw 公开协作中继），30 req/10s/IP+colo → 封 10s。Managed Ruleset / OWASP CRS / 泄漏凭据检测要 Pro。
 - ☠️ **Free 档没有信誉/评分类防护**：`cf.threat_score` [恒为 0](https://developers.cloudflare.com/ruleset-engine/rules-language/fields/reference/cf.threat_score/)（基于它的规则已删），`cf.waf.score` 仅 Enterprise（Business 只有 `cf.waf.score.class`）。现存防护全是确定性规则 + Browser Integrity Check：评估 WAF 效果别算信誉类，空槽位别硬塞规则，Security Level 只剩 Under Attack 开关的作用（`medium` = 常态）。可疑访问判读见 [suspicious-traffic-investigation.md](../runbooks/suspicious-traffic-investigation.md)。
 - **Zone settings**：SSL Full、TLS 1.2+、Always HTTPS、Security Level Medium、Browser Integrity Check、Email Obfuscation、Hotlink Protection、Opportunistic Encryption。**API Token**：Zone DNS / WAF / Settings Edit + Cloudflare Tunnel Edit。
 

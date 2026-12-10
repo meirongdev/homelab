@@ -1,16 +1,28 @@
-data "cloudflare_zone" "meirong" {
+# Zones served by this repo. Shared with cloud/oracle/cloudflare through one file, so adding a
+# domain is one list entry there (plus the out-of-band steps in that file's header).
+locals {
+  zones = yamldecode(file("${path.module}/../zones.yaml")).zones
+}
+
+# One lookup per zone. A zone the API token can't see (not in its resource scope, or not yet
+# added to this account) fails the plan right here, before anything is written.
+data "cloudflare_zone" "zones" {
+  for_each = toset(local.zones)
+
   filter = {
-    name = "meirong.dev"
+    name = each.key
   }
 }
 
 # Cloudflare Tunnel Configuration (homelab)
 #
-# Single WILDCARD route: everything CNAME'd to this tunnel is forwarded to the cluster's
+# One WILDCARD route per zone: everything CNAME'd to this tunnel is forwarded to the cluster's
 # Cilium gateway, which host-routes by HTTPRoute (and returns 404 for a host with no
 # matching route). external-dns creates each subdomain's CNAME from its HTTPRoute, so adding
 # a subdomain is now JUST writing an HTTPRoute — no per-host tunnel entry here (this is what
 # removed the last manual step; before 2026-07-20 there were 5 explicit host rules).
+# ⚠️ `*.<zone>` does not match the zone apex itself: an apex served from a cluster would need
+# its own hostname rule here (meirong.dev's apex is the blog on Cloudflare Pages, not a tunnel).
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "homelab" {
   account_id = var.cloudflare_account_id
   tunnel_id  = var.tunnel_id
@@ -20,16 +32,16 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "homelab" {
     # http://, so it never did anything; Cloudflare's eMudhra advisory (cloudflared >= 2026.10.2)
     # explicitly warns against using it to paper over origin certificate errors. If an https://
     # origin is ever added, fix its certificate instead of turning verification off.
-    ingress = [
-      {
-        hostname = "*.meirong.dev"
+    ingress = concat(
+      [for zone in local.zones : {
+        hostname = "*.${zone}"
         service  = var.gateway_service
-      },
+      }],
       # Catch-all (e.g. apex or a host with no CNAME to this tunnel — shouldn't normally arrive).
-      {
+      [{
         service = "http_status:404"
-      },
-    ]
+      }],
+    )
   }
 }
 
@@ -46,7 +58,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "homelab" {
 resource "cloudflare_dns_record" "subdomains" {
   for_each = var.terraform_managed_dns
 
-  zone_id = data.cloudflare_zone.meirong.id
+  zone_id = data.cloudflare_zone.zones["meirong.dev"].id
   name    = each.value
   content = "${var.tunnel_id}.cfargotunnel.com"
   type    = "CNAME"
@@ -95,7 +107,7 @@ locals {
 resource "cloudflare_dns_record" "external_origins" {
   for_each = local.external_origin_dns
 
-  zone_id = data.cloudflare_zone.meirong.id
+  zone_id = data.cloudflare_zone.zones["meirong.dev"].id
   name    = each.key
   content = each.value.target
   type    = "CNAME"

@@ -1,6 +1,6 @@
 # Tech Stack — 技术栈全景
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-10
 > Status: 生效事实
 >
 > 这套系统由哪些技术组成、每个是干什么的、为什么是它、配置和版本钉在哪。
@@ -161,7 +161,7 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 
 `just check` 在本地跑与 CI 同款的 6 个检查器，每条都由一次真实事故反推：
 `check-manifests.py`（H1–H5）· `check-docs.py`（文档规则）· `check-terminology.py`（T1–T4）·
-`check-public-ips.py` · `check-version-pairs.py`（V1–V4，必须同步升级的版本对）·
+`check-public-ips.py` · `check-version-pairs.py`（V1–V5，必须同步升级的版本对与多处同一份列表）·
 `check-embedded-scripts.py`（E1）。逐个说明见 [scripts/README.md](../../scripts/README.md)，
 清单规则全文 [manifest-safety-checks.md](manifest-safety-checks.md)。
 
@@ -201,6 +201,7 @@ Cert-Manager（TLS 在边缘终结）· Crossplane · Vault HA · Thanos/Mimir �
 | 命令清单 | `just --list` |
 | 密钥 | Vault（`secret/homelab/*` · `secret/oracle-k3s/*`），Git 里只有 `ExternalSecret` |
 | Vault 的认证方式、policy、audit、数据库引擎 | `vault/terraform/`（`just vault plan` → `just vault apply`；KV 的值不在里面） |
+| 服务哪些顶级域名（Cloudflare zone） | `cloudflare/zones.yaml`（两条隧道的通配路由与每个 zone 的 WAF 都从它展开；external-dns 的 `domainFilters` 要手动跟上） |
 
 ⚠️ LiteLLM 网关的真相源是分裂的：模型/路由在 Git，虚拟 key 的模型白名单在 Postgres。
 改别名不同步改 key 就是「清单正确 + ArgoCD Synced + 调用全挂」→ [litellm-gateway.md](litellm-gateway.md)。

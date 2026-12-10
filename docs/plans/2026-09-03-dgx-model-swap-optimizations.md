@@ -51,7 +51,7 @@ ArgoCD Synced + 调用全 403」，而且没有任何告警会说（坑 A）。�
 dgx_served_model := "qwen38-flash-next"
 ```
 
-新断言（下称 V5，与 V1–V4 并列，同一条 `uv run --with pyyaml python scripts/...` 跑）：
+新断言（下称 V6，与 V1–V5 并列，同一条 `uv run --with pyyaml python scripts/...` 跑）：
 声明的文件清单里，**每一处非注释位置的 DGX 模型字面值必须等于 `dgx_served_model`**；
 `custom_dgx/`、`openai/` 这两个前缀按前缀剥离后比较。
 

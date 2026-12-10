@@ -1,6 +1,16 @@
 # =============================================================================
 # Cloudflare WAF & Zone Security Configuration
-# Zone-level rules — apply to ALL subdomains across both tunnels (homelab + oracle-k3s)
+# Zone-level rules — every resource below exists once PER ZONE in cloudflare/zones.yaml, and
+# within a zone covers ALL subdomains across both tunnels (homelab + oracle-k3s).
+#
+# Every zone gets the identical rule set. A few terms name a meirong.dev host
+# (`http.host eq "meirong.dev"` in Rule 2, `draw.meirong.dev` in the rate limit); on any other
+# zone they simply never match, which is the intended behaviour — don't fork the rules per zone
+# for that. Plan quotas (5 custom rules, 1 rate limiting rule on Free) are per zone too.
+#
+# State addresses moved from `<resource>` to `<resource>["meirong.dev"]` on 2026-12-10 (`moved`
+# blocks, applied the same day and then removed). A checkout from before that date plans these as
+# destroy + create — don't apply from one.
 # =============================================================================
 
 # ---------------------------------------------------------------------------
@@ -9,21 +19,27 @@
 
 # Enforce Full SSL: origin ↔ Cloudflare always encrypted (tunnels already use this)
 resource "cloudflare_zone_setting" "ssl" {
-  zone_id    = data.cloudflare_zone.meirong.id
+  for_each = toset(local.zones)
+
+  zone_id    = data.cloudflare_zone.zones[each.key].id
   setting_id = "ssl"
   value      = "full"
 }
 
 # Minimum TLS 1.2 — block obsolete TLS 1.0/1.1 (known vulnerabilities: BEAST, POODLE)
 resource "cloudflare_zone_setting" "min_tls_version" {
-  zone_id    = data.cloudflare_zone.meirong.id
+  for_each = toset(local.zones)
+
+  zone_id    = data.cloudflare_zone.zones[each.key].id
   setting_id = "min_tls_version"
   value      = "1.2"
 }
 
 # Auto-redirect HTTP → HTTPS
 resource "cloudflare_zone_setting" "always_use_https" {
-  zone_id    = data.cloudflare_zone.meirong.id
+  for_each = toset(local.zones)
+
+  zone_id    = data.cloudflare_zone.zones[each.key].id
   setting_id = "always_use_https"
   value      = "on"
 }
@@ -36,7 +52,9 @@ resource "cloudflare_zone_setting" "always_use_https" {
 # 保留 `medium` 的唯一含义是「没开 Under Attack 模式」——那才是想要的常态
 # （Under Attack 会给所有访客弹 Managed Challenge，API 流量会被打断）。
 resource "cloudflare_zone_setting" "security_level" {
-  zone_id    = data.cloudflare_zone.meirong.id
+  for_each = toset(local.zones)
+
+  zone_id    = data.cloudflare_zone.zones[each.key].id
   setting_id = "security_level"
   value      = "medium"
 }
@@ -44,28 +62,36 @@ resource "cloudflare_zone_setting" "security_level" {
 # Browser Integrity Check — block requests with missing/abnormal HTTP headers
 # (common in bots and automated scanners)
 resource "cloudflare_zone_setting" "browser_check" {
-  zone_id    = data.cloudflare_zone.meirong.id
+  for_each = toset(local.zones)
+
+  zone_id    = data.cloudflare_zone.zones[each.key].id
   setting_id = "browser_check"
   value      = "on"
 }
 
 # Email Obfuscation — hide email addresses from scrapers in HTML responses
 resource "cloudflare_zone_setting" "email_obfuscation" {
-  zone_id    = data.cloudflare_zone.meirong.id
+  for_each = toset(local.zones)
+
+  zone_id    = data.cloudflare_zone.zones[each.key].id
   setting_id = "email_obfuscation"
   value      = "on"
 }
 
 # Hotlink Protection — prevent other sites from linking to your resources
 resource "cloudflare_zone_setting" "hotlink_protection" {
-  zone_id    = data.cloudflare_zone.meirong.id
+  for_each = toset(local.zones)
+
+  zone_id    = data.cloudflare_zone.zones[each.key].id
   setting_id = "hotlink_protection"
   value      = "on"
 }
 
 # Opportunistic Encryption — serve HTTP sites over TLS when supported
 resource "cloudflare_zone_setting" "opportunistic_encryption" {
-  zone_id    = data.cloudflare_zone.meirong.id
+  for_each = toset(local.zones)
+
+  zone_id    = data.cloudflare_zone.zones[each.key].id
   setting_id = "opportunistic_encryption"
   value      = "on"
 }
@@ -88,9 +114,11 @@ resource "cloudflare_zone_setting" "opportunistic_encryption" {
 # ---------------------------------------------------------------------------
 
 resource "cloudflare_ruleset" "waf_custom_rules" {
-  zone_id     = data.cloudflare_zone.meirong.id
+  for_each = toset(local.zones)
+
+  zone_id     = data.cloudflare_zone.zones[each.key].id
   name        = "Custom WAF Rules"
-  description = "Custom WAF rules protecting meirong.dev services"
+  description = "Custom WAF rules protecting ${each.key} services"
   kind        = "zone"
   phase       = "http_request_firewall_custom"
 
@@ -154,9 +182,11 @@ resource "cloudflare_ruleset" "waf_custom_rules" {
 # ---------------------------------------------------------------------------
 
 resource "cloudflare_ruleset" "rate_limiting" {
-  zone_id     = data.cloudflare_zone.meirong.id
+  for_each = toset(local.zones)
+
+  zone_id     = data.cloudflare_zone.zones[each.key].id
   name        = "Rate Limiting Rules"
-  description = "Rate limiting rules for meirong.dev"
+  description = "Rate limiting rules for ${each.key}"
   kind        = "zone"
   phase       = "http_ratelimit"
 
@@ -213,7 +243,9 @@ resource "cloudflare_ruleset" "rate_limiting" {
 # To enable (Pro plan required), uncomment and add to this file:
 #
 # resource "cloudflare_ruleset" "managed_waf" {
-#   zone_id = data.cloudflare_zone.meirong.id
+#   for_each = toset(local.zones)
+#
+#   zone_id = data.cloudflare_zone.zones[each.key].id
 #   name    = "Managed WAF Rulesets"
 #   kind    = "zone"
 #   phase   = "http_request_firewall_managed"
@@ -235,3 +267,4 @@ resource "cloudflare_ruleset" "rate_limiting" {
 #     },
 #   ]
 # }
+
