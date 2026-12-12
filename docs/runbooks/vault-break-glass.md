@@ -10,7 +10,7 @@
 > **执行者**：只能是人。agent（任何执行端）不得发起，也不得为此读 unseal key 所在的文件或 Secret；
 > agent 的 token 过期不是触发条件，请用户自己 `just vault login`（[凭据地图](../reference/credentials.md)）。
 >
-> Last updated: 2026-12-09
+> Last updated: 2026-12-13
 > Status: 生效 SOP（⚠️ 尚未实际演练，演练记录见文末）
 
 日常不需要 root：人员走 `just vault login`（[identity.md](../reference/identity.md)），
@@ -23,7 +23,7 @@
 
 | 位置 | 说明 |
 |---|---|
-| `k8s/helm/values/vault-keys.json` | 本机文件（gitignored），可能是空的；`unseal_keys_b64[0]` |
+| `k8s/helm/vault-keys.json` | 本机文件（gitignored，`just vault-unseal` / `vault-backup-keys` 读写的就是它），可能是空的；`unseal_keys_b64[0]`。`values/` 下那个同名 0 字节文件是旧的，不用管 |
 | `vault/vault-backup-keys`（homelab Secret） | `vault-keys.json` 的完整副本（`just vault-backup-keys` 写入） |
 | `vault/vault-auto-unseal`（homelab Secret） | postStart 自动解封用的那份 |
 
@@ -64,11 +64,43 @@ vault token revoke -self && unset VAULT_TOKEN
 ## Vault 是封着的
 
 不属于 break-glass，但常和它一起出现：postStart 的自动解封没生效时，在 homelab 上手工解封
-（读 `k8s/helm/values/vault-keys.json`，本机那份是空的就先从 `vault-backup-keys` 恢复）：
+（读 `k8s/helm/vault-keys.json`，本机那份是空的就先从 `vault-backup-keys` 恢复）。key 经 stdin 进 pod，
+别改成 `kubectl exec … vault operator unseal <key>`：Tetragon 会把 argv 送进 Loki。
 
 ```bash
 cd k8s/helm && just vault-unseal
 ```
+
+## 轮换 unseal key（rekey）
+
+> **触发条件**：key 可能外泄（出现在日志、聊天记录、不该有它的机器上），或计划内轮换。
+> **成功判定**：脚本打印 `✅ 新 unseal key 已生效` 和 `✅ vault-0 挂载的 key 文件已是新值`；随后删 vault-0，
+> 约 30s 后 `vault status` 为 `Sealed false`（postStart 用新 key 自动解封）。
+> **回滚**：脚本自带。新 key 要经校验才生效，校验完成前旧 key 一直有效；这之前任何一步失败，EXIT trap 都会把两处
+> Secret 与本机文件还原成旧 key 并取消这一轮。
+> **执行者**：同上，只能是人（脚本要读 unseal key 所在的 Secret）。
+
+```bash
+just vault login                         # vault-admin；Vault 2.x 的 rekey 端点不带 token 一律 403
+cd k8s/helm && just vault-rekey
+kubectl --context k3s-homelab -n vault delete pod vault-0
+# 约 30s 后，Sealed 应为 false
+kubectl --context k3s-homelab -n vault exec vault-0 -c vault -- vault status | grep Sealed
+```
+
+脚本（`scripts/vault-rekey.sh`，文件头有完整说明）做的事：
+
+- 前置检查：运行中的 vault-0 已是经文件解封的 postStart（不是就先 `just deploy-vault` 再删 pod，否则下次重启会把新 key
+  写进 argv）、Vault 已解封、token 有效、没有进行中的 rekey、两处 Secret 与本机文件里的 key 一致。
+- 经 `kubectl port-forward` 直连 vault-0，不走 `vault.meirong.dev`：那条路经 Cloudflare，TLS 在边缘终止。
+- `require_verification`：新 key 先写进 `vault-auto-unseal`、`vault-backup-keys` 和本机文件，再拿从 Secret 读回的那份去
+  `/sys/rekey/verify`，通过后才生效。旧 key 在落盘前另存一份到仓库外的临时文件（0600），成功或还原后删除；
+  只有校验结果不明时才保留，脚本会说明怎么判断哪把有效。
+- key 与 token 全程不进任何进程的 argv（token 经 curl `--variable`，key 经环境变量、stdin、`--from-file=…=/dev/stdin`）。
+- ☠️ Vault 2.x 取消 rekey **必须带 nonce**：`vault operator rekey -cancel -nonce=<nonce>`。不带回 400，那一轮原样挂着。
+- 2026-12-13 在本地 `hashicorp/vault:2.0.2` + kubectl 替身上端到端测过 20 项：正常轮换、写 Secret 时注入失败后还原、
+  还原后再轮换、旧 postStart 时拒绝执行；采样 argv 约 7000 行，没出现过 key 或 token。
+- 别处若还有离线副本（密码管理器等），一并换掉。
 
 ## 演练记录
 

@@ -379,13 +379,20 @@ vault-init:
     kubectl --context {{ctx}} exec vault-0 -n {{vault_ns}} -- vault operator init -key-shares=1 -key-threshold=1 -format=json > vault-keys.json
     @echo "✅ Vault initialized. Keys saved to vault-keys.json (DO NOT COMMIT THIS FILE)"
 
+# key 经 stdin 以 JSON 交给 pod 里的 `vault write sys/unseal -`，两端都不进 argv（Tetragon 会把 argv 送进 Loki）
 # 解锁 Vault (基于 vault-keys.json)
 vault-unseal:
     #!/usr/bin/env bash
     set -euo pipefail
-    key=$(jq -r ".unseal_keys_b64[0]" vault-keys.json)
-    kubectl --context {{ctx}} exec vault-0 -n {{vault_ns}} -- vault operator unseal $key
+    jq -ce '{key: .unseal_keys_b64[0]}' vault-keys.json \
+        | kubectl --context {{ctx}} exec -i vault-0 -n {{vault_ns}} -c vault -- vault write sys/unseal - >/dev/null
+    kubectl --context {{ctx}} exec vault-0 -n {{vault_ns}} -c vault -- vault status >/dev/null \
+        || { echo "❌ 仍是 sealed：vault-keys.json 里的 key 不对？" >&2; exit 1; }
     echo "✅ Vault unsealed."
+
+# 轮换 unseal key（带校验，失败自动还原；只能由人执行，见 vault-break-glass.md）
+vault-rekey:
+    bash ../../scripts/vault-rekey.sh {{ctx}} {{vault_ns}} vault-keys.json
 
 # 部署 External Secrets Operator
 deploy-eso:
@@ -407,9 +414,10 @@ setup-vault-eso:
 vault-backup-keys:
     #!/usr/bin/env bash
     set -euo pipefail
+    # 从文件读，不用 --from-literal="$(cat …)"：那样整份 key 和 root token 都在 kubectl 的 argv 里
     kubectl --context {{ctx}} create secret generic vault-backup-keys \
         --namespace {{vault_ns}} \
-        --from-literal=vault-keys.json="$(cat vault-keys.json)" \
+        --from-file=vault-keys.json=vault-keys.json \
         --dry-run=client -o yaml | kubectl --context {{ctx}} apply -f -
     echo "✅ vault-keys.json backed up to K8s secret vault/vault-backup-keys"
 
@@ -507,8 +515,8 @@ vault-setup-auto-unseal:
     UNSEAL_KEY=$(kubectl --context {{ctx}} get secret vault-backup-keys -n {{vault_ns}} \
         -o jsonpath='{.data.vault-keys\.json}' | base64 -d | \
         python3 -c "import json,sys; print(json.load(sys.stdin)['unseal_keys_b64'][0])")
-    kubectl --context {{ctx}} create secret generic vault-auto-unseal -n {{vault_ns}} \
-        --from-literal=unseal-key="$UNSEAL_KEY" --dry-run=client -o yaml | kubectl --context {{ctx}} apply -f -
+    printf '%s' "$UNSEAL_KEY" | kubectl --context {{ctx}} create secret generic vault-auto-unseal -n {{vault_ns}} \
+        --from-file=unseal-key=/dev/stdin --dry-run=client -o yaml | kubectl --context {{ctx}} apply -f -
     echo "⏳ Upgrading Vault Helm chart with auto-unseal postStart hook..."
     helm upgrade vault hashicorp/vault -n {{vault_ns}} --kube-context {{ctx}} --version {{vault_version}} -f values/vault.yaml
     echo "✅ Vault auto-unseal configured. Next restart will unseal automatically."

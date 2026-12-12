@@ -64,7 +64,8 @@ spec:
             summary: "Vault is sealed — ESO cannot sync secrets"
             description: |
               Vault has been sealed for 1+ minute. All ExternalSecrets will fail until unsealed.
-              Run: `just vault-unseal` (from k8s/helm/) or `kubectl exec -n vault vault-0 -- vault operator unseal $key`
+              Run: `just vault-unseal` (from k8s/helm/). Don't pass the key as a command-line argument
+              (e.g. `vault operator unseal <key>` via kubectl exec): Tetragon ships argv to Loki.
 
         - alert: VaultUnreachable
           expr: up{job=~".*vault.*"} == 0

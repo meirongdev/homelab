@@ -76,6 +76,9 @@ tetragon:
   #   ⑥ `token:`：为 ⑤ 查 Loki 时顺带查到，夜备每晚 `curl -H "X-Vault-Token: …"`，把那把
   #      period 720h、每晚自续期的备份 token 写了进来（7 天 28 行）。所有 `…Token:` 请求头
   #      一起盖住，误伤的只会是 `seed-token: kept` 这类提示文字。
+  #   ⑦ unseal key：`vault operator unseal|rekey|generate-root` 跳过 `-xxx` 选项后的第一个位置参数。
+  #      仓库里的解封 / rekey 都经文件或 stdin 传 key（values/vault.yaml 的 postStart、
+  #      `just vault-unseal`、scripts/vault-rekey.sh），这条防手敲的命令。
   # ⚠️ 只是兜底：带空格且加引号的口令只能打掉一半，密钥别放进 argv 才是正解。
   # ⚠️ 2026-11-24 起 oracle 的 argv 也进 Loki（此前 oracle 只有 Falco，argv 只在 /proc 可见）。
   redactionFilters: |-
@@ -85,6 +88,7 @@ tetragon:
     {"redact": ["://[^:/\\s@]+:([^@/\\s]+)@"]}
     {"redact": ["(?:^|\\s)\"?--?token(?:\\s+|=)\"?([^\\s\"]+)"]}
     {"redact": ["(?i)token:\\s*([^\\s\"]+)"]}
+    {"redact": ["operator (?:unseal|rekey|generate-root)(?:\\s+-\\S+)*\\s+\"?([^\\s\"-][^\\s\"]*)"]}
   # Prometheus 指标（:2112）。怎么被抓走各集群不同（homelab 用 ServiceMonitor，oracle 由 OTel 抓），
   # 见各集群文件。
   prometheus:

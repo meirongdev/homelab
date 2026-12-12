@@ -83,7 +83,9 @@ server:
         [ "$rc" -eq 2 ] && break    # initialized + sealed → unseal below
         sleep 2                     # rc=1 etc → not ready yet, keep waiting
       done
-      vault operator unseal "$(cat /vault/userconfig/vault-auto-unseal/unseal-key)" >/dev/null 2>&1 || true
+      # key 用 @文件 交给 vault 进程自己读，不进 argv（Tetragon 会把 argv 送进 Loki）。
+      # 别改回「cat 出 key 再当参数传给 unseal 子命令」的写法：那样 key 就是命令行参数。
+      vault write sys/unseal key=@/vault/userconfig/vault-auto-unseal/unseal-key >/dev/null 2>&1 || true
       exit 0
 
   extraVolumes:
