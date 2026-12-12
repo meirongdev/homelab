@@ -164,6 +164,11 @@ data:
           #   · rsshub-browserless：node `./build/index.js` 用 `sh -c "cat /proc/stat … | grep cpu"` 取 CPU 负载。
           #   · rsshub：容器入口经 npm 起 `dash -c "cross-env NODE_ENV=production … node dist/index.mjs"`。
           #   后两类在 Tetragon 启动时会给存量进程补发 exec 事件（flags=procFS），所以每次 agent 或容器重启都会再来。
+          #   · HashiCorp 镜像（vault-0）：入口脚本的 shebang 是 `#!/usr/bin/dumb-init /bin/sh`，Tetragon 把 dumb-init
+          #     记成脚本本身（parent=docker-entrypoint.sh，参数 `/bin/sh /usr/local/bin/docker-entrypoint.sh …`），
+          #     它再拉起 `/bin/sh` 跑同一个脚本，每次容器启动一条（7 天里 12-07、12-12 两次 pve 重启各一条，后者响了）。
+          #     只放行「父进程是该脚本、父参数是 shebang 形态、子进程跑的也是该脚本」三者同时成立，三个正则都从
+          #     路径开头写起。回放 7 天只少了这两条。
           # 基线：homelab 用完整管道回放 7 天，**只命中 11-20 两次策略测试的 tp-exp pod**（python3 → sh），这正好
           # 是正向对照；分别去掉 Prisma / supervisord 两条放行，对应的 12 / 2 条合法事件会冒出来。
           # ☠️ oracle 的基线截至 11-24 只有上线后的一小时：每天/每小时才跑一次的合法 shell 还可能冒出来，
@@ -184,6 +189,7 @@ data:
                   | (parent!~".*/s6-supervise" or args!~"\\./run( .*)?")
                   | (pargs!~"\\./build/index\\.js" or args!~".*cat /proc/stat 2>/dev/null [|] grep cpu.*")
                   | (parent!~".*/node" or args!~".*cross-env NODE_ENV=production .*node dist/index[.]mjs.*")
+                  | (parent!~"/usr/local/bin/docker-entrypoint\\.sh" or pargs!~"/bin/sh /usr/local/bin/docker-entrypoint\\.sh( .*)?" or args!~"/usr/local/bin/docker-entrypoint\\.sh( .*)?")
                   [5m]
                 )
               ) > 0
