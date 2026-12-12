@@ -45,6 +45,24 @@ spec:
             description: |
               The Proxmox host hosting the homelab K3s VM has been down for 2+ minutes.
               The entire homelab cluster may be inaccessible.
+
+        # pve 唯一的上行是 USB 网卡（RTL8153），2026-12-12 卡在 USB 协议错误（Tx status -71）14 分钟、
+        # 不掉线也不重新枚举。看门狗（proxmox/ansible/playbooks/pve-network.yaml 第 3 节）会 USB 复位它；
+        # 复位本身不该是常态，这条让「自愈过」可见。按时间戳判断而不是 increase(resets_total)：
+        # 计数器在 /run 里、开机归零，Prometheus 错过 0→1 那一跳时 increase 会是 0。
+        # 网卡卡死期间 Alertmanager 自己也出不了网（它在 pve 上的 VM 里），所以这条总是在恢复之后才发出。
+        - alert: PveUplinkWatchdogReset
+          expr: pve_uplink_watchdog_last_reset_timestamp_seconds > time() - 3600
+          labels:
+            severity: warning
+            component: infrastructure
+          annotations:
+            summary: "pve 的 USB 上行网卡卡死过，看门狗做了 USB 复位（{{ $labels.interface }}）"
+            description: |
+              最近一小时内看门狗判定「网关连续约 2 分钟不通 + 内核在报 r8152 USB 错误」并复位了网卡。
+              复位次数见 pve_uplink_watchdog_resets_total（开机归零）。查经过：
+              `ssh root@192.168.50.4 journalctl -u 'pve-uplink-watchdog@*' -k --since -2h | grep -E 'watchdog|r8152'`。
+              一周内反复出现就该换口或换网卡（docs/records/2026-12-12-pve-usb-nic-tx-eproto.md）。
         # zpool/SMART health alerts live in storage-alerts.yaml (storage-health-alerts):
         # SmartHealthFailed / ZpoolNotOnline / media-error, NVMe-wear and scrub-overdue
         # rules against the metric names the exporters actually emit

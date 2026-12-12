@@ -1,6 +1,6 @@
 # Homelab 宿主机功耗与散热 (Homelab Host Power & Thermal)
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-13
 > Status: 生效事实
 > Scope: homelab 的物理宿主（Proxmox `pve`，Ryzen 5600H 笔记本）。homelab 温度/功耗/内存容量约束的
 > **唯一真相源**，AGENTS/ARCHITECTURE/security 里的硬约束从这里引用，别在别处再写一份数字。
@@ -13,6 +13,9 @@
   ifupdown2 只在开机那一刻配 bridge-ports，网卡晚到或运行中重新枚举都会让整机离网，靠
   `pve-uplink-attach@<网卡>.service` 在网卡每次出现时挂回网桥（`cd proxmox/ansible && just pve-network`，
   [事故记录](../records/2026-12-07-pve-usb-uplink-late-enumeration.md)）。它的 USB autosuspend 由 `just power-tune-pve1` 关掉。
+  运行中还可能卡在 USB 协议错误（`r8152 … Tx status -71`）、不掉线也不重新枚举：`pve-uplink-watchdog@<网卡>.timer`
+  在网关连续约 2 分钟不通且内核报这类错误时做 USB 复位（同一个 playbook），复位过就响 `PveUplinkWatchdogReset`
+  （[事故记录](../records/2026-12-12-pve-usb-nic-tx-eproto.md)）。
 - **风扇由 BIOS/EC 控制，不暴露给 OS**（hwmon 只有 `ADP0 / BAT0 / nvme / k10temp / amdgpu`），
   软件层改不了风冷曲线。
 - 环境：新加坡，室温 ~30°C。

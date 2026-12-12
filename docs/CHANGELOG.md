@@ -223,6 +223,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-09 | **SearXNG 换引擎：关 duckduckgo、开 mojeek**：duckduckgo 在家宽出口上一律 CAPTCHA 且不触发暂停，只剩 google cse 出结果、再被拦就静默 0 条。brave（URL 是没有主机名的跳转链接）、bing（0 条）、startpage（CAPTCHA）实测不可用，不开 ([services.md](reference/services.md#searxng--仅集群内无认证)) |
 | 2026-12-10 | **Cloudflare 的 zone 列表抽成 `cloudflare/zones.yaml`**：两个 terraform root 共读，隧道每个 zone 一条 `*.<zone>`，`waf.tf` 的 zone 设置与 ruleset 每个 zone 一套。state 经 moved 块搬到 `["meirong.dev"]`，apply 无资源变动 ([新增顶级域名](reference/networking-ingress.md#新增顶级域名cloudflare-zone)) |
 | 2026-12-10 | **新检查 V5**：`cloudflare/zones.yaml` 的 zone 列表必须等于两个 external-dns 的 `domainFilters`，漏改哪边都是静默失效（建不出记录，或记录指向没有通配路由、没有 WAF 的 zone）。预防性规则，不是事故反推 ([规则](reference/manifest-safety-checks.md#v5cloudflarezonesyaml-的-zone-列表必须与每个-external-dns-的-domainfilters-相同)) |
+| 2026-12-12 | **pve 的 USB 上行网卡卡死 14 分钟**：r8152 持续 `Tx status -71`，不掉线也不重新枚举，人工重启才恢复。`pve-network.yaml` 加看门狗（网关不通且内核报 r8152 错误时 USB 复位，不重启宿主）和告警 `PveUplinkWatchdogReset`（[记录](records/2026-12-12-pve-usb-nic-tx-eproto.md)） |
 | 2026-12-13 | **Vault 解封与 rekey 的 key 不再进命令行参数**：postStart 改 `vault write sys/unseal key=@文件`，`just vault-unseal` 经 stdin，两个建 Secret 的配方改 `--from-file`；新增 `just vault-rekey`（带校验、失败自动还原）；Tetragon 加第 7 条脱敏 |
 | 2026-12-13 | **`TetragonAppSpawnedShell` 放行 vault-0 入口链**：HashiCorp 镜像入口脚本的 shebang 是 dumb-init，每次容器启动报一条（12-07、12-12 两次 pve 重启各一条）。三个条件同时匹配才放行，7 天回放只少这两条 |
 

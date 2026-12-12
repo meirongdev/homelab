@@ -17,8 +17,17 @@
 #    ☠️ 别改成 ifup/ifreload:vmbr0 的 10.10.10.1 地址和 MASQUERADE 规则是 post-up 钩子
 #    加的,重跑会重复追加 iptables 规则。
 #    网卡名与网桥都从 /etc/network/interfaces 现读,换网卡后改那里再重跑本 playbook 即可。
+#
+# 3. USB 上行网卡卡死时自动 USB 复位(看门狗)
+#    2026-12-12 23:28 起网卡持续报 `r8152 … Tx status -71`(USB 协议错误),包发不出去,
+#    但网卡既没掉线也没重新枚举,第 2 条的单元不会触发;宿主开着却离网 14 分钟,人工重启才恢复。
+#    做法:pve-uplink-watchdog@<网卡>.timer 每 30s 查一次,「网关连续约 2 分钟 ping 不通」且
+#    「最近 5 分钟内核在报这块网卡的 r8152 错误」同时成立才动手:先 usbreset(端口复位),
+#    20s 后仍不通再 deauthorize/authorize(逻辑拔插、重新枚举,由第 2 条挂回网桥)。
+#    两次动作至少隔 10 分钟,不重启宿主。只有网关不通而内核没报错(路由器重启、网线拔了)不动网卡。
+#    动作写进 node_exporter 的 textfile(pve_uplink_watchdog_*),告警 PveUplinkWatchdogReset。
 
-- name: pve-1 host network (/etc/hosts node IP + USB uplink auto re-attach)
+- name: pve-1 host network (/etc/hosts node IP + USB uplink auto re-attach + watchdog)
   hosts: pve-1
   gather_facts: false
   vars:
@@ -99,6 +108,129 @@
       # --check 首跑时单元文件还没落盘，systemd 找不到它
       when: not (ansible_check_mode and attach_unit.changed)
 
+    # ── 3. 上行网卡卡死看门狗 ──
+    - name: Install watchdog script
+      copy:
+        dest: /usr/local/sbin/pve-uplink-watchdog
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # USB 上行网卡卡死(USB 协议错误、不掉线也不重新枚举)时做 USB 复位。
+          # 由 pve-uplink-watchdog@<网卡>.timer 每 30s 调用;proxmox/ansible/playbooks/pve-network.yaml 管理,别手改。
+          # 两条同时成立才动手:网关连续 FAILS 次不通 + 最近 5 分钟内核在报这块网卡的 r8152 错误。
+          # 测试用的环境变量:DRY_RUN=1 只打印不动手;GW / FAILS / MIN_INTERVAL / JOURNAL_ARGS / STATE_DIR / PROM 可覆盖。
+          set -u
+          IF="$1"
+          STATE=${STATE_DIR:-/run/pve-uplink-watchdog}
+          FAILS=${FAILS:-4}
+          MIN_INTERVAL=${MIN_INTERVAL:-600}
+          JOURNAL_ARGS=${JOURNAL_ARGS:---since=-5min}
+          PROM=${PROM:-/var/lib/node_exporter/textfile/pve_uplink_watchdog.prom}
+          BR=$(awk -v i="$IF" '$1=="iface"{cur=$2} $1=="bridge-ports"{for(k=2;k<=NF;k++) if($k==i) print cur}' /etc/network/interfaces | head -n1)
+          GW=${GW:-$(awk -v br="$BR" '$1=="iface"{cur=$2} cur==br && $1=="gateway"{print $2; exit}' /etc/network/interfaces)}
+          # 行首 <N> 是 journald 优先级:单元设了 LogLevelMax=notice,平安无事的那些轮次不写日志
+          note() { echo "<5>$IF: $*"; }
+          warn() { echo "<4>$IF: $*"; }
+          num() { cat "$STATE/$1" 2>/dev/null || echo 0; }
+          metrics() {  # metrics <网关通=1/0> <连续失败次数>
+            [ -d "$(dirname "$PROM")" ] || return 0
+            {
+              echo "# HELP pve_uplink_watchdog_gateway_up Whether the uplink gateway answered ping on the last check."
+              echo "# TYPE pve_uplink_watchdog_gateway_up gauge"
+              echo "pve_uplink_watchdog_gateway_up{interface=\"$IF\"} $1"
+              echo "# HELP pve_uplink_watchdog_consecutive_failures Consecutive failed gateway checks."
+              echo "# TYPE pve_uplink_watchdog_consecutive_failures gauge"
+              echo "pve_uplink_watchdog_consecutive_failures{interface=\"$IF\"} $2"
+              echo "# HELP pve_uplink_watchdog_resets_total USB resets done by the watchdog since boot."
+              echo "# TYPE pve_uplink_watchdog_resets_total counter"
+              echo "pve_uplink_watchdog_resets_total{interface=\"$IF\"} $(num resets)"
+              echo "# HELP pve_uplink_watchdog_last_reset_timestamp_seconds Unix time of the last USB reset (0 = none since boot)."
+              echo "# TYPE pve_uplink_watchdog_last_reset_timestamp_seconds gauge"
+              echo "pve_uplink_watchdog_last_reset_timestamp_seconds{interface=\"$IF\"} $(num last_reset)"
+            } > "$PROM.tmp" && mv "$PROM.tmp" "$PROM"
+          }
+          gw_ok() { ping -c 2 -W 2 -q "$GW" >/dev/null 2>&1; }
+          recovered() { note "$1"; rm -f "$STATE/fails"; metrics 1 0; exit 0; }
+
+          mkdir -p "$STATE"
+          [ -n "$GW" ] || { warn "no gateway for bridge '$BR' in /etc/network/interfaces"; exit 1; }
+          if [ ! -e "/sys/class/net/$IF" ]; then
+            note "not present; nothing to reset (re-appearance is handled by pve-uplink-attach@)"
+            metrics 0 "$(num fails)"; exit 0
+          fi
+          if gw_ok; then
+            [ "$(num fails)" = 0 ] || note "gateway $GW reachable again"
+            rm -f "$STATE/fails"; metrics 1 0; exit 0
+          fi
+          n=$(( $(num fails) + 1 )); echo "$n" > "$STATE/fails"; metrics 0 "$n"
+          if [ "$n" -lt "$FAILS" ]; then note "gateway $GW unreachable ($n/$FAILS)"; exit 0; fi
+          # shellcheck disable=SC2086  # JOURNAL_ARGS 故意按空格拆成多个参数
+          if ! journalctl -k -o cat --no-pager $JOURNAL_ARGS | grep -Eq "r8152 [^ ]+ $IF: .*(status -[0-9]+|[Tt]imeout)"; then
+            note "gateway $GW unreachable for $n checks, but no r8152 errors in the kernel log: not touching the NIC"
+            exit 0
+          fi
+          now=$(date +%s)
+          if [ $((now - $(num last_reset))) -lt "$MIN_INTERVAL" ]; then
+            note "last USB reset $((now - $(num last_reset)))s ago (< ${MIN_INTERVAL}s): waiting"; exit 0
+          fi
+          UDEV=$(readlink -f "/sys/class/net/$IF/device/..")          # USB 设备目录,如 …/usb2/2-1
+          DEV=$(basename "$UDEV")
+          BUSDEV=$(printf '%03d/%03d' "$(cat "$UDEV/busnum")" "$(cat "$UDEV/devnum")")
+          warn "gateway $GW unreachable for $n checks and r8152 reports USB errors: usbreset $BUSDEV ($DEV)"
+          if [ "${DRY_RUN:-0}" = 1 ]; then note "DRY_RUN: stop here"; exit 0; fi
+          echo "$now" > "$STATE/last_reset"; echo $(( $(num resets) + 1 )) > "$STATE/resets"
+          usbreset "$BUSDEV" || warn "usbreset failed (rc=$?)"
+          sleep 20
+          gw_ok && recovered "recovered after usbreset"
+          warn "still unreachable: re-enumerating $DEV (authorized 0 → 1)"
+          echo 0 > "/sys/bus/usb/devices/$DEV/authorized"; sleep 2
+          echo 1 > "/sys/bus/usb/devices/$DEV/authorized"; sleep 25
+          gw_ok && recovered "recovered after re-enumeration"
+          warn "still unreachable after usbreset + re-enumeration: needs hands (replug the adapter or reboot)"
+          metrics 0 "$n"; exit 1
+
+    - name: Install watchdog template units
+      copy:
+        dest: "/etc/systemd/system/pve-uplink-watchdog@.{{ item.ext }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - ext: service
+          content: |
+            [Unit]
+            Description=Uplink watchdog for %I (USB reset when the USB NIC wedges)
+            After=network-online.target pve-uplink-attach@%i.service
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/pve-uplink-watchdog %I
+            TimeoutStartSec=120
+            # 每 30s 一轮，systemd 自己的 Starting/Finished（info）不进日志；脚本的事件是 notice/warning
+            LogLevelMax=notice
+        - ext: timer
+          content: |
+            [Unit]
+            Description=Check uplink %I every 30s
+
+            [Timer]
+            OnBootSec=2min
+            OnUnitInactiveSec=30s
+            AccuracySec=5s
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.ext }}"
+      register: watchdog_units
+
+    - name: Enable and start the watchdog timer for the current uplink
+      systemd:
+        name: "pve-uplink-watchdog@{{ uplink_if.stdout | trim }}.timer"
+        enabled: true
+        state: started
+        daemon_reload: "{{ watchdog_units.changed }}"
+      when: not (ansible_check_mode and watchdog_units.changed)
+
     # ── 验证 ──
     - name: Verify
       shell: |
@@ -108,6 +240,8 @@
         echo "uplink: $IF bridge=$(basename "$(readlink /sys/class/net/$IF/master)")"  # terminology-ok: sysfs 的网桥上级链接
         echo "unit: $(systemctl is-enabled pve-uplink-attach@$IF.service) / $(systemctl is-active pve-uplink-attach@$IF.service)"
         ls /etc/systemd/system/sys-subsystem-net-devices-$IF.device.wants/
+        echo "watchdog timer: $(systemctl is-enabled pve-uplink-watchdog@$IF.timer) / $(systemctl is-active pve-uplink-watchdog@$IF.timer)"
+        grep -h '^pve_uplink_watchdog_gateway_up' /var/lib/node_exporter/textfile/pve_uplink_watchdog.prom 2>/dev/null || echo "metrics: not written yet (first run is 2 min after boot / 30s after start)"
       register: verify
       changed_when: false
 

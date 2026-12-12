@@ -4,6 +4,7 @@
 
 | 日期 | 记录 | 内容 |
 |------|------|------|
+| 2026-12-12 | [pve-usb-nic-tx-eproto](2026-12-12-pve-usb-nic-tx-eproto.md) | pve 的 USB 上行网卡持续 `Tx status -71`（USB 协议错误）14 分钟，不掉线也不重新枚举，12-07 的挂网桥单元不触发，人工重启才恢复。加看门狗：网关不通且内核报 r8152 错误时 USB 复位 |
 | 2026-12-07 | [pve-usb-uplink-late-enumeration](2026-12-07-pve-usb-uplink-late-enumeration.md) | pve 换硅脂后开机，USB 上行网卡晚到约 90s，ifupdown2 只在开机那刻配 bridge-ports，宿主开着却 20 分钟不在网上。加单元让网卡出现即挂回 vmbr0；控制台的 `.3` 是 `/etc/hosts` 残留 |
 | 2026-12-04 | [oracle-firewalld-boot-ordering-cycle](2026-12-04-oracle-firewalld-boot-ordering-cycle.md) | oracle 的 firewalld 停了 10 天：Ubuntu 上它和 cloud-init 网络阶段必然成开机依赖环，systemd 每次开机随机删一个，11-24 删了它。☠️ `verify-node` 的 direct=0 检查在 firewalld 不在时照样报绿；已停用 cloud-init 并补检查 |
 | 2026-12-02 | [vault-dynamic-creds-revoked-by-token-ttl](2026-12-02-vault-dynamic-creds-revoked-by-token-ttl.md) | 刚切到 Vault 动态凭据的应用逐个在 10 分钟后掉线（最长约 25 分钟）：租约挂在领它的 token 上，登录 role 的 token_ttl 写了 600。☠️ 逐项验收都做在那 10 分钟里，全部是假绿 |
