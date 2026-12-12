@@ -1,6 +1,6 @@
 # Homelab Roadmap
 
-> Last updated: 2026-12-09
+> Last updated: 2026-12-12
 > 本文只回答两件事：**还剩什么没做**，和**为什么不做**。做过什么在
 > [CHANGELOG.md](CHANGELOG.md)（2026-09-02 拆出，原因见那里）。
 > **实施细节不写在这里**：每条压到一句话，展开看链接指向的 `reference/`（事实）、
@@ -120,6 +120,7 @@
 | [OMLX 四个语音模型不采纳](decisions/omlx-speech-model-selection.md) | ADR 文末条件 | 未满足 | ✅ 结论有效 |
 | [自研应用不打 chart](decisions/no-helm-chart-for-in-house-apps.md) | ADR 文末四条，满足任一 | 未满足 | ✅ 结论有效 |
 | [ArgoCD project 按集群拆](decisions/argocd-project-per-cluster.md) | 要消费 orphanedResources 告警，或第三个集群入编 | 未满足 | ✅ 结论有效 |
+| [跨集群高可用默认不做](decisions/multicloud-service-ha.md) | ADR 文末三条，满足其一 | 未满足 | ✅ 结论有效 |
 
 ---
 

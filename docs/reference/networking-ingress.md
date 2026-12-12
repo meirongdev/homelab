@@ -1,6 +1,6 @@
 # Networking & Ingress — 入口链路与 DNS 自动化
 
-> Last updated: 2026-12-10
+> Last updated: 2026-12-12
 > Status: 生效事实
 >
 > 南北向入口（Cloudflare → Cilium Gateway）与 DNS 自动化（external-dns）。
@@ -80,6 +80,9 @@ Security List 另有 3 条管理入站，见 [security.md §2](security.md)（WA
   Gateway 上的 `external-dns.alpha.kubernetes.io/target` 注解指向各自 tunnel CNAME（NodePort Gateway
   没有可读的 LB 地址）。
 - ⚠️ **`upsert-only` 意味着删 HTTPRoute 不删 DNS 记录**，退役服务要手工清 CNAME + ownership TXT。
+- ⚠️ **同一主机名只在一个集群写 HTTPRoute**：两个实例共存的前提是主机名不重叠。重叠时先建记录的实例占住它，
+  另一个不改别人名下的记录，DNS 也就不会随故障切到另一边（按 TXT registry 语义推断，未实测）。
+  跨集群高可用怎么做见 [multicloud-service-ha](../decisions/multicloud-service-ha.md)。
 - **Cloudflare token**：两集群共用同一把 Zone 级 API Token（Vault `secret/homelab/external-dns` → ESO）。
   ⚠️ `cloudflare/terraform/` 的有效 token 在 gitignored 的 `.env`，由 justfile（`set dotenv-load`）经
   `-var` 注入，必须 `cd cloudflare/terraform && just plan`/`just apply`；裸跑 `terraform plan` 读到
