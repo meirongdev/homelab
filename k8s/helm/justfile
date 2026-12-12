@@ -414,11 +414,12 @@ setup-vault-eso:
 vault-backup-keys:
     #!/usr/bin/env bash
     set -euo pipefail
-    # 从文件读，不用 --from-literal="$(cat …)"：那样整份 key 和 root token 都在 kubectl 的 argv 里
+    # 从文件读，不用 --from-literal="$(cat …)"：那样整份 key 和 root token 都在 kubectl 的 argv 里。
+    # 写 Secret 一律 server-side apply：客户端 apply 会把整份 data 另存进 last-applied-configuration 注解
     kubectl --context {{ctx}} create secret generic vault-backup-keys \
         --namespace {{vault_ns}} \
         --from-file=vault-keys.json=vault-keys.json \
-        --dry-run=client -o yaml | kubectl --context {{ctx}} apply -f -
+        --dry-run=client -o yaml | kubectl --context {{ctx}} apply --server-side --force-conflicts -f -
     echo "✅ vault-keys.json backed up to K8s secret vault/vault-backup-keys"
 
 # ⬇️ ArgoCD GitOps ⬇️
@@ -516,7 +517,8 @@ vault-setup-auto-unseal:
         -o jsonpath='{.data.vault-keys\.json}' | base64 -d | \
         python3 -c "import json,sys; print(json.load(sys.stdin)['unseal_keys_b64'][0])")
     printf '%s' "$UNSEAL_KEY" | kubectl --context {{ctx}} create secret generic vault-auto-unseal -n {{vault_ns}} \
-        --from-file=unseal-key=/dev/stdin --dry-run=client -o yaml | kubectl --context {{ctx}} apply -f -
+        --from-file=unseal-key=/dev/stdin --dry-run=client -o yaml \
+        | kubectl --context {{ctx}} apply --server-side --force-conflicts -f -
     echo "⏳ Upgrading Vault Helm chart with auto-unseal postStart hook..."
     helm upgrade vault hashicorp/vault -n {{vault_ns}} --kube-context {{ctx}} --version {{vault_version}} -f values/vault.yaml
     echo "✅ Vault auto-unseal configured. Next restart will unseal automatically."

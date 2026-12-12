@@ -46,7 +46,11 @@ api() {  # api METHOD PATH [curl 参数…]；请求体用 --data @- 从 stdin �
 }
 secret_get() { k get secret "$1" -o jsonpath="{.data.${2//./\\.}}" | base64 -d; }
 secret_put() {  # secret_put 名字 键 ← stdin
-  k create secret generic "$1" --from-file="$2"=/dev/stdin --dry-run=client -o yaml | k apply -f - >/dev/null
+  # 用 server-side apply：客户端 apply 会把整份 data 另存进 last-applied-configuration 注解（key 多一份副本，
+  # 只读元数据的地方也看得到）。注解已在时 SSA 也会照样更新它，所以先删（不存在时 annotate 也返回 0）。
+  k annotate secret "$1" kubectl.kubernetes.io/last-applied-configuration- >/dev/null
+  k create secret generic "$1" --from-file="$2"=/dev/stdin --dry-run=client -o yaml \
+    | k apply --server-side --force-conflicts -f - >/dev/null
 }
 
 PHASE=pre PF="" OLD_B64="" OLD_JSON="" LOCAL="" STASH="" NONCE=""

@@ -97,6 +97,8 @@ kubectl --context k3s-homelab -n vault exec vault-0 -c vault -- vault status | g
   `/sys/rekey/verify`，通过后才生效。旧 key 在落盘前另存一份到仓库外的临时文件（0600），成功或还原后删除；
   只有校验结果不明时才保留，脚本会说明怎么判断哪把有效。
 - key 与 token 全程不进任何进程的 argv（token 经 curl `--variable`，key 经环境变量、stdin、`--from-file=…=/dev/stdin`）。
+- 写 Secret 用 `kubectl apply --server-side`，写前先删 `last-applied-configuration` 注解：客户端 `kubectl apply`
+  会把整份 data 另存进这个注解。`just vault-backup-keys`、`just vault-setup-auto-unseal` 同样用 server-side apply。
 - ☠️ Vault 2.x 取消 rekey **必须带 nonce**：`vault operator rekey -cancel -nonce=<nonce>`。不带回 400，那一轮原样挂着。
 - 2026-12-13 在本地 `hashicorp/vault:2.0.2` + kubectl 替身上端到端测过 20 项：正常轮换、写 Secret 时注入失败后还原、
   还原后再轮换、旧 postStart 时拒绝执行；采样 argv 约 7000 行，没出现过 key 或 token。
