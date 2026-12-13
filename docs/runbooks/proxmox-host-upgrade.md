@@ -184,11 +184,14 @@ apt-get full-upgrade
 过程中若提示配置文件冲突，`/etc/` 下的本地改动一律**保留现有版本**（默认选项 `N`），
 事后再逐个比对。
 
-☠️ **升级后不要跑 `apt autoremove`**：它会把旧的 `proxmox-kernel-6.14` 一并清掉，
-而那正是 §6 回滚要引导的内核。等新内核**稳定跑过几天**再清理：
+☠️ **升级后不要跑 `apt autoremove`**：它会把旧系列的内核一并清掉，
+而那正是 §6 回滚要引导的内核。例行补丁的 `install-updates` 不会误伤它：只删 Proxmox 保留名单之外的内核，
+名单里有上一个系列的最新一个（见 [os-patching.md](os-patching.md) §5）。新系列**稳定跑过几天**后，
+要彻底退掉旧系列就手工删：
 
 ```bash
-dpkg -l | grep proxmox-kernel      # 确认新旧系列并存后再谈清理
+dpkg -l | grep proxmox-kernel                                        # 先看清新旧系列各剩哪几个
+apt-get -s purge proxmox-kernel-<旧系列> proxmox-kernel-<旧系列>.<版本>-pve-signed   # 模拟里只该有内核包
 ```
 
 ### 4.5 重启并验证
@@ -288,14 +291,14 @@ systemctl stop nfs-server        # is-active 返回 3 = inactive，是预期不�
 
 ## 6. 回滚
 
-**内核**：一次性回旧内核，不改默认引导项。前提是 `proxmox-kernel-6.14` 还在
-（升级本身不会删它，但 `apt autoremove` 会，见 §4.4）：
+**内核**：一次性回旧内核，不改默认引导项。前提是旧内核还在：升级本身不会删它，`install-updates`
+也只删 Proxmox 保留名单之外的；`apt autoremove` 会删（见 §4.4）：
 
 ```bash
 # 先确认菜单项标题（两台都是普通 GRUB，子菜单叫 'Advanced options for Proxmox VE GNU/Linux'）
-grep -E "^\s*menuentry '.*6\.14" /boot/grub/grub.cfg | head
+grep -E "^\s*menuentry '.*with Linux" /boot/grub/grub.cfg | head
 
-grub-reboot "Advanced options for Proxmox VE GNU/Linux>Proxmox VE GNU/Linux, with Linux 6.14.8-2-pve"
+grub-reboot "Advanced options for Proxmox VE GNU/Linux>Proxmox VE GNU/Linux, with Linux <旧版本>-pve"
 reboot
 ```
 

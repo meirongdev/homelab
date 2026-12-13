@@ -24,7 +24,8 @@
 `apply` 的流程：worker 先 drain → 冷快照（VM）或核对备份（oracle）→ 升级器在 systemd 单元里跑 →
 写 AppArmor 兼容设置 → 重启 → Tailscale 源换到新 codename → 补装 → k8s 验收（bootID 变了且 Ready、
 内核是新装的最高版本、Tetragon 策略全部 enabled、全集群 pod 就绪）→ 节点侧核对（版本、无失败 unit、
-tailscaled 与 ip rule 守护、开机以来无容器信号被拒、`apt-get update` 无 W:/E:）。
+tailscaled 与 ip rule 守护、开机以来无容器信号被拒、`apt-get update` 无 W:/E:），最后列出升级换掉或搁在一边的
+配置文件，留给 §5 收尾时逐个比对。
 
 **可续跑**：中途断了就再跑同一条 `apply`。节点已是目标版本时跳过预检闸门、快照和升级本身，只做后半段
 （需要时重启 → 收敛 → 验收 → uncordon）；都做完了再跑只是重新验收。
@@ -77,6 +78,20 @@ ssh -i ~/.ssh/vgio root@<宿主> 'qm delsnapshot <vmid> <快照名>'
 # oracle：从 boot_volume_backups 里删掉名字，再 just oracle-terraform plan / apply
 ```
 
+收尾时把上一代的遗留一起清掉。这些只在发行版升级后出现一次，例行补丁不管（例行的清理见 [os-patching.md](os-patching.md) §2）：
+
+- **被换掉的配置**：节点侧核对最后的 `config leftovers to review` 列出的 `.dpkg-old` / `.dpkg-dist` / `.dpkg-bak`，
+  逐个和现用文件比对非注释行，确认本地设置没丢再删。oracle 早年手工开的 BBR 就是这样丢的：2024 年那次升级
+  换掉了 `sysctl.conf`，留下的 `.dpkg-old` 两年没人看。
+- **残留配置包**（`dpkg -l | grep ^rc`）：purge 会跑包的卸载脚本，有的会删数据（`docker.io` 会清空 `/var/lib/docker`）。
+  先 `grep -n 'rm -r' /var/lib/dpkg/info/<包>.postrm` 看它删哪里、那里有什么，再 `apt-get purge`。
+- **上一代的包**（旧发行版的内核、`libpython3.12*` 这类）：先 `apt-get -s purge` 看会连带删掉什么。
+  ☠️ 别按 `apt list '?obsolete'` 批量删：oracle 正在跑的内核来自 24.04 的 backport 线，版本号比 26.04 源里的还高，
+  所以也被列成 obsolete。oracle 上的 `libpython3.12t64` 也先留着，正在跑的那个内核的 `linux-tools` 还依赖它。
+- **不用专门清**：没人用的容器镜像由 kubelet 在磁盘到 85% 时自己回收。要提前腾地方，就逐个 `crictl --timeout 60s rmi`，
+  并跳过 pause 镜像（`crictl rmi --prune` 会把它一起删，新 pod 就得等重新拉）。默认 2 秒超时下，删大镜像会报失败，
+  但其实已经删掉了。
+
 ## 6. 26.04 升级撞上的坑（剧本已处理）
 
 | 现象 | 处理在哪 |
@@ -105,3 +120,4 @@ ssh -i ~/.ssh/vgio root@<宿主> 'qm delsnapshot <vmid> <快照名>'
 | 16:59 | oracle 续跑重启；17:07 k8s 验收过、节点侧查出 3 个失败 unit；修完 17:13 再重启验证，17:20 `verify-oracle-node.sh` 37/37 |
 | 17:24 | `k8s-node` 冷快照；17:26 升级器启动，17:41 完成。控制机 17:35 合盖睡眠，轮询被挂起，18:53 才重启 |
 | 18:57 | `k8s-node` 验收通过、`verify-node` 8/8。三台都是 26.04.1：全部 pod 就绪、ArgoCD 全 Synced/Healthy、ClusterMesh 双向就绪、Vault 已解封、公网入口正常 |
+| 20:30 | 先做不影响回滚的那部分收尾（§5）：三台节点与两台宿主的残留配置包、apt 缓存，oracle 与 `k8s-node` 上没人用的镜像，两台宿主的 6.14 内核，比对后删掉被换掉的配置。上一代的包留到删回滚点时一起清 |

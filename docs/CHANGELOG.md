@@ -231,6 +231,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-13 | **系统补丁改走剧本**：新增 `just ansible os-patch` / `just oracle-ansible os-patch`，重写 `just proxmox-ansible install-updates`（闸门：无 dkms、ZFS 来自 Proxmox、不换内核系列；106 先 drain 再停 NFS；不再 autoremove；旧版的 pause 非交互时直接跳过）。五台当天补齐并重启 ([runbook](runbooks/os-patching.md)) |
 | 2026-12-13 | **OpenMAIC 上线（`learn.meirong.dev`）**：自建镜像（v1.6.1）；模型全经 LiteLLM 专用 key `openmaic`（对话 DGX 首选，TTS/ASR/出图/出片在 M2），PDF 解析直连 Studio 的 MinerU 3.4.5；门禁只有 ACCESS_CODE。课程在 apps-pg、媒体在 Garage、素材在 PVC，都进夜备 ([服务清单](reference/services.md)) |
 | 2026-12-13 | **三台 k3s 节点原地升到 Ubuntu 26.04**：新配方 `os-release-upgrade`，升级前冷快照 / 启动卷备份，worker 试水。修了 AppArmor 默认值让容器收不到信号（jellyfin SIGSEGV）、tailscale 源被禁或迁走、oracle 的 fail2ban 拒启与开机白等 120 秒（[runbook](runbooks/os-release-upgrade.md)） |
+| 2026-12-13 | **主机清理进剧本**：补丁装完清 apt 下载缓存；`install-updates` 装前删 Proxmox 保留名单外的旧内核（带闸门）；发行版升级的核对列出被换掉的配置。另做一次性清理：残留配置包、未用镜像、宿主 6.14 内核（[os-patching](runbooks/os-patching.md#2-剧本与配方)） |
 
 ### 审计与清理（历史）
 

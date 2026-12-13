@@ -6,7 +6,7 @@
 > （`/var/run/reboot-required` 在，运行的内核比已装的旧）。
 > 成功判定：下面四条 `apply` 配方全部退出 0（含重启后的验收与 `verify-node` / `verify-oracle-node.sh`）；
 > 之后再跑一遍三条预检，每台都没有待装包、没有 `reboot owed`。
-> 回滚：内核见 §5；软件包没有干净的整体降级路径，剧本也因此从不 `autoremove`（旧内核留着）。
+> 回滚：内核见 §5；软件包没有干净的整体降级路径，剧本也因此从不 `autoremove`，旧内核只按 §5 的保留规则删。
 > ⛔ 不适用于：换 PVE 内核系列 / ZFS 大版本（会被闸门拦下，走 [proxmox-host-upgrade.md](proxmox-host-upgrade.md) §4）·
 > Ubuntu 换发行版（[os-release-upgrade.md](os-release-upgrade.md)）· k3s 版本（[k3s-cluster-upgrade.md](k3s-cluster-upgrade.md)）。
 
@@ -31,6 +31,11 @@
 
 闸门、停客户机的顺序、重启后验收哪几项，写在各剧本的文件头里（唯一真相源），这里不重复。两条 Ubuntu 剧本共用
 `k8s/ansible/tasks/os-patch.yaml`，三条剧本重启后的 k8s 验收共用 `k8s/ansible/tasks/node-postboot-checks.yaml`。
+
+例行清理也在剧本里，不另设定时任务：装完清 apt 下载缓存；宿主的旧内核在装之前按 §5 的保留规则删。
+其余几类本来就有上限或有人管：没人用的镜像由 kubelet 在磁盘到 85% 时回收，journal 和 snap 旧版本自带上限，
+五台的根分区都有磁盘告警兜底。残留配置包（`dpkg -l | grep ^rc`）刻意不自动 purge：卸载脚本有的会删数据，
+要人看过再清（[os-release-upgrade.md](os-release-upgrade.md) §5）。
 
 ⚠️ `just` 的参数是**位置参数**：`just ansible os-patch apply=true` 收到的是字符串 `apply=true`。配方会拒绝不认识的
 mode；直接跑 `ansible-playbook -e os_patch_apply=…` 时，值不是布尔就当 false，只跑预检。
@@ -76,7 +81,11 @@ just oracle-ansible os-patch apply
 
 ## 5. 回滚：回到旧内核
 
-剧本不跑 `autoremove`，上一个内核一直在。
+上一个内核一直在：
+
+- Ubuntu 节点：更旧的由 unattended-upgrades 自动删，正在跑的和最新两个受 apt 保护。
+- 宿主：`install-updates` 在装新包之前删掉 Proxmox 保留名单之外的内核。名单就是 `proxmox-boot-tool kernel list`
+  列出的那些：正在跑的、最新两个、上一个系列的最新一个、钉住的。删之前有两道检查，名单读不出来或删完剩不到两个都会停下。
 
 - **宿主**：[proxmox-host-upgrade.md](proxmox-host-upgrade.md) §6（`grub-reboot` 一次性引导旧内核）。
 - **Ubuntu 节点**（VM 用 `qm terminal <vmid>` 进串口控制台；oracle 用 OCI 控制台）：

@@ -49,6 +49,16 @@
   register: os_upgrade_disabled_sources
   changed_when: false
 
+# 升级器替换或搁在一边的配置：本地改过、新包也改了的留成 .dpkg-dist（我们保留本地版）；新包换掉本地版的
+# 存成 .dpkg-old；包不再带的配置存成 .dpkg-bak。不判失败，是要人逐个比对的待办：oracle 早年手工开的 BBR
+# 就是 2024 年那次升级换掉 sysctl.conf 时丢的，那份 .dpkg-old 放了两年没人看。比对完删掉，下次才看得出新的。
+- name: Config files the upgrade replaced or set aside (review each, then delete)
+  ansible.builtin.command: >-
+    find /etc -xdev ( -name *.dpkg-old -o -name *.dpkg-dist -o -name *.dpkg-bak -o -name *.dpkg-new
+    -o -name *.ucf-old -o -name *.ucf-dist ) -printf "%CY-%Cm-%Cd  %p\n"
+  register: os_upgrade_conffile_leftovers
+  changed_when: false
+
 # 源重复（升级器迁出的 deb822 与 role 的 .list 并存）、签名不对这类问题，apt 只报 W:/E: 不报错退出
 - name: "apt-get update is clean (no W: or E: lines)"
   ansible.builtin.shell: |
@@ -65,3 +75,4 @@
       - "{{ inventory_hostname }}: {{ ansible_facts.distribution_version }}, kernel {{ ansible_facts.kernel }}"
       - "{{ os_upgrade_impl.stdout_lines }}"
       - "disabled sources: {{ os_upgrade_disabled_sources.stdout_lines }}"
+      - "config leftovers to review (ctime, path): {{ os_upgrade_conffile_leftovers.stdout_lines | sort }}"

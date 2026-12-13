@@ -66,6 +66,12 @@
   async: 3600
   poll: 10
 
+# 装完的 .deb 已经没用，不清的话每轮补丁攒一层（apt 的定期 autoclean 在这几台上是关的）。
+# 只清下载缓存，不碰 autoremove：旧内核的去留见上一条。
+- name: Drop downloaded package files
+  ansible.builtin.apt:
+    clean: true
+
 - name: Newest installed kernel (GRUB boots the highest version by default)
   ansible.builtin.shell: |
     set -o pipefail

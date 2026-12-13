@@ -13,6 +13,12 @@
 #   · 不换内核系列、不换 ZFS 的 major.minor、不删任何包：那是大升级（soname 迁移、libzpool 孤儿），
 #     走 runbook §4 手工判读
 #   · 宿主上没有 vzdump 在跑，两个集群都没有 restic Job 在跑（106 是三个夜备的目标）
+#   · 要修剪的旧内核只删内核包本身，且删完还剩正在跑的和至少一个可回退的
+#
+# 旧内核：Proxmox 的内核包谁都不会自动删（不进 autoremove，宿主也没有 unattended-upgrades），每次内核更新
+# 就多留一个（每个几百 MB）。apply 在装新包之前，删掉「既没在跑、也不在 Proxmox 自己的保留名单里」的那些：名单就是
+# `proxmox-boot-tool kernel list` 列出的（正在跑的、最新两个、上一个系列的最新一个、钉住的），不另立规则。
+# 放在装之前删：这时在跑的是上一轮验收过的内核，它和保留名单里的回退内核都还在。
 #
 # 换了内核才重启宿主。重启前：106 先 drain worker；两台都 qm shutdown 客户机（onboot:1，宿主起来后
 # 自动拉起）；106 再停 nfs-server。重启后核：运行内核 = 已装最新、无失败 unit、ZFS userland = kmod、
@@ -63,12 +69,53 @@
         patch_zfs_old: "{{ patch_sim.stdout | regex_search(zfs_old_re, re_group1, multiline=True) | default([''], true) | first }}"
         patch_zfs_new: "{{ patch_sim.stdout | regex_search(zfs_new_re, re_group1, multiline=True) | default([''], true) | first }}"
 
+    # 两道保险，任何一道不过就整段失败、不删：保留名单读不出来（输出格式变了，否则「不在名单里」= 全部内核）；
+    # 删完剩不到两个内核（正在跑的 + 一个可回退的）
+    - name: Old kernels to prune (installed, but neither running nor on Proxmox's own keep list)
+      ansible.builtin.shell: |
+        set -o pipefail
+        keep=$(proxmox-boot-tool kernel list 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-pve$')
+        test -n "$keep" || { echo "proxmox-boot-tool kernel list gave no versions" >&2; exit 1; }
+        keep=$(printf '%s\n%s\n' "$keep" "$(uname -r)")
+        # 别写 bash 的数组长度语法：「{」后紧跟「#」会被 Jinja 当成注释开头
+        kept=0; prune=""
+        while read -r pkg; do
+          v=${pkg#proxmox-kernel-}; v=${v#pve-kernel-}; v=${v%-signed}
+          if grep -qxF "$v" <<<"$keep"; then kept=$((kept + 1)); else prune="$prune$pkg"$'\n'; fi
+        done < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' \
+                 | awk '$1 == "ii" && $2 ~ /^(proxmox|pve)-kernel-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-pve(-signed)?$/ {print $2}')
+        if [ -n "$prune" ] && [ "$kept" -lt 2 ]; then
+          echo "pruning $prune would leave only $kept kernel(s)" >&2; exit 1
+        fi
+        printf '%s' "$prune"
+      args:
+        executable: /bin/bash
+      register: patch_kernel_prune
+      changed_when: false
+
+    - name: Simulate pruning them
+      ansible.builtin.command:
+        argv: "{{ ['apt-get', '-s', 'purge'] + patch_kernel_prune.stdout_lines }}"
+      register: patch_kernel_prune_sim
+      changed_when: false
+      when: patch_kernel_prune.stdout_lines | length > 0
+
     - name: Plan
       ansible.builtin.debug:
         msg:
           - "running kernel: {{ ansible_facts.kernel }}"
           - "to install/upgrade: {{ patch_inst | length }} (from -security: {{ patch_inst | select('search', 'Security') | list | length }}), to remove: {{ patch_remv | length }}"
           - "{{ patch_inst | select('search', plan_pkg_re) | list }}"
+          - "old kernels to prune first: {{ patch_kernel_prune.stdout_lines }}"
+
+    # 删一个内核包可能连带删掉依赖它的系列元包（proxmox-kernel-X.Y），那是预期；别的包一个都不该动
+    - name: "Gate: pruning removes kernel packages only, never the running one"
+      ansible.builtin.assert:
+        that:
+          - patch_kernel_prune_sim.stdout_lines | select('match', '^(Purg|Remv) ') | reject('match', '^(Purg|Remv) (proxmox|pve)-kernel-') | list | length == 0
+          - patch_kernel_prune_sim.stdout_lines | select('search', '-kernel-' ~ (ansible_facts.kernel | regex_escape) ~ '(-signed)? ') | list | length == 0
+        fail_msg: "修剪旧内核会多删东西：{{ patch_kernel_prune_sim.stdout_lines | select('match', '^(Purg|Remv) ') | list }}"
+      when: patch_kernel_prune.stdout_lines | length > 0
 
     - name: "Gate: no DKMS (Proxmox ships ZFS inside proxmox-kernel)"
       ansible.builtin.assert:
@@ -119,16 +166,28 @@
       when: not patch_apply
 
     # ── 升级 ──────────────────────────────────────────────────────────────
+    - name: Prune old kernels (removal hooks regenerate the GRUB menu)
+      ansible.builtin.apt:
+        name: "{{ patch_kernel_prune.stdout_lines }}"
+        state: absent
+        purge: true
+      when: patch_kernel_prune.stdout_lines | length > 0
+
     # async：升级里有 ifupdown2，网络一重载 SSH 就可能断；同步执行时连接一断，dpkg 会被半路杀掉
     - name: Install upgrades (full-upgrade, keep local config files, no autoremove)
       ansible.builtin.apt:
         upgrade: dist
-        autoremove: false   # 旧内核留着，GRUB 一次性回退要用（runbook §6）
+        autoremove: false   # 旧内核的去留只按上面的保留名单，GRUB 一次性回退要用（runbook §6）
         dpkg_options: force-confdef,force-confold
       environment:
         DEBIAN_FRONTEND: noninteractive
       async: 3600
       poll: 10
+
+    # 装完的 .deb 已经没用；不清的话每轮补丁攒一层（两台都攒到过 GB 级）
+    - name: Drop downloaded package files
+      ansible.builtin.apt:
+        clean: true
 
     - name: Newest installed Proxmox kernel
       ansible.builtin.shell: |
