@@ -23,6 +23,8 @@
 | B. Vault static role（Vault 定期改同一个用户的口令） | 否：旧口令立即失效而 Secret 还没更新，每次轮换都有一段认证失败的空窗，泄漏处置时也一样 |
 | **C. Vault dynamic role + ESO `VaultDynamicSecret` + Reloader**（选中） | 每次签发一个带过期时间的新用户，新旧可以并存，换凭据不中断 |
 | D. Vault Secrets Operator（VSO） | 否：它会续租、能触发滚动重启，但要在两个集群上与 ESO 并存第二个密钥 operator |
+| E. 只在发布时领（`refreshPolicy: CreatedOnce` / `OnChange`，或 `refreshInterval: 0s`；2026-12-10 补评） | 否：ESO 不看 Deployment，发布不碰 ExternalSecret，「发布时领」只能靠每次发布手改它的注解。凭据 TTL 是硬上限，两次发布间隔超过 TTL 的服务就断库；要避开只能把 TTL 拉到几个月，等于静态口令，还多一个 Vault 运行时依赖 |
+| F. 应用直连 Vault（如 Spring Cloud Vault 的 database 后端；2026-12-10 补评，未实测） | 不作为默认：第三方应用改不了。自研服务能续租，加一小段代码还能在连接池里换口令而不重启；代价是 Vault 成了 pod 启动的前置依赖（ESO 下 Secret 已经在，Vault 挂着 pod 照样起）。目前没有这类服务 |
 
 ## Decision
 
@@ -68,6 +70,10 @@ v2.6.0 的 `generators/v1/vault/vault.go` 里 `Cleanup` 是空函数，生成器
 
 1. **TTL 7d，ESO `refreshInterval: 48h`**。最坏情况（Vault 恰好在一次刷新之前挂掉）下，能扛 5 天的 Vault 宕机。
    今天 Vault 挂了只是 Secret 不更新；以后挂的时间超过「TTL − 刷新间隔」，所有纳入的库都会认证失败。
+   要少重启就**按比例一起拉长** TTL 与刷新间隔（例如 21 天 / 7 天）。约束有两条：登录 token TTL 仍要 ≥ 凭据 TTL；
+   `database/` 挂载没调过租期、服务端配置也没写 `max_lease_ttl`，上限是 Vault 默认的 768h。代价是泄漏了**又没被发现**
+   的凭据能用更久，发现了的照样靠第 3 条立即吊销。⚠️ 一个提交改完所有 ExternalSecret 的 `refreshInterval`，
+   ArgoCD 同步后它们会一起刷新、一起重启（[security.md §4](../reference/security.md#4-密钥管理-secrets--vault--eso)）。
 2. **两个集群都装 Stakater Reloader**：口令在环境变量里不会热更新，Secret 换了而应用不重启，旧凭据一到期应用就断。
    触发方式按 **Secret 的标签**（`reloader.stakater.com/watch: "true"`，由 ExternalSecret 的模板打上），
    不按工作负载注解：chart 管的 Deployment 常常没有加注解的口子（multica 0.7.0 就没有）。
@@ -85,7 +91,8 @@ oracle 上的 `vault` 角色**不能**交给 CNPG managed roles 的 `passwordSec
 ## Consequences
 
 - **Vault 成了数据库访问的运行时依赖**，容忍上限 5 天（见上）。单副本 Vault 宕机超过这个窗口，所有纳入的应用都连不上库。
-- **用库的 Deployment 每 48h 重启一次**（LiteLLM、multica、nakama、miniflux）。
+- **用库的 Deployment 每 48h 重启一次**（LiteLLM、multica、nakama、miniflux）。`multica-backend` 是 chart 默认的
+  `Recreate`，每次轮换都有一段停机；其余单副本 `RollingUpdate` 先起新 pod 再停旧的。
 - **ClusterMesh 重新承载实际流量**（两边 global service 此前都是 0）：mesh 断开期间 oracle 侧凭据停止轮换，
   最坏断开 5 天（7 天 TTL − 48h 刷新），miniflux 与 oracle 夜备手里的凭据就过期。
 - 租户上线流程变了：属主组 + Vault role/policy + 生成器 + CNP + 备份授权，取代「建 LOGIN 角色 + KV 口令」。

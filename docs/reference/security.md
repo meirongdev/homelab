@@ -1,6 +1,6 @@
 # K3s 集群安全架构 (Security Architecture)
 
-> Last updated: 2026-12-10
+> Last updated: 2026-12-13
 > Status: 生效事实
 > Scope: 双集群（homelab + oracle-k3s）的纵深防御模型，本文是 source of truth。
 > 部署/验证/回滚步骤见 [../runbooks/security-hardening.md](../runbooks/security-hardening.md)；
@@ -82,6 +82,31 @@
 - **Vault 的结构性配置在 `vault/terraform/`**（认证方式、policy、audit；KV 的值不在里面）。人员走 ZITADEL OIDC 两档 policy（[identity.md](identity.md)）；
   root token 的退场进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)。
 - **应用数据库凭据是 Vault 动态凭据**（2026-12-02 起，两边 `apps-pg` 的全部租户与夜备；`zitadel-pg` 刻意除外）：ESO `VaultDynamicSecret` 每 48h 领一个 7 天过期的新 PG 用户，Reloader 按 Secret 标签重启消费方。泄漏处置 `just vault db-revoke`（[runbook](../runbooks/db-credential-leak.md)）。
+  运行时行为（2026-12-10 对着两个集群核过）：
+  - **一个 ExternalSecret 一个 PG 用户**，不按 pod，也不按发布：同一个 Secret 的所有副本共用一个用户；
+    一个服务有几个用生成器的 ExternalSecret 就有几个用户（blogstats 的读、写各一个）。
+  - **只在 ExternalSecret 刷新时领新的**：首次创建、`refreshInterval` 到期、spec 或注解变化（force-sync 就是改注解）。
+    滚动发布、pod 重启、扩缩容都不领。因果是「换了凭据 → Reloader 重启」，不是「发布一次 → 领一次」。
+    为什么不改成发布时才领，见 [ADR](../decisions/vault-dynamic-db-credentials.md) 的选项 E。
+  - ⚠️ **刷新时刻没有抖动**：下次刷新 = 上次刷新 + `refreshInterval`。同一时间切换、或被同一个提交改过的
+    ExternalSecret 从此同秒刷新，消费方同秒重启：12-02 同批切换的那几个，在两个集群上每 48h 同一秒起新 ReplicaSet。
+    错开的办法是分不同时间各打一次 force-sync；之后一个提交批量改这些 ExternalSecret，它们又会重新对齐。
+  - **漏重启不会马上坏**：Secret 换了而 pod 没重启，旧用户要到 TTL 才被 Vault 断开会话、`DROP ROLE`，
+    也就是漏掉那次刷新之后约 5 天（TTL − 刷新间隔）才断库。动态凭据的 Secret 必须带 Reloader 标签。
+  - **Reloader 只改 pod 模板注解**（`reloadStrategy: annotations`），不直接删 pod，替换节奏由 Deployment 的
+    `strategy` 决定。`Recreate` 每次轮换都先停后起（`multica-backend` 用的是 chart 默认的 `Recreate`）；默认的 25%
+    从 4 个副本起每批会先停 1 个，要严格逐个换就写 `maxUnavailable: 0`；PDB 只管驱逐，管不了滚动发布。
+    新旧 pod 并存期间各用各的凭据，两份都有效。
+  - ⚠️ **吊销会让所有副本同时断库**：它们共用一个用户，`vault lease revoke` 或领凭据的 token 过期都会一次断开全部会话。
+    liveness 探针别查数据库，否则 kubelet 会把所有副本一起重启。
+  - 只在启动时读环境变量的 JVM 服务（Spring Boot）也走这条路，但要 `RollingUpdate` 加 actuator 的 readiness，
+    并按滚动期间同时跑两个 JVM 的内存峰值留 requests。自研服务想不重启就换凭据的另一条路见 ADR 的选项 F。
+- **静态 KV 的 Secret 改了值不会自动重启消费方**：Reloader 只看带 `reloader.stakater.com/watch: "true"` 标签的 Secret，
+  这个标签目前只打在动态凭据的 Secret 上。改了 Vault KV，ESO 在刷新间隔内更新 Secret，用 env 读它的 pod 却一直用旧值，
+  要手动 `kubectl --context <ctx> -n <ns> rollout restart deploy/<name>`（cloudflared、external-dns、litellm 的各个上游 key 都是这样）。
+  要补就在 ExternalSecret 的 `target.template.metadata.labels` 加上这个标签：Reloader 只在内容真变时触发，
+  每小时一次的刷新不会变成每小时一次重启。⚠️ 打上标签的那一次不会触发（`k8s/helm/values/reloader.yaml` 文件头）。
+  ☠️ 别给 `apps-pg-*`、`zitadel-masterkey` 加：前者会让一次 KV 改动重启共享数据库，后者换了值本来就解不开存量数据。
 - **audit**（2026-12-02 起）：`stdout/` 设备 → otel filelog → Loki，密钥值是 HMAC。⚠️ 这是「fail-open」约束的有意例外：
   Vault 的 audit 是 fail-closed，所有设备都写不进时拒绝一切请求（理由见 [ADR](../decisions/vault-human-access-oidc.md)）。
 - **Terraform state 是 Vault 之外另一处成规模的明文密钥**（两台 VM 的 cloud-init 用户密码、Tailscale 预授权 key、Aiven 服务的连接信息与密码；Cloudflare/Oracle 那三个 root 没有）：

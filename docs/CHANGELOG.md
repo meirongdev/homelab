@@ -227,6 +227,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-13 | **Vault 解封与 rekey 的 key 不再进命令行参数**：postStart 改 `vault write sys/unseal key=@文件`，`just vault-unseal` 经 stdin，两个建 Secret 的配方改 `--from-file` 加 server-side apply；新增 `just vault-rekey`（带校验、失败自动还原）；Tetragon 加第 7 条脱敏 |
 | 2026-12-13 | **`TetragonAppSpawnedShell` 放行 vault-0 入口链**：HashiCorp 镜像入口脚本的 shebang 是 dumb-init，每次容器启动报一条（12-07、12-12 两次 pve 重启各一条）。三个条件同时匹配才放行，7 天回放只少这两条 |
 | 2026-12-13 | **Tetragon 两条 Loki 规则的正则补上结尾锚点**：Loki 把 `.*X` 形态的管道标签正则当「包含」匹配，`TetragonAppSpawnedShell` 把 sha1sum、grafana 当成 shell，`!~` 排除项也被放大。以 `.*` 开头的整串匹配一律补 `$`，7 天回放只少了这 5 条误报 ([Loki 标签](reference/observability-multicluster.md#loki-标签)) |
+| 2026-12-13 | **补记隧道来历与动态凭据的运行时行为**：隧道是控制台建的，cloudflared 只要 tunnel token，换隧道要改四处（[入口](reference/networking-ingress.md#隧道的来历控制台建仓库只管周边)）；凭据按 ExternalSecret 粒度领、刷新同秒对齐、静态 KV 改值不自动重启（[security.md §4](reference/security.md#4-密钥管理-secrets--vault--eso)）；ADR 补否决项 E/F |
 
 ### 审计与清理（历史）
 
