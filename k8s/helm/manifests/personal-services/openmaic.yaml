@@ -118,22 +118,24 @@ data:
         baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
         apiKey: ${LITELLM_API_KEY}
         models: [qwen3.8-flash-next-tp2]
-      # TTS：M2 上 OMLX 的 Ming-3.0。☠️ 它对不认识的音色静默回退成默认音色（200），不报错，
-      # 所以这里的音色表就是唯一防线：只列 open-notebook 实测过中英都能读的几个（omlx-speech-model-selection.md）。
+      # TTS：M2 上 OMLX 的 Qwen3-TTS CustomVoice，默认 serena（2026-12-13 用户试听后定）。
+      # 先用的是 Ming-3.0（open-notebook 的默认）：首门课实测它在句中乱停顿，14 段旁白 50 处停顿而句中标点只有
+      # 44 个，且逗号处也停 0.65–0.75s；同 4 句对比 serena 只停 6 处、基本落在句号冒号上。代价是慢：一句 ~4s
+      # （Ming ~2.7s），旁白多的场景更容易撞 v1.6.1 写死的 30s 配音单步上限，重试会接着往下配，最终能配完。
+      # CustomVoice 对不认识的音色是 500 并列出可用音色（不像 Ming 静默回退）。音色只列能说中文的几个。
       gateway-tts:
         preset: openai-tts
         baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
         apiKey: ${LITELLM_API_KEY}
-        models: [mlx-community__Ming-3.0-tts-0.5B-8bit]
+        models: [mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit]
         options:
-          defaultVoice: 灵小安
+          defaultVoice: serena
         voices:
-          - { id: 灵小安, name: 灵小安, gender: female }
-          - { id: US_Emma, name: Emma, gender: female }
-          - { id: 灵朗, name: 灵朗, gender: male }
-          - { id: 灵宇, name: 灵宇, gender: male }
-          - { id: 灵小川, name: 灵小川, gender: male }
-          - { id: UK_George, name: George, gender: male }
+          - { id: serena, name: Serena（温柔女声）, language: zh, gender: female }
+          - { id: vivian, name: Vivian（明亮女声）, language: zh, gender: female }
+          - { id: uncle_fu, name: Uncle Fu（沉稳男声）, language: zh, gender: male }
+          - { id: dylan, name: Dylan（北京话男声）, language: zh, gender: male }
+          - { id: eric, name: Eric（四川话男声）, language: zh, gender: male }
       gateway-asr:
         preset: openai-whisper
         baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
@@ -171,7 +173,7 @@ data:
       course.content:
         model: gateway:qwen3.8-flash-next-tp2
         thinking: { enabled: false }
-      tts: gateway-tts:mlx-community__Ming-3.0-tts-0.5B-8bit
+      tts: gateway-tts:mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
       asr: gateway-asr:mlx-community__Qwen3-ASR-1.7B-8bit
       image: gateway-image:m2/qwen-image-2.1-turbo
       video: gateway-video:m2/ltx-2.5-22b-q8
@@ -222,7 +224,7 @@ spec:
         app: openmaic
       annotations:
         # 改上面的 openmaic-config 时加 1（openmaic.yml 只在启动时读）。
-        openmaic.meirong.dev/config-rev: "2"
+        openmaic.meirong.dev/config-rev: "3"
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
