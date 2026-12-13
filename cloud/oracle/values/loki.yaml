@@ -17,6 +17,12 @@ loki:
 
   limits_config:
     retention_period: 168h
+    # 单次查询读取量上限：按索引统计预估，超了在执行前就拒，报错里会提示缩短时间范围。
+    # 2026-12-12 15:56Z Loki 被 OOMKill 过一次（上限 512Mi），前后都是临时跑的多天 Tetragon 整段扫描。
+    # 被杀的那条没跑完、没留查询日志，但同类查询一次就读到这个上限的数倍。定在这里：告警规则、Grafana 面板
+    # （默认 6h）、按天切的 Tetragon 分析、`scripts/hubble-flowlog.py` 默认的 7d 窗口都在线下；
+    # 7 天以上的 Tetragon 整段扫描会被拒，要按天切开查。只管带过滤或聚合的查询（不带过滤的取日志本来就按 limit 截断）。
+    max_query_bytes_read: 1GB
     # Cilium 流量日志留 30 天（2026-11-15）：调用图要覆盖每周才跑一次的作业，网络策略翻 enforce
     # 前后也要能回头对照。量小：2026-11-15 短窗口采样估算两集群合计约 13 万行 / 天、每行约 450 字节（约 60MB / 天原始量），压缩后落盘每天个位数 MB。
     # 来源见 k8s/cilium/values.yaml 的 hubble.export。

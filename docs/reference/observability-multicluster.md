@@ -400,6 +400,11 @@ kubectl --context oracle-k3s -n monitoring port-forward svc/loki 33100:3100 >/de
 curl -s --retry 15 --retry-delay 1 --retry-connrefused http://localhost:33100/loki/api/v1/labels
 ```
 
+大范围查询要按天切开。oracle 上的 Loki 是 512Mi 的单实例，2026-12-12 被多天的 Tetragon 整段扫描打到 OOMKill 过一次。
+现在有 `max_query_bytes_read: 1GB`（`cloud/oracle/values/loki.yaml`）：Loki 按索引统计预估读取量，超了就在执行前拒掉，
+报 `the query would read too many bytes`。Tetragon 的流量最大，7 天以上整段扫描一定会被拒。
+先看一个选择器一段时间有多大：`curl -s -G localhost:33100/loki/api/v1/index/stats --data-urlencode 'query={k8s_namespace_name="tetragon"}' --data-urlencode "start=$(( $(date +%s) - 86400 ))000000000"`。
+
 ### oracle 日志在 Loki 里是 `unknown_service`
 
 k8sattributes 关联不上 pod：从文件路径提取的属性没有提升成 resource 属性。
