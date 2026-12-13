@@ -82,7 +82,7 @@ ssh -i ~/.ssh/vgio root@<宿主> 'qm delsnapshot <vmid> <快照名>'
 
 - **被换掉的配置**：节点侧核对最后的 `config leftovers to review` 列出的 `.dpkg-old` / `.dpkg-dist` / `.dpkg-bak`，
   逐个和现用文件比对非注释行，确认本地设置没丢再删。oracle 早年手工开的 BBR 就是这样丢的：2024 年那次升级
-  换掉了 `sysctl.conf`，留下的 `.dpkg-old` 两年没人看。
+  换掉了 `sysctl.conf`，留下的 `.dpkg-old` 两年没人看（2026-12-13 起改由 `setup-k3s.yaml` 写进单独的 sysctl 文件）。
 - **残留配置包**（`dpkg -l | grep ^rc`）：purge 会跑包的卸载脚本，有的会删数据（`docker.io` 会清空 `/var/lib/docker`）。
   先 `grep -n 'rm -r' /var/lib/dpkg/info/<包>.postrm` 看它删哪里、那里有什么，再 `apt-get purge`。
 - **上一代的包**（旧发行版的内核、`libpython3.12*` 这类）：先 `apt-get -s purge` 看会连带删掉什么。

@@ -298,6 +298,22 @@
         state: present
         reload: true
 
+    # BBR：早年手工写在 /etc/sysctl.conf 里，2024 年的发行版升级换掉了那个文件，此后一直是 cubic 而没人发现；
+    # 2026-12-13 恢复，单独放一个文件，升级不会再覆盖。别指望它提速：当天实测这台经 tailscale 直连往家里发的
+    # 单流吞吐改前后持平，瓶颈在路径（排队把 RTT 推得很高）而不在发送端的拥塞控制。留着它是给有丢包的长路径兜底，
+    # 丢包时 cubic 会成倍降速。只改拥塞控制、不改 default_qdisc：BBR 自带发包节奏，
+    # 不依赖 fq，Ubuntu 默认的 fq_codel 留着（Cilium 也没开 bandwidth manager，不会去设 qdisc）。
+    # 写这个值时内核会自己加载 tcp_bbr 模块。新建的网络命名空间沿用宿主的值，所以 pod 重建之后也是 BBR；
+    # 已在跑的 pod 保持 cubic 直到重建或重启节点。
+    - name: Use BBR congestion control
+      ansible.posix.sysctl:
+        name: net.ipv4.tcp_congestion_control
+        value: bbr
+        sysctl_file: /etc/sysctl.d/99-tcp-bbr.conf
+        state: present
+        reload: true
+      tags: [host-hygiene]
+
     # ☠️ 2026-08-09：本节点 **5 天内非正常重启 3 次**（08-06 04:39、08-08 09:32、
     # 08-08 23:58，`last -x` 里都没有对应的 shutdown 记录），而每次都查不出原因 ——
     # 因为 journald 默认 `#Storage=auto`，且 `/var/log/journal` 不存在，
