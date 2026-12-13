@@ -1,6 +1,6 @@
 # 凭据地图 — 每把钥匙在哪、谁能拿、怎么拿
 
-> Last updated: 2026-12-09
+> Last updated: 2026-12-13
 > Status: 生效事实
 >
 > 回答三件事：做某件事要哪把凭据、它的真相源在哪、**你这个执行端能不能拿**。凭据的值永远不进 git。
@@ -78,7 +78,7 @@ Tailscale 那枚按 [12-04 方案](../plans/2026-12-04-dynamic-platform-credenti
 |---|---|---|
 | 应用密钥 | Vault KV `secret/homelab/<app>`、`secret/oracle-k3s/<service>` → ESO | 读单个字段用 `vault kv get -field=…`；写由人执行（`put` 整份覆盖，`patch` 保留别的键） |
 | apps-pg 的库凭据 | Vault `database/` 动态签发 | [vault-dynamic-db-credentials](../decisions/vault-dynamic-db-credentials.md)；泄漏处置见 [db-credential-leak](../runbooks/db-credential-leak.md) |
-| Cloudflare tunnel token | Vault `secret/homelab/cloudflare` → ESO → cloudflared | |
+| Cloudflare tunnel token | Vault `secret/homelab/cloudflare`、`secret/oracle-k3s/cloudflare` → ESO → cloudflared | 控制台建隧道时生成，cloudflared 唯一的凭据（[networking-ingress.md](networking-ingress.md#隧道的来历控制台建仓库只管周边)） |
 | external-dns 的 Zone token | Vault `secret/homelab/external-dns` | 来历见 [external-dns ADR](../decisions/external-dns-adoption.md) |
 | 夜备（restic 口令、SFTP key） | Vault `secret/homelab/restic` | [storage.md](storage.md) |
 | Vault unseal key | 本机 `k8s/helm/values/vault-keys.json`（可能是空的）+ `vault` ns 的两个 Secret | 只用于解封与 break-glass |

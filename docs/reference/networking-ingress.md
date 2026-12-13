@@ -1,6 +1,6 @@
 # Networking & Ingress — 入口链路与 DNS 自动化
 
-> Last updated: 2026-12-12
+> Last updated: 2026-12-13
 > Status: 生效事实
 >
 > 南北向入口（Cloudflare → Cilium Gateway）与 DNS 自动化（external-dns）。
@@ -19,6 +19,30 @@ Security List 另有 3 条管理入站，见 [security.md §2](security.md)（WA
 - **cloudflared**：`cloudflare` ns 的 pod，转发到 `cilium-gateway-<gateway-name>.kube-system.svc:80`。
   ⚠️ oracle-k3s 侧必须 `--protocol http2`（Oracle Cloud NSG 拦出站 UDP/QUIC）。
 - Cilium Gateway API 是集群内唯一 HTTP 入口（不用 K8s `Ingress`）。
+
+## 隧道的来历：控制台建，仓库只管周边
+
+两个集群各一条隧道，都是在 Zero Trust 控制台手工建的远程管理隧道。Terraform 从来没有
+`cloudflare_zero_trust_tunnel_cloudflared` 资源，只经 `var.tunnel_id`（gitignored 的 `terraform.tfvars`）引用它。
+
+| 部件 | 在哪 | 谁落地 |
+|---|---|---|
+| 隧道对象与 tunnel token | Cloudflare 控制台 | 人，一次性 |
+| token | Vault `secret/homelab/cloudflare` / `secret/oracle-k3s/cloudflare` 的 `token` 字段 → ESO → Secret `cloudflare-tunnel-token` | 人写 Vault，ESO 同步 |
+| 连接器 `cloudflared` | [`k8s/helm/manifests/cloudflare/cloudflare-tunnel.yaml`](../../k8s/helm/manifests/cloudflare/cloudflare-tunnel.yaml)（`cloudflare` App）· [`cloud/oracle/manifests/base/cloudflare-tunnel.yaml`](../../cloud/oracle/manifests/base/cloudflare-tunnel.yaml)（`oracle-k3s` App） | ArgoCD |
+| 路由：每个 zone 一条 `*.<zone>` → Gateway，兜底 404 | 两个 root 的 `main.tf` 里的 `cloudflare_zero_trust_tunnel_cloudflared_config` | `just apply` |
+| DNS 指向 | Gateway 上的 `external-dns.alpha.kubernetes.io/target` 注解（`<tunnel_id>.cfargotunnel.com`），external-dns 照它建 CNAME | ArgoCD |
+
+- **cloudflared 只要 tunnel token 这一样凭据**。路由由边缘下发，它不调 Cloudflare API（Zone 级 API token
+  只给 Terraform 和 external-dns 用）；远程管理隧道也不需要 `cert.pem`、`credentials.json`。token 里有账号 ID、
+  隧道 ID 和隧道密钥，拿到它就能以这条隧道的身份接入，所以它只走环境变量 `TUNNEL_TOKEN`，不进 argv。
+- ⚠️ cloudflared 只在启动时读一次 token，这个 Secret 也没打 Reloader 标签。换 token 后要手动
+  `kubectl --context <ctx> -n cloudflare rollout restart deploy/cloudflared`。Vault 里没有这个值时 ExternalSecret
+  同步失败、Secret 不存在，pod 卡在 `CreateContainerConfigError`（`secretKeyRef` 不是 optional）。
+- **换一条新隧道要改四处**：控制台建隧道 → token 写进 Vault（值走 stdin，见 [credentials.md](credentials.md)）→
+  对应 root 的 `terraform.tfvars` 改 `tunnel_id` 后 `just apply` → 改 Gateway 注解里的 CNAME 目标
+  （[homelab](../../k8s/helm/manifests/gateway/gateway.yaml)、[oracle](../../cloud/oracle/manifests/base/gateway.yaml)）。
+  漏了最后一步，external-dns 建出来的 CNAME 仍指着旧隧道。
 
 ## Cilium（CNI + Gateway 控制器）
 
