@@ -163,6 +163,14 @@ data:
         baseUrl: http://100.98.220.75:11236
     slots:
       llm: gateway:qwen3.8-flash-next-tp2
+      # 内容生成（幻灯片 / 测验 / 互动 / PBL）关思考。2026-12-13 首门课：开着思考时一个场景的内容输出
+      # 13.7k–45.9k token（DGX 约 70 tok/s），v1.6.1 写死的 300s 单步上限必超，重试 6 次后整门课暂停；
+      # 而且 OpenMAIC 放弃后 DGX 仍把那次生成跑完（实测 630s），白占推理。
+      # 对不在目录里的模型，enabled: false 会让 OpenMAIC 发 chat_template_kwargs.enable_thinking=false，
+      # 经网关原样到 DGX / Studio，实测推理 token 64 → 0。不写 thinking 则什么都不发（模型默认思考）。
+      course.content:
+        model: gateway:qwen3.8-flash-next-tp2
+        thinking: { enabled: false }
       tts: gateway-tts:mlx-community__Ming-3.0-tts-0.5B-8bit
       asr: gateway-asr:mlx-community__Qwen3-ASR-1.7B-8bit
       image: gateway-image:m2/qwen-image-2.1-turbo
@@ -214,7 +222,7 @@ spec:
         app: openmaic
       annotations:
         # 改上面的 openmaic-config 时加 1（openmaic.yml 只在启动时读）。
-        openmaic.meirong.dev/config-rev: "1"
+        openmaic.meirong.dev/config-rev: "2"
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
