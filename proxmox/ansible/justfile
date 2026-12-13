@@ -24,7 +24,7 @@ install-updates mode="check":
       just --justfile ../../k8s/ansible/justfile verify-node
     fi
 
-# 下载 Ubuntu 24.04 cloud image 到 pve-1（k8s-node VM 用；106 的镜像由 proxmox/terraform-storage 管）
+# 下载 Ubuntu 26.04 cloud image 到 pve-1（重建 k8s-node VM 时用；106 的镜像由 proxmox/terraform-storage 管）
 download-cloud-image:
     ansible-playbook playbooks/download-cloud-image.yaml
 

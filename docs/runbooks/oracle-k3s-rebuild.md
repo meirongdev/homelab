@@ -10,7 +10,7 @@
 > 数据一律从 restic 恢复（见 [backup-recovery.md](backup-recovery.md)），
 > 无更早状态可退。注豁免。
 >
-> Last updated: 2026-12-08
+> Last updated: 2026-12-13
 > Status: 生效 SOP
 
 ## 现状（一句话）
@@ -56,6 +56,9 @@ just apply
 
 - terraform state 在 R2（[terraform-state.md](../reference/terraform-state.md)），换机器也读得到；
   只有 R2 那份也丢了，才需要按 `cloud/oracle/terraform/IMPORT.md` 重新 import。
+- 镜像不用找 OCID：按 `variables.tf` 的 `ubuntu_version` 自动取 Canonical 最新的 aarch64 平台镜像，
+  `plan` 输出里的 `rebuild_image` 就是新实例会用的那份。这只对新建的实例生效，现有实例不会因为改了版本被替换
+  （`source_id` 在 `ignore_changes` 里）。
 - 若 VM 还在、只是 OS 层损坏：跳过本步，`cd cloud/oracle/ansible && just cleanup-k3s`
   后直接进第 2 步。
 
@@ -69,7 +72,8 @@ kubectl --context oracle-k3s get nodes    # 应 Ready
 ```
 
 `setup-k3s.yaml` 会一并装好：firewalld 放行（K3s/Cilium 端口 + 10.52/10.53 CIDR 信任）、
-Gateway API CRD v1.2.1（standard channel）、`fs.inotify.max_user_instances=8192`（当年 falco 因默认 128 被占满而 CrashLoop，其它 inotify 重度 pod 同样需要）。
+Gateway API CRD（版本是剧本里的 `gateway_api_version`，与 homelab 同步改）、`fs.inotify.max_user_instances=8192`（当年 falco 因默认 128 被占满而 CrashLoop，其它 inotify 重度 pod 同样需要）、
+26.04 起容器需要的 AppArmor 设置（`k8s/ansible/tasks/apparmor-container-compat.yaml`，缺了它容器收不到自己发的信号）。
 它还会停用 cloud-init（建 `/etc/cloud/cloud-init.disabled`）并确保 firewalld 在运行：这两者在 Ubuntu 上会构成开机依赖环，
 systemd 每次开机随机删掉其中一个（[records/2026-12-04](../records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md)）。
 ⚠️ 新镜像是否默认启用 firewalld 没核实过。如果首启后 SSH 进不去、或 user_data 没生效，先在串行控制台看

@@ -15,7 +15,7 @@
 | [dns-network-failure-recovery.md](dns-network-failure-recovery.md) | 断网/路由器重启后服务不自愈、隧道 530、kubectl 不通 |
 | [security-hardening.md](security-hardening.md) | 安全组件部署 / 验证 / 回滚 |
 | [cilium-gateway-cutover.md](cilium-gateway-cutover.md) | 重新部署或整体验证入口链路（Tunnel → Gateway → Service） |
-| [homelab-rebuild-ubuntu-24-04.md](homelab-rebuild-ubuntu-24-04.md) | 节点重建；Cilium 数据面变更后节点不稳定 |
+| [homelab-rebuild.md](homelab-rebuild.md) | 节点重建；Cilium 数据面变更后节点不稳定 |
 | [os-patching.md](os-patching.md) | 五台 Linux 的例行补丁：三条 `check`/`apply` 配方的顺序（VM 只装 → 宿主重启带起 VM → oracle）、停机面、回旧内核 |
 | [os-release-upgrade.md](os-release-upgrade.md) | 三台 k3s 节点换 Ubuntu 发行版（原地 `do-release-upgrade` + 升级前快照）：顺序 worker → oracle → `k8s-node`、停机面、回滚，26.04 那次撞上的坑 |
 | [proxmox-host-upgrade.md](proxmox-host-upgrade.md) | 升 `pve` / `storage-106` 宿主的内核与 PVE 本体；含「两台都没配 Proxmox 源」的根因、☠️ 顺序反了会装上 `zfs-dkms` 的陷阱、停机面与 GRUB 回滚 |

@@ -29,13 +29,20 @@
 #      qm set 200 --scsi0 "local-lvm:vm-200-disk-0,aio=io_uring,backup=1,cache=none,discard=on,iothread=1,replicate=1,size=30G,ssd=1"
 #    升 provider（ROADMAP 开放项 #16 ⑤）后拿这一项做回归验证。
 
-resource "proxmox_virtual_environment_download_file" "ubuntu_noble" {
+# 重建 worker VM 时导入的 cloud image。换发行版时改 cloud_image_url 与 file_name：apply 会下新的、删旧的，
+# 现有 VM 不受影响（见 VM 的 lifecycle）。
+resource "proxmox_virtual_environment_download_file" "ubuntu_cloud_image" {
   node_name    = var.proxmox_node
   datastore_id = "local" # 106 的 local 只收 iso/vztmpl/backup；cloud image 按 iso 内容存放
   content_type = "iso"
   url          = var.cloud_image_url
-  file_name    = "noble-server-cloudimg-amd64.img"
-  overwrite    = false # 有同名文件就复用，别每次 apply 重拉 600MB
+  file_name    = "resolute-server-cloudimg-amd64.img"
+  overwrite    = false # 有同名文件就复用，别每次 apply 重拉几百 MB
+}
+
+moved {
+  from = proxmox_virtual_environment_download_file.ubuntu_noble
+  to   = proxmox_virtual_environment_download_file.ubuntu_cloud_image
 }
 
 resource "proxmox_virtual_environment_vm" "k3s_exp" {
@@ -88,7 +95,7 @@ resource "proxmox_virtual_environment_vm" "k3s_exp" {
 
   disk {
     datastore_id = "local-lvm"
-    file_id      = proxmox_virtual_environment_download_file.ubuntu_noble.id
+    file_id      = proxmox_virtual_environment_download_file.ubuntu_cloud_image.id
     interface    = "scsi0"
     size         = var.vm_disk_size
     discard      = "on" # 让客户机 fstrim 真正到达 thin pool（宿主 thin pool 已是 passdown）
@@ -116,6 +123,12 @@ resource "proxmox_virtual_environment_vm" "k3s_exp" {
       username = "ubuntu"
       keys     = [var.ssh_public_key]
     }
+  }
+
+  # cloud image 只在建 VM 时导入一次。☠️ 没有这条时 file_id 一变（换发行版改了上面的镜像），provider 0.85.1
+  # 就标 forces replacement、整台 VM 重建（2026-12-13 在 proxmox/terraform 的 k8s-node 上 plan 实测），盘上是 prod PVC。
+  lifecycle {
+    ignore_changes = [disk[0].file_id]
   }
 }
 

@@ -77,9 +77,16 @@ variable "instance_hostname" {
   default     = "oracle-k3s"
 }
 
-variable "instance_image_ocid" {
-  description = "OCID of the Ubuntu 24.04 ARM image. Find at: OCI Console > Compute > Images (Platform Images, filter: Canonical Ubuntu 24.04, ARM)."
+variable "ubuntu_version" {
+  description = "重建实例时用的 Ubuntu 版本：取该版本 Canonical 最新的 aarch64 平台镜像（main.tf 的 data.oci_core_images.ubuntu）。只影响新建，现有实例原地升级。"
   type        = string
+  default     = "26.04"
+}
+
+variable "instance_image_ocid" {
+  description = "可选：钉死某一份镜像的 OCID，覆盖 ubuntu_version 的自动选取。留空 = 自动选。"
+  type        = string
+  default     = ""
 }
 
 # 2026-08-05: 4 OCPU / 24GB → 2 / 12（vendor 回收资源）。Free Tier 上限仍是 4/24，

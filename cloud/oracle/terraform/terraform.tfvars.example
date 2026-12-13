@@ -21,9 +21,8 @@ vcn_cidr    = "10.0.0.0/16"
 subnet_cidr = "10.0.1.0/24"
 
 # --- Instance ---
-# instance_image_ocid: OCI Console > Compute > Images > Platform Images
-#   Filter: Publisher=Canonical, OS=Ubuntu, Version=24.04, Shape=VM.Standard.A1.Flex
-instance_image_ocid = "ocid1.image.oc1.ap-osaka-1.aaaaaaaaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+# 镜像默认按 ubuntu_version（variables.tf，26.04）自动选 Canonical 最新的 aarch64 平台镜像，不用填 OCID。
+# 要钉死某一份才设：instance_image_ocid = "ocid1.image.oc1...."
 ocpus               = 4
 memory_gb           = 24
 boot_volume_size_gb = 200

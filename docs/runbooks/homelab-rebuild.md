@@ -1,20 +1,24 @@
-# Homelab Rebuild on Ubuntu 24.04 LTS
+# Homelab Control-Plane Rebuild (Ubuntu LTS cloud image)
 
-> **触发条件**：homelab 节点在 Cilium 数据面变更后不稳定，尤其 `dmesg` 出现开发内核上的
-> `cilium-agent` BPF verifier bug（见 § When to Use）。
+> **触发条件**：控制面 VM 需要从干净镜像重来：系统层坏到修不动，或当年那种 Cilium 数据面变更后节点不稳定、
+> `dmesg` 出现开发内核上的 `cilium-agent` BPF verifier bug（见 § When to Use）。
+> 镜像是当前 LTS（2026-12-13 起 26.04）；文件名不带版本，换代时改的是镜像变量，不是这份文档。
 > **成功判定**：K3s 起来 + Cilium 健康 + Gateway 通，见 § Validation。
 > **回滚**：本文本身就是恢复流程；Cilium 侧回退用 `just deploy-cilium` 重装。
 >
 > ⚠️ **Phase 4 不要照抄**：其中的保守模式（`kubeProxyReplacement: false`、`gatewayAPI.enabled: false`）
 > 是当年为绕开那个 BPF bug 的临时手段。**标准配置是 `kubeProxyReplacement: true` + Cilium Gateway API**，
 > 见 `k8s/cilium/README.md` 与 `just deploy-cilium`。
-> Last updated: 2026-11-25
+> Last updated: 2026-12-13
 
 ## Goal
 
-Rebuild the homelab **control-plane** VM (`k8s-node`, on `pve`) with Ubuntu 24.04 LTS,
-reinstall K3s, and restore a stable baseline before resuming the Cilium Gateway /
-ClusterMesh rollout.
+Rebuild the homelab **control-plane** VM (`k8s-node`, on `pve`) from the current Ubuntu LTS cloud image
+(26.04 since 2026-12-13), reinstall K3s, and restore a stable baseline.
+
+The image only matters when a VM is created. Existing VMs are moved to a new release in place
+([os-release-upgrade.md](os-release-upgrade.md)); the VM resource ignores image changes
+(`lifecycle.ignore_changes = [disk[0].file_id]`) because the provider would otherwise plan a full VM replacement.
 
 ⚠️ **自 2026-08-13 homelab 是双节点**：本文只重建控制面。worker `k8s-worker-106`
 （106 上的另一台 VM）不在本流程内：它会在控制面消失期间变 `NotReady`，控制面回来后
@@ -29,7 +33,7 @@ Use this runbook when the homelab node becomes unstable after Cilium datapath ch
 
 At the end of this runbook:
 
-- Proxmox VM `k8s-node` is recreated from the Ubuntu 24.04 LTS cloud image.
+- Proxmox VM `k8s-node` is recreated from the Ubuntu LTS cloud image (26.04).
 - `k3s-homelab` is reachable again.
 - Cilium is reinstalled in conservative mode on homelab.
 - The node is stable enough to continue with `cilium-gateway-cutover.md` later.
@@ -63,30 +67,26 @@ kubectl config current-context || true
 git status --short
 ```
 
-Check the image target now points to Ubuntu 24.04 LTS:
+Check which image a new VM will be created from. The default lives in `variables.tf` (tracked in git);
+the local `terraform.tfvars` should not override it:
 
 ```bash
 cd /Users/matthew/projects/homelab/proxmox/terraform
-grep cloud_image_id terraform.tfvars
+grep -A3 'variable "cloud_image_id"' variables.tf   # default = "local:iso/ubuntu-26.04-cloudimg-amd64.img"
+grep cloud_image_id terraform.tfvars || echo "no override (expected)"
 ```
 
-Expected value:
-
-```bash
-cloud_image_id = "local:iso/ubuntu-24.04-cloudimg-amd64.img"
-```
-
-## Phase 1: Download the Ubuntu 24.04 Image
+## Phase 1: Download the Cloud Image
 
 ```bash
 cd /Users/matthew/projects/homelab/proxmox/ansible
 just download-cloud-image
 ```
 
-This downloads:
+This downloads (skipped if the file is already there; delete it first to get a fresher image):
 
 ```bash
-/var/lib/vz/template/iso/ubuntu-24.04-cloudimg-amd64.img
+/var/lib/vz/template/iso/ubuntu-26.04-cloudimg-amd64.img
 ```
 
 ## Phase 2: Destroy and Recreate the Proxmox VM
@@ -110,7 +110,7 @@ cd /Users/matthew/projects/homelab/proxmox/terraform
 just destroy
 ```
 
-Recreate it from the 24.04 image (`apply` applies the saved plan, so `plan` comes first;
+Recreate it from the cloud image (`apply` applies the saved plan, so `plan` comes first;
 `protection` returns to `true` with it):
 
 ```bash
@@ -145,6 +145,10 @@ just setup-k8s
 ```
 
 This also installs and enables `qemu-guest-agent`, and explicitly disables `ufw` on the node.
+On 26.04 it also writes the AppArmor setting containers need (`k8s/ansible/tasks/apparmor-container-compat.yaml`):
+without it the release's default stacks container profiles and processes cannot signal themselves.
+Check after Phase 4 that `journalctl -k -b --no-pager -o cat | grep -c 'apparmor="DENIED" operation="signal"'` (on the node) is 0;
+"all pods ready" stays green even when it is not.
 
 Fetch kubeconfig back to the local machine:
 
@@ -214,7 +218,7 @@ kubectl --context k3s-homelab get pvc -A
 
 Do not immediately re-enable Cilium Gateway API on homelab.
 
-Only resume after the rebuilt node is stable on Ubuntu 24.04 LTS.
+Only resume after the rebuilt node is stable.
 
 When ready:
 
@@ -244,15 +248,15 @@ Success means:
 
 If the rebuilt node is still unstable:
 
-1. Stay on Ubuntu 24.04 LTS
+1. Stay on the LTS image (do not switch to a development kernel to chase a fix)
 2. Keep homelab Cilium in conservative mode
 3. Do not re-enable Gateway API or KPR yet
 4. Capture fresh `dmesg` and `journalctl -u k3s -u tailscaled` output before any further changes
 
 ## Follow-up
 
-After the rebuild succeeds, add a short timeline and root-cause note under `docs/plans/` describing:
+After the rebuild succeeds, add a short timeline and root-cause note under `docs/records/` describing:
 
-- the verifier bug on the development kernel
-- the move back to Ubuntu 24.04 LTS
+- why the node had to be rebuilt
+- which image it was rebuilt from
 - when Cilium Gateway / ClusterMesh was resumed

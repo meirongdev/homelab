@@ -81,7 +81,7 @@ variable "vm_gateway" {
 variable "cloud_image_id" {
   description = "cloud image 的 volid；由 proxmox/ansible `just download-cloud-image` 事先下到 pve（106 root 改用 download_file 资源，这边建 VM 时还没有那写法）。"
   type        = string
-  default     = "local:iso/ubuntu-24.04-cloudimg-amd64.img"
+  default     = "local:iso/ubuntu-26.04-cloudimg-amd64.img"
 }
 
 variable "ssh_public_key" {

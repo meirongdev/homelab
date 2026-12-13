@@ -313,7 +313,7 @@ rm /etc/apt/sources.list.d/pve-no-subscription.sources && apt-get update
 
 **软件包**：`apt` 层面没有干净的整体降级路径。若 PVE 9.2.x 本身出问题，
 按 [`backup-recovery.md`](backup-recovery.md) 从 vzdump/restic 恢复受影响的 VM，
-宿主本身按 [`homelab-rebuild-ubuntu-24-04.md`](homelab-rebuild-ubuntu-24-04.md) 的思路重建。：
+宿主本身按 [`homelab-rebuild.md`](homelab-rebuild.md) 的思路重建。
 这也是为什么 §3 要求两台**分开做**、中间留恢复时间。
 
 ## 7. 对照：两台 k8s 节点的内核（不走本文）

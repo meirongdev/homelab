@@ -92,4 +92,11 @@ resource "proxmox_virtual_environment_vm" "k8s" {
       keys     = [var.ssh_public_key]
     }
   }
+
+  # cloud image 只在建 VM 时导入一次。发行版升级后把 cloud_image_id 换成新版（重建路径跟着走），
+  # 现有 VM 不该因此有任何 diff。☠️ 没有这条时 provider 0.85.1 把 file_id 的变化标成 forces replacement，
+  # 整台 VM must be replaced（2026-12-13 plan 实测），对这台就是删 prod 数据。
+  lifecycle {
+    ignore_changes = [disk[0].file_id]
+  }
 }

@@ -7,7 +7,7 @@
 > 成功判定：每台的 `apply` 配方退出 0（含重启后的 k8s 验收、节点侧核对与 `verify-node` / `verify-oracle-node.sh`）。
 > 回滚：VM 回到升级前的冷快照，oracle 换回启动卷备份（§5）。
 > ⛔ 不适用于：例行补丁（[os-patching.md](os-patching.md)）· PVE 宿主（Debian，[proxmox-host-upgrade.md](proxmox-host-upgrade.md)）·
-> 节点重建（[homelab-rebuild-ubuntu-24-04.md](homelab-rebuild-ubuntu-24-04.md)、[oracle-k3s-rebuild.md](oracle-k3s-rebuild.md)）。
+> 节点重建（[homelab-rebuild.md](homelab-rebuild.md)、[oracle-k3s-rebuild.md](oracle-k3s-rebuild.md)）。
 
 为什么原地升级而不重建节点：[os-release-upgrade-in-place.md](../decisions/os-release-upgrade-in-place.md)。
 

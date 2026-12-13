@@ -29,9 +29,9 @@ variable "ssh_private_key_path" {
 }
 
 variable "cloud_image_url" {
-  description = "Ubuntu 24.04 cloud image。"
+  description = "Ubuntu 26.04 cloud image（只在重建 VM 时用）。换发行版时与 main.tf 的 file_name 一起改。"
   type        = string
-  default     = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+  default     = "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img"
 }
 
 # --- worker VM（VMID 200，集群里叫 k8s-worker-106）---

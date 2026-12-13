@@ -137,6 +137,23 @@ locals {
 }
 
 # Compute Instance (VM.Standard.A1.Flex — Free Tier ARM)
+# 重建用的系统镜像：按 var.ubuntu_version 取 Canonical 最新的 aarch64 平台镜像，不再手抄 OCID
+# （以前的 OCID 只写在 gitignored 的 tfvars 里，换发行版在仓库里看不出来）。要钉死某一份就设 instance_image_ocid。
+# 只对新建实例生效：现有实例的 source_id 在下面的 ignore_changes 里，换版本不会触发替换。
+data "oci_core_images" "ubuntu" {
+  compartment_id           = var.compartment_ocid
+  operating_system         = "Canonical Ubuntu"
+  operating_system_version = var.ubuntu_version
+  shape                    = "VM.Standard.A1.Flex"
+  state                    = "AVAILABLE"
+  sort_by                  = "TIMECREATED"
+  sort_order               = "DESC"
+}
+
+locals {
+  instance_image_id = var.instance_image_ocid != "" ? var.instance_image_ocid : data.oci_core_images.ubuntu.images[0].id
+}
+
 resource "oci_core_instance" "k3s" {
   availability_domain = var.availability_domain
   compartment_id      = var.compartment_ocid
@@ -150,7 +167,7 @@ resource "oci_core_instance" "k3s" {
 
   source_details {
     source_type             = "image"
-    source_id               = var.instance_image_ocid
+    source_id               = local.instance_image_id
     boot_volume_size_in_gbs = var.boot_volume_size_gb
   }
 
@@ -180,7 +197,7 @@ resource "oci_core_instance" "k3s" {
   preserve_boot_volume = true
 
   lifecycle {
-    # Ignore metadata changes to avoid forced replacement on existing instance
-    ignore_changes = [metadata, defined_tags, create_vnic_details[0].defined_tags]
+    # metadata、镜像改了都会强制替换实例；镜像只在新建时用，现有实例原地升级（docs/runbooks/os-release-upgrade.md）
+    ignore_changes = [metadata, defined_tags, create_vnic_details[0].defined_tags, source_details[0].source_id]
   }
 }

@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-13
 > Status: 生效事实
 
 ## 速览
@@ -243,7 +243,7 @@ cloudflared 会 CrashLoopBackOff。
 - 两个 `setup-tailscale.yaml` 都是共享 role `tailscale/ansible/roles/tailscale_node` 的薄封装，集群差异
   （up 参数、firewalld、UDP GRO、对端 CIDR）走 playbook vars。
 - tailnet 已建好；重建集群走 [runbooks/oracle-k3s-rebuild.md](../runbooks/oracle-k3s-rebuild.md) 与
-  [runbooks/homelab-rebuild-ubuntu-24-04.md](../runbooks/homelab-rebuild-ubuntu-24-04.md)（`just setup-tailscale`）。
+  [runbooks/homelab-rebuild.md](../runbooks/homelab-rebuild.md)（`just setup-tailscale`）。
 
 ## Verification
 

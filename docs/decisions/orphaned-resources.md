@@ -103,7 +103,7 @@ manual-helm，设计如此，见 [`external-dns-adoption.md`](external-dns-adopt
 `metadata-enrich.yaml`，而 `enrich-job.yaml` 要挂载它定义的 ConfigMap `metadata-enrich-script`。
 线上那份是当年手动 `kubectl apply` 的残留（同 App 的 `ebook-metadata-script` 有 tracking-id
 注解，它没有）：从 Git 重建集群时 `calibre-metadata-enrich` Job 会因缺 ConfigMap 起不来，
-正落在 `runbooks/homelab-rebuild-ubuntu-24-04.md` 那条路径上。已在同批提交修复。
+正落在 `runbooks/homelab-rebuild.md` 那条路径上。已在同批提交修复。
 
 ## 2026-08-06 复跑
 

@@ -1,6 +1,6 @@
 # Terraform state — R2 远程后端
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-13
 > Status: 生效事实（2026-11-09 起全部 root 的 state 在 R2）
 >
 > 全部 terraform root 的 state 放在 Cloudflare R2 的私有桶 `homelab-tfstate`，S3 backend +
@@ -59,7 +59,7 @@ cd <root> && just plan     # 核对
 Vault 跑在 homelab 集群上，而 `proxmox/terraform` 恰恰是重建那台控制面 VM 用的，所以「集群没了 →
 取不到凭据 → 跑不了 terraform」是个真实的环。
 
-**Vault 还在、但马上要没了**（如 [homelab 重建](../runbooks/homelab-rebuild-ubuntu-24-04.md)要先销毁 VM）：
+**Vault 还在、但马上要没了**（如 [homelab 重建](../runbooks/homelab-rebuild.md)要先销毁 VM）：
 趁它还在，把三个变量带进当前 shell，此后这个 shell 里的 `just` 不再找 Vault（2026-11-09 实测：
 `VAULT_ADDR` 指向不可达地址时 `just tf state list` 照常）：
 
