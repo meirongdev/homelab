@@ -131,6 +131,12 @@ data:
             href: https://exam.meirong.dev
             description: KET（A2 Key）练习题网站
 
+        # homelab 集群的服务（2026-12-13）：同上不写 kubernetes: 块。要输访问码。
+        - OpenMAIC:
+            icon: mdi-human-male-board
+            href: https://learn.meirong.dev
+            description: 多智能体互动课堂（自托管模型生成课程）
+
         # homelab 集群的服务：同上不写 kubernetes: 块。
         # 注意这个入口只是 service 端（派活/看结果）；真正干活的 daemon 在 M2 MacBook 上，
         # 它离线时这里照常 200，只是任务永远停在待执行 —— 首页看不出这种半死状态。
@@ -340,7 +346,7 @@ spec:
         # ☠️ 没有它就是静默失效：六个块全是 subPath 挂载，改配置后文件不刷新、进程不重启
         #    ⇒ ArgoCD Synced、pod Running，而仪表盘还是旧的（"我改了但页面没变"）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py），别手改。
-        checksum/config: "98ef204d45ebcefa"
+        checksum/config: "652faf7d31ced5e4"
       labels:
         app: homepage
     spec:

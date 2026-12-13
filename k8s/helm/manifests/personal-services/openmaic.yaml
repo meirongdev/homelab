@@ -1,0 +1,345 @@
+---
+# OpenMAIC（多智能体互动课堂，learn.meirong.dev）：Deployment + Service + 配置 + 凭据。
+# 上游 THU-MAIC/OpenMAIC 不发布镜像，镜像由本仓库 images/openmaic/ 构建（为什么、与上游的差异见那里的头注）。
+# `personal-services` Application 按目录同步；路由在 ../gateway/route-openmaic.yaml。
+# 只通过 ArgoCD 部署：不要 kubectl apply/edit，会被 selfHeal 拉回。
+#
+# 落在 homelab、钉控制面：所有模型都在 homelab 的 LiteLLM 后面，文档解析（MinerU）在 Mac Studio 的 tailnet 地址上，
+# 而只有控制面的 netmap 里有 Mac（worker-106 是 tagged-device，同 litellm.yaml 的 nodeSelector 注释）。
+# 公网服务，不设 priorityClassName（bulk 会让它成为节点吃紧时第一个被驱逐的）。
+# 出口：本 pod 不受 guard-private-egress 管，改由 network-policy.yaml 里的 openmaic-egress 白名单约束
+# （要放行 Studio 的一个端口，而 guard 的 except 不能限端口、会对整个 ns 开口子）。
+#
+# 门禁：没接 SSO（用户 2026-12-13 决定先不接）。唯一的门是 ACCESS_CODE（32 位随机串，签名 cookie 记 7 天）；
+# OWNER_SINGLE_USER=true，所有通过访问码的人共用一个课程库。接 SSO 的两种做法见上游 hosting.mdx 的
+# 「Recipe: accounts through an identity gateway」与 docs/decisions/app-native-oidc-sso.md 的 Pattern B。
+#
+# ── 依赖，缺一个都起不来 ──────────────────────────────────────────────────────────────────────────
+#  · Vault KV  secret/homelab/openmaic   键：access_code secret_key litellm_api_key s3_access_key_id s3_secret_access_key
+#      - litellm_api_key：LiteLLM 虚拟 key `openmaic`，白名单只有下面 openmaic.yml 用到的自托管别名
+#        （在 LiteLLM 的库里，git 管不到，见 docs/reference/litellm-gateway.md 坑 A）。改模型别名要同步改 key。
+#      - secret_key：加密用户在设置页存的 key。allowUserKeys: false 时用不上，但丢了不可恢复，所以照样固定。
+#  · Vault 动态凭据 role `openmaic`（vault/terraform/database.tf）与 apps-pg 里的租户 `openmaic`（NOLOGIN 属主组）
+#  · Garage 里的 bucket `openmaic-assets` 与 key `openmaic`（docs/runbooks/garage-s3.md）
+#  · Mac Studio 上的 mineru-api 3.4.5 经 `tailscale serve --tcp=11236` 开到 tailnet（不在本仓库管）。
+#    ☠️ 必须是 3.x：4.x 的接口改成了 /v1/file_parse + tier、返回 ZIP，OpenMAIC 的客户端对不上。
+#  · 表结构由应用自己建（功能首次使用时迁移），属主组模式下临时用户 SET ROLE 成 openmaic，建出来的表归它。
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-db-openmaic
+  namespace: personal-services
+# 只给 ESO 拿来换 Vault token；不挂进任何 pod。
+automountServiceAccountToken: false
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: VaultDynamicSecret
+metadata:
+  name: openmaic-db
+  namespace: personal-services
+spec:
+  path: database/creds/openmaic
+  method: GET
+  provider:
+    server: http://vault.vault.svc.cluster.local:8200
+    auth:
+      kubernetes:
+        mountPath: kubernetes
+        role: db-openmaic
+        serviceAccountRef:
+          name: vault-db-openmaic
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: openmaic-env
+  namespace: personal-services
+spec:
+  # ⚠️ 每次刷新都会领一个新的 DB 用户并触发一次重启（Reloader），所以放宽到 48h（凭据 TTL 7 天）。
+  #    代价：KV 里的值改了不会立刻生效，改完给本对象打 force-sync 注解。
+  refreshInterval: "48h"
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  target:
+    name: openmaic-env
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    template:
+      engineVersion: v2
+      metadata:
+        labels:
+          # 凭据在环境变量里，不会热更新：Secret 一变 Reloader 就滚动重启。
+          reloader.stakater.com/watch: "true"
+      data:
+        DATABASE_URL: "postgres://{{ .username | urlquery }}:{{ .password | urlquery }}@apps-pg.databases.svc:5432/openmaic"
+        ACCESS_CODE: "{{ .access_code }}"
+        OPENMAIC_SECRET_KEY: "{{ .secret_key }}"
+        # openmaic.yml 里各 provider 用 ${LITELLM_API_KEY} 引用。
+        LITELLM_API_KEY: "{{ .litellm_api_key }}"
+        AWS_ACCESS_KEY_ID: "{{ .s3_access_key_id }}"
+        AWS_SECRET_ACCESS_KEY: "{{ .s3_secret_access_key }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: VaultDynamicSecret
+          name: openmaic-db
+  data:
+    - secretKey: access_code
+      remoteRef: { key: homelab/openmaic, property: access_code }
+    - secretKey: secret_key
+      remoteRef: { key: homelab/openmaic, property: secret_key }
+    - secretKey: litellm_api_key
+      remoteRef: { key: homelab/openmaic, property: litellm_api_key }
+    - secretKey: s3_access_key_id
+      remoteRef: { key: homelab/openmaic, property: s3_access_key_id }
+    - secretKey: s3_secret_access_key
+      remoteRef: { key: homelab/openmaic, property: s3_secret_access_key }
+---
+# 模型配置。启动时完整校验一次：未设的 ${VAR}、未知 preset/槽位、引用未声明的 provider 都会让进程起不来，
+# 日志里有 `[boot]` 一行写明位置。只在启动时读：改了要重启——ConfigMap 不带 Reloader 标签，
+# 改这里时把 Deployment 模板里的 `openmaic.meirong.dev/config-rev` 加 1，同一个提交里推上去就会滚动重启。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openmaic-config
+  namespace: personal-services
+data:
+  openmaic.yml: |
+    # 全部模型走集群内的 LiteLLM（一把 key，白名单只含下面这些别名），不直连任何 Mac / DGX。
+    # 例外是 MinerU：网关代理不了它的接口，直连 Studio（见文件头与 openmaic-egress）。
+    providers:
+      # 对话。qwen3.8-flash-next-tp2 在网关里是 DGX → Studio 两级自动降级；这把 key 不带 key 级 aliases，
+      # 所以是 DGX 首选（生成课程是长输出，DGX 快）。两级都实测过 tool calling（含流式），agent / classroom 要它。
+      gateway:
+        preset: openai-compatible
+        baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
+        apiKey: ${LITELLM_API_KEY}
+        models: [qwen3.8-flash-next-tp2]
+      # TTS：M2 上 OMLX 的 Ming-3.0。☠️ 它对不认识的音色静默回退成默认音色（200），不报错，
+      # 所以这里的音色表就是唯一防线：只列 open-notebook 实测过中英都能读的几个（omlx-speech-model-selection.md）。
+      gateway-tts:
+        preset: openai-tts
+        baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
+        apiKey: ${LITELLM_API_KEY}
+        models: [mlx-community__Ming-3.0-tts-0.5B-8bit]
+        options:
+          defaultVoice: 灵小安
+        voices:
+          - { id: 灵小安, name: 灵小安, gender: female }
+          - { id: US_Emma, name: Emma, gender: female }
+          - { id: 灵朗, name: 灵朗, gender: male }
+          - { id: 灵宇, name: 灵宇, gender: male }
+          - { id: 灵小川, name: 灵小川, gender: male }
+          - { id: UK_George, name: George, gender: male }
+      gateway-asr:
+        preset: openai-whisper
+        baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
+        apiKey: ${LITELLM_API_KEY}
+        models: [mlx-community__Qwen3-ASR-1.7B-8bit]
+      # 出图：M2 的 mlx-serve，1024² 约 120s、串行，与出视频互斥（litellm-upstreams.md「M2 文生图」）。
+      gateway-image:
+        preset: openai-image
+        baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
+        apiKey: ${LITELLM_API_KEY}
+        models: [m2/qwen-image-2.1-turbo]
+      # 出视频：借 openrouter-video 的适配器——它的 POST /videos → GET /videos/{id} → /content 形状与网关的
+      # OpenAI 视频接口相同（2026-12-13 按它的请求形状实测出片）。⚠️ 它发的 duration / aspect_ratio 网关不认，
+      # 片长固定为 ltx-serve 默认的 1.7s、768×512；设置页的「测试连接」打 OpenRouter 专有的 /key，会显示失败，不影响生成。
+      gateway-video:
+        preset: openrouter-video
+        baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
+        apiKey: ${LITELLM_API_KEY}
+        models: [m2/ltx-2.5-22b-q8]
+      # 集群内 SearXNG，无认证、不上公网（services.md）；不经网关的搜索接口，OpenMAIC 有原生 preset。
+      searxng:
+        preset: searxng
+        baseUrl: http://searxng.personal-services.svc:8080
+      # Mac Studio 上的 mineru-api 3.4.5（后端由 env PDF_MINERU_BACKEND 选）。
+      mineru:
+        preset: mineru
+        baseUrl: http://100.98.220.75:11236
+    slots:
+      llm: gateway:qwen3.8-flash-next-tp2
+      tts: gateway-tts:mlx-community__Ming-3.0-tts-0.5B-8bit
+      asr: gateway-asr:mlx-community__Qwen3-ASR-1.7B-8bit
+      image: gateway-image:m2/qwen-image-2.1-turbo
+      video: gateway-video:m2/ltx-2.5-22b-q8
+      webSearch: searxng
+      document: mineru
+      # webFetch 不写 = 内置读取器（Readability，无需 key）。
+    # 用户不能自己加 provider / key：服务端的 key 只有上面这一把，访问码背后的人也只能在这些里选。
+    allowUserKeys: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openmaic-data
+  namespace: personal-services
+  annotations:
+    # 上传的素材原件在这里（课程与生成的媒体在 apps-pg / Garage），删了找不回来。
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openmaic
+  namespace: personal-services
+  labels:
+    app: openmaic
+spec:
+  # 单副本：多实例要共享 data 目录（RWO 的 local-path 做不到跨节点）；生成任务按租约在实例间接力，
+  # 滚动重启时新旧 pod 短暂并存在同一节点上是上游支持的形态（deployment.mdx「Several instances」）。
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Reloader 每 48h 触发一次滚动重启：先起新的、就绪后再停旧的。
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: openmaic
+  template:
+    metadata:
+      labels:
+        app: openmaic
+      annotations:
+        # 改上面的 openmaic-config 时加 1（openmaic.yml 只在启动时读）。
+        openmaic.meirong.dev/config-rev: "1"
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: "true"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001   # 镜像里的 nextjs 用户
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      # ghcr 包是 public，不需要 imagePullSecrets。
+      containers:
+        - name: openmaic
+          # 只有 linux/amd64（images/openmaic/Dockerfile 头注）。钉的是 tag 指向的 OCI index digest
+          # （index 里是 amd64 镜像 + 一个 attestation）。发新版本 = 改 Dockerfile 的 OPENMAIC_REF
+          # → workflow 出 sha-* tag → 改这一行 → push。v1.6.1，2026-12-13 构建。
+          image: ghcr.io/meirongdev/openmaic:sha-62f9b7881daff2351a5539e10633a6a252c45419@sha256:40ae887ea2e1d2810587917146a9782c89ac9711ba46bbd92c8d85d984814c05
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            - { name: OPENMAIC_CONFIG, value: /config/openmaic.yml }
+            # 个人部署：所有请求归同一个 owner，换浏览器也是同一个课程库（否则每个浏览器 cookie 一个空库）。
+            - { name: OWNER_SINGLE_USER, value: "true" }
+            # 网关、SearXNG、MinerU 都在私网 / tailnet 地址上，不开这个 OpenMAIC 会拒绝连它们。
+            # 它只对服务端配置的端点生效（allowUserKeys: false 下用户加不了端点），云元数据地址照样封。
+            - { name: ALLOW_LOCAL_NETWORKS, value: "true" }
+            # 访问码只有在信任代理头时才限速（每个客户端 60s 10 次）。前面是 Cloudflare → cloudflared → Envoy，
+            # XFF 的第一跳客户端能伪造，所以限速挡不住有心人，真正的防线是 32 位随机访问码本身。
+            - { name: TRUST_PROXY_HEADERS, value: "true" }
+            - { name: PDF_MINERU_BACKEND, value: hybrid-engine }
+            # M2 合成长旁白会超过默认的 30s。
+            - { name: TTS_REQUEST_TIMEOUT_MS, value: "180000" }
+            # 课程与生成的媒体存 Garage，不存 apps-pg（默认会存进 Postgres，库和夜备都会被媒体撑大）。
+            - { name: ASSET_S3_BUCKET, value: openmaic-assets }
+            - { name: AWS_ENDPOINT_URL_S3, value: "http://garage.garage.svc:3900" }
+            - { name: AWS_S3_FORCE_PATH_STYLE, value: "1" }
+            - { name: AWS_REGION, value: garage }
+            - { name: LOG_FORMAT, value: json }
+          envFrom:
+            - secretRef:
+                name: openmaic-env
+          resources:
+            # requests 先按保守值填，上线后按 rssBytes 实测回填（别信 kubectl top）。
+            # CPU limit 必须显式写：控制面是热笔记本，跑飞会连累同机的 Prometheus/Vault。
+            requests: { cpu: 50m, memory: 384Mi }
+            limits: { cpu: 1500m, memory: 1536Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: data, mountPath: /app/data }
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: next-cache, mountPath: /app/.next/cache }
+            - { name: tmp, mountPath: /tmp }
+          # ⚠️ /api/health 是静态的 {status: ok}（不查库、不需要访问码），只能说明进程活着：
+          #    库连不上时探针照样绿，报错只在请求里出现。
+          startupProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+      # 滚动重启时让进行中的生成步骤落盘（上游：SIGTERM 后从最后完成的步骤接着跑）。
+      terminationGracePeriodSeconds: 60
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: openmaic-data
+        - name: config
+          configMap:
+            name: openmaic-config
+        - name: next-cache
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: tmp
+          emptyDir:
+            # 素材提取（ffmpeg 切音频、解析文档）的临时文件。
+            sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openmaic
+  namespace: personal-services
+  labels:
+    app: openmaic
+spec:
+  selector:
+    app: openmaic
+  ports:
+    - { name: http, protocol: TCP, port: 3000, targetPort: http }
+---
+# ESO 给 `vault-db-openmaic` 签 token（拿去换 Vault 凭据）只靠这一对 Role/RoleBinding（全集群的
+# serviceaccounts/token create 已关，2026-12-07）。删 / 改名这个 SA 时一起改；check-manifests 的 H6 守着这层对应。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eso-token-vault-db-openmaic
+  namespace: personal-services
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["vault-db-openmaic"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eso-token-vault-db-openmaic
+  namespace: personal-services
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: eso-token-vault-db-openmaic
+subjects:
+  - kind: ServiceAccount
+    name: external-secrets
+    namespace: external-secrets

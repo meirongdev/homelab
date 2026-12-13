@@ -43,6 +43,7 @@ locals {
     "multica"        = "multica"
     "nakama"         = "nakama"
     "exam"           = "exam"          # exam-website（2026-12-07），从一开始就只有动态凭据，属主组 NOLOGIN
+    "openmaic"       = "openmaic"      # OpenMAIC（2026-12-13），同 exam：只有动态凭据，属主组 NOLOGIN
     "backup-homelab" = "backup_reader" # NOLOGIN，pg_read_all_data + 各租户库 CONNECT
   }
 
@@ -55,6 +56,7 @@ locals {
     "multica"          = { namespace = "personal-services", db_role = "multica" }
     "nakama"           = { namespace = "personal-services", db_role = "nakama" }
     "exam"             = { namespace = "personal-services", db_role = "exam" }
+    "openmaic"         = { namespace = "personal-services", db_role = "openmaic" }
     "backup"           = { namespace = "backup", db_role = "backup-homelab" }
   }
 }

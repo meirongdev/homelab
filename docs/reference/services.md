@@ -1,6 +1,6 @@
 # Services — 服务清单
 
-> Last updated: 2026-12-09
+> Last updated: 2026-12-13
 > Status: 生效事实
 >
 > **这张表是服务清单的唯一真相源**：`docs/README.md`、`docs/ARCHITECTURE.md` 与各 runbook
@@ -31,6 +31,7 @@
 | Nakama (游戏后端) | homelab | `personal-services` | `nakama.meirong.dev` + `nakama-console.meirong.dev` | ☠️ 控制台裸挂公网、只有自带口令，见备忘 |
 | 家庭游戏大厅 (Godot Web) | homelab | `personal-services` | `game.meirong.dev` | ☠️ 这个域名下**还挂着 Nakama 的 API**，路由少两条游戏就打不开，见备忘 |
 | exam-website (KET 练习题) | homelab | `personal-services` | `exam.meirong.dev` | 应用自带登录（单管理员 + 学生账号）。题库在 apps-pg 的 `exam` 库（Vault 动态凭据），试卷图片和听力音频在 Garage `exam-assets`（音频在站外合成好再存进去，站点没有上传入口），都在夜备里。☠️ 版权素材：别给 `/api/assets/*` 加 Cloudflare 缓存规则。改了 schema 要先在库上跑迁移再升镜像（Pod 不建表），步骤在应用仓库 `meirongdev/exam-website` 的 `deploy/README.md` |
+| OpenMAIC (多智能体互动课堂) | homelab | `personal-services` | `learn.meirong.dev` | 门禁只有 `ACCESS_CODE`（没接 SSO），单用户模式：过了访问码的人共用一个课程库。课程在 apps-pg 的 `openmaic` 库（Vault 动态凭据），生成的媒体在 Garage `openmaic-assets`，上传素材原件在 PVC `openmaic-data`，都在夜备里。全部模型经 LiteLLM（专用 key `openmaic`），PDF 解析直连 Mac Studio 上的 MinerU 3.4.5（☠️ 不能升 4.x，接口不兼容）。镜像自建（`images/openmaic/`），钉控制面 |
 | jobs-sg (SG 岗位周报) | homelab | `jobs-sg` | `jobs.meirong.dev` | 独立 ns + 3 个 CronJob（[jobs-sg.md](jobs-sg.md)） |
 | Jellyfin (视频) | homelab | `media` | `media.meirong.dev` | 媒体读 106 只读 NFS，config 走 local-path（[OIDC 接入中](identity.md#原生-zitadel-oidc-应用)） |
 | Navidrome (音乐) | homelab | `media` | `music.meirong.dev` | 媒体读 106 只读 NFS，DB 走 local-path |

@@ -149,14 +149,17 @@ BACKUP_EXEMPT = {
     # 抓不到 Garage 的数据块）。⚠️ 这条豁免只保「卷不用进白名单循环」，保不住「夜备真的在拷它」——
     # 真正的保证是 backup-script.yaml 的 2g)（拷贝前触发 Garage 自己的元数据快照）+ 第 3 步的 GARAGE_DIR，
     # 以及月度演练 restore-drill-script.yaml 第 4 段（恢复最新快照并 integrity_check）。
+    # OpenMAIC 的上传素材原件（2026-12-13）：任意扩展名，白名单那圈只捞 *.db/*.json，抓不到。同 multica 上传件的做法，
+    # 整目录由第 3 步的 OPENMAIC_DATA_DIR 纳入 restic。⚠️ 豁免只保「不用进白名单」，保不住「真在拷」。
+    "openmaic-data": "OpenMAIC 上传素材原件，由 backup-script.yaml 第 3 步的 OPENMAIC_DATA_DIR 整目录纳入 restic（课程在 apps-pg 由 2f3) pg_dump 覆盖，媒体在 Garage 由 2g) 覆盖）",
     "garage-data": "Garage 元数据+数据块，由 backup-script.yaml 的 2g)+第 3 步 GARAGE_DIR 整目录纳入 restic（先触发 Garage 自己的一致元数据快照，--exclude 热的 db.sqlite*）；月度演练第 4 段验证快照可恢复，见 runbooks/garage-s3.md",
     # litellm-pg-data-local 于 2026-08-25 随 litellm-pg 退役（库并入共享实例 apps-pg），
     # 故移除其豁免条目 —— 同 miniflux-db-pvc 的先例：留着会让将来任何同名 PVC 被静默豁免。
-    # homelab 的共享实例（租户以 apps-pg.yaml 的 initdb 为准：litellm / multica / nakama / blogstats）。
+    # homelab 的共享实例（租户以 apps-pg.yaml 的 initdb 为准：litellm / multica / nakama / blogstats / exam / openmaic）。
     # ⚠️ 同 CNPG 那两个：**这条豁免只保住"卷不用进 restic"，保不住"库有没有被 dump"。**
     #    实例里加一个库，就必须去 backup/overlays/homelab/backup-script.yaml 加一行
     #    pg_dump —— 本检查器看不见"多了个库"，漏了只会静默不备份。
-    "apps-pg-data-local": "homelab 共享 Postgres（databases/apps-pg，租户 litellm/multica/nakama/blogstats），由 backup-script.yaml 的 2c)–2f) 四段逐库 pg_dump 覆盖；数据目录不能原样拷贝（无 WAL 自恢复）",
+    "apps-pg-data-local": "homelab 共享 Postgres（databases/apps-pg，租户 litellm/multica/nakama/blogstats/exam/openmaic），由 backup-script.yaml 的 2c)–2f3) 逐库 pg_dump 覆盖；数据目录不能原样拷贝（无 WAL 自恢复）",
     # 多媒体仓库的媒体是**只读 NFS**（media-movie/tv/anime/music/podcast）——数据真相源在 NAS
     # 106 的 ZFS（raidz1 + sanoid 快照保护），serving 层读的是只读副本；restic 目标也是 106，
     # 跨机冗余本就做不到，媒体再进 restic 无意义。决策与取舍见

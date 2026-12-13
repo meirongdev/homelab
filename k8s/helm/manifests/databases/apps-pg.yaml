@@ -93,6 +93,15 @@ data:
     REVOKE CONNECT ON DATABASE exam FROM PUBLIC;
     SQL
 
+    # openmaic（2026-12-13）：OpenMAIC 的课程、对话与学习进度（媒体在 Garage）。同 exam：只走 Vault 动态凭据
+    # （database.tf 的 role `openmaic`），属主组 NOLOGIN、没有口令。表由应用首次使用各功能时自己建。
+    # 现网实例是 2026-12-13 手工执行同样的 SQL 建的。
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<'SQL'
+    SELECT 'CREATE ROLE openmaic NOLOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openmaic')\gexec
+    SELECT 'CREATE DATABASE openmaic OWNER openmaic' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'openmaic')\gexec
+    REVOKE CONNECT ON DATABASE openmaic FROM PUBLIC;
+    SQL
+
     # nakama 的 migrate 会 `CREATE EXTENSION pg_trgm`。pg_trgm 在 PG13+ 是 trusted 扩展，
     # 库 owner 自己也建得起来（multica 的 pg_trgm/pgcrypto 就是租户自己建的），
     # 这里由超管预建只是把这条依赖去掉 —— 免得哪天上游改用非 trusted 扩展时，
@@ -110,10 +119,10 @@ data:
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<'SQL'
     CREATE ROLE vault LOGIN CREATEROLE;
     GRANT pg_signal_backend TO vault;
-    GRANT blogstats, blogstats_ro, litellm, multica, nakama, exam TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+    GRANT blogstats, blogstats_ro, litellm, multica, nakama, exam, openmaic TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
     CREATE ROLE backup_reader NOLOGIN;
     GRANT pg_read_all_data TO backup_reader;
-    GRANT CONNECT ON DATABASE blogstats, litellm, multica, nakama, exam TO backup_reader;
+    GRANT CONNECT ON DATABASE blogstats, litellm, multica, nakama, exam, openmaic TO backup_reader;
     GRANT backup_reader TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
     SQL
 ---

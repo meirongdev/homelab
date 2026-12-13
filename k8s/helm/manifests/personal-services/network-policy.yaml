@@ -19,7 +19,14 @@ spec:
   description: 公网负载不得访问 LAN / tailnet / 链路本地；例外写在 except 里
   log:
     value: guard-private-egress
-  endpointSelector: {}
+  # openmaic 不归这条管：它要访问 Studio 的一个 tailnet 端口，而这里的 except 不能限端口、会对整个 ns 开口子。
+  # 它改由下面的 openmaic-egress 白名单约束（比这条更严：默认拒绝，只放行列出的目标）。
+  # ☠️ 往 NotIn 里加别的应用之前，先给它写好同样的白名单，否则它就没有任何出口约束了。
+  endpointSelector:
+    matchExpressions:
+      - key: app
+        operator: NotIn
+        values: [openmaic]
   # ☠️ 只写 deny 的策略必须显式写 false：不写时 egressDeny 会让整个 ns 的出口（包括 DNS）进入默认拒绝。
   enableDefaultDeny:
     ingress: false
@@ -80,6 +87,79 @@ spec:
             - port: "4000"
               protocol: TCP
     # 公网：访问 *.meirong.dev 也走这里（经 Cloudflare 和 WAF 绕回来），SSRF 绕不开 WAF。
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+---
+# OpenMAIC（2026-12-13）：按用户给的 URL 抓网页、读搜索结果（SSRF 面），出口改为白名单。
+# 不受 guard-private-egress 管（见那条的 endpointSelector），tailnet 上只放行 Studio 的 MinerU 一个端口。
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: openmaic-egress
+  namespace: personal-services
+spec:
+  description: openmaic 只能出公网和访问自身依赖（LiteLLM、SearXNG、apps-pg、Garage、Studio 上的 MinerU）
+  log:
+    value: openmaic-egress
+  endpointSelector:
+    matchLabels:
+      app: openmaic
+  enableDefaultDeny:
+    ingress: false
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY   # 纯 L4，不启用 DNS 代理
+    # 对话 / TTS / ASR / 出图 / 出视频全部经 LiteLLM（openmaic.yaml 的 openmaic.yml）。
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: litellm
+            app: litellm
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app: searxng
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    # 租户 openmaic（apps-pg 那侧的入口白名单在 ../databases/network-policy.yaml）。
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: databases
+            app: apps-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    # 课程与生成媒体的对象存储（bucket openmaic-assets）。
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app: garage
+      toPorts:
+        - ports:
+            - port: "3900"
+              protocol: TCP
+    # Mac Studio 的 mineru-api（tailscale serve 转发到它的 127.0.0.1:11236）。Studio 上别的端口（OMLX :8000
+    # 是不鉴权推理）不放行。
+    - toCIDR:
+        - 100.98.220.75/32
+      toPorts:
+        - ports:
+            - port: "11236"
+              protocol: TCP
+    # 公网：网页抓取、访问 *.meirong.dev 也走这里（经 Cloudflare 和 WAF 绕回来）。
     - toCIDRSet:
         - cidr: 0.0.0.0/0
           except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]

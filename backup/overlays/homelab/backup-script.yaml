@@ -136,8 +136,8 @@ data:
     # 其中的 checkpoints.sqlite（对话状态）由上面第 2 步的 *.sqlite* 模式捞走。
     # ⚠️ 直接经 UI 拖拽上传、且不在书库里的原件是唯一真丢的东西（提取文本/向量在 DB 里）。
 
-    # --- PG 凭据（2c–2f2 共用，2026-12-02 起）---
-    # Vault 动态凭据：一个 v-backup-homelab-… 用户 dump 下面全部五个库。它属于 backup_reader
+    # --- PG 凭据（2c–2f3 共用，2026-12-02 起）---
+    # Vault 动态凭据：一个 v-backup-homelab-… 用户 dump 下面全部六个库。它属于 backup_reader
     # 属主组（pg_read_all_data + 各租户库 CONNECT，只读）。ESO 每 48h 换一次（pg-dynamic-creds.yaml），
     # 本 Job 每晚读最新的。此前四段各用租户自己的静态口令，属主组改 NOLOGIN 后那些都不能再用。
     PGUSER="$(cat /creds-pg/username 2>/dev/null || true)"
@@ -220,6 +220,20 @@ data:
       rm -f /work/exam.dump
     fi
 
+    # --- 2f3) openmaic：Postgres 逻辑 dump（pg_dump，2026-12-13）---
+    # OpenMAIC 的课程、对话与学习进度。同 exam：**这个库没有自己的 PVC**，这一行是它的唯一备份
+    # （生成的媒体在 Garage 的 openmaic-assets，由 2g 覆盖；上传素材原件在 PVC openmaic-data，由第 3 步覆盖）。
+    # 依赖 apps-pg 上的 `GRANT CONNECT ON DATABASE openmaic TO backup_reader`（initdb 里有，现网已手工执行）。
+    echo "[backup] pg_dump openmaic DB..."
+    if [ -z "$PGPASSWORD" ]; then
+      echo "[warn] /creds-pg absent (ExternalSecret backup/backup-pg not synced?) — openmaic NOT in this backup"
+    elif pg_dump -h apps-pg.databases.svc -U "$PGUSER" -d openmaic -Fc -f /work/openmaic.dump 2>/dev/null; then
+      echo "[backup]   openmaic.dump = $(wc -c < /work/openmaic.dump) bytes"
+    else
+      echo "[warn] pg_dump openmaic failed — openmaic NOT in this backup"
+      rm -f /work/openmaic.dump
+    fi
+
     # --- 2g) Garage（S3 对象存储，2026-12-07）：先让它自己拍一份一致的元数据快照 ---
     # 单节点 replication_factor=1，**没有第二份副本**，restic 里这份就是全部的安全网。
     # 整目录（meta/ + data/）在第 3 步直接交给 restic，不经 /work 中转（/work 是 emptyDir，
@@ -271,6 +285,11 @@ data:
     MULTICA_UPLOADS_DIR="$(ls -d /localpath/*multica-backend-uploads* 2>/dev/null | head -1 || true)"
     [ -n "$MULTICA_UPLOADS_DIR" ] || echo "[warn] multica uploads dir not found under /localpath — multica uploads NOT in this backup"
 
+    # OpenMAIC 的上传素材原件（PVC openmaic-data → /app/data）。任意扩展名，第 2 步的白名单捞不到；
+    # 课程与媒体在 apps-pg / Garage，这里只有原件，整目录纳入。
+    OPENMAIC_DATA_DIR="$(ls -d /localpath/*openmaic-data* 2>/dev/null | head -1 || true)"
+    [ -n "$OPENMAIC_DATA_DIR" ] || echo "[warn] openmaic data dir not found under /localpath — openmaic uploads NOT in this backup"
+
     echo "[backup] restic backup..."
     restic cat config >/dev/null 2>&1 || restic init
     # 清理陈旧锁：activeDeadline 杀掉的上一次运行会留下 repo 锁（只清死进程的锁，安全）
@@ -278,7 +297,7 @@ data:
     # Garage 整目录（meta/snapshots 里的一致快照 + data/ 数据块 + node_key/cluster_layout）；
     # 热的 meta/db.sqlite{,-wal,-shm} 排除（见 2g）。恢复时要把最新快照拷成 db.sqlite，
     # 步骤见 docs/runbooks/garage-s3.md。PVC 重建会变 pvc-<uid> 路径前缀 → 重传一次，属预期。
-    restic backup /work ${JOBS_ARCHIVE_DIR:+"$JOBS_ARCHIVE_DIR"} ${MULTICA_UPLOADS_DIR:+"$MULTICA_UPLOADS_DIR"} ${GARAGE_DIR:+"$GARAGE_DIR" --exclude "$GARAGE_DIR/meta/db.sqlite*"} --host homelab --tag nightly --cleanup-cache
+    restic backup /work ${JOBS_ARCHIVE_DIR:+"$JOBS_ARCHIVE_DIR"} ${MULTICA_UPLOADS_DIR:+"$MULTICA_UPLOADS_DIR"} ${OPENMAIC_DATA_DIR:+"$OPENMAIC_DATA_DIR"} ${GARAGE_DIR:+"$GARAGE_DIR" --exclude "$GARAGE_DIR/meta/db.sqlite*"} --host homelab --tag nightly --cleanup-cache
     echo "[backup] forget/prune..."
     restic forget --host homelab --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
     restic snapshots --host homelab --latest 2
