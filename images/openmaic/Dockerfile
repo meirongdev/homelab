@@ -6,7 +6,7 @@
 #
 # 与上游 Dockerfile（v1.6.1，与 main 相同）的差异，升级时逐条对照：
 #   1. 源码不来自构建上下文，而是按 commit 拉 tarball（OPENMAIC_REF），并按上游 .dockerignore 删掉
-#      同样的文件（assets、*.md、*.pdf、.env*、openmaic.yml、server-providers*.yml），构建输入与上游一致。
+#      同样的**根目录**文件（assets、*.md、*.pdf、.env*、openmaic.yml、server-providers*.yml），构建输入与上游一致。
 #   2. 运行层加 ffmpeg：本地音视频素材提取要 ffmpeg/ffprobe 在 PATH 上，没有就跳过（再无云端提取器时
 #      素材上传直接失败）。我们的 asr 槽位接了网关的 Qwen3-ASR，缺 ffmpeg 等于这条路白接。
 #   3. 运行层删掉 npm / corepack / yarn：standalone 的 server.js 用不到它们，而 node 镜像自带的 npm
@@ -20,12 +20,16 @@ FROM alpine:3.22 AS src
 # THU-MAIC/OpenMAIC v1.6.1（2026-12-04）。bump 时同步改 workflow 里的版本 tag。
 ARG OPENMAIC_REF=0ec55e460d43a5d01d46735962ba140c31c108e2
 WORKDIR /src
+# ☠️ 只删**根目录**下的：.dockerignore 里不带 `**/` 的模式（`*.md`、`assets`…）只匹配上下文根。
+#    2026-12-13 首版用 find 递归删了全部 *.md，把 lib/prompts/、lib/pbl/v2/prompts/、skills/ 下的
+#    提示词模板一起删了，镜像照样构建、启动、过探针，第一次生成课程才报「Prompt template not found」。
 RUN apk add --no-cache curl && \
     curl -fsSL "https://codeload.github.com/THU-MAIC/OpenMAIC/tar.gz/${OPENMAIC_REF}" \
       | tar xz --strip-components=1 && \
     rm -rf assets openmaic.yml && \
-    find . \( -name '*.md' -o -name '*.pdf' -o -name 'server-providers*.yml' \
-              -o \( -name '.env*' ! -name '.env.example' \) \) -type f -delete
+    find . -maxdepth 1 -type f \( -name '*.md' -o -name '*.pdf' -o -name 'server-providers*.yml' \
+              -o \( -name '.env*' ! -name '.env.example' \) \) -delete && \
+    test -n "$(find lib/prompts -name '*.md' | head -1)"
 
 # ---- Stage 1: Base ----
 FROM node:22-alpine AS base
