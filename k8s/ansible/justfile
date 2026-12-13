@@ -23,6 +23,21 @@ fetch-kubeconfig:
 update-firewall:
     ansible-playbook playbooks/update-firewall.yaml
 
+# 两台节点的系统补丁（worker 先、一次一台）。mode：check（默认，只预检）· apply（装，需要时 drain → 重启 →
+# 验收内核 / Tetragon 策略 / 全集群 pod → uncordon，最后跑 verify-node）· apply-no-reboot（只装不重启：
+# 接下来要重启宿主时用，proxmox-ansible 的 install-updates 会把 VM 一起带起来）。☠️ 控制面重启 = homelab 停几分钟
+os-patch mode="check":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ mode }}" in
+      check) apply=false reboot=true ;;
+      apply) apply=true reboot=true ;;
+      apply-no-reboot) apply=true reboot=false ;;
+      *) echo "mode 只能是 check / apply / apply-no-reboot，收到：{{ mode }}" >&2; exit 2 ;;
+    esac
+    ansible-playbook playbooks/os-patch.yaml -e "os_patch_apply=$apply" -e "os_patch_reboot=$reboot"
+    if [ "$apply" = true ] && [ "$reboot" = true ]; then just verify-node; fi
+
 # 节点重启 / 重建 / 改了 apiserver 文件之后的巡检（只读）：匿名 401、认证 / 审计 / 加密文件与仓库一致、
 # 改了没重启的提示、Secret 静态加密、审计日志在写。oracle 的同一组检查在 just oracle verify-node 里。
 verify-node:

@@ -1,0 +1,135 @@
+---
+# Ubuntu k3s 节点的系统补丁，两集群共用：k8s/ansible/playbooks/os-patch.yaml（homelab 两台）·
+# cloud/oracle/ansible/playbooks/os-patch.yaml。重启之后的验收在同目录 node-postboot-checks.yaml，
+# 由调用方在本文件之后 import（条件 os_patch_rebooted）。
+#
+# 入参（调用方 vars / -e）：
+#   os_patch_apply         false = 只预检：列出要装什么、欠不欠重启，不改机器（默认）
+#   os_patch_reboot        true = 需要时重启（默认）；false = 只装，留给紧接着的宿主重启
+#   os_patch_drain         重启前 drain（只给 worker；单节点 / 双节点的控制面 drain 了也没处去）
+#   os_patch_kube_context  drain 用的 kubectl context
+#
+# 为什么不交给 unattended-upgrades：它只装 -security。-updates（systemd、apparmor、netplan…）
+# 和第三方源（tailscale）只会越积越多；它装好的新内核也要有人重启才换得上。
+
+- name: Refresh apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 600   # unattended-upgrades 可能正拿着 dpkg 锁
+
+- name: List upgradable packages
+  ansible.builtin.command: apt list --upgradable
+  register: os_patch_upgradable
+  changed_when: false
+
+- name: Is a reboot already owed (kernel / libc installed but not running)?
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: os_patch_owed
+
+- name: Read which packages asked for the reboot
+  ansible.builtin.slurp:
+    src: /var/run/reboot-required.pkgs
+  register: os_patch_owed_pkgs
+  when: os_patch_owed.stat.exists
+  failed_when: false
+
+- name: Plan
+  vars:
+    _lines: "{{ os_patch_upgradable.stdout_lines | select('search', 'upgradable from') | list }}"
+  ansible.builtin.debug:
+    msg:
+      - "running kernel: {{ ansible_facts.kernel }}"
+      - "reboot owed: {{ os_patch_owed.stat.exists }}
+        {{ (os_patch_owed_pkgs.content | default('') | b64decode).split() | unique | join(' ') }}"
+      - "upgradable: {{ _lines | length }} (from -security: {{ _lines | select('search', '-security') | list | length }})"
+      - "{{ _lines }}"
+
+- name: Stop here unless apply=true
+  ansible.builtin.meta: end_host
+  when: not (os_patch_apply | default(false) | bool)
+
+# NEEDRESTART_SUSPEND：needrestart 不在 apt 钩子里重启服务。它重启 networkd 会清掉非 tailscaled 管理的
+# ip rule（records/2026-08-12），在 oracle 上重启 firewalld 会冲掉 Cilium 的 iptables 链（records/2026-10-01）。
+# 反正紧接着要整机重启，或者由宿主重启兜（reboot=false），这一段的服务重启纯属多余的风险。
+- name: Install upgrades (dist-upgrade, keep local config files, no autoremove)
+  ansible.builtin.apt:
+    upgrade: dist
+    autoremove: false   # 留着上一个内核，GRUB 里还能回退
+    dpkg_options: force-confdef,force-confold
+    lock_timeout: 600
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    NEEDRESTART_SUSPEND: "1"
+  # async：升级 tailscale 会重启 tailscaled，oracle 的 SSH 正走 tailnet；同步执行时连接一断，dpkg 会被半路杀掉
+  async: 3600
+  poll: 10
+
+- name: Newest installed kernel (GRUB boots the highest version by default)
+  ansible.builtin.shell: |
+    set -o pipefail
+    find /boot -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -1
+  args:
+    executable: /bin/bash
+  register: os_patch_newest_kernel
+  changed_when: false
+
+- name: Recheck the reboot flag after upgrading
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: os_patch_flag
+
+- name: Decide whether to reboot
+  ansible.builtin.set_fact:
+    os_patch_need_reboot: "{{ os_patch_flag.stat.exists or os_patch_newest_kernel.stdout != ansible_facts.kernel }}"
+    os_patch_rebooted: false
+
+- name: Reboot owed but reboot=false — the next VM/host restart applies it
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: reboot pending ({{ ansible_facts.kernel }} → {{ os_patch_newest_kernel.stdout }})"
+  when: os_patch_need_reboot and not (os_patch_reboot | default(true) | bool)
+
+- name: Drain and reboot
+  when: os_patch_need_reboot and (os_patch_reboot | default(true) | bool)
+  block:
+    - name: Record the node's bootID (postboot checks wait for it to change)
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --context={{ os_patch_kube_context }}
+          - get
+          - node
+          - "{{ inventory_hostname }}"
+          - -o
+          - jsonpath={.status.nodeInfo.bootID}
+      register: os_patch_old_boot_id
+      changed_when: false
+      failed_when: os_patch_old_boot_id.rc != 0 or os_patch_old_boot_id.stdout | length == 0
+
+    - name: Drain this node (pods pinned to it go Pending until uncordon — expected)
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --context={{ os_patch_kube_context }}
+          - drain
+          - "{{ inventory_hostname }}"
+          - --ignore-daemonsets
+          - --delete-emptydir-data
+          - --timeout=300s
+      changed_when: true
+      when: os_patch_drain | bool
+
+    - name: Reboot this node
+      ansible.builtin.reboot:
+        msg: "os-patch: reboot to {{ os_patch_newest_kernel.stdout }}"
+        reboot_timeout: 900
+        post_reboot_delay: 20
+
+    - name: Mark rebooted
+      ansible.builtin.set_fact:
+        os_patch_rebooted: true

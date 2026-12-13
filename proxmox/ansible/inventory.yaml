@@ -1,9 +1,20 @@
 # 只放两台物理宿主。宿主 OS 的配置只归本目录管；跑在上面的 VM（k8s-node、106 上的
 # k8s-worker-106，VM 名 k3s-exp）是 k3s 节点，归 k8s/ansible，不在这里重复登记：
 # 2026-12-04 前 worker VM 也挂在这里，install-updates 会顺带升级它并在不 drain 的情况下重启。
+#
+# patch_* 只给 playbooks/install-updates.yaml 用：宿主重启前要关哪台客户机、它在集群里叫什么、
+# 要不要先 drain 和停 NFS（docs/runbooks/proxmox-host-upgrade.md §3 / §5）。
 proxmox:
   hosts:
     pve-1:
       ansible_host: 192.168.50.4
+      patch_guest_vmid: 100
+      patch_k8s_node: k8s-node        # 控制面：双节点集群 drain 了也没处去，只关机
+      patch_drain_guest: false
+      patch_stop_nfs: false
     storage:
       ansible_host: 192.168.50.106
+      patch_guest_vmid: 200           # VM 名 k3s-exp
+      patch_k8s_node: k8s-worker-106
+      patch_drain_guest: true
+      patch_stop_nfs: true            # NFS 服务端：先摘客户端再停，免得挂它的 pod 卡在 D 状态

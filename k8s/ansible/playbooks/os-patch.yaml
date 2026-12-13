@@ -1,0 +1,35 @@
+---
+# homelab 两台 k3s 节点（Ubuntu 24.04）的系统补丁：worker 先、一次一台。宿主 pve / 106 不归这里，
+# 见 proxmox/ansible/playbooks/install-updates.yaml。流程在 ../tasks/os-patch.yaml，验收在
+# ../tasks/node-postboot-checks.yaml。
+#
+# 用法（k8s/ansible/ 下，或根目录 just ansible os-patch …）：
+#   just os-patch                    # 只预检：每台列出要装什么、欠不欠重启
+#   just os-patch apply              # 装；需要时 worker drain → 重启 → 验收 → uncordon，再轮到控制面
+#   just os-patch apply-no-reboot    # 只装不重启：接下来要重启宿主时用，宿主重启会把 VM 一起带起来
+# 直接跑剧本时：-e os_patch_apply=true [-e os_patch_reboot=false]；值不是布尔就当 false（只预检）
+#
+# ☠️ 控制面 k8s-node 重启 = homelab 整个停几分钟（Vault、Prometheus、cloudflared 公网入口都在上面）。
+#    双节点集群 drain 了也没处去，vault 的 PDB 是 maxUnavailable=0，所以控制面只重启不 drain。
+# ⚠️ worker 上有 7 个服务钉死 nodeSelector（jellyfin、navidrome 等，见 runbooks/proxmox-host-upgrade.md §5），
+#    drain 后 Pending，uncordon 后自己回来。
+- name: Patch homelab k3s nodes
+  hosts: k8s_workers:k8s_masters
+  serial: 1
+  become: true
+  vars:
+    os_patch_kube_context: k3s-homelab
+    os_patch_drain: "{{ inventory_hostname in groups['k8s_workers'] }}"
+  tasks:
+    - name: Patch
+      ansible.builtin.import_tasks: ../tasks/os-patch.yaml
+
+    - name: Verify after reboot
+      ansible.builtin.import_tasks: ../tasks/node-postboot-checks.yaml
+      vars:
+        postboot_kube_context: "{{ os_patch_kube_context }}"
+        postboot_node: "{{ inventory_hostname }}"
+        postboot_old_boot_id: "{{ os_patch_old_boot_id.stdout }}"
+        postboot_expect_kernel: "{{ os_patch_newest_kernel.stdout }}"
+        postboot_uncordon: "{{ os_patch_drain }}"
+      when: os_patch_rebooted | default(false) | bool

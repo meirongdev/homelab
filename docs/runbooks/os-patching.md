@@ -1,0 +1,98 @@
+# 系统例行补丁（五台 Linux）
+
+> Last updated: 2026-12-13
+> Status: SOP：2026-12-13 首次按本文执行（见 §6）。流程全在剧本里，本文只讲顺序、停机面和剧本管不到的事。
+> 触发条件：`apt list --upgradable` 有积压（尤其宿主，它们没有任何自动升级）；或节点欠重启
+> （`/var/run/reboot-required` 在，运行的内核比已装的旧）。
+> 成功判定：下面四条 `apply` 配方全部退出 0（含重启后的验收与 `verify-node` / `verify-oracle-node.sh`）；
+> 之后再跑一遍三条预检，每台都没有待装包、没有 `reboot owed`。
+> 回滚：内核见 §5；软件包没有干净的整体降级路径，剧本也因此从不 `autoremove`（旧内核留着）。
+> ⛔ 不适用于：换 PVE 内核系列 / ZFS 大版本（会被闸门拦下，走 [proxmox-host-upgrade.md](proxmox-host-upgrade.md) §4）·
+> Ubuntu 换发行版（26.04，ROADMAP #20，禁止就地 `do-release-upgrade`）· k3s 版本（[k3s-cluster-upgrade.md](k3s-cluster-upgrade.md)）。
+
+## 1. 为什么要手动跑
+
+| 机器 | 平时怎么升 | 要靠本文补的 |
+|------|-----------|-------------|
+| `pve` / `storage-106`（Debian 13 + PVE） | 只有本文这条路 | 全部：Debian 更新、PVE 小版本、同系列新内核 |
+| `k8s-node` / `k8s-worker-106` / `oracle-k3s`（Ubuntu 24.04） | unattended-upgrades，**只装 `-security`** | `-updates`（systemd、apparmor、netplan…）、第三方源（tailscale），以及重启换上已装好的新内核 |
+
+装好的新内核要重启才生效，没有任何自动机制替你重启。
+
+## 2. 剧本与配方
+
+三条配方都从仓库根目录跑，默认 `check`（只预检，不改机器），`apply` 才动手：
+
+| 配方 | 剧本 | 管哪几台 |
+|------|------|---------|
+| `just ansible os-patch [check\|apply\|apply-no-reboot]` | `k8s/ansible/playbooks/os-patch.yaml` | `k8s-worker-106` 先，`k8s-node` 后 |
+| `just proxmox-ansible install-updates [check\|apply\|apply-no-reboot]` | `proxmox/ansible/playbooks/install-updates.yaml` | `pve` 先，`storage-106` 后 |
+| `just oracle-ansible os-patch [check\|apply\|apply-no-reboot]` | `cloud/oracle/ansible/playbooks/os-patch.yaml` | `oracle-k3s` |
+
+闸门、停客户机的顺序、重启后验收哪几项，写在各剧本的文件头里（唯一真相源），这里不重复。两条 Ubuntu 剧本共用
+`k8s/ansible/tasks/os-patch.yaml`，三条剧本重启后的 k8s 验收共用 `k8s/ansible/tasks/node-postboot-checks.yaml`。
+
+⚠️ `just` 的参数是**位置参数**：`just ansible os-patch apply=true` 收到的是字符串 `apply=true`。配方会拒绝不认识的
+mode；直接跑 `ansible-playbook -e os_patch_apply=…` 时，值不是布尔就当 false，只跑预检。
+
+## 3. 顺序
+
+先挑时间：每天 02:00–03:30（Asia/Shanghai）是 restic 夜备，周日 03:30 / 05:00 还有两台宿主的 vzdump。
+剧本只拦**正在跑**的备份，拦不住「重启到一半备份开始了」。
+
+```bash
+# 0) 三条预检，看清每台要装什么、欠不欠重启
+just ansible os-patch
+just proxmox-ansible install-updates
+just oracle-ansible os-patch
+
+# 1) homelab 两台 VM 只装不重启：下一步宿主重启会把它们一起带起来，省一次控制面停机
+just ansible os-patch apply-no-reboot
+
+# 2) 两台宿主：装 → 停客户机 → 重启 → 验收（pve 先、106 后，中间等前一台完全恢复）
+just proxmox-ansible install-updates apply
+
+# 3) oracle：装 → 重启 → 验收 → verify-oracle-node.sh
+just oracle-ansible os-patch apply
+```
+
+宿主这次**不需要**重启时（预检里没有新的 `proxmox-kernel-*`），第 1 步改成 `just ansible os-patch apply`，
+由节点剧本自己 drain、重启、验收。
+
+## 4. 停机面
+
+| 步骤 | 停什么 | 多久（2026-12-13 实测见 §6） |
+|------|-------|------|
+| 重启 `pve` | homelab 控制面：Vault、Prometheus/Grafana/Alertmanager、`cloudflared` 公网入口全断 | 宿主 + VM 起来再到 pod 全绿 |
+| 重启 `storage-106` | worker 上钉死 nodeSelector 的服务（jellyfin 等）、媒体只读 NFS、三个夜备的目标、`pve` 的 `backups` 存储 | 从 drain 到 uncordon |
+| 重启 `oracle-k3s` | oracle 整个集群：ArgoCD 控制面、Loki/Tempo、oracle 上的应用与隧道 | 节点起来到 pod 全绿 |
+
+预期内、不用去修的：
+
+- `pve` 重启窗口里，oracle 上读 Vault 的 ExternalSecret 会短暂失败，ArgoCD 把对应 App 标成 `Degraded`，
+  Vault 回来后自己恢复（[proxmox-host-upgrade.md](proxmox-host-upgrade.md) §4.5）。
+- 宿主重启会把客户机的 `qm pending` 一起落地。剧本会先打印它；有 `discard=on` 时，VM 起来后用
+  `qm guest exec <vmid> -- fstrim -av` 补一次 trim。
+
+## 5. 回滚：回到旧内核
+
+剧本不跑 `autoremove`，上一个内核一直在。
+
+- **宿主**：[proxmox-host-upgrade.md](proxmox-host-upgrade.md) §6（`grub-reboot` 一次性引导旧内核）。
+- **Ubuntu 节点**（VM 用 `qm terminal <vmid>` 进串口控制台；oracle 用 OCI 控制台）：
+
+  ```bash
+  # 节点上（root）：先看菜单项标题，再一次性引导旧内核
+  grep -E "^\s*menuentry '" /boot/grub/grub.cfg | sed -n '1,8p'
+  grub-reboot "Advanced options for Ubuntu>Ubuntu, with Linux <旧版本>-generic"
+  reboot
+  ```
+
+  换内核后 eBPF 组件出问题（Tetragon 策略没全 enabled、agent 被 OOM），按
+  [tetragon-runtime-detection.md](../reference/tetragon-runtime-detection.md) 的「已知坑」排查，别急着回滚。
+
+## 6. 执行记录
+
+| 日期 | 范围 | 结果 |
+|------|------|------|
+| 2026-12-13 | 五台全量 | 两台宿主 PVE 9.2.11 → 9.3.1、内核 7.0.14-14 → 7.0.14-33（ZFS 2.4.4 不变）；`k8s-worker-106` 6.8.0-138 → 6.8.0-155（随 106 重启，`qm pending` 的磁盘选项同时落地并补了 fstrim）；`k8s-node` 只有用户态更新；`oracle-k3s` 7.0.0-1016 → 7.0.0-1020。控制面 VM 14:16:34 关机 → 14:18:18 k3s 起来；worker 14:29:15 关机 → 14:31:54 Ready → 14:32:14 uncordon；oracle 14:41:46 开机。踩到一个剧本 bug：控制面节点重启后 Ready 是重启前遗留的，oracle 的内核核对读到旧值误判失败（节点实际已换上新内核），已改为先等 `bootID` 变化，剩余验收补跑通过 |

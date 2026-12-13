@@ -1,7 +1,10 @@
 # Proxmox 宿主升级（内核 + PVE 本体）
 
-> Last updated: 2026-09-09
+> Last updated: 2026-12-13
 > Status: SOP：两台宿主均已按本文执行完毕（2026-08-29 / 08-30，见 §8）。
+> ⚠️ **同系列内核、同 ZFS 大版本的例行补丁不走本文**：`just proxmox-ansible install-updates`
+> 把 §2 的闸门、§4.5 的验收、§5 的停机顺序都做进了剧本，用法见 [os-patching.md](os-patching.md)。
+> 剧本的闸门拦下来（换内核系列 / ZFS 大版本 / 要删包）才回到本文。
 > 触发条件：要升 `pve` / `storage-106` 的内核或 PVE 本体；或发现这两台**长期收不到任何
 > Proxmox 更新**（`apt list --upgradable` 里一条 `proxmox-*` 都没有）。
 > ⛔ **不适用于两台 k8s 节点**：`k8s-node` / `k8s-worker-106` 是普通 Ubuntu，
@@ -312,20 +315,16 @@ rm /etc/apt/sources.list.d/pve-no-subscription.sources && apt-get update
 
 ## 7. 对照：两台 k8s 节点的内核（不走本文）
 
-`k8s-node` / `k8s-worker-106` 是普通 Ubuntu 24.04，`unattended-upgrades` 已开，
-**新内核自动装好**，`apt` 侧无事可做，只差重启：
+`k8s-node` / `k8s-worker-106` 是普通 Ubuntu 24.04，`unattended-upgrades` 只装 `-security`、
+新内核装好后只差重启。补齐其余更新、drain（仅 worker；控制面双节点无处可去且 vault PDB
+maxUnavailable=0）、重启和验收都在剧本里：
 
 ```bash
-# 有没有欠一次重启
-cat /var/run/reboot-required
-
-# worker：先腾空再重启
-kubectl --context k3s-homelab drain k8s-worker-106 --ignore-daemonsets --delete-emptydir-data
-# …重启…
-kubectl --context k3s-homelab uncordon k8s-worker-106
-
-# 控制面：双节点集群 drain 无处可去（且 vault PDB maxUnavailable=0），直接重启
+just ansible os-patch          # 预检：要装什么、欠不欠重启
+just ansible os-patch apply    # 装 → 需要时 drain → 重启 → 验收 → uncordon
 ```
+
+要紧接着重启宿主时用 `apply-no-reboot`，让宿主那次重启把 VM 一起带起来（[os-patching.md](os-patching.md) §3）。
 
 ⚠️ 只重启 VM（不重启宿主）同样会应用 `qm pending` 里的改动，且同样要补 §4.5 那段 `fstrim -av` 验证。
 

@@ -1,0 +1,32 @@
+---
+# oracle-k3s（Ubuntu 24.04，单节点）的系统补丁。流程与 homelab 共用：k8s/ansible/tasks/os-patch.yaml，
+# 验收 k8s/ansible/tasks/node-postboot-checks.yaml。
+#
+# 用法（cloud/oracle/ansible/ 下，或根目录 just oracle-ansible os-patch …）：
+#   just os-patch            # 只预检
+#   just os-patch apply      # 装；需要时重启 → 验收 → 跑 verify-oracle-node.sh
+#
+# ☠️ 单节点：重启 = oracle 整个集群停几分钟，包括 ArgoCD 控制面、Loki/Tempo、oracle 上的应用与隧道。
+#    不 drain（没处去）。
+# ⚠️ 重启后要核的 oracle 专有项（panic_on_oops 守卫、firewalld 开机顺序、cloud-init 停用、hugepages）
+#    都在 scripts/verify-oracle-node.sh 里，justfile 的 os-patch 配方重启后会接着跑它。
+- name: Patch oracle-k3s
+  hosts: oracle_masters
+  serial: 1
+  become: true
+  vars:
+    os_patch_kube_context: oracle-k3s
+    os_patch_drain: false
+  tasks:
+    - name: Patch
+      ansible.builtin.import_tasks: ../../../../k8s/ansible/tasks/os-patch.yaml
+
+    - name: Verify after reboot
+      ansible.builtin.import_tasks: ../../../../k8s/ansible/tasks/node-postboot-checks.yaml
+      vars:
+        postboot_kube_context: "{{ os_patch_kube_context }}"
+        postboot_node: "{{ inventory_hostname }}"
+        postboot_old_boot_id: "{{ os_patch_old_boot_id.stdout }}"
+        postboot_expect_kernel: "{{ os_patch_newest_kernel.stdout }}"
+        postboot_uncordon: false
+      when: os_patch_rebooted | default(false) | bool

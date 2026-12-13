@@ -1,50 +1,291 @@
-# 两台 Proxmox 宿主的日常 apt 升级。⚠️ 要升内核或 PVE 本体走 docs/runbooks/proxmox-host-upgrade.md
-# （ZFS userland/kmod 对齐、eBPF 组件闸门这些检查这里都没有）。k3s 节点 VM 不归这里：它们开着
-# unattended-upgrades，重启前要先 drain（同一 runbook §7）。
-- name: Install upgrades and reboot if needed
+---
+# 两台 Proxmox 宿主（Debian 13 + PVE）的例行补丁，一次一台、pve-1 先（106 是 pve 备份存储的 NFS 端，
+# 先动 106 会让 pve 留下 stale 挂载，见 docs/runbooks/proxmox-host-upgrade.md §3）。
+#
+# 用法（proxmox/ansible/ 下，或根目录 just proxmox-ansible install-updates …）：
+#   just install-updates                    # 只预检：列出要装什么、跑闸门，不改机器
+#   just install-updates apply              # 装；换了内核就停客户机 → 重启宿主 → 验收
+#   just install-updates apply-no-reboot    # 只装不重启（新内核等下次重启）
+#
+# 闸门（任何一条不过就停在这台、不装）：
+#   · pve-no-subscription 源在：没有 Proxmox 源时 apt 会从 Debian-Security 装上 zfs-dkms（runbook §2）
+#   · 模拟升级里没有 dkms / zfs-dkms，装的 ZFS 包都是 Proxmox 的（版本带 -pve）
+#   · 不换内核系列、不换 ZFS 的 major.minor、不删任何包：那是大升级（soname 迁移、libzpool 孤儿），
+#     走 runbook §4 手工判读
+#   · 宿主上没有 vzdump 在跑，两个集群都没有 restic Job 在跑（106 是三个夜备的目标）
+#
+# 换了内核才重启宿主。重启前：106 先 drain worker；两台都 qm shutdown 客户机（onboot:1，宿主起来后
+# 自动拉起）；106 再停 nfs-server。重启后核：运行内核 = 已装最新、无失败 unit、ZFS userland = kmod、
+# （106）池健康 + NFS 导出在 + pve 的 backups 存储重连；客户机节点按 k8s/ansible/tasks/node-postboot-checks.yaml 验收。
+# 客户机里的系统包不归这里：先 `just ansible os-patch apply-no-reboot`，这次宿主重启顺带让它们生效。
+#
+# 2026-12-13 重写，旧版三处会出事：ansible.builtin.pause 在 stdin 不是终端时直接跳过（实测只打一条
+# WARNING），「确认」形同虚设；autoremove 会删掉回滚要引导的旧内核（runbook §4.4）；106 不 drain
+# worker、不停 NFS 就重启。
+- name: Patch Proxmox hosts
   hosts: proxmox
-  # Do one host at a time to reduce blast radius.
   serial: 1
-  become: true # Most apt operations require root privileges
-
+  become: true
+  vars:
+    patch_apply: "{{ os_patch_apply | default(false) | bool }}"
+    patch_reboot: "{{ os_patch_reboot | default(true) | bool }}"
+    patch_kube_context: k3s-homelab
+    # 一条 Inst 行：Inst <pkg> [<旧版本>] (<新版本> <来源> [arch])；新装的包没有 [旧版本]。
+    # 正则一律放这里、用单引号：写进 "{{ }}" 里要过 YAML 和 Jinja 两层反斜杠转义，'\\1' 会变成 \x01。
+    zfs_pkg_re: '^Inst (zfs|libzfs|libzpool|libnvpair|libuutil)\S*( \[[^]]*\])? \('
+    zfs_pve_re: '^Inst (zfs|libzfs|libzpool|libnvpair|libuutil)\S*( \[[^]]*\])? \(\S*-pve'
+    zfs_old_re: '^Inst zfsutils-linux \[(\d+\.\d+)\.'
+    zfs_new_re: '^Inst zfsutils-linux (?:\[[^]]*\] )?\((\d+\.\d+)\.'
+    plan_pkg_re: '^Inst (proxmox-kernel|proxmox-default-kernel|pve-manager|proxmox-ve|qemu-server|pve-qemu-kvm|zfs|libzfs|libzpool|dkms)\S* '
+    re_group1: '\1'
   tasks:
-    - name: Update apt cache
+    # ── 预检 ──────────────────────────────────────────────────────────────
+    - name: "Gate: pve-no-subscription repo is configured"
+      ansible.builtin.stat:
+        path: /etc/apt/sources.list.d/pve-no-subscription.sources
+      register: patch_repo
+      failed_when: not patch_repo.stat.exists
+
+    - name: Refresh apt cache
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 3600
 
-    - name: Check for upgradable packages (dry-run)
-      ansible.builtin.apt:
-        upgrade: dist
-        autoremove: true
-        autoclean: true
-      check_mode: true
-      register: apt_check_result
+    - name: Simulate full-upgrade
+      ansible.builtin.command: apt-get -s full-upgrade
+      register: patch_sim
+      changed_when: false
 
-    - name: Show upgradable packages if any
+    - name: Parse the simulation
+      ansible.builtin.set_fact:
+        patch_inst: "{{ patch_sim.stdout_lines | select('match', '^Inst ') | list }}"
+        patch_remv: "{{ patch_sim.stdout_lines | select('match', '^Remv ') | list }}"
+        patch_zfs_old: "{{ patch_sim.stdout | regex_search(zfs_old_re, re_group1, multiline=True) | default([''], true) | first }}"
+        patch_zfs_new: "{{ patch_sim.stdout | regex_search(zfs_new_re, re_group1, multiline=True) | default([''], true) | first }}"
+
+    - name: Plan
       ansible.builtin.debug:
-        msg: "Upgradable packages found. See details in the task output."
-      when: apt_check_result.changed
+        msg:
+          - "running kernel: {{ ansible_facts.kernel }}"
+          - "to install/upgrade: {{ patch_inst | length }} (from -security: {{ patch_inst | select('search', 'Security') | list | length }}), to remove: {{ patch_remv | length }}"
+          - "{{ patch_inst | select('search', plan_pkg_re) | list }}"
 
-    - name: Pause for confirmation if upgrades are pending
-      ansible.builtin.pause:
-        prompt: "Do you want to install the above upgrades? Press enter to continue, or Ctrl+c and then 'a' to abort."
-      when: apt_check_result.changed
+    - name: "Gate: no DKMS (Proxmox ships ZFS inside proxmox-kernel)"
+      ansible.builtin.assert:
+        that: patch_inst | select('match', '^Inst (zfs-)?dkms ') | list | length == 0
+        fail_msg: "模拟升级要装 dkms / zfs-dkms：Proxmox 源没生效或被 Debian 的 ZFS 盖过，见 runbook §2"
 
-    - name: Install apt upgrades
+    - name: "Gate: every ZFS package comes from Proxmox (-pve)"
+      ansible.builtin.assert:
+        that: patch_inst | select('match', zfs_pkg_re) | reject('match', zfs_pve_re) | list | length == 0
+        fail_msg: "ZFS 包不是来自 Proxmox：{{ patch_inst | select('match', zfs_pkg_re) | reject('match', zfs_pve_re) | list }}"
+
+    - name: "Gate: routine patch only (same kernel series, same ZFS major.minor, nothing removed)"
+      ansible.builtin.assert:
+        that:
+          - patch_inst | select('match', '^Inst proxmox-default-kernel ') | list | length == 0
+          - patch_zfs_old == patch_zfs_new
+          - patch_remv | length == 0
+        fail_msg: >-
+          这是大升级（换内核系列 / ZFS {{ patch_zfs_old }}→{{ patch_zfs_new }} / 删包 {{ patch_remv }}），
+          不走本剧本：照 docs/runbooks/proxmox-host-upgrade.md §4 手工判读后执行
+
+    - name: "Gate: no vzdump task running on this host"
+      ansible.builtin.command: pvesh get /nodes/{{ ansible_facts.hostname }}/tasks --source active --typefilter vzdump --output-format json
+      register: patch_vzdump
+      changed_when: false
+      failed_when: patch_vzdump.rc != 0 or (patch_vzdump.stdout | from_json | length) > 0
+
+    - name: "Gate: no restic backup Job running in either cluster"
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --context={{ item }}
+          - -n
+          - backup
+          - get
+          - jobs
+          - -o
+          - jsonpath={range .items[?(@.status.active)]}{.metadata.name}{"\n"}{end}
+      loop: [k3s-homelab, oracle-k3s]
+      register: patch_restic
+      changed_when: false
+      failed_when: patch_restic.rc != 0 or patch_restic.stdout | length > 0
+
+    - name: Stop here unless apply=true
+      ansible.builtin.meta: end_host
+      when: not patch_apply
+
+    # ── 升级 ──────────────────────────────────────────────────────────────
+    # async：升级里有 ifupdown2，网络一重载 SSH 就可能断；同步执行时连接一断，dpkg 会被半路杀掉
+    - name: Install upgrades (full-upgrade, keep local config files, no autoremove)
       ansible.builtin.apt:
         upgrade: dist
-        autoremove: true
-        autoclean: true
-      when: apt_check_result.changed # Only run if there are actual upgrades
+        autoremove: false   # 旧内核留着，GRUB 一次性回退要用（runbook §6）
+        dpkg_options: force-confdef,force-confold
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      async: 3600
+      poll: 10
 
-    - name: Check if reboot is required
-      ansible.builtin.stat:
-        path: /var/run/reboot-required
-      register: reboot_required_file
+    - name: Newest installed Proxmox kernel
+      ansible.builtin.shell: |
+        set -o pipefail
+        find /boot -maxdepth 1 -name 'vmlinuz-*-pve' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -1
+      args:
+        executable: /bin/bash
+      register: patch_newest_kernel
+      changed_when: false
 
-    - name: Reboot the server if required
+    - name: Decide whether to reboot
+      ansible.builtin.set_fact:
+        patch_need_reboot: "{{ patch_newest_kernel.stdout != ansible_facts.kernel }}"
+
+    - name: Reboot pending but reboot=false
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ ansible_facts.kernel }} → {{ patch_newest_kernel.stdout }} 等下次重启"
+      when: patch_need_reboot and not patch_reboot
+
+    - name: Stop here unless a reboot is due and allowed
+      ansible.builtin.meta: end_host
+      when: not (patch_need_reboot and patch_reboot)
+
+    # ── 停客户机、重启 ────────────────────────────────────────────────────
+    - name: VM config changes this reboot will apply (qm pending, non-current lines)
+      ansible.builtin.shell: qm pending {{ patch_guest_vmid }} | grep -v '^cur ' || true
+      register: patch_pending
+      changed_when: false
+
+    - name: Show pending VM config
+      ansible.builtin.debug:
+        var: patch_pending.stdout_lines
+
+    - name: Record the guest node's bootID (postboot checks wait for it to change)
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --context={{ patch_kube_context }}
+          - get
+          - node
+          - "{{ patch_k8s_node }}"
+          - -o
+          - jsonpath={.status.nodeInfo.bootID}
+      register: patch_old_boot_id
+      changed_when: false
+      failed_when: patch_old_boot_id.rc != 0 or patch_old_boot_id.stdout | length == 0
+
+    - name: Drain the guest k3s node (its pinned services go Pending for the whole window — expected)
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --context={{ patch_kube_context }}
+          - drain
+          - "{{ patch_k8s_node }}"
+          - --ignore-daemonsets
+          - --delete-emptydir-data
+          - --timeout=300s
+      changed_when: true
+      when: patch_drain_guest | bool
+
+    # 不加 --forceStop：关不下来就停在这里让人看，别硬断 k3s 的数据库
+    - name: Shut down the guest VM
+      ansible.builtin.command: qm shutdown {{ patch_guest_vmid }} --timeout 180
+      changed_when: true
+
+    - name: Stop nfs-server so leftover clients fail fast instead of hanging
+      ansible.builtin.systemd:
+        name: nfs-server
+        state: stopped
+      when: patch_stop_nfs | bool
+
+    - name: Reboot this host
       ansible.builtin.reboot:
-        msg: "Rebooting server to apply updates"
+        msg: "install-updates: reboot to {{ patch_newest_kernel.stdout }}"
+        reboot_timeout: 900
         post_reboot_delay: 30
-      when: reboot_required_file.stat.exists
+
+    # ── 宿主验收 ──────────────────────────────────────────────────────────
+    - name: Running kernel is the newest installed
+      ansible.builtin.command: uname -r
+      register: patch_uname
+      changed_when: false
+      failed_when: patch_uname.stdout != patch_newest_kernel.stdout
+
+    - name: No failed systemd units
+      ansible.builtin.command: systemctl --failed --no-legend --plain
+      register: patch_failed_units
+      changed_when: false
+      failed_when: patch_failed_units.stdout | length > 0
+
+    - name: ZFS userland and kernel module are the same version
+      ansible.builtin.command: zfs version
+      register: patch_zfs
+      changed_when: false
+      failed_when: >-
+        patch_zfs.stdout_lines | length < 2 or
+        (patch_zfs.stdout_lines[0] | regex_replace('^zfs-', '')) != (patch_zfs.stdout_lines[1] | regex_replace('^zfs-kmod-', ''))
+
+    - name: ZFS pools are healthy
+      ansible.builtin.command: zpool status -x
+      register: patch_zpool
+      changed_when: false
+      failed_when: "'all pools are healthy' not in patch_zpool.stdout"
+      when: patch_stop_nfs | bool
+
+    - name: NFS is serving exports again
+      ansible.builtin.shell: systemctl is-active nfs-server && exportfs -s | grep -q .
+      changed_when: false
+      when: patch_stop_nfs | bool
+
+    - name: pve's backups storage (NFS on 106) reconnected
+      delegate_to: pve-1
+      ansible.builtin.command: pvesm status --storage backups
+      register: patch_pvesm
+      until: patch_pvesm.rc == 0 and ' active ' in patch_pvesm.stdout
+      retries: 12
+      delay: 10
+      changed_when: false
+      when: patch_stop_nfs | bool
+
+    - name: PVE version
+      ansible.builtin.command: pveversion
+      register: patch_pveversion
+      changed_when: false
+
+    - name: Show PVE version
+      ansible.builtin.debug:
+        var: patch_pveversion.stdout
+
+    - name: Guest VM came back (onboot)
+      ansible.builtin.command: qm status {{ patch_guest_vmid }}
+      register: patch_vm
+      until: "'status: running' in patch_vm.stdout"
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    # 宿主重启前若有 discard 相关的 pending（runbook §4.5），落地后客户机里补一次 trim
+    - name: Trim the guest filesystems now that discard is passed through
+      ansible.builtin.command: qm guest exec {{ patch_guest_vmid }} --timeout 300 -- fstrim -av
+      register: patch_fstrim
+      until: patch_fstrim.rc == 0
+      retries: 18
+      delay: 10
+      changed_when: true
+      when: "'discard=on' in patch_pending.stdout"
+
+    # ── 客户机节点验收 ────────────────────────────────────────────────────
+    - name: Verify the guest k3s node
+      ansible.builtin.include_tasks: ../../../k8s/ansible/tasks/node-postboot-checks.yaml
+      vars:
+        postboot_kube_context: "{{ patch_kube_context }}"
+        postboot_node: "{{ patch_k8s_node }}"
+        postboot_old_boot_id: "{{ patch_old_boot_id.stdout }}"
+        postboot_expect_kernel: ""
+        postboot_uncordon: "{{ patch_drain_guest }}"

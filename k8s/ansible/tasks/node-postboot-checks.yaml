@@ -1,0 +1,108 @@
+---
+# k3s 节点重启之后的验收，在控制机上用 kubectl 跑（delegate_to: localhost）。三处共用：
+#   k8s/ansible/tasks/os-patch.yaml（homelab 两台节点）· cloud/oracle/ansible/playbooks/os-patch.yaml ·
+#   proxmox/ansible/playbooks/install-updates.yaml（宿主重启把客户机 VM 一起带起来）。
+#
+# 入参：
+#   postboot_kube_context   kubectl context（k3s-homelab / oracle-k3s）
+#   postboot_node           节点名
+#   postboot_old_boot_id    重启前 kubectl 读到的 .status.nodeInfo.bootID（调用方在重启前记下）
+#   postboot_expect_kernel  期望的内核（uname -r 形式）；空串 = 不核
+#   postboot_uncordon       验收前先 uncordon（drain 过的 worker）
+#
+# ☠️ 只等 Ready=True 不够：控制面节点重启时 apiserver 跟着停，没有谁把它标成 NotReady，Ready 条件一直是
+#    重启前那个 True（2026-12-13 实测 oracle-k3s / k8s-node 的 lastTransitionTime 停在 08-10），nodeInfo 也是旧的。
+#    那次 oracle 的内核核对就读到了旧内核、误判失败。所以先等 bootID 变了（kubelet 在新一次开机里上报过），再看 Ready。
+#
+# 判据为什么是这几条：
+#   · 内核：GRUB 默认引导已装的最高版本，但「装了」≠「换上了」，只有 kubelet 报上来的 kernelVersion 算数
+#   · Tetragon：换内核时 eBPF 组件要过闸门（docs/reference/tetragon-runtime-detection.md「已知坑」）。
+#     pod Ready 不够，策略要逐条 enabled；条数和集群里的 TracingPolicy 对象数比，不写死。
+#   · 全集群 pod：drain 下来的、钉在这台节点上的 pod 要自己回来。
+- name: "Postboot: the node has re-registered with a new bootID"
+  ansible.builtin.assert:
+    that: postboot_old_boot_id | length > 0
+    fail_msg: "调用方没传重启前的 bootID，无法区分「重启后上报的 Ready」和「重启前遗留的 Ready」"
+
+- name: "Postboot: wait for a new bootID, then Ready"
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --context={{ postboot_kube_context }}
+      - get
+      - node
+      - "{{ postboot_node }}"
+      - -o
+      - jsonpath={.status.nodeInfo.bootID} {.status.conditions[?(@.type=="Ready")].status}
+  register: postboot_ready
+  until: >-
+    postboot_ready.rc == 0 and postboot_ready.stdout.split() | length == 2 and
+    postboot_ready.stdout.split()[0] != postboot_old_boot_id and postboot_ready.stdout.split()[1] == 'True'
+  retries: 60
+  delay: 10
+  changed_when: false
+
+- name: "Postboot: node reports the expected kernel"
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --context={{ postboot_kube_context }}
+      - get
+      - node
+      - "{{ postboot_node }}"
+      - -o
+      - jsonpath={.status.nodeInfo.kernelVersion}
+  register: postboot_kernel
+  changed_when: false
+  failed_when: postboot_kernel.stdout != postboot_expect_kernel
+  when: postboot_expect_kernel | length > 0
+
+- name: "Postboot: uncordon the node"
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv: [kubectl, "--context={{ postboot_kube_context }}", uncordon, "{{ postboot_node }}"]
+  register: postboot_uncordon_out
+  changed_when: "'uncordoned' in postboot_uncordon_out.stdout and 'already' not in postboot_uncordon_out.stdout"
+  when: postboot_uncordon | bool
+
+- name: "Postboot: Tetragon on the node has every TracingPolicy enabled"
+  delegate_to: localhost
+  become: false
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ctx={{ postboot_kube_context | quote }}
+    pod=$(kubectl --context="$ctx" -n tetragon get pods -l app.kubernetes.io/name=tetragon \
+      --field-selector spec.nodeName={{ postboot_node | quote }} -o jsonpath='{.items[0].metadata.name}')
+    kubectl --context="$ctx" -n tetragon wait --for=condition=Ready "pod/$pod" --timeout=60s >/dev/null
+    want=$(kubectl --context="$ctx" get tracingpolicies -o name | wc -l | tr -d ' ')
+    have=$(kubectl --context="$ctx" -n tetragon exec "$pod" -c tetragon -- tetra tracingpolicy list \
+      | awk 'NR>1 && $3=="enabled"' | wc -l | tr -d ' ')
+    echo "pod=$pod enabled=$have want=$want"
+    [ "$want" -gt 0 ] && [ "$have" = "$want" ]
+  args:
+    executable: /bin/bash
+  register: postboot_tetragon
+  until: postboot_tetragon.rc == 0
+  retries: 20
+  delay: 15
+  changed_when: false
+
+- name: "Postboot: every pod in the cluster is Running and Ready (Completed excluded)"
+  delegate_to: localhost
+  become: false
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubectl --context={{ postboot_kube_context | quote }} get pods -A --no-headers \
+      | awk '$4!="Completed" && $4!="Succeeded" {split($3,a,"/"); if (a[1]!=a[2] || $4!="Running") print}'
+  args:
+    executable: /bin/bash
+  register: postboot_pods
+  until: postboot_pods.rc == 0 and postboot_pods.stdout | length == 0
+  retries: 40
+  delay: 15
+  changed_when: false

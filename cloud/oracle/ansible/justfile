@@ -14,6 +14,21 @@ remove-kubeconfig:
     kubectl config delete-context oracle-k3s-oidc || true
     @echo "Removed oracle-k3s configuration from ~/.kube/config"
 
+# 系统补丁。mode：check（默认，只预检）· apply（装，需要时重启 → 验收内核 / Tetragon 策略 / 全集群 pod，
+# 再跑 verify-oracle-node.sh）· apply-no-reboot（只装）。☠️ 单节点：重启 = oracle 整个集群（含 ArgoCD 控制面、Loki/Tempo）停几分钟
+os-patch mode="check":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ mode }}" in
+      check) apply=false reboot=true ;;
+      apply) apply=true reboot=true ;;
+      apply-no-reboot) apply=true reboot=false ;;
+      *) echo "mode 只能是 check / apply / apply-no-reboot，收到：{{ mode }}" >&2; exit 2 ;;
+    esac
+    ansible-playbook playbooks/os-patch.yaml --private-key ~/.ssh/vgio \
+      -e "os_patch_apply=$apply" -e "os_patch_reboot=$reboot"
+    if [ "$apply" = true ] && [ "$reboot" = true ]; then bash ../../../scripts/verify-oracle-node.sh; fi
+
 # 卸载 K3s（重装前执行）
 cleanup-k3s:
     ansible -i inventory/hosts.yaml oracle_masters -b -m shell \

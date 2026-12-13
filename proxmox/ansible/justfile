@@ -6,9 +6,23 @@ help:
 ping:
     ansible-playbook playbooks/ping.yaml
 
-# Install updates
-install-updates:
-    ansible-playbook playbooks/install-updates.yaml
+# 两台宿主的例行补丁（pve-1 先、一次一台）。mode：check（默认，只预检：列出要装什么、跑闸门，不改机器）·
+# apply（装，换了内核就停客户机 → 重启宿主 → 验收，最后核控制面的 apiserver）· apply-no-reboot（只装）。
+# 换内核系列 / ZFS 大版本会被闸门拦下，走 docs/runbooks/proxmox-host-upgrade.md §4。
+# ☠️ 重启 pve = homelab 控制面停机；重启 106 = worker 上钉死的服务、媒体 NFS、备份目标一起停
+install-updates mode="check":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ mode }}" in
+      check) apply=false reboot=true ;;
+      apply) apply=true reboot=true ;;
+      apply-no-reboot) apply=true reboot=false ;;
+      *) echo "mode 只能是 check / apply / apply-no-reboot，收到：{{ mode }}" >&2; exit 2 ;;
+    esac
+    ansible-playbook playbooks/install-updates.yaml -e "os_patch_apply=$apply" -e "os_patch_reboot=$reboot"
+    if [ "$apply" = true ] && [ "$reboot" = true ]; then
+      just --justfile ../../k8s/ansible/justfile verify-node
+    fi
 
 # 下载 Ubuntu 24.04 cloud image 到 pve-1（k8s-node VM 用；106 的镜像由 proxmox/terraform-storage 管）
 download-cloud-image:
