@@ -1,0 +1,67 @@
+---
+# Ubuntu 原地升级之后、k8s 验收（node-postboot-checks.yaml）之外的节点侧核对。节点此时已 uncordon、
+# 在接流量，这里失败只拦住「轮到下一台」，不会让这台继续挂着。
+
+- name: Running {{ release_target }}
+  ansible.builtin.assert:
+    that: ansible_facts.distribution_version is version(release_target, '>=')
+    fail_msg: "{{ ansible_facts.distribution_version }}"
+
+- name: No failed systemd units
+  ansible.builtin.command: systemctl --failed --no-legend --plain
+  register: os_upgrade_failed_units
+  changed_when: false
+  failed_when: os_upgrade_failed_units.stdout | length > 0
+
+- name: tailscaled is up and the ip-rule guard timer is active
+  ansible.builtin.shell: |
+    set -e
+    tailscale status --self=true --peers=false >/dev/null
+    systemctl is-active tailscale-ip-rules.timer
+  changed_when: false
+
+# 见 apparmor-container-compat.yaml：开机后必须是 0，且本次开机以来没有容器信号被 AppArmor 拒绝
+- name: AppArmor does not stack container profiles, and no signal was denied since boot
+  ansible.builtin.shell: |
+    set -o pipefail
+    test "$(sysctl -n kernel.apparmor_restrict_unprivileged_unconfined 2>/dev/null || echo 0)" = 0
+    n=$(journalctl -k -b --no-pager -o cat | grep -c 'apparmor="DENIED" operation="signal"' || true)
+    echo "signal denials since boot: $n"
+    test "$n" -eq 0
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+# 26.04 默认 sudo 换成 sudo-rs、coreutils 换成 Rust 版（官方说 sudo-rs 并非 100% 兼容）。
+# 这一行能跑到就说明 Ansible 的 become 在新 sudo 下没问题；打出来留个记录。
+- name: Which sudo / coreutils implementation is active
+  ansible.builtin.shell: |
+    sudo --version 2>&1 | head -1
+    ls --version 2>&1 | head -1
+  register: os_upgrade_impl
+  changed_when: false
+
+# tailscale 那份已由 role 重写并删掉残留；这里还剩的就是升级器禁了、没人收敛的源，要人看
+- name: Sources the upgrader disabled
+  ansible.builtin.shell: |
+    find /etc/apt/sources.list.d -name '*.disabled'
+    grep -rl -e 'disabled on upgrade' /etc/apt/sources.list.d/ || true
+  register: os_upgrade_disabled_sources
+  changed_when: false
+
+# 源重复（升级器迁出的 deb822 与 role 的 .list 并存）、签名不对这类问题，apt 只报 W:/E: 不报错退出
+- name: "apt-get update is clean (no W: or E: lines)"
+  ansible.builtin.shell: |
+    set -o pipefail
+    out=$(apt-get update 2>&1)
+    echo "$out" | grep -E '^(W|E):' && exit 1 || exit 0
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Summary
+  ansible.builtin.debug:
+    msg:
+      - "{{ inventory_hostname }}: {{ ansible_facts.distribution_version }}, kernel {{ ansible_facts.kernel }}"
+      - "{{ os_upgrade_impl.stdout_lines }}"
+      - "disabled sources: {{ os_upgrade_disabled_sources.stdout_lines }}"

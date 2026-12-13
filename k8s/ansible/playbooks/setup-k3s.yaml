@@ -67,6 +67,9 @@
         mode: "0644"
       notify: Reload sysctl
 
+    - name: AppArmor container compatibility (Ubuntu 26.04+)
+      ansible.builtin.import_tasks: ../tasks/apparmor-container-compat.yaml
+
     # CIS 加固前置：kubelet 的 `protect-kernel-defaults` 要求这些 sysctl 已就位，
     # 否则 k3s 会拒绝启动。MUST 在 config.yaml 启用该 flag 之前先落盘 + 持久化
     # （drop-in 写入 /etc/sysctl.d/ 后由 systemd-sysctl 在每次启动应用，重启后仍在），

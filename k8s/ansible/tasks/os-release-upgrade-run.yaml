@@ -1,0 +1,175 @@
+---
+# Ubuntu 原地升级的执行段：升级（仅 os_upgrade_needed）→ 按需 drain + 重启 → 把第三方源与包收敛回来。
+# 调用方在本文件之前做完 drain 与快照，之后 import node-postboot-checks.yaml 与 os-release-upgrade-verify.yaml。
+# 入参：os_upgrade_kube_context · os_upgrade_drain · os_upgrade_needed（preflight 设）
+
+- name: Run do-release-upgrade
+  when: os_upgrade_needed
+  block:
+    - name: Free space — clear the apt cache
+      ansible.builtin.command: apt-get clean
+      changed_when: true
+
+    # ☠️ 不能用 Ansible 的 async 轮询（2026-12-13 worker 首跑踩到）：升级途中 sshd 被替换、停了几分钟，
+    #    sudo 换成 sudo-rs 时 /usr/bin/sudo 有一段不存在（包已解包、alternatives 还没配）。轮询要 SSH 加 sudo，
+    #    两样都断，Ansible 卡在这一步 40 分钟不动，而升级其实早就成功了。
+    #    改成 systemd transient unit 跑升级器（与 SSH 会话无关，-r 让结果在退出后留着），控制机用不带 sudo 的
+    #    普通 SSH 读 `systemctl show`，连不上就下一轮再试。
+    # -f DistUpgradeViewNonInteractive：不提问，配置文件冲突保留本地版本。
+    # --allow-third-party：升级期间不禁第三方源。但 26.04 升级器把单行 .list 迁成 deb822 时，迁不了的
+    #   tailscale 条目照样被改名 .disabled（12-13 实测），所以后面重跑 role 的 apt 段：重写源并换 codename。
+    # NEEDRESTART_SUSPEND=1：升级途中不让 needrestart 重启服务（重启 networkd / firewalld 的历史坑见 os-patch.yaml）。
+    # 上一次失败留下的 failed 单元会让同名 systemd-run 报「已存在」。不加 --collect：它会在失败瞬间卸载单元，
+    # 下面的轮询就只看得到 inactive、分不出成败
+    - name: Clear a failed unit left by an earlier attempt
+      ansible.builtin.command: systemctl reset-failed os-release-upgrade.service
+      register: os_upgrade_reset
+      changed_when: false
+      failed_when: false
+
+    - name: Start the upgrader as a transient unit (survives SSH and sudo going away)
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --unit=os-release-upgrade
+          - --remain-after-exit
+          - --setenv=DEBIAN_FRONTEND=noninteractive
+          - --setenv=NEEDRESTART_SUSPEND=1
+          - do-release-upgrade
+          - -f
+          - DistUpgradeViewNonInteractive
+          - -m
+          - server
+          - --allow-third-party
+      changed_when: true
+
+    - name: Wait for the upgrader to finish (polled from the controller, no sudo)
+      delegate_to: localhost
+      become: false
+      ansible.builtin.shell: |
+        set -u
+        deadline=$(( $(date +%s) + 7200 ))
+        while [ "$(date +%s)" -lt "$deadline" ]; do
+          st=$(ssh -i {{ ansible_ssh_private_key_file | default('~/.ssh/vgio') | expanduser | quote }} \
+                 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no \
+                 {{ ansible_ssh_common_args | default('') }} \
+                 {{ ansible_user }}@{{ ansible_host }} \
+                 systemctl show -p ActiveState -p SubState -p Result os-release-upgrade 2>/dev/null | tr '\n' ' ')
+          case "$st" in
+            *"ActiveState=active"*"SubState=exited"*) echo "done: $st"; exit 0 ;;
+            *"ActiveState=failed"*|*"Result=exit-code"*|*"ActiveState=inactive"*) echo "FAILED: $st"; exit 1 ;;
+          esac
+          sleep 30
+        done
+        echo "timeout: $st"; exit 1
+      args:
+        executable: /bin/bash
+      register: os_upgrade_wait
+      changed_when: false
+
+    - name: Upgrader journal (tail; full log in /var/log/dist-upgrade/)
+      ansible.builtin.command: journalctl -u os-release-upgrade -n 25 --no-pager -o cat
+      register: os_upgrade_journal
+      changed_when: false
+
+    - name: Show upgrader journal
+      ansible.builtin.debug:
+        var: os_upgrade_journal.stdout_lines
+
+- name: Release on disk is now {{ release_target }}
+  ansible.builtin.command: lsb_release -rs
+  register: os_upgrade_lsb
+  changed_when: false
+  failed_when: not (os_upgrade_lsb.stdout is version(release_target, '>='))
+
+- name: Newest installed kernel (GRUB default)
+  ansible.builtin.shell: |
+    set -o pipefail
+    find /boot -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -1
+  args:
+    executable: /bin/bash
+  register: os_upgrade_newest_kernel
+  changed_when: false
+
+# 必须赶在重启前：重启后起的容器才拿到不叠加的 AppArmor 标签（原因见该文件）
+- name: AppArmor container compatibility
+  ansible.builtin.import_tasks: apparmor-container-compat.yaml
+
+- name: Reboot owed after the upgrade?
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: os_upgrade_flag
+
+- name: Decide whether to reboot
+  ansible.builtin.set_fact:
+    os_upgrade_reboot_needed: >-
+      {{ os_upgrade_flag.stat.exists
+         or os_upgrade_newest_kernel.stdout != ansible_facts.kernel
+         or apparmor_compat_file.changed }}
+    os_upgrade_rebooted: false
+
+- name: Drain and reboot into {{ release_target }}
+  when: os_upgrade_reboot_needed
+  block:
+    # 首跑时调用方已 drain；续跑（上一次卡在半路）时这里补上。对已 drain 的节点是空操作。
+    - name: Drain (idempotent)
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --context={{ os_upgrade_kube_context }}
+          - drain
+          - "{{ inventory_hostname }}"
+          - --ignore-daemonsets
+          - --delete-emptydir-data
+          - --timeout=300s
+      changed_when: true
+      when: os_upgrade_drain | bool
+
+    - name: Record the node's bootID before the reboot
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --context={{ os_upgrade_kube_context }}
+          - get
+          - node
+          - "{{ inventory_hostname }}"
+          - -o
+          - jsonpath={.status.nodeInfo.bootID}
+      register: os_upgrade_old_boot_id
+      changed_when: false
+      failed_when: os_upgrade_old_boot_id.rc != 0 or os_upgrade_old_boot_id.stdout | length == 0
+
+    - name: Reboot
+      ansible.builtin.reboot:
+        msg: "os-release-upgrade: reboot into {{ release_target }}"
+        reboot_timeout: 1200
+        post_reboot_delay: 30
+
+    - name: Mark rebooted
+      ansible.builtin.set_fact:
+        os_upgrade_rebooted: true
+
+- name: Refresh facts (codename and kernel changed)
+  ansible.builtin.setup:
+
+- name: Point the Tailscale source at the new codename
+  ansible.builtin.include_role:
+    name: tailscale_node
+    tasks_from: apt.yaml
+
+- name: Pick up anything the upgrader left (dist-upgrade on the new release)
+  ansible.builtin.apt:
+    upgrade: dist
+    autoremove: false
+    dpkg_options: force-confdef,force-confold
+    update_cache: true
+    lock_timeout: 600
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    NEEDRESTART_SUSPEND: "1"
+  async: 3600
+  poll: 10

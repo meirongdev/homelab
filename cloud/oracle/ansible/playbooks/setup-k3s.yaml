@@ -173,6 +173,9 @@
         iptables-save > /etc/iptables/rules.v4
       changed_when: true
 
+    - name: AppArmor container compatibility (Ubuntu 26.04+)
+      ansible.builtin.import_tasks: ../../../../k8s/ansible/tasks/apparmor-container-compat.yaml
+
     # Ubuntu 默认 fs.inotify.max_user_instances=128，root 进程（k3s/containerd/
     # 各 pod）会将其占满，导致依赖 inotify 的 pod 起不来——falco 曾因此
     # "could not initialize inotify handler" CrashLoop 23 天。homelab 节点为

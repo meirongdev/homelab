@@ -1,0 +1,132 @@
+---
+# 把一台 homelab k3s 节点从 Ubuntu 24.04 原地升到 release_target（do-release-upgrade），一次只许一台。
+# 流程：预检 → （worker）drain → 宿主上冷快照 → 升级 → 重启 → 收敛 tailscale 源 → k8s 验收 → 节点侧核对。
+# 共用任务在 ../tasks/os-release-upgrade-{preflight,run,verify}.yaml 与 ../tasks/node-postboot-checks.yaml。
+#
+# 用法（k8s/ansible/ 下，或根目录 just ansible os-release-upgrade …）：
+#   just os-release-upgrade k8s-worker-106           # 只预检
+#   just os-release-upgrade k8s-worker-106 apply     # 执行
+# 顺序：worker 先（试水），再 oracle（cloud/oracle/ansible），最后 k8s-node。
+#
+# 回滚（快照名在执行输出里，形如 pre-2604-YYYYMMDD）：在宿主上
+#   qm rollback <vmid> <快照名> && qm start <vmid>
+# 回滚会丢掉快照之后这台节点盘上的全部写入（worker 已 drain，丢的只是升级本身；控制面要掂量）。
+# 验收通过、跑稳几天后删快照：qm delsnapshot <vmid> <快照名>（lvmthin 快照拖慢写入，也占 thin pool）。
+#
+# ☠️ k8s-node：冷快照 + 升级 + 重启期间 homelab 整个停（Vault、Prometheus、cloudflared 公网入口），
+#    按几十分钟估窗口。双节点集群 drain 了也没处去，所以只关机不 drain。
+- name: Release-upgrade one homelab node
+  hosts: k8s_cluster
+  serial: 1
+  become: true
+  vars:
+    release_target: "26.04"
+    # 别用 Ansible 开头自动探测到的版本号路径（/usr/bin/python3.12）：升级器把它换成 3.14，
+    # 升级之后的第一个模块就 "interpreter not found"（2026-12-13 oracle 首跑）
+    ansible_python_interpreter: /usr/bin/python3
+    os_upgrade_kube_context: k3s-homelab
+    os_upgrade_drain: "{{ inventory_hostname in groups['k8s_workers'] }}"
+    os_upgrade_snapshot: "pre-{{ release_target | replace('.', '') }}-{{ now(fmt='%Y%m%d') }}"
+    pve_ssh:
+      - ssh
+      - -i
+      - "{{ lookup('env', 'HOME') }}/.ssh/vgio"
+      - -o
+      - BatchMode=yes
+      - root@{{ proxmox_host }}
+  tasks:
+    - name: Exactly one host (use --limit)
+      ansible.builtin.assert:
+        that: ansible_play_hosts_all | length == 1
+        fail_msg: "一次只升一台：just os-release-upgrade <节点名> [apply]"
+      run_once: true
+
+    - name: Preflight
+      ansible.builtin.import_tasks: ../tasks/os-release-upgrade-preflight.yaml
+
+    - name: Drain the worker (its pinned services go Pending until uncordon — expected)
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --context={{ os_upgrade_kube_context }}
+          - drain
+          - "{{ inventory_hostname }}"
+          - --ignore-daemonsets
+          - --delete-emptydir-data
+          - --timeout=300s
+      changed_when: true
+      when: os_upgrade_needed and (os_upgrade_drain | bool)
+
+    # 冷快照：先关机再拍，盘上是干净关机后的状态（Vault raft、Postgres 都不用做崩溃恢复）
+    - name: Cold snapshot (only when the upgrade itself still has to run)
+      when: os_upgrade_needed
+      block:
+        - name: "Snapshot: no snapshot with this name yet"
+          delegate_to: localhost
+          become: false
+          ansible.builtin.command:
+            argv: "{{ pve_ssh + ['qm', 'listsnapshot', proxmox_vmid | string] }}"
+          register: os_upgrade_snaps
+          changed_when: false
+          failed_when: os_upgrade_snaps.rc != 0 or os_upgrade_snapshot in os_upgrade_snaps.stdout
+
+        - name: "Snapshot: shut down the VM"
+          delegate_to: localhost
+          become: false
+          ansible.builtin.command:
+            argv: "{{ pve_ssh + ['qm', 'shutdown', proxmox_vmid | string, '--timeout', '180'] }}"
+          changed_when: true
+
+        - name: "Snapshot: take it"
+          delegate_to: localhost
+          become: false
+          ansible.builtin.command:
+            argv: "{{ pve_ssh + ['qm', 'snapshot', proxmox_vmid | string, os_upgrade_snapshot, '--description', 'before-do-release-upgrade-to-' ~ release_target] }}"
+          changed_when: true
+
+        - name: "Snapshot: start the VM again"
+          delegate_to: localhost
+          become: false
+          ansible.builtin.command:
+            argv: "{{ pve_ssh + ['qm', 'start', proxmox_vmid | string] }}"
+          changed_when: true
+
+        - name: Wait for SSH after the snapshot restart
+          ansible.builtin.wait_for_connection:
+            delay: 20
+            timeout: 600
+
+        - name: Rollback point
+          ansible.builtin.debug:
+            msg: "回滚：ssh root@{{ proxmox_host }} 'qm rollback {{ proxmox_vmid }} {{ os_upgrade_snapshot }} && qm start {{ proxmox_vmid }}'"
+
+    - name: Upgrade
+      ansible.builtin.import_tasks: ../tasks/os-release-upgrade-run.yaml
+
+    - name: Verify the k3s node
+      ansible.builtin.import_tasks: ../tasks/node-postboot-checks.yaml
+      vars:
+        postboot_kube_context: "{{ os_upgrade_kube_context }}"
+        postboot_node: "{{ inventory_hostname }}"
+        postboot_old_boot_id: "{{ os_upgrade_old_boot_id.stdout }}"
+        postboot_expect_kernel: "{{ os_upgrade_newest_kernel.stdout }}"
+        postboot_uncordon: "{{ os_upgrade_drain }}"
+      when: os_upgrade_rebooted | default(false) | bool
+
+    # 续跑且这次没重启（上一次已重启、卡在验收）：上面的 k8s 验收不跑，这里补 uncordon
+    - name: Uncordon (resume path without a reboot this run)
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --context={{ os_upgrade_kube_context }}
+          - uncordon
+          - "{{ inventory_hostname }}"
+      changed_when: true
+      when: (os_upgrade_drain | bool) and not (os_upgrade_rebooted | default(false) | bool)
+
+    - name: Verify the node itself
+      ansible.builtin.import_tasks: ../tasks/os-release-upgrade-verify.yaml

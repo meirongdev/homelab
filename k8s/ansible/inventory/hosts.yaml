@@ -11,6 +11,9 @@ all:
               # 重跑 setup-tailscale 时 `tailscale up` 整条拒绝执行（见 role defaults 注释）
               tailscale_hostname: k8s-node
               ansible_ssh_common_args: '-o ProxyCommand="ssh -W %h:%p -i ~/.ssh/vgio root@192.168.50.4"'
+              # 承载它的 PVE 宿主与 VMID：os-release-upgrade 经 ssh 到宿主打冷快照（宿主本身归 proxmox/ansible）
+              proxmox_host: 192.168.50.4
+              proxmox_vmid: 100
         # 2026-08-13 入编：storage-106 上的 VM 以 worker 身份加入本集群。
         # 与控制面不同，它直挂 LAN（192.168.50.0/24），无需经 pve 的 ProxyCommand。
         # 反向：它到控制面 10.10.10.10 靠一条静态路由经 pve 转发，见 setup-k3s-worker.yaml。
@@ -19,6 +22,8 @@ all:
             k8s-worker-106:
               ansible_host: 192.168.50.107
               tailscale_ip: ""   # 由 setup-tailscale 分配后回填
+              proxmox_host: 192.168.50.106   # storage-106，VM 名 k3s-exp
+              proxmox_vmid: 200
           # ip rule 断言清单已统一进 setup-tailscale.yaml 的默认 vars（2026-08-13）：
           # 原以为 5240（to 10.10.10.0/24 lookup main）只有 worker 需要，实际控制面
           # 同样缺它 —— 自己网段的回包被劫进隧道，pve ProxyCommand 路径因此坏了一天

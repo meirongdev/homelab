@@ -29,6 +29,19 @@ os-patch mode="check":
       -e "os_patch_apply=$apply" -e "os_patch_reboot=$reboot"
     if [ "$apply" = true ] && [ "$reboot" = true ]; then bash ../../../scripts/verify-oracle-node.sh; fi
 
+# 从 Ubuntu 24.04 原地升到 26.04。mode：check（默认，只预检）· apply（要求 terraform 里已有 pre-2604-* 启动卷备份，
+# 先 cd ../terraform && just apply；升级 → 重启 → 验收 → verify-oracle-node.sh）。☠️ oracle 整个停几十分钟
+os-release-upgrade mode="check":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ mode }}" in
+      check) apply=false ;;
+      apply) apply=true ;;
+      *) echo "mode 只能是 check / apply，收到：{{ mode }}" >&2; exit 2 ;;
+    esac
+    ansible-playbook playbooks/os-release-upgrade.yaml --private-key ~/.ssh/vgio -e "os_upgrade_apply=$apply"
+    if [ "$apply" = true ]; then bash ../../../scripts/verify-oracle-node.sh; fi
+
 # 卸载 K3s（重装前执行）
 cleanup-k3s:
     ansible -i inventory/hosts.yaml oracle_masters -b -m shell \

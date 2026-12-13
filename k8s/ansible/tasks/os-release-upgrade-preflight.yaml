@@ -1,0 +1,88 @@
+---
+# Ubuntu 发行版大版本原地升级（do-release-upgrade）的预检。两集群共用，调用方见
+# k8s/ansible/playbooks/os-release-upgrade.yaml。三段：本文件（预检）→ 调用方做 drain 与快照 →
+# os-release-upgrade-run.yaml（升级、重启、收敛）→ node-postboot-checks.yaml → os-release-upgrade-verify.yaml。
+#
+# 入参：release_target（如 "26.04"）· os_upgrade_apply（false = 只预检，默认）
+#
+# 为什么是原地升级而不是重建（2026-12-13 定，推翻了 26.04 plan 原先「禁止原地」的结论）：
+# 控制面上 Vault raft、apps-pg、Prometheus 都是本地 PVC，整体搬家比原地升级风险更大、停机更长；
+# 升级前的冷快照让原地升级可回滚。7.0 内核（26.04 那一代）已在 k8s-node / oracle 上跑过 Cilium 与 Tetragon。
+
+- name: Only Ubuntu nodes
+  ansible.builtin.assert:
+    that: ansible_facts.distribution == 'Ubuntu'
+    quiet: true
+
+- name: Already on the target release?
+  ansible.builtin.set_fact:
+    os_upgrade_needed: "{{ ansible_facts.distribution_version is version(release_target, '<') }}"
+
+# 已经是目标版本 = 上一次跑到一半（升完没重启、没 uncordon、或验收失败）：跳过闸门、快照和升级本身，
+# 只做后半段（按需重启 → 收敛 → 验收 → uncordon）。都做过了再跑一遍也无害，只是重新验收。
+- name: Already on {{ release_target }} — resume the post-upgrade half only
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} 已是 {{ ansible_facts.distribution_version }}，只跑重启 / 收敛 / 验收"
+  when: not os_upgrade_needed
+
+- name: Gates for the upgrade itself
+  when: os_upgrade_needed
+  block:
+    - name: Refresh apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        lock_timeout: 600
+
+    - name: Pending updates on the current release
+      ansible.builtin.shell: apt list --upgradable 2>/dev/null | grep -c 'upgradable from' || true
+      register: os_upgrade_pending
+      changed_when: false
+
+    - name: Reboot owed?
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: os_upgrade_owed
+
+    # do-release-upgrade 本身要求当前版本已补齐、没欠重启，否则拒绝或半路出问题
+    - name: "Gate: current release fully patched and rebooted"
+      ansible.builtin.assert:
+        that:
+          - os_upgrade_pending.stdout | int == 0
+          - not os_upgrade_owed.stat.exists
+        fail_msg: "先补齐当前版本：just ansible os-patch apply（或 just oracle-ansible os-patch apply）"
+
+    - name: Free space on / and /boot (KiB)
+      ansible.builtin.shell: |
+        set -o pipefail
+        df --output=avail -k / | tail -1
+        df --output=avail -k /boot | tail -1
+        du -sk /var/cache/apt/archives | cut -f1
+      args:
+        executable: /bin/bash
+      register: os_upgrade_space
+      changed_when: false
+
+    # 升级要先下载全部新包再装，实测要几个 GiB；apt 缓存会在 run 阶段先清掉，所以算进可用空间
+    - name: "Gate: at least 4 GiB free on / and 200 MiB on /boot"
+      ansible.builtin.assert:
+        that:
+          - (os_upgrade_space.stdout_lines[0] | int) + (os_upgrade_space.stdout_lines[2] | int) >= 4194304
+          - (os_upgrade_space.stdout_lines[1] | int) >= 204800
+        fail_msg: "空间不够：/ 可用 {{ os_upgrade_space.stdout_lines[0] }} KiB（含 apt 缓存 {{ os_upgrade_space.stdout_lines[2] }} KiB），/boot {{ os_upgrade_space.stdout_lines[1] }} KiB"
+
+    - name: Is {{ release_target }} offered?
+      ansible.builtin.command: do-release-upgrade -c
+      register: os_upgrade_offer
+      changed_when: false
+      failed_when: "'New release' not in os_upgrade_offer.stdout or release_target not in os_upgrade_offer.stdout"
+
+- name: Plan
+  ansible.builtin.debug:
+    msg:
+      - "{{ inventory_hostname }}: {{ ansible_facts.distribution_version }} ({{ ansible_facts.distribution_release }}) → {{ release_target }}"
+      - "kernel: {{ ansible_facts.kernel }}"
+      - "{{ os_upgrade_offer.stdout_lines | default([]) | select('search', 'New release') | list }}"
+
+- name: Stop here unless apply=true
+  ansible.builtin.meta: end_host
+  when: not (os_upgrade_apply | default(false) | bool)

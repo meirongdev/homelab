@@ -1,0 +1,62 @@
+---
+# 只管 Tailscale 的 apt 源与包，不入网。main.yaml 第一步就 import 它；发行版大版本升级之后
+# （k8s/ansible/tasks/os-release-upgrade-run.yaml）单独 include 它，把源换到新的 codename，不碰入网 key。
+- name: Create keyrings directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Download Tailscale signing key
+  ansible.builtin.get_url:
+    url: "https://pkgs.tailscale.com/stable/ubuntu/{{ tailscale_apt_codename }}.noarmor.gpg"
+    dest: /etc/apt/keyrings/tailscale-archive-keyring.gpg
+    mode: "0644"
+
+# 官方安装脚本（curl | sh）写的源：同一个仓库，keyring 却是 /usr/share/keyrings 下那份。它和下面
+# 带 signed-by=/etc/apt/keyrings/… 的条目并存时，apt 报 "Conflicting values set for option Signed-By"，
+# 整机 apt update / unattended-upgrades 全停。oracle 至今还留着它（2026-12-04 实测），本 role 只认自己那一份，
+# 先删它再写自己的。
+- name: Remove installer-created Tailscale apt source (conflicts with the managed one)
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/tailscale.list
+    state: absent
+
+# 26.04 的 do-release-upgrade 把单行 .list 迁成 deb822（--allow-third-party 拦不住），两台结果还不一样
+# （2026-12-13）：worker 上迁不了、改名 .disabled；oracle 上迁成了没有 Signed-By 的 .sources，和本 role
+# 下面重写的 .list 并存，apt update 报 "configured multiple times"。本 role 只认自己那份 .list，升级器
+# 留下的都删：两份 .disabled（本 role 的、oracle 上官方安装脚本的）和迁出来的 .sources。
+- name: Remove the copies the release upgrader left (disabled, or converted to deb822)
+  ansible.builtin.file:
+    path: "/etc/apt/sources.list.d/{{ item }}"
+    state: absent
+  loop:
+    - pkgs_tailscale_com_stable_ubuntu.list.disabled
+    - tailscale.list.disabled
+    - pkgs_tailscale_com_stable_ubuntu.sources
+
+# 清理旧的无 signed-by 源条目（oracle 曾用已废弃的 apt_key 方式），避免 apt 重复源告警
+- name: Remove legacy Tailscale apt repository entry
+  ansible.builtin.apt_repository:
+    repo: "deb https://pkgs.tailscale.com/stable/ubuntu {{ tailscale_apt_codename }} main"
+    state: absent
+    update_cache: false
+
+# 升过发行版之后，上一个 codename 的托管条目留着会和新条目并存（两个 suite 同一个包）
+- name: Remove managed entries for other codenames
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu {{ item }} main"
+    state: absent
+    update_cache: false
+  loop: "{{ tailscale_apt_known_codenames | difference([tailscale_apt_codename]) }}"
+
+- name: Add Tailscale apt repository
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu {{ tailscale_apt_codename }} main"
+    state: present
+
+- name: Install tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: true

@@ -3,6 +3,11 @@
 # 调用方见 k8s/ansible/playbooks/setup-tailscale.yaml 与
 # cloud/oracle/ansible/playbooks/setup-tailscale.yaml。
 
+# apt 源用的发行版 codename：跟着节点走（24.04 = noble，26.04 = resolute），别写死。
+# known_codenames 里其余的托管条目会被删掉，免得升过发行版后新旧两个 suite 并存。
+tailscale_apt_codename: "{{ ansible_facts.distribution_release }}"
+tailscale_apt_known_codenames: [noble, resolute]
+
 # 本机作为子网路由器要广播的 CIDR（必填，由 playbook 提供）
 tailscale_advertise_routes: ""
 

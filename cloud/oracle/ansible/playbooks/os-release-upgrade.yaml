@@ -1,0 +1,65 @@
+---
+# oracle-k3s 从 Ubuntu 24.04 原地升到 release_target。流程与 homelab 共用：
+# k8s/ansible/tasks/os-release-upgrade-{preflight,run,verify}.yaml + node-postboot-checks.yaml，
+# 回滚点不是 VM 快照而是 OCI 启动卷全量备份（cloud/oracle/terraform/boot-volume-backups.tf）。
+#
+# 用法（cloud/oracle/ansible/ 下，或根目录 just oracle-ansible os-release-upgrade …）：
+#   just os-release-upgrade           # 只预检
+#   (cd ../terraform && just apply)   # 打备份：boot_volume_backups 里要有 pre-2604-* 这一份
+#   just os-release-upgrade apply     # 执行；没有备份就拒绝
+#
+# ☠️ 单节点：升级加重启期间 oracle 整个停（ArgoCD 控制面、Loki/Tempo、oracle 上的应用与隧道），
+#    按几十分钟估窗口。不 drain（没处去）。
+# ⚠️ 升级途中 tailscaled、firewalld 会被替换或重启，经 tailnet 的 SSH 会断一阵；升级器在 systemd 单元里跑，
+#    不受影响。彻底连不上就走 OCI 控制台（串口控制台 / 重启实例）。
+- name: Release-upgrade oracle-k3s
+  hosts: oracle_masters
+  serial: 1
+  become: true
+  vars:
+    release_target: "26.04"
+    # 别用 Ansible 开头自动探测到的版本号路径（/usr/bin/python3.12）：升级器把它换成 3.14，
+    # 升级之后的第一个模块就 "interpreter not found"（2026-12-13 oracle 首跑）
+    ansible_python_interpreter: /usr/bin/python3
+    os_upgrade_kube_context: oracle-k3s
+    os_upgrade_drain: false
+    os_upgrade_backup_prefix: "pre-{{ release_target | replace('.', '') }}"
+  tasks:
+    - name: Preflight
+      ansible.builtin.import_tasks: ../../../../k8s/ansible/tasks/os-release-upgrade-preflight.yaml
+
+    - name: "Gate: a {{ os_upgrade_backup_prefix }}-* boot volume backup exists (terraform state)"
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv: [just, tf, state, list]
+        chdir: "{{ playbook_dir }}/../../terraform"
+      register: os_upgrade_tf_state
+      changed_when: false
+      failed_when: >-
+        os_upgrade_tf_state.rc != 0 or
+        (os_upgrade_tf_state.stdout_lines
+          | select('search', 'oci_core_boot_volume_backup\.manual\["' ~ os_upgrade_backup_prefix ~ '-')
+          | list | length) == 0
+      when: os_upgrade_needed
+
+    - name: Rollback point
+      ansible.builtin.debug:
+        msg: "回滚：OCI 控制台恢复 {{ os_upgrade_backup_prefix }}-* 启动卷备份并 Replace boot volume（步骤见 cloud/oracle/terraform/boot-volume-backups.tf）"
+      when: os_upgrade_needed
+
+    - name: Upgrade
+      ansible.builtin.import_tasks: ../../../../k8s/ansible/tasks/os-release-upgrade-run.yaml
+
+    - name: Verify the k3s node
+      ansible.builtin.import_tasks: ../../../../k8s/ansible/tasks/node-postboot-checks.yaml
+      vars:
+        postboot_kube_context: "{{ os_upgrade_kube_context }}"
+        postboot_node: "{{ inventory_hostname }}"
+        postboot_old_boot_id: "{{ os_upgrade_old_boot_id.stdout }}"
+        postboot_expect_kernel: "{{ os_upgrade_newest_kernel.stdout }}"
+        postboot_uncordon: false
+      when: os_upgrade_rebooted | default(false) | bool
+
+    - name: Verify the node itself
+      ansible.builtin.import_tasks: ../../../../k8s/ansible/tasks/os-release-upgrade-verify.yaml

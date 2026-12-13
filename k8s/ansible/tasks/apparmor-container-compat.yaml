@@ -1,0 +1,24 @@
+---
+# 26.04 起 apparmor 包的 /usr/lib/sysctl.d/10-apparmor.conf 把 kernel.apparmor_restrict_unprivileged_unconfined
+# 设成 1。runc 是在降权之后才切容器的 AppArmor profile，内核于是把这次切换改成「叠加」：容器进程落在
+# cri-containerd.apparmor.d//&unconfined 上，而 cri-containerd.apparmor.d 只放行发给同名 profile 的信号，
+# 连进程给自己发信号都被拒（Go 运行时抢占用的 SIGURG、.NET GC 挂起线程用的 SIGRTMIN）。
+# 2026-12-13 worker 升完 26.04：jellyfin 启动时 SIGSEGV 两次，dmesg 里几十条 apparmor DENIED operation="signal"。
+#
+# 设回 0 = 24.04 的行为（另外两台 24.04 节点本来就是 0，写上无害）。userns 那条限制
+# （apparmor_restrict_unprivileged_userns = 1）不动。文件名照 10-apparmor.conf 注释里建议的
+# 20-apparmor.conf，排在它之后覆盖。已经在跑的容器保留旧标签，要重建（重启节点最省事）。
+# 共用方：k8s/ansible/tasks/os-release-upgrade-run.yaml（升级后、重启前）与三个 setup-k3s* 剧本。
+- name: Keep the container AppArmor profile switch from stacking (26.04 default breaks signals)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/20-apparmor.conf
+    content: |
+      # 由 k8s/ansible/tasks/apparmor-container-compat.yaml 管理
+      kernel.apparmor_restrict_unprivileged_unconfined = 0
+    mode: "0644"
+  register: apparmor_compat_file
+
+- name: Apply it to the running kernel
+  ansible.builtin.command: sysctl -e -w kernel.apparmor_restrict_unprivileged_unconfined=0
+  when: apparmor_compat_file.changed
+  changed_when: true

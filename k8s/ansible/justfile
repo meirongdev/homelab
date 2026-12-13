@@ -38,6 +38,20 @@ os-patch mode="check":
     ansible-playbook playbooks/os-patch.yaml -e "os_patch_apply=$apply" -e "os_patch_reboot=$reboot"
     if [ "$apply" = true ] && [ "$reboot" = true ]; then just verify-node; fi
 
+# 把一台节点从 Ubuntu 24.04 原地升到 26.04（一次一台，worker 先）。mode：check（默认，只预检）·
+# apply（drain → 宿主上冷快照 → do-release-upgrade → 重启 → 验收；控制面最后跑 verify-node）。
+# 回滚命令与快照名在执行输出里。☠️ k8s-node 那次 homelab 整个停几十分钟
+os-release-upgrade host mode="check":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ mode }}" in
+      check) apply=false ;;
+      apply) apply=true ;;
+      *) echo "mode 只能是 check / apply，收到：{{ mode }}" >&2; exit 2 ;;
+    esac
+    ansible-playbook playbooks/os-release-upgrade.yaml --limit "{{ host }}" -e "os_upgrade_apply=$apply"
+    if [ "$apply" = true ] && [ "{{ host }}" = k8s-node ]; then just verify-node; fi
+
 # 节点重启 / 重建 / 改了 apiserver 文件之后的巡检（只读）：匿名 401、认证 / 审计 / 加密文件与仓库一致、
 # 改了没重启的提示、Secret 静态加密、审计日志在写。oracle 的同一组检查在 just oracle verify-node 里。
 verify-node:
