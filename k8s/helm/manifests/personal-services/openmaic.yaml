@@ -231,8 +231,8 @@ spec:
         - name: openmaic
           # 只有 linux/amd64（images/openmaic/Dockerfile 头注）。钉的是 tag 指向的 OCI index digest
           # （index 里是 amd64 镜像 + 一个 attestation）。发新版本 = 改 Dockerfile 的 OPENMAIC_REF
-          # → workflow 出 sha-* tag → 改这一行 → push。v1.6.1，2026-12-13 构建。
-          image: ghcr.io/meirongdev/openmaic:sha-62f9b7881daff2351a5539e10633a6a252c45419@sha256:40ae887ea2e1d2810587917146a9782c89ac9711ba46bbd92c8d85d984814c05
+          # → workflow 出 sha-* tag → 改这一行 → push。v1.6.1，2026-12-13 第 2 版（首版缺提示词模板，见 Dockerfile）。
+          image: ghcr.io/meirongdev/openmaic:sha-53f87ff0e4aa56a33d6f073074edea034e95209e@sha256:d2c4fba24ff4e13516e25ced652e60f439ee1ac1ef5abd01699498c4fbb14ae1
           ports:
             - { name: http, containerPort: 3000 }
           env:
