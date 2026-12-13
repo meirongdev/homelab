@@ -50,6 +50,79 @@
         state: started
       tags: [firewalld-boot]
 
+    # ── 主机遗留问题（2026-12-13 升 26.04 后「无失败 unit」核对才发现；只跑这段：--tags host-hygiene）──
+    # 网卡在 initramfs 里叫 enp0s6（OCI 现行命名），进系统后被 2021 年那份 netplan 按 MAC 改名成 enp0s3。
+    # initramfs 每次开机仍写 /run/netplan/enp0s6.yaml，netplan 的 generator 据此让 systemd-networkd-wait-online
+    # 等一块已不存在的 enp0s6：次次 120 秒超时失败，k3s（After=network-online.target）跟着晚起两分钟。
+    # 只等改名后真实存在的 enp0s3；文件名排在 generator 的 10-netplan.conf 之后，先清空它的 ExecStart 再写自己的。
+    # 不动 netplan 本身（改网卡命名在远端云主机上出错就只能走控制台）。
+    - name: Ensure the wait-online drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/systemd-networkd-wait-online.service.d
+        state: directory
+        mode: "0755"
+      tags: [host-hygiene]
+
+    - name: Wait only for the NIC that exists after the rename (enp0s3)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/systemd-networkd-wait-online.service.d/90-homelab-renamed-nic.conf
+        content: |
+          # managed by cloud/oracle/ansible/playbooks/setup-k3s.yaml (host-hygiene)
+          [Service]
+          ExecStart=
+          ExecStart=/usr/lib/systemd/systemd-networkd-wait-online -i enp0s3:routable --timeout=60
+        mode: "0644"
+      register: wait_online_dropin
+      tags: [host-hygiene]
+
+    - name: Reload systemd and re-run wait-online with the drop-in
+      ansible.builtin.systemd:
+        name: systemd-networkd-wait-online
+        state: restarted
+        daemon_reload: true
+      when: wait_online_dropin.changed
+      tags: [host-hygiene]
+
+    # 早年主机上跑过 nginx，留下 fail2ban 的 nginx-http-auth jail，日志路径 /home/ubuntu/nginx/log/error.log 早已不存在。
+    # fail2ban 1.0（24.04）跳过找不到日志的 jail；1.1（26.04）当成配置错误整个拒启，sshd jail 跟着没了。
+    - name: Remove the fail2ban jail left by the long-gone host nginx
+      ansible.builtin.file:
+        path: /etc/fail2ban/jail.d/nginx.conf
+        state: absent
+      register: f2b_nginx_jail
+      tags: [host-hygiene]
+
+    - name: Restart fail2ban without that jail
+      ansible.builtin.systemd:
+        name: fail2ban
+        state: restarted
+      when: f2b_nginx_jail.changed
+      tags: [host-hygiene]
+
+    # /usr/local/bin/v2ray 是 2023 年放进来的 x86-64 二进制，本机是 aarch64，从没跑起来过（每次开机 Exec format error）。
+    # 只停用；二进制、配置和 unit 文件留着，删不删由人定。
+    - name: Is there a v2ray unit?
+      ansible.builtin.stat:
+        path: /etc/systemd/system/v2ray.service
+      register: v2ray_unit
+      tags: [host-hygiene]
+
+    - name: Disable the v2ray unit that can never run on this architecture
+      ansible.builtin.systemd:
+        name: v2ray
+        enabled: false
+        state: stopped
+      when: v2ray_unit.stat.exists
+      tags: [host-hygiene]
+
+    - name: Clear v2ray's failed state
+      ansible.builtin.command: systemctl reset-failed v2ray.service
+      when: v2ray_unit.stat.exists
+      register: v2ray_reset
+      changed_when: false
+      failed_when: false
+      tags: [host-hygiene]
+
     # OCI Ubuntu 24.04 uses firewalld (nftables backend) — not UFW.
     # OCI Security List handles external ingress at the cloud level;
     # firewalld handles it at the OS level. Both must allow K3s ports.
