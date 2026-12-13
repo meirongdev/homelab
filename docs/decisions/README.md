@@ -41,6 +41,7 @@
 | [self-hosted-s3-garage](self-hosted-s3-garage.md) | ✅ 自建 S3 选 Garage 单节点（homelab，只有 ClusterIP）：元数据用 SQLite 不用 LMDB（单节点无从重建）、夜备先触发一致快照再进 restic；否决 MinIO（社区版停发）、SeaweedFS（组件多）、RustFS（alpha）、R2（版权件交第三方） |
 | [pve-host-mail-no-relay](pve-host-mail-no-relay.md) | ❌ 宿主邮件不配中继：三道坎里前两道（`aliases.db` 缺失、jail 里陈旧 `resolv.conf`）已手工修好，第三道「住宅 IP 被 Google 拒收直投」本地无解；只留 `just postfix-aliases` 一条守卫，宿主通知走 Alertmanager → Telegram，Multica 的应用级发信不受影响 |
 | [multicloud-service-ha](multicloud-service-ha.md) | ❌ 同一服务默认不在两个集群都跑：光部署两份拿不到 HA（一个主机名只进一条隧道，external-dns 先建者占记录）；确需时无状态服务先热备 + 手工切，要自动切再上 Cloudflare LB；global service 只用于东西向；有状态不做双活 |
+| [os-release-upgrade-in-place](os-release-upgrade-in-place.md) | Ubuntu 换发行版走原地升级 + 升级前冷快照 / 启动卷备份，不重建节点；取代 2026-10 方案的「禁止原地」|
 
 ## 写新 ADR
 

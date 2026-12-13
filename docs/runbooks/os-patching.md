@@ -8,14 +8,14 @@
 > 之后再跑一遍三条预检，每台都没有待装包、没有 `reboot owed`。
 > 回滚：内核见 §5；软件包没有干净的整体降级路径，剧本也因此从不 `autoremove`（旧内核留着）。
 > ⛔ 不适用于：换 PVE 内核系列 / ZFS 大版本（会被闸门拦下，走 [proxmox-host-upgrade.md](proxmox-host-upgrade.md) §4）·
-> Ubuntu 换发行版（26.04，ROADMAP #20，禁止就地 `do-release-upgrade`）· k3s 版本（[k3s-cluster-upgrade.md](k3s-cluster-upgrade.md)）。
+> Ubuntu 换发行版（[os-release-upgrade.md](os-release-upgrade.md)）· k3s 版本（[k3s-cluster-upgrade.md](k3s-cluster-upgrade.md)）。
 
 ## 1. 为什么要手动跑
 
 | 机器 | 平时怎么升 | 要靠本文补的 |
 |------|-----------|-------------|
 | `pve` / `storage-106`（Debian 13 + PVE） | 只有本文这条路 | 全部：Debian 更新、PVE 小版本、同系列新内核 |
-| `k8s-node` / `k8s-worker-106` / `oracle-k3s`（Ubuntu 24.04） | unattended-upgrades，**只装 `-security`** | `-updates`（systemd、apparmor、netplan…）、第三方源（tailscale），以及重启换上已装好的新内核 |
+| `k8s-node` / `k8s-worker-106` / `oracle-k3s`（Ubuntu 26.04） | unattended-upgrades，**只装 `-security`** | `-updates`（systemd、apparmor、netplan…）、第三方源（tailscale），以及重启换上已装好的新内核 |
 
 装好的新内核要重启才生效，没有任何自动机制替你重启。
 

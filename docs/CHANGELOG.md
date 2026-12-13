@@ -230,6 +230,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-13 | **补记隧道来历与动态凭据的运行时行为**：隧道是控制台建的，cloudflared 只要 tunnel token，换隧道要改四处（[入口](reference/networking-ingress.md#隧道的来历控制台建仓库只管周边)）；凭据按 ExternalSecret 粒度领、刷新同秒对齐、静态 KV 改值不自动重启（[security.md §4](reference/security.md#4-密钥管理-secrets--vault--eso)）；ADR 补否决项 E/F |
 | 2026-12-13 | **系统补丁改走剧本**：新增 `just ansible os-patch` / `just oracle-ansible os-patch`，重写 `just proxmox-ansible install-updates`（闸门：无 dkms、ZFS 来自 Proxmox、不换内核系列；106 先 drain 再停 NFS；不再 autoremove；旧版的 pause 非交互时直接跳过）。五台当天补齐并重启 ([runbook](runbooks/os-patching.md)) |
 | 2026-12-13 | **OpenMAIC 上线（`learn.meirong.dev`）**：自建镜像（v1.6.1）；模型全经 LiteLLM 专用 key `openmaic`（对话 DGX 首选，TTS/ASR/出图/出片在 M2），PDF 解析直连 Studio 的 MinerU 3.4.5；门禁只有 ACCESS_CODE。课程在 apps-pg、媒体在 Garage、素材在 PVC，都进夜备 ([服务清单](reference/services.md)) |
+| 2026-12-13 | **三台 k3s 节点原地升到 Ubuntu 26.04**：新配方 `os-release-upgrade`，升级前冷快照 / 启动卷备份，worker 试水。修了 AppArmor 默认值让容器收不到信号（jellyfin SIGSEGV）、tailscale 源被禁或迁走、oracle 的 fail2ban 拒启与开机白等 120 秒（[runbook](runbooks/os-release-upgrade.md)） |
 
 ### 审计与清理（历史）
 

@@ -315,7 +315,7 @@ rm /etc/apt/sources.list.d/pve-no-subscription.sources && apt-get update
 
 ## 7. 对照：两台 k8s 节点的内核（不走本文）
 
-`k8s-node` / `k8s-worker-106` 是普通 Ubuntu 24.04，`unattended-upgrades` 只装 `-security`、
+`k8s-node` / `k8s-worker-106` 是普通 Ubuntu 26.04，`unattended-upgrades` 只装 `-security`、
 新内核装好后只差重启。补齐其余更新、drain（仅 worker；控制面双节点无处可去且 vault PDB
 maxUnavailable=0）、重启和验收都在剧本里：
 

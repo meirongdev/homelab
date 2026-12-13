@@ -17,6 +17,7 @@
 | [cilium-gateway-cutover.md](cilium-gateway-cutover.md) | 重新部署或整体验证入口链路（Tunnel → Gateway → Service） |
 | [homelab-rebuild-ubuntu-24-04.md](homelab-rebuild-ubuntu-24-04.md) | 节点重建；Cilium 数据面变更后节点不稳定 |
 | [os-patching.md](os-patching.md) | 五台 Linux 的例行补丁：三条 `check`/`apply` 配方的顺序（VM 只装 → 宿主重启带起 VM → oracle）、停机面、回旧内核 |
+| [os-release-upgrade.md](os-release-upgrade.md) | 三台 k3s 节点换 Ubuntu 发行版（原地 `do-release-upgrade` + 升级前快照）：顺序 worker → oracle → `k8s-node`、停机面、回滚，26.04 那次撞上的坑 |
 | [proxmox-host-upgrade.md](proxmox-host-upgrade.md) | 升 `pve` / `storage-106` 宿主的内核与 PVE 本体；含「两台都没配 Proxmox 源」的根因、☠️ 顺序反了会装上 `zfs-dkms` 的陷阱、停机面与 GRUB 回滚 |
 | [k3s-cluster-upgrade.md](k3s-cluster-upgrade.md) | 升两个集群的 k3s/Kubernetes 版本；含不可跳 minor / 控制面先于 worker / 不可降级三条硬约束、升级前的兼容性闸门（☠️ Kyverno 是当前天花板）、SQLite 后端下的回滚点与三处 pin 的收尾 |
 | [oracle-k3s-rebuild.md](oracle-k3s-rebuild.md) | oracle-k3s 节点不可恢复时重建（OCI 终止/OS 损坏）；含数据盘点、ArgoCD 控制面重装、ClusterMesh 重连 |
