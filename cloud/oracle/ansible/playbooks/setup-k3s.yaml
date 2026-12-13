@@ -99,15 +99,17 @@
       when: f2b_nginx_jail.changed
       tags: [host-hygiene]
 
-    # /usr/local/bin/v2ray 是 2023 年放进来的 x86-64 二进制，本机是 aarch64，从没跑起来过（每次开机 Exec format error）。
-    # 只停用；二进制、配置和 unit 文件留着，删不删由人定。
+    # 2023 年把 v2ray 的 x86-64 发行包整个解压进了 /usr/local/bin（本机 aarch64，从没跑起来过，每次开机
+    # Exec format error）。12-13 先停用，同日整包删掉。重建出来的节点本来就没有，这几条只对这台老机器起作用。
+    # 列表就是发行包的内容加 /etc 下的配置与 unit；/usr/local/bin 里那几个通用文件名（config.json、*.dat）
+    # 同属这个包，日期与 v2ray 本体相同。
     - name: Is there a v2ray unit?
       ansible.builtin.stat:
         path: /etc/systemd/system/v2ray.service
       register: v2ray_unit
       tags: [host-hygiene]
 
-    - name: Disable the v2ray unit that can never run on this architecture
+    - name: Stop and disable v2ray before removing it
       ansible.builtin.systemd:
         name: v2ray
         enabled: false
@@ -115,12 +117,28 @@
       when: v2ray_unit.stat.exists
       tags: [host-hygiene]
 
-    - name: Clear v2ray's failed state
-      ansible.builtin.command: systemctl reset-failed v2ray.service
-      when: v2ray_unit.stat.exists
-      register: v2ray_reset
-      changed_when: false
-      failed_when: false
+    - name: Remove the v2ray package, its config and unit
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/v2ray.service
+        - /etc/v2ray
+        - /usr/local/bin/v2ray
+        - /usr/local/bin/config.json
+        - /usr/local/bin/geoip.dat
+        - /usr/local/bin/geoip-only-cn-private.dat
+        - /usr/local/bin/geosite.dat
+        - /usr/local/bin/vpoint_socks_vmess.json
+        - /usr/local/bin/vpoint_vmess_freedom.json
+        - /usr/local/bin/systemd
+      register: v2ray_removed
+      tags: [host-hygiene]
+
+    - name: Forget the removed unit (daemon-reload, clear its failed state)
+      ansible.builtin.shell: systemctl daemon-reload && { systemctl reset-failed v2ray.service 2>/dev/null || true; }
+      when: v2ray_removed.changed
+      changed_when: true
       tags: [host-hygiene]
 
     # OCI Ubuntu 24.04 uses firewalld (nftables backend) — not UFW.

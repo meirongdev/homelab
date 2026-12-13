@@ -233,6 +233,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-13 | **三台 k3s 节点原地升到 Ubuntu 26.04**：新配方 `os-release-upgrade`，升级前冷快照 / 启动卷备份，worker 试水。修了 AppArmor 默认值让容器收不到信号（jellyfin SIGSEGV）、tailscale 源被禁或迁走、oracle 的 fail2ban 拒启与开机白等 120 秒（[runbook](runbooks/os-release-upgrade.md)） |
 | 2026-12-13 | **主机清理进剧本**：补丁装完清 apt 下载缓存；`install-updates` 装前删 Proxmox 保留名单外的旧内核（带闸门）；发行版升级的核对列出被换掉的配置。另做一次性清理：残留配置包、未用镜像、宿主 6.14 内核（[os-patching](runbooks/os-patching.md#2-剧本与配方)） |
 | 2026-12-13 | **OpenMAIC 首门课暴露的三处问题已修**：镜像递归删 *.md 删掉了提示词模板（大纲失败）；内容生成开着思考单场景 13k–46k token、撞 300s 上限，改为 course.content 关思考；TTS 从 Ming 换成 CustomVoice serena（Ming 句中乱停顿） ([服务清单](reference/services.md)) |
+| 2026-12-13 | **oracle 删掉 v2ray 残留**：2023 年整包解压进 `/usr/local/bin` 的 x86-64 发行包（本机 aarch64，从没跑起来过，每次开机报 Exec format error）连同配置与 unit 一起删掉，由 `setup-k3s.yaml` 的 `host-hygiene` 任务管 |
 
 ### 审计与清理（历史）
 
