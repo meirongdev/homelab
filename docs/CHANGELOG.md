@@ -226,6 +226,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-12 | **pve 的 USB 上行网卡卡死 14 分钟**：r8152 持续 `Tx status -71`，不掉线也不重新枚举，人工重启才恢复。`pve-network.yaml` 加看门狗（网关不通且内核报 r8152 错误时 USB 复位，不重启宿主）和告警 `PveUplinkWatchdogReset`（[记录](records/2026-12-12-pve-usb-nic-tx-eproto.md)） |
 | 2026-12-13 | **Vault 解封与 rekey 的 key 不再进命令行参数**：postStart 改 `vault write sys/unseal key=@文件`，`just vault-unseal` 经 stdin，两个建 Secret 的配方改 `--from-file` 加 server-side apply；新增 `just vault-rekey`（带校验、失败自动还原）；Tetragon 加第 7 条脱敏 |
 | 2026-12-13 | **`TetragonAppSpawnedShell` 放行 vault-0 入口链**：HashiCorp 镜像入口脚本的 shebang 是 dumb-init，每次容器启动报一条（12-07、12-12 两次 pve 重启各一条）。三个条件同时匹配才放行，7 天回放只少这两条 |
+| 2026-12-13 | **Tetragon 两条 Loki 规则的正则补上结尾锚点**：Loki 把 `.*X` 形态的管道标签正则当「包含」匹配，`TetragonAppSpawnedShell` 把 sha1sum、grafana 当成 shell，`!~` 排除项也被放大。以 `.*` 开头的整串匹配一律补 `$`，7 天回放只少了这 5 条误报 ([Loki 标签](reference/observability-multicluster.md#loki-标签)) |
 
 ### 审计与清理（历史）
 

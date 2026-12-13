@@ -1,6 +1,6 @@
 # Multi-Cluster Observability Architecture
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-13
 > Status: 生效事实
 >
 > 遥测的**采集与汇聚侧**：三条管线怎么跨集群流动、应用怎么接日志/追踪、坏了怎么查。
@@ -117,6 +117,13 @@ Loki 3.x 原生收 OTLP（`/otlp/v1/logs`），把 OTel resource attributes 提�
 
 `k8s.node.name`、`log.iostream` 等在 structured metadata 里，不是索引标签，用管道过滤：
 `{k8s_namespace_name="x"} | log_iostream="stderr"`。
+
+☠️ **管道里的标签正则不一定整串匹配**（Loki 3.6：`pkg/logql/log/filter.go` 的 `simplifyConcat` 不区分标签和行）。
+`| x=~"…"` / `| x!~"…"` 的正则只要能拆成「`.*` + 一个字面量（+ 一组多选）」，就被换成**包含**匹配，两头的锚点都丢：
+`binary=~".*/sh"` 命中 `/usr/share/grafana/bin/grafana`，`.*/(sh|bash)` 命中 `/usr/bin/sha1sum`，`foo.*` 也命中 `xfoo`。
+`!~` 的排除项同样被放大，结果是漏报。`{…}` 流选择器走索引匹配，不受影响；纯字面量（`"/bin/sh"`）按整串相等比较。
+本意是整串匹配时补上另一头的锚：`.*X` 写成 `.*X$`，`X.*` 写成 `^X.*`。简化器不认识 `^`、`$`，整条会回退到
+`^(?:…)$` 锚定的正则。本意就是「包含」的写成 `.*X.*`。2026-12-13 按此修正了 `loki-rules.yaml` 里两条 Tetragon 规则。
 
 filelog 有 `file_storage` checkpoint，collector 重启后从断点续读，不重复不漏采；只有首次部署因
 `start_at: end` 只采新增行。

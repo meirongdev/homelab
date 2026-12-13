@@ -11,6 +11,11 @@
 #      而 Loki 的本地 ruler 存储要求 `<dir>/<租户>/`。`auth_enabled: false` ⇒ 单租户，
 #      租户名固定是 **fake**。少了这个注解，文件落在 /rules 下，ruler 视而不见。
 #   验证：`curl http://100.107.166.37:31080/prometheus/api/v1/rules` 里能看到本组。
+#
+# ☠️ 管道里的标签正则（`| binary=~"…"`，不是 `{…}` 流选择器）**不一定整串匹配**：能拆成「`.*` + 一个字面量
+#   （+ 一组多选）」的会被 Loki 换成「包含」——`binary=~".*/sh"` 命中 /usr/share/…，`parent!~".*/node"` 排除一切
+#   路径里带 /node 的父进程。本意是整串匹配就补另一头的锚（`.*X$`、`^X.*`），本意是包含就写成 `.*X.*`。
+#   原理和实测见 docs/reference/observability-multicluster.md 的「Loki 标签」一节。
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -181,14 +186,14 @@ data:
                   |= "\"process_exec\""
                   | json binary="process_exec.process.binary", args="process_exec.process.arguments", ns="process_exec.process.pod.namespace", pod="process_exec.process.pod.name", parent="process_exec.parent.binary", pargs="process_exec.parent.arguments"
                   | ns!=""
-                  | binary=~".*/(sh|bash|ash|dash|zsh|ksh|busybox)"
-                  | parent!~".*/(containerd-shim-runc-v2|runc|sh|bash|ash|dash|zsh|ksh|busybox|kube-bench|apk)|/lib/apk/exec/.*"
+                  | binary=~".*/(sh|bash|ash|dash|zsh|ksh|busybox)$"
+                  | parent!~".*/(containerd-shim-runc-v2|runc|sh|bash|ash|dash|zsh|ksh|busybox|kube-bench|apk)$|/lib/apk/exec/.*"
                   | pargs!~".*supervisord.*"
                   | (pargs!~".*node_modules/\\.bin/prisma.*" or args!~".*ldconfig -p.*")
-                  | (parent!~".*/postgresql/[0-9]+/bin/postgres" or args!~".*/controller/manager wal-(archive|restore) .*")
-                  | (parent!~".*/s6-supervise" or args!~"\\./run( .*)?")
+                  | (parent!~".*/postgresql/[0-9]+/bin/postgres$" or args!~".*/controller/manager wal-(archive|restore) .*")
+                  | (parent!~".*/s6-supervise$" or args!~"\\./run( .*)?")
                   | (pargs!~"\\./build/index\\.js" or args!~".*cat /proc/stat 2>/dev/null [|] grep cpu.*")
-                  | (parent!~".*/node" or args!~".*cross-env NODE_ENV=production .*node dist/index[.]mjs.*")
+                  | (parent!~".*/node$" or args!~".*cross-env NODE_ENV=production .*node dist/index[.]mjs.*")
                   | (parent!~"/usr/local/bin/docker-entrypoint\\.sh" or pargs!~"/bin/sh /usr/local/bin/docker-entrypoint\\.sh( .*)?" or args!~"/usr/local/bin/docker-entrypoint\\.sh( .*)?")
                   [5m]
                 )
@@ -268,7 +273,7 @@ data:
                   |= "\"process_exec\""
                   | json binary="process_exec.process.binary", args="process_exec.process.arguments", ns="process_exec.process.pod.namespace", pod="process_exec.process.pod.name"
                   | ns!=""
-                  | ( binary=~".*/(nc|ncat|netcat|nc[.]traditional|nc[.]openbsd|socat)" and args=~"(.* )?(-e|-c|--exec|--sh-exec|--lua-exec)( .*)?|.*(EXEC|SYSTEM):.*" ) or ( binary=~".*/(grep|egrep|fgrep|rg|find)" and args=~"(?i).*(BEGIN [A-Z ]*PRIVATE KEY|id_rsa|id_dsa|id_ecdsa|id_ed25519|aws_secret_access_key|[.]aws/credentials|[.]kube/config|[.]docker/config[.]json|[.]git-credentials|[.]pgpass|[.]netrc).*" ) or binary=~".*/(shred|wipefs|debugfs|mkfs([.][a-z0-9]+)?)" or ( binary=~".*/truncate" and args=~".*/var/log/.*" ) or ( binary=~".*/busybox" and args=~"(?i)((nc|netcat) (.* )?(-e|-c) .*|(grep|egrep|fgrep|find) .*(BEGIN [A-Z ]*PRIVATE KEY|id_rsa|id_dsa|id_ecdsa|id_ed25519|aws_secret_access_key|[.]aws/credentials|[.]kube/config|[.]docker/config[.]json|[.]git-credentials|[.]pgpass|[.]netrc).*|(shred|wipefs|debugfs|mkfs[.a-z0-9]*)( .*)?)" )
+                  | ( binary=~".*/(nc|ncat|netcat|nc[.]traditional|nc[.]openbsd|socat)$" and args=~"(.* )?(-e|-c|--exec|--sh-exec|--lua-exec)( .*)?|.*(EXEC|SYSTEM):.*" ) or ( binary=~".*/(grep|egrep|fgrep|rg|find)$" and args=~"(?i).*(BEGIN [A-Z ]*PRIVATE KEY|id_rsa|id_dsa|id_ecdsa|id_ed25519|aws_secret_access_key|[.]aws/credentials|[.]kube/config|[.]docker/config[.]json|[.]git-credentials|[.]pgpass|[.]netrc).*" ) or binary=~".*/(shred|wipefs|debugfs|mkfs([.][a-z0-9]+)?)$" or ( binary=~".*/truncate$" and args=~".*/var/log/.*" ) or ( binary=~".*/busybox$" and args=~"(?i)((nc|netcat) (.* )?(-e|-c) .*|(grep|egrep|fgrep|find) .*(BEGIN [A-Z ]*PRIVATE KEY|id_rsa|id_dsa|id_ecdsa|id_ed25519|aws_secret_access_key|[.]aws/credentials|[.]kube/config|[.]docker/config[.]json|[.]git-credentials|[.]pgpass|[.]netrc).*|(shred|wipefs|debugfs|mkfs[.a-z0-9]*)( .*)?)" )
                   [5m]
                 )
               ) > 0
