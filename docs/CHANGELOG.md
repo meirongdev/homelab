@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-14
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -237,6 +237,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-13 | **重建路径换成 26.04 镜像**：pve 与 106 的 cloud image 换成 26.04；oracle 按 `ubuntu_version` 自动取 Canonical 最新的 aarch64 镜像，不再手抄 OCID。三个机器资源都忽略镜像变化（不忽略时 plan 实测要整台替换 k8s-node）。runbook 改名为 [homelab-rebuild.md](runbooks/homelab-rebuild.md) |
 | 2026-12-13 | **oracle 主机收尾**：删掉 2022 年 PiVPN 的残留（脚本、配置、wg-quick 覆盖、`wireguard-tools` 与 `qrencode`）和 08-30 那次升级留下的旧 k3s 二进制；BBR 恢复并进 `setup-k3s.yaml`（2024 年升级时丢了），实测到家里的吞吐不变，瓶颈在路径 |
 | 2026-12-13 | **oracle Loki 加单次查询读取上限 1GB**：12-12 多天 Tetragon 整段扫描把 Loki 打到 OOMKill；现在超限的查询在执行前就被拒，告警规则、面板、按天切的分析都在线下（[查 Loki](reference/observability-multicluster.md#常用命令)） |
+| 2026-12-14 | **Trivy Stale 告警从每天 13 条降到只剩 brotli 一个 ID**：it-tools（源仓库每周重建被 GitHub 以 60 天无提交停掉）与 squoosh 重建、excalidraw 改自建镜像；5 个上游未修且实测不可达的 CVE 进豁免；CVE-2026-111497 等上游重建 ([分诊](runbooks/trivy-cve-alert-triage.md)) |
 
 ### 审计与清理（历史）
 
