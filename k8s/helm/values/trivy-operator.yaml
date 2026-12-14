@@ -365,6 +365,35 @@ trivy:
       # --- Brotli 解码器越界写入 Node2Shell（2026-10-25 新增，与 oracle 同批）---
       - id: GHSA-9v8h-qqgm-4m35
         statement: "Brotli <1.2.1 解码器越界写入(修复 1.2.1, 2026-10-16 发布); 触发需解码恶意特制 Brotli 压缩流, 业务出向连接仅向受信任主流 API 通信, 2026-12 复审"
+      # --- 2026-12-14 Stale 分诊：上游无已修镜像、实测触发不了的 4 个（与 oracle 同批）---
+      # 同批能重建的（oracle 的 it-tools / squoosh / excalidraw）走路线 A。brotli 的 CVE-2026-111497
+      # 刻意**不**在这里豁免：它是真实的解码器内存破坏，按 ID 全局豁免会把 jellyfin 这类真可能解
+      # brotli 的镜像（freetype 解 WOFF2）一起盖掉，等上游重建。
+      #
+      # cross-spawn：命中 multica-web v0.7.0 与 open_notebook 1.16.0，都是镜像自带的 npm 里那份
+      # （/usr/local/lib/node_modules/npm/...、.venv 里 nodejs_wheel 的 npm），修复 7.1.0。
+      # multica-web 最新 v0.15.0 实测仍是 7.0.6，open_notebook 1.16.0 已是最新 release。
+      # 公告原文限定 Windows 上经 cmd.exe 转发批处理参数；两集群节点全部 linux（kubectl get nodes 实测）。
+      - id: CVE-2026-137199
+        statement: "cross-spawn <7.1.0 Windows 批处理参数二次解析命令注入(修复 7.1.0/6.0.7, 2026-11-30 披露); 公告限定 Windows cmd.exe, 两集群节点全为 linux 不可触发; multica-web v0.15.0 / open_notebook 1.16.0(均为最新)实测仍带 7.0.6 无已修镜像, 2027-02 复审"
+      # certifi：与上面 GHSA-6q48-6c7w-9gw2 是同一个漏洞（Trivy 报告里该 CVE 的 References 指向这个 GHSA），
+      # 2026-12-03 分到 CVE 号后 Trivy 改报 CVE ID，旧条目按 ID 精确匹配就不再生效。
+      # 命中 open_notebook 1.16.0（最新 release，certifi 2026.6.17，修复 2026.10.18）。
+      - id: CVE-2026-144304
+        statement: "certifi 仍信任已吊销的 eMudhra/emSign 中间 CA(修复 2026.10.18, 2026-12-03 披露, 即 GHSA-6q48-6c7w-9gw2); 触发需对出站 TLS 中间人并出示该 CA 链签的证书, 同 GHSA 条目已接受的风险; open_notebook 1.16.0 为最新 release 无已修镜像, 2027-02 复审"
+      # ca-certificates-bundle（同为 eMudhra 中间 CA 不再受信，Trivy 标题写的是 OpenJDK，包是 Wolfi 的 CA 包）：
+      # 命中 surrealdb v2.6.5（20260413-r0，修复 20260909-r3）。v2 最新 v2.7.0 实测仍是 20260413-r0，
+      # v3/v4 Open Notebook 未声明支持（见 open-notebook.yaml）。
+      # 不可达：SurrealDB 2.x 默认禁出网。用清单同样的 start 参数起 v2.6.5，`RETURN http::get(...)` 实测返回
+      # "Access to network target 'example.com:443' is not allowed"；清单没有 --allow-net，库进程不发起出站 TLS。
+      - id: CVE-2026-91403
+        statement: "Wolfi ca-certificates-bundle 仍含已吊销的 eMudhra 中间 CA(修复 20260909-r3, 2026-10-21 披露); 只影响出站 TLS 校验, surrealdb 默认禁出网(实测 http::get 被拒)且清单未开 --allow-net; v2 最新 v2.7.0 仍带旧包无已修镜像, 2027-02 复审"
+      # ffmpeg vf_deband 堆越界写：触发需给 deband 滤镜发运行时命令（sendcmd 或 zmq 滤镜）。
+      # 命中 open_notebook 1.16.0（Debian ffmpeg 7.1.5，修复 7.1.6）。镜像内实测：拼 ffmpeg 滤镜图的只有
+      # podcast_creator（aresample/aformat/asetpts/anullsrc/atrim/concat，写死）和 imageio_ffmpeg（null / scale）；
+      # /app 下全部 Python 没有 deband 滤镜、sendcmd、zmq（唯一的 "deband" 命中是 Pillow 的 getmodebands 子串）。
+      - id: CVE-2026-135736
+        statement: "ffmpeg vf_deband 运行时命令致堆越界读写(修复 7:7.1.6-0+deb13u1, 2026-11-24 披露); 触发需滤镜图含 deband 且经 sendcmd/zmq 发命令, open_notebook 只用写死的 aresample/aformat/asetpts/concat 等滤镜(镜像内实测), 1.16.0 为最新 release 无已修镜像, 2027-02 复审"
   # 扫描 Job（client）资源
   resources:
     requests:

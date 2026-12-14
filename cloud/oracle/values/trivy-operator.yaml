@@ -432,6 +432,26 @@ trivy:
       # 触发需解码恶意特制 Brotli 压缩流，CWA 出向连接仅向配置的合法元数据源拉取数据，上游镜像停更无已修版本。
       - id: GHSA-9v8h-qqgm-4m35
         statement: "Brotli <1.2.1 解码器越界写入 Node2Shell(修复 1.2.1, 2026-10-16 发布); 触发需解码恶意特制 Brotli 压缩流, calibre-web 出向连接仅向配置的合法元数据 API 通信, 上游镜像停更无已修版本, 2026-12 复审"
+      # --- 2026-12-14 Stale 分诊：上游无已修镜像、实测触发不了的 3 个（与 homelab 同批）---
+      # 同批 it-tools / squoosh / excalidraw 走重建（路线 A）。brotli 的 CVE-2026-111497 刻意不豁免，
+      # 理由见 homelab 那份 values 的同批注释。
+      #
+      # cross-spawn：命中 uptime-kuma 2.5.13-slim（app/node_modules 与镜像自带 npm 各一份 7.0.6，修复 7.1.0），
+      # 2.5.13 是 2.x 最新版（往上只有 3.0.0 beta）。公告原文限定 Windows 上经 cmd.exe 转发批处理参数，
+      # oracle 节点是 linux/arm64（kubectl get nodes 实测）。
+      - id: CVE-2026-137199
+        statement: "cross-spawn <7.1.0 Windows 批处理参数二次解析命令注入(修复 7.1.0/6.0.7, 2026-11-30 披露); 公告限定 Windows cmd.exe, 节点为 linux 不可触发; uptime-kuma 2.5.13-slim 为 2.x 最新版无已修镜像, 2027-02 复审"
+      # certifi：与上面 GHSA-6q48-6c7w-9gw2 是同一个漏洞（Trivy 报告里该 CVE 的 References 指向这个 GHSA），
+      # 2026-12-03 分到 CVE 号后 Trivy 改报 CVE ID，旧条目按 ID 精确匹配就不再生效。
+      # 命中 calibre-web-automated（certifi 2026.6.17 / 2026.7.22，修复 2026.10.18）。最新稳定版 v4.0.8
+      # 实测仍带；dev-446（2026-12-11）已修，但那是开发版，不钉。
+      - id: CVE-2026-144304
+        statement: "certifi 仍信任已吊销的 eMudhra/emSign 中间 CA(修复 2026.10.18, 2026-12-03 披露, 即 GHSA-6q48-6c7w-9gw2); 触发需对出站 TLS 中间人并出示该 CA 链签的证书, 同 GHSA 条目已接受的风险; calibre-web-automated 最新稳定版 v4.0.8 仍带无已修镜像, 2027-02 复审"
+      # mongodb Node 驱动 SRV 校验：只在 mongodb+srv:// 连接、且攻击者能伪造 DNS SRV 应答时触发。
+      # 命中 uptime-kuma 2.5.13-slim（mongodb 4.17.2，修复 7.8.0，跨 3 个大版本）。驱动只给「MongoDB」类型
+      # 监控用，库本身是 sqlite。2026-12-14 只读查线上 kuma.db：monitor 表只有 http 25 个、push 1 个。
+      - id: CVE-2026-126837
+        statement: "MongoDB Node.js 驱动 SRV 主机名校验绕过(修复 7.8.0, 2026-11-12 披露); 触发需 mongodb+srv 连接且能伪造 DNS SRV, uptime-kuma 只有 MongoDB 类型监控才用该驱动, 线上实测仅 http 25 + push 1 无 MongoDB 监控; 2.5.13-slim 为 2.x 最新版无已修镜像, 2027-02 复审"
 
     # ---- 暴露密钥（exposed secrets）的既知假阳性（2026-08-30 新增）----
     # 背景：`TrivyExposedSecretFound` 自上线起引用的指标名 `trivy_exposedsecrets_findings`
