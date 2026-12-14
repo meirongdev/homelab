@@ -47,6 +47,11 @@ metadata:
     # RollingUpdate → Recreate 的存量对象，ArgoCD 的 apply 去不掉 API 默认补上的 rollingUpdate
     # 块，同步会一直报 Forbidden；Replace=true 改走整对象 PUT。
     argocd.argoproj.io/sync-options: Replace=true
+    # 12.4 镜像的 /usr/local/lib 里有几个 100–158MB 的 Intel OpenCL 编译器库（intel-igc-*），
+    # Trivy 的密钥扫描把它们读进内存，扫描容器在 512Mi 上限下 OOMKilled，jellyfin 就没了报告。
+    # 本地按 operator 参数复现：跳过后峰值 135MiB；漏洞结果不变（OS 包按 dpkg 库识别，不看这些 .so）。
+    # operator 从 ReplicaSet 读这个注解，Deployment 的注解会被同步过去。
+    trivy-operator.aquasecurity.github.io/skip-dirs: /usr/local/lib
 spec:
   replicas: 1
   # Recreate：单个 RWO 卷上的 SQLite。原来的 RollingUpdate（maxSurge=1）会让新旧两个 pod
