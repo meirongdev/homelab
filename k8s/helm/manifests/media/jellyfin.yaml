@@ -14,6 +14,13 @@
 # baseline 的 privilege 集合对上（不强制非 root）。不 damesh do restricted。
 #
 # 镜像：jellyfin/jellyfin multi-arch index digest（amd64 主用于 homelab，arm64 留 oracle 出口）。
+#
+# ☠️ 升 Jellyfin 大版本（10.11 → 12 那种）先做三件事，2026-12-14 升 12.4 时照此执行：
+#   ① 在 worker 上对 config PVC 做一致性备份（sqlite backup + tar）：12 的数据库迁移不可回滚，
+#      降版本只能整目录恢复。
+#   ② 插件换成对应 targetAbi 的版本，旧版本目录必须删掉（initContainer 已处理，见下）。
+#   ③ 先用备份副本在本地跑一遍新镜像，看迁移日志无 ERR、插件加载、/sso/OIDC/Start 照常 302。
+#   升完要全库扫描一次（12.0 发行说明要求，恢复自动识别的多版本），Dashboard → 扫描所有媒体库。
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -36,8 +43,16 @@ metadata:
   name: jellyfin
   namespace: media
   labels: { app: jellyfin }
+  annotations:
+    # RollingUpdate → Recreate 的存量对象，ArgoCD 的 apply 去不掉 API 默认补上的 rollingUpdate
+    # 块，同步会一直报 Forbidden；Replace=true 改走整对象 PUT。
+    argocd.argoproj.io/sync-options: Replace=true
 spec:
   replicas: 1
+  # Recreate：单个 RWO 卷上的 SQLite。原来的 RollingUpdate（maxSurge=1）会让新旧两个 pod
+  # 同时开着同一个 jellyfin.db，升大版本时就是新版本边迁移、旧版本边写。
+  strategy:
+    type: Recreate
   selector:
     matchLabels: { app: jellyfin }
   template:
@@ -60,10 +75,16 @@ spec:
         runAsUser: 0       # jellyfin 官方镜像需要 root 跑（会自己降权）
         runAsGroup: 0
       # --- OIDC SSO 插件预置（2026-08-16）---
-      # aussierk/jellyfin-plugin-oidc v1.0.7.0（targetAbi 10.11.0.0，与 Jellyfin 10.11.11 匹配）。
+      # aussierk/jellyfin-plugin-oidc v2.0.0.0（targetAbi 12.0，跟 Jellyfin 12.4 配套）。
+      # v2.0.0.0 只是把 v1.0.7.0 改编到 .NET 10 / 12.0 插件 API，功能不变，
+      # plugins/configurations/Jellyfin.Plugin.OIDC.xml 原样沿用。
+      # 2.1 是重写版（加了全服准入白名单、身份映射挪到独立文件），换它要重新核对登录流程，没跟着升。
       # 插件不随 git 清单可装（Jellyfin 插件靠 GUI/自定义 repository/手放 dll），这里用
       # initContainer 幂等下载到 config PVC 的 plugins 目录，让换 PVC/重装后自动复现，
-      # 避免只靠一次 kubectl cp 的漂移。
+      # 避免只靠一次 kubectl cp 的漂移。zip 按 release 资产的 sha256 校验：busybox 的 wget
+      # 不校验 TLS 证书（运行时自己打印 "TLS certificate validation not implemented"）。
+      # ☠️ 装好后删掉其他版本的目录：同一 guid 的旧版本（targetAbi 低于服务端）仍会被尝试加载，
+      #    12.0 发行说明要求迁移前移除第三方插件。
       # ⚠️ 只负责把 dll 放到位；Provider/Role 配置仍要在 Jellyfin Dashboard GUI 里填
       #    （无文件/环境接口可声明式预设）。
       initContainers:
@@ -75,27 +96,35 @@ spec:
             runAsGroup: 0
           env:
             - name: PLUGIN_DIR
-              value: "/config/plugins/SSO-OIDC Authentication_1.0.7.0"
+              value: "/config/plugins/SSO-OIDC Authentication_2.0.0.0"
             - name: PLUGIN_ZIP
               value: "/tmp/oidc-rbac.zip"
             - name: PLUGIN_URL
-              value: "https://github.com/aussierk/jellyfin-plugin-oidc/releases/download/v1.0.7.0/oidc-rbac.zip"
+              value: "https://github.com/aussierk/jellyfin-plugin-oidc/releases/download/v2.0.0.0/oidc-rbac.zip"
+            - name: PLUGIN_SHA256
+              value: "db8868ca02ea83364d55cc111722c92ddcd73d493886a575e69a5967ac3ad4c6"
           command: ["/bin/sh", "-c"]
           args:
             - |
               set -eu
               if [ -f "$PLUGIN_DIR/Jellyfin.Plugin.OIDC.dll" ]; then
-                echo "[install-oidc-plugin] plugin already present, skip"
-                exit 0
+                echo "[install-oidc-plugin] plugin already present, skip download"
+              else
+                echo "[install-oidc-plugin] downloading $PLUGIN_URL"
+                wget -q -O "$PLUGIN_ZIP" "$PLUGIN_URL"
+                echo "$PLUGIN_SHA256  $PLUGIN_ZIP" | sha256sum -c -
+                mkdir -p "$PLUGIN_DIR"
+                cd "$PLUGIN_DIR"
+                unzip -oq "$PLUGIN_ZIP"
+                rm -f "$PLUGIN_ZIP"
+                echo "[install-oidc-plugin] installed:"
+                ls
               fi
-              mkdir -p "$PLUGIN_DIR"
-              echo "[install-oidc-plugin] downloading $PLUGIN_URL"
-              wget -q -O "$PLUGIN_ZIP" "$PLUGIN_URL"
-              cd "$PLUGIN_DIR"
-              unzip -oq "$PLUGIN_ZIP"
-              rm -f "$PLUGIN_ZIP"
-              echo "[install-oidc-plugin] installed:"
-              ls
+              for d in "/config/plugins/SSO-OIDC Authentication_"*; do
+                [ -d "$d" ] && [ "$d" != "$PLUGIN_DIR" ] || continue
+                echo "[install-oidc-plugin] removing other version: $d"
+                rm -rf "$d"
+              done
           volumeMounts:
             - name: config
               mountPath: /config
@@ -104,8 +133,8 @@ spec:
             limits: { cpu: 200m, memory: 256Mi }
       containers:
         - name: jellyfin
-          # jellyfin/jellyfin:latest multi-arch index @ 2026-08-16
-          image: jellyfin/jellyfin@sha256:aefb67e6a7ff1debdd154a78a7bbb780fd0c873d8639210a7f6a2016ad2b35db
+          # jellyfin/jellyfin:12.4 multi-arch index @ 2026-12-14（10.11.11 → 12.4，见文件头升级三步）
+          image: jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
           ports:
             - containerPort: 8096
               name: http
@@ -129,6 +158,12 @@ spec:
           resources:
             requests: { cpu: 250m, memory: 512Mi }
             limits: { cpu: "2", memory: 2Gi }
+          # 数据库迁移在 /health 起来之前跑，被 liveness 中途杀掉就得整目录恢复。本地演练 3 秒迁完，
+          # 这台 J4105 会慢得多，给 10 分钟启动窗口，期间 liveness 不生效。
+          startupProbe:
+            httpGet: { path: /health, port: 8096 }
+            periodSeconds: 10
+            failureThreshold: 60
           livenessProbe:
             httpGet: { path: /health, port: 8096 }
             initialDelaySeconds: 60

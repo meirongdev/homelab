@@ -238,6 +238,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-13 | **oracle 主机收尾**：删掉 2022 年 PiVPN 的残留（脚本、配置、wg-quick 覆盖、`wireguard-tools` 与 `qrencode`）和 08-30 那次升级留下的旧 k3s 二进制；BBR 恢复并进 `setup-k3s.yaml`（2024 年升级时丢了），实测到家里的吞吐不变，瓶颈在路径 |
 | 2026-12-13 | **oracle Loki 加单次查询读取上限 1GB**：12-12 多天 Tetragon 整段扫描把 Loki 打到 OOMKill；现在超限的查询在执行前就被拒，告警规则、面板、按天切的分析都在线下（[查 Loki](reference/observability-multicluster.md#常用命令)） |
 | 2026-12-14 | **Trivy Stale 告警从每天 13 条降到只剩 brotli 一个 ID**：it-tools（源仓库每周重建被 GitHub 以 60 天无提交停掉）与 squoosh 重建、excalidraw 改自建镜像；5 个上游未修且实测不可达的 CVE 进豁免；CVE-2026-111497 等上游重建 ([分诊](runbooks/trivy-cve-alert-triage.md)) |
+| 2026-12-14 | **Jellyfin 10.11.11 → 12.4**：清掉 brotli 与两条 ASP.NET Critical（相应豁免删除）；OIDC 插件换 v2.0.0.0 并校验 sha256，initContainer 删旧版本；改 Recreate 防新旧 pod 同开一个 SQLite；升前 worker 上做了一致性备份并在本地用副本演练迁移 |
 
 ### 审计与清理（历史）
 
