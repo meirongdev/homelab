@@ -1,7 +1,7 @@
 # Excalidraw — 手绘风白板 + 实时协作 (draw.meirong.dev)
 #
 # 单一 origin draw.meirong.dev,HTTPRoute 直接按路径分流(2026-08-04 去掉 oauth2-proxy):
-#   /            → excalidraw 前端(官方静态镜像)
+#   /            → excalidraw 前端(官方静态产物,自建 nginx 壳;images/excalidraw)
 #   /socket.io/  → excalidraw-room(实时协作 websocket 中继;自建 arm64 镜像)
 #
 # 无认证,和同 ns 的 IT-Tools/BentoPDF/Squoosh 一致（2026-08-11 修正:原文写的
@@ -30,7 +30,7 @@
 # 暴露:wildcard tunnel + external-dns(gateway-httproute)已就绪,HTTPRoute 一份即可。
 # ReferenceGrant allow-gateway-to-personal-services(base/gateway.yaml)已放行本 ns。
 ---
-# ---------- 前端(官方静态镜像 + 运行时改写协作 URL) ----------
+# ---------- 前端(官方静态产物 + 运行时改写协作 URL) ----------
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -51,8 +51,13 @@ spec:
       priorityClassName: bulk
       containers:
         - name: excalidraw
-          # excalidraw/excalidraw:latest — 多架构 manifest-list digest(2026-07-26),节点解析 arm64。
-          image: excalidraw/excalidraw@sha256:f7ee194addd607bf831d2af0f0a34463dd4225e426cf35199ef0b12a803398e9
+          # 2026-12-14: 官方 excalidraw/excalidraw → 自建镜像。官方镜像 2026-05 后停更,运行层
+          # brotli-libs 1.2.0 带 CVE-2026-111497(Critical)。自建只把它的静态前端换进
+          # nginx:1.31-alpine,前端内容不变(仍是官方 f7ee194a 那份),理由与实测见 images/excalidraw/Dockerfile。
+          # imagePullPolicy: Always —— base 出 CVE 时重跑 workflow 会把同一个 sha-* tag 换成新构建,
+          # 默认的 IfNotPresent 会让节点一直用旧缓存(同 it-tools / squoosh)。重跑后要重启本 Deployment。
+          image: ghcr.io/meirongdev/excalidraw:sha-7bc0b32ccfdda2a3956992d2c7caac22b0da4e43
+          imagePullPolicy: Always
           # 覆盖 entrypoint:把 JS 里硬编码的协作服务器 URL 改写成本 origin,再起 nginx。
           # ${VAR} 是 shell 展开(k8s 只替换 $(VAR) 语法,不碰 ${VAR})。
           command: ["/bin/sh", "-c"]
