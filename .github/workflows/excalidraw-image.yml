@@ -1,0 +1,53 @@
+# 构建 excalidraw 前端的多架构镜像(arm64 + amd64)并推到 ghcr。
+# 为什么要自建(官方镜像 2026-05 后停更,运行层 brotli Critical 修不掉)——
+# 见 images/excalidraw/Dockerfile 的头注。
+#
+# 首次构建后,把 ghcr 包 meirongdev/excalidraw 的可见性设为 Public
+# (Packages → excalidraw → Package settings → Change visibility),
+# 否则 oracle 集群拉取需要 imagePullSecret(其它 meirongdev/* 镜像均为 public)。
+#
+# ⚠️ 本镜像的价值来自 base 的新鲜度(nginx:1.31-alpine)。base 出 CVE 时重跑
+# workflow_dispatch 即可重建 —— 产物层是固定 digest 的上游镜像,内容不会漂。
+name: excalidraw image
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths:
+      - images/excalidraw/**
+      - .github/workflows/excalidraw-image.yml
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: images/excalidraw
+          platforms: linux/amd64,linux/arm64
+          push: true
+          # 上游只有 latest 一个 tag,没有版本号可跟;sha-* 给 manifest 钉用。
+          # 同一 commit 重跑 workflow_dispatch 会把 sha-* 换成 base 更新的构建,
+          # 所以清单配 imagePullPolicy: Always(同 it-tools / squoosh)。
+          tags: |
+            ghcr.io/meirongdev/excalidraw:latest
+            ghcr.io/meirongdev/excalidraw:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
