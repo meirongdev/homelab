@@ -1,6 +1,6 @@
 # LLM API 使用说明（给拿到 key 的外部使用者）
 
-> Last updated: 2026-12-05
+> Last updated: 2026-12-16
 >
 > 这份文档是公开的，**不含任何密钥**。你的 API key 会单独私下发给你。
 > 文档中的所有示例、配置与错误码均在公网端点经过实测验证。
@@ -68,7 +68,7 @@ curl -s https://llm.meirong.dev/v1/models \
 > ⚠️ **2026-12-05：`DeepSeek-V4.1-Flash-1017` 已停用**（带 `custom_dgx/` 前缀的那个同理），调用会报错。请改用
 > **`qwen3.8-flash-next-tp2`**：DGX 首选、自动降级，DGX 上实际跑的就是 Qwen3.8-Flash-Next。
 >
-> ⚠️ **2026-12-05 改名**：Mac Studio 的模型名从 `studio/qwen3.8-27b` 改为 **`studio/main`**，以后 Studio 换模型这个名字不再变。旧名暂时保留，照常可用，有空时请换成新名。想知道某次请求实际是哪个模型，看响应头 `x-litellm-model-name`；想知道一个名字背后是什么模型，用自己的 key 调 `GET /v1/model/info`，看 `litellm_params.model`。
+> ⚠️ **2026-12-05 改名**：Mac Studio 的模型名从 `studio/qwen3.8-27b` 改为 **`studio/main`**，以后 Studio 换模型这个名字不再变。旧名 2026-12-16 起已删除，再用会报模型不可用，请改用新名。想知道某次请求实际是哪个模型，看响应头 `x-litellm-model-name`；想知道一个名字背后是什么模型，用自己的 key 调 `GET /v1/model/info`，看 `litellm_params.model`。
 
 | 模型名（调用时填写的 ID） | 物理承载硬件 | 吞吐速度 (tok/s) | 上下文窗口 | 适用场景与推荐 |
 |---|---|---|---|---|

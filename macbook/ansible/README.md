@@ -291,7 +291,7 @@ herdr --machine studio workspace close <workspace_id>
 | ⚠️ 第二个 Tailscale | brew 的 `tailscale` formula 也装了，它的 `tailscaled` 以 root LaunchDaemon（`sh.brew.tailscale`）常驻，处于 **Logged out**，占着一个 utun。隧道是 App 那个的，这个是多余的；两套 daemon 并存是隐患，清掉：`sudo brew services stop tailscale && brew uninstall tailscale` |
 | 渲染器 venv（omlx-metrics 的跨仓依赖）| ✅ 已手动建：`git clone https://github.com/meirongdev/mlx-learning.git ~/projects/meirongdev/mlx-learning && cd $_ && uv sync`（公开仓，走 https 不需要 GitHub 凭据）|
 
-**模型**（2026-12-16 起只有一个）：`Qwen__Qwen4-35B-A3B`，网关上 Studio 四条 deployment 的后端（2026-12-05 起），
+**模型**（2026-12-16 起只有一个）：`Qwen__Qwen4-35B-A3B`，网关上 Studio 三条 deployment 的后端（2026-12-05 起），
 也是这台 OMLX 的默认模型（`is_default`，请求不带 model 时用它；`model_fallback` 关着，写错的模型名照样 404）。
 受限 multica 2026-12-16 起也经网关 `homelab/studio-first` 调它，本机已没有直连 OMLX 的固定消费方。
 目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`（平铺目录，所以模型 ID 带 `org__`），未量化，OMLX 报 111 GB，带自定义代码。

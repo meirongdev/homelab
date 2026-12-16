@@ -75,7 +75,7 @@ spec:
   #     openai-key=<LiteLLM 虚拟 key> mi-did=<音箱 miotDID> mi-token=@<.mi.token 文件>
   # ⚠️ LiteLLM 虚拟 key 自带模型白名单（存在 Postgres 里），ConfigMap 换了 model 要同步改 key，
   #    见 docs/reference/litellm-gateway.md。
-  # openai-key 是专用 key（key_alias=xiaogpt，白名单是 studio/main 与旧名 studio/qwen3.8-27b，2026-10-03 建）。
+  # openai-key 是专用 key（key_alias=xiaogpt，白名单是 studio/main 与改道组 homelab/studio-first，2026-10-03 建；旧名 studio/qwen3.8-27b 2026-12-16 删）。
   #    之前借用的是 calibre-metadata-llm 那把，spend log 里按 key 分不出谁在用。
   refreshInterval: "1h"
   secretStoreRef:
