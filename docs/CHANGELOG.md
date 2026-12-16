@@ -241,6 +241,8 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-14 | **Jellyfin 10.11.11 → 12.4**：清掉 brotli 与两条 ASP.NET Critical（相应豁免删除）；OIDC 插件换 v2.0.0.0 并校验 sha256，initContainer 删旧版本；改 Recreate 防新旧 pod 同开一个 SQLite；升前 worker 上做了一致性备份并在本地用副本演练迁移 |
 | 2026-12-16 | **brotli CVE 的「等上游重建」两处等不到，改为换镜像**：oracle 的 loki-gateway 从停更的 docker.io/nginxinc 换到 ghcr 的 nginx-unprivileged 1.30.9；ArgoCD 镜像钉到 v3.5.13（chart 不动，顺带 3.5.9/3.5.13 两批安全修复）。两者新扫描均无 Critical |
 | 2026-12-16 | **bentopdf 不再被爬虫拖到重启**：Meta 的渲染式爬虫每页拉 8.6MB 的 wasm，Cloudflare 默认不缓存 .wasm、每次回源，200m 上限压满后 1s 探针超时，一夜被杀两次。liveness 超时放宽到 5s |
+| 2026-12-16 | **.wasm 进 Cloudflare 缓存**：默认可缓存扩展名表里没有 wasm，源站给了 immutable 也次次回源。新增 `cloudflare/terraform/cache.tf`，只把 wasm 设为可缓存、TTL 仍听源站；pdf 的 wasm 第二次请求即 HIT。token 需加 Zone → Cache Rules → Edit |
+| 2026-12-16 | **brotli CVE 收尾**：godot-games-web 基础镜像换 ghcr 的 nginx-unprivileged 1.30.9（447f245）；CWA 从 dev-407（07-05，早于 4.0.7 的安全修复）升到 dev-447，brotli / libbrotli1 / certifi 均已修。切换前在 config PVC 留了 sqlite 快照 |
 
 ### 审计与清理（历史）
 
