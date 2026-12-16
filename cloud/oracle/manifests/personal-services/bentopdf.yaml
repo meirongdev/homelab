@@ -71,12 +71,17 @@ spec:
               port: 8080
             initialDelaySeconds: 3
             periodSeconds: 10
+          # 超时 5s 而不是默认的 1s：爬虫渲染页面会成批拉 8.6MB 的 pyodide.asm.wasm，
+          # nginx 现场 gzip 把 200m 上限压满，1s 的探针就超时、nginx 被杀（2026-12-16
+          # 凌晨 Meta 的 meta-webindexer 一夜重启两次，exit 0 即 nginx 优雅退出）。
+          # 根因在 cloudflare/terraform/cache.tf 让 .wasm 进 CDN 缓存，这里只防节流变重启。
           livenessProbe:
             httpGet:
               path: /
               port: 8080
             initialDelaySeconds: 10
             periodSeconds: 20
+            timeoutSeconds: 5
             failureThreshold: 3
 ---
 apiVersion: v1
