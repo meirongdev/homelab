@@ -210,7 +210,7 @@ rate(omlx_alltime_cached_prompt_tokens_total[30m]) / rate(omlx_alltime_prompt_to
 
 **mac-studio**：OMLX 设置全用默认，内存天花板是自动档（约 106 GiB，随可用内存小幅浮动）。2026-12-16 起只有一个模型：
 `Qwen__Qwen4-35B-A3B`（2026-12-05 起网关用它；未量化，PLE 走 SSD mmap，实占约 68 GB）。`Qwen3.8-27B-MLX-4bit`
-当天下线（权重挪走未删，恢复方法见 `macbook/ansible/README.md`）。
+当天下线并删除（见 `macbook/ansible/README.md`）。
 下表**只是 mbp-m2-pro 的**（取自其 `~/.omlx/settings.json` 与 `model_settings.json`，归 admin 面板管）：
 
 | 设置 | 值 | 对面板的含义 |
