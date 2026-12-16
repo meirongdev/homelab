@@ -243,6 +243,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-16 | **bentopdf 不再被爬虫拖到重启**：Meta 的渲染式爬虫每页拉 8.6MB 的 wasm，Cloudflare 默认不缓存 .wasm、每次回源，200m 上限压满后 1s 探针超时，一夜被杀两次。liveness 超时放宽到 5s |
 | 2026-12-16 | **.wasm 进 Cloudflare 缓存**：默认可缓存扩展名表里没有 wasm，源站给了 immutable 也次次回源。新增 `cloudflare/terraform/cache.tf`，只把 wasm 设为可缓存、TTL 仍听源站；pdf 的 wasm 第二次请求即 HIT。token 需加 Zone → Cache Rules → Edit |
 | 2026-12-16 | **brotli CVE 收尾**：godot-games-web 基础镜像换 ghcr 的 nginx-unprivileged 1.30.9（447f245）；CWA 从 dev-407（07-05，早于 4.0.7 的安全修复）升到 dev-447，brotli / libbrotli1 / certifi 均已修。切换前在 config PVC 留了 sqlite 快照 |
+| 2026-12-16 | **每日概览推到 Telegram**：daily-digest CronJob 每天 08:30 往新话题「📊 每日概览」发一条，9 台主机的 24h 负载 + 各子域名疑似真人访客，顶部汇总越线项；只读 Prometheus / Alertmanager，零新采集。`DailyDigestStale` 兜底 |
 
 ### 审计与清理（历史）
 
