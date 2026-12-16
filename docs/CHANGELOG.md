@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-16
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -239,6 +239,8 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-13 | **oracle Loki 加单次查询读取上限 1GB**：12-12 多天 Tetragon 整段扫描把 Loki 打到 OOMKill；现在超限的查询在执行前就被拒，告警规则、面板、按天切的分析都在线下（[查 Loki](reference/observability-multicluster.md#常用命令)） |
 | 2026-12-14 | **Trivy Stale 告警从每天 13 条降到只剩 brotli 一个 ID**：it-tools（源仓库每周重建被 GitHub 以 60 天无提交停掉）与 squoosh 重建、excalidraw 改自建镜像；5 个上游未修且实测不可达的 CVE 进豁免；CVE-2026-111497 等上游重建 ([分诊](runbooks/trivy-cve-alert-triage.md)) |
 | 2026-12-14 | **Jellyfin 10.11.11 → 12.4**：清掉 brotli 与两条 ASP.NET Critical（相应豁免删除）；OIDC 插件换 v2.0.0.0 并校验 sha256，initContainer 删旧版本；改 Recreate 防新旧 pod 同开一个 SQLite；升前 worker 上做了一致性备份并在本地用副本演练迁移 |
+| 2026-12-16 | **brotli CVE 的「等上游重建」两处等不到，改为换镜像**：oracle 的 loki-gateway 从停更的 docker.io/nginxinc 换到 ghcr 的 nginx-unprivileged 1.30.9；ArgoCD 镜像钉到 v3.5.13（chart 不动，顺带 3.5.9/3.5.13 两批安全修复）。两者新扫描均无 Critical |
+| 2026-12-16 | **bentopdf 不再被爬虫拖到重启**：Meta 的渲染式爬虫每页拉 8.6MB 的 wasm，Cloudflare 默认不缓存 .wasm、每次回源，200m 上限压满后 1s 探针超时，一夜被杀两次。liveness 超时放宽到 5s |
 
 ### 审计与清理（历史）
 
