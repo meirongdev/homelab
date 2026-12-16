@@ -1,6 +1,6 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-16
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
@@ -129,7 +129,7 @@ SDK 的 kwarg，从来没生效过，主上游一失败就 500 `LLM Provider NOT
 
 带 `aliases` 的内部 key（2026-11-26 才真正写入，见下方「写完必须回读」）：`LITELLM_VK`（sha256 前缀 2c15baf776…，三台 Mac 的 Qwen Code / codex / k8sgpt）、
 `m2-magpie`、`m5-magpie`、`studio-magpie`、`open-notebook`、`calibre-metadata-llm`、`xiaogpt`，
-以及 2026-12-05 新增的 `mba-m1`（家人的 Air）、2026-12-08 新增的 `exam-website`（回读因此是 9 行）。
+以及 2026-12-05 新增的 `mba-m1`（家人的 Air）、2026-12-08 新增的 `exam-website`、2026-12-16 新增的 `multica-restricted`（回读因此是 10 行）。
 `jobs-sg` 刻意没带：它只用 `dgx/main`（就要打 DGX、不降级），这个名字也不在改道表里。
 
 - ☠️ **白名单查哪个名字随版本变了**，内部 key 的白名单因此必须带 `homelab/studio-first`：
@@ -292,6 +292,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | 三台 Mac 的 Qwen Code 与 codex | 默认 `studio/main`（`LITELLM_VK` 带 `aliases`，Studio 首选、DGX 兜底），可指名 `dgx/main`。codex 默认仍是 ChatGPT 登录，经网关用 `codex -p litellm\|studio`（profile 里的推理档位对这些模型是空操作，见 [litellm-upstreams.md](litellm-upstreams.md)「推理档位经网关」）| `cd macbook/ansible && just llm-clients` 统一下发（2026-11-15 起；直连上游的旧 profile 已清掉，指名 M2 的 `mac` profile 2026-12-07 退役）|
 | 本机任意 OpenAI 兼容客户端 | `studio/main`；出图 `m2/qwen-image-2.1-turbo`（2026-12-09 起）；出片 `m2/ltx-2.5-22b-q8`（2026-12-09 起）| 读 `LITELLM_VK`；目前没有固定消费方，也还没有给 agent 配出图/出片 |
 | 家人的 MacBook Air（`mba-m1`）的 Qwen Code | 只有 `studio/main`，专用 key `key_alias=mba-m1`（带 `aliases`，Studio 首选、DGX 兜底；rpm 60、并发 8，不过期），2026-12-05 起。并发 12-06 从 2 提到 8：机主同时开几个 Qwen Code 会话，2 路时大部分请求 429。不拿三台共用的 `LITELLM_VK` | key 原文在 Vault `secret/homelab/llm-clients`（字段 `mba-m1`）；`cd macbook/ansible && just llm-clients mba-m1` 写进那台的 `~/.secrets.sh` |
+| Studio 受限 multica daemon（专用用户 `multica`，接 Telegram / 告警等不可信输入）的 Qwen Code | 直接请求 `homelab/studio-first`（Studio → DGX，不写具体模型），专用 key `key_alias=multica-restricted`（白名单只有这一组，另带同样的 `aliases`，好让上面的回读判据照旧成立；rpm 60、并发 4，不过期），2026-12-16 起。此前直连 Studio OMLX 的 Qwen3.8-27B、刻意不给网关 key；任务读得到这把 key，所以只给一组 | key 原文在 Vault `secret/homelab/multica`（字段 `studio_litellm_key`）；`cd macbook/ansible && just multica-studio` 写进该用户 `~/.qwen/settings.json` 的 `env`（0600）|
 | k8sgpt（默认 `--backend openai`，唯一的后端）| `studio/main`（`LITELLM_VK`，改道 Studio → DGX）| `~/Library/Application Support/k8sgpt/k8sgpt.yaml`（本机）。⚠️ k8sgpt 实际按 2048 token 截断（无视 `maxtokens: 4096`），思维链模型想太久就 explain 为空（网关记 `success`、`completion_tokens=2048`，10 月 DGX 那次就是）。网关上没有关思考的别名可退：Studio 的 Qwen4-35B-A3B 实测一条 explain 连思考约 400 token，够用；换模型后 explain 变空，先查 spend log 是不是顶到 2048 |
 | oracle 上的 calibre 元数据作业 | `studio/main`（2026-12-05 起；经 `litellm-external` NodePort；key 带 `aliases`，Studio 首选、DGX 兜底）。⚠️ 护栏没在 Studio 的 Qwen4-35B-A3B（12-05 起）上复验过，下次跑先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |
 | xiaogpt（小爱音箱，homelab `personal-services`）| `studio/main`，专用 key `key_alias=xiaogpt`（带 `aliases`，改道后多了 DGX 兜底）| [xiaogpt.yaml](../../k8s/helm/manifests/personal-services/xiaogpt.yaml) 的 ConfigMap |

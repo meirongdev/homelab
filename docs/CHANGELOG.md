@@ -244,6 +244,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-16 | **.wasm 进 Cloudflare 缓存**：默认可缓存扩展名表里没有 wasm，源站给了 immutable 也次次回源。新增 `cloudflare/terraform/cache.tf`，只把 wasm 设为可缓存、TTL 仍听源站；pdf 的 wasm 第二次请求即 HIT。token 需加 Zone → Cache Rules → Edit |
 | 2026-12-16 | **brotli CVE 收尾**：godot-games-web 基础镜像换 ghcr 的 nginx-unprivileged 1.30.9（447f245）；CWA 从 dev-407（07-05，早于 4.0.7 的安全修复）升到 dev-447，brotli / libbrotli1 / certifi 均已修。切换前在 config PVC 留了 sqlite 快照 |
 | 2026-12-16 | **每日概览推到 Telegram**：daily-digest CronJob 每天 08:30 往新话题「📊 每日概览」发一条，9 台主机的 24h 负载 + 各子域名疑似真人访客，顶部汇总越线项；只读 Prometheus / Alertmanager，零新采集。`DailyDigestStale` 兜底 |
+| 2026-12-16 | **Studio 受限 multica 改走网关 `homelab/studio-first`**：Qwen Code 不再直连本机 OMLX 的 Qwen3.8-27B，模型名只写改道组（Studio → DGX），用专用窄 key `multica-restricted`（白名单只有这一组，rpm 60、并发 4，值在 Vault）。冒烟测试经网关由 Studio 作答 ([消费方](reference/litellm-gateway.md#消费方)) |
 
 ### 审计与清理（历史）
 

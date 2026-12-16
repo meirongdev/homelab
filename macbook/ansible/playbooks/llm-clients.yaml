@@ -13,7 +13,8 @@
 #    从没有这个环境变量的地方启动（比如不经 shell 的启动器）会 401，修法是让启动方 source ~/.secrets.sh。
 # ⚠️ M5 上 nv-dgx-spark 仓库的 scripts/qwen-model-switch.sh 也会改 ~/.qwen/settings.json 的启动默认值
 #    （换 DGX 栈时把它指回直连）。在那边跑过之后，重跑本 playbook 改回网关。
-# ⚠️ Studio 上受限用户 `multica` 的 Qwen Code 不归这里管（multica-daemon-restricted.yaml，刻意不给网关 key）。
+# ⚠️ Studio 上受限用户 `multica` 的 Qwen Code 不归这里管（multica-daemon-restricted.yaml）：它也走网关，但用自己的
+#    窄 key（multica-restricted，只能调 homelab/studio-first），不拿这里的 LITELLM_VK。
 # 家人的机器（family 组）走文件末尾那个 play：自己的 key、只配 Qwen Code。
 - name: LLM CLI clients → LiteLLM gateway
   hosts: base

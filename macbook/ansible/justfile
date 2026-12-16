@@ -180,8 +180,9 @@ k8s-agent-access target="k8s_agents":
     ansible-playbook playbooks/k8s-agent-access.yaml --limit {{target}} -e "@$vars"
 
 # Studio 上的受限 Multica daemon：专用用户 multica，只读 kubeconfig，没有 git/ssh/Vault 凭据。
-# 四份凭据现取，写进 0600 临时 vars 文件传给 playbook（不上命令行，退出即删）。
-# 模型默认只有本机 OMLX 的 Qwen；想加 Claude Code 就先在 Vault 放
+# 凭据现取，写进 0600 临时 vars 文件传给 playbook（不上命令行，退出即删）。
+# 模型默认只有 Qwen Code → 网关 homelab/studio-first（key_alias=multica-restricted，Vault 字段 studio_litellm_key）；
+# 想加 Claude Code 就先在 Vault 放
 # secret/homelab/multica → studio_claude_oauth_token（`claude setup-token` 生成），再重跑。
 # 部署/升级 Studio 受限 Multica daemon（会问 Studio 登录用户 matstudio 的 sudo 密码，幂等）
 multica-studio:
@@ -189,9 +190,10 @@ multica-studio:
     set -euo pipefail
     export VAULT_ADDR="${VAULT_ADDR:-https://vault.meirong.dev}"
     MR_PAT="$(vault kv get -field=daemon_pat secret/homelab/multica)"
+    MR_LITELLM_KEY="$(vault kv get -field=studio_litellm_key secret/homelab/multica)"
     MR_CLAUDE_TOKEN="$(vault kv get -field=studio_claude_oauth_token secret/homelab/multica 2>/dev/null || true)"
     if [ -z "$MR_CLAUDE_TOKEN" ]; then
-      echo "ℹ️  Vault 里没有 studio_claude_oauth_token：不装 Claude Code，这台只跑 Qwen（本机 OMLX）。" >&2
+      echo "ℹ️  Vault 里没有 studio_claude_oauth_token：不装 Claude Code，这台只跑 Qwen（经网关）。" >&2
       echo "    以后要加：\`claude setup-token\` → \`vault kv patch secret/homelab/multica studio_claude_oauth_token=-\` → 重跑本配方。" >&2
     fi
     # 集群只读身份：ZITADEL 服务用户 svc-agent-triage（角色 k8s-viewer-homelab，只在 homelab 有权限），
@@ -202,9 +204,9 @@ multica-studio:
     MR_KUBE_CA="$(kubectl config view --raw -o jsonpath='{.clusters[?(@.name=="k3s-homelab")].cluster.certificate-authority-data}')"
     MR_KUBE_ISSUER="$(yq '.jwt[0].issuer.url' "$authn")"; MR_KUBE_PROJECT="$(yq '.jwt[0].issuer.audiences[1]' "$authn")"
     if [ -z "$MR_KUBE_CA" ]; then echo "本机 kubeconfig 没有 k3s-homelab 的 cluster 条目：先 just ansible fetch-kubeconfig" >&2; exit 1; fi
-    export MR_PAT MR_CLAUDE_TOKEN MR_KUBE_CLIENT_ID MR_KUBE_CLIENT_SECRET MR_KUBE_CA MR_KUBE_ISSUER MR_KUBE_PROJECT
+    export MR_PAT MR_LITELLM_KEY MR_CLAUDE_TOKEN MR_KUBE_CLIENT_ID MR_KUBE_CLIENT_SECRET MR_KUBE_CA MR_KUBE_ISSUER MR_KUBE_PROJECT
     vars="$(mktemp)"; chmod 600 "$vars"; trap 'rm -f "$vars"' EXIT
-    jq -n '{mr_pat: env.MR_PAT, mr_claude_token: env.MR_CLAUDE_TOKEN, mr_kube_client_id: env.MR_KUBE_CLIENT_ID,
+    jq -n '{mr_pat: env.MR_PAT, mr_litellm_key: env.MR_LITELLM_KEY, mr_claude_token: env.MR_CLAUDE_TOKEN, mr_kube_client_id: env.MR_KUBE_CLIENT_ID,
             mr_kube_client_secret: env.MR_KUBE_CLIENT_SECRET, mr_kube_ca: env.MR_KUBE_CA,
             mr_kube_issuer: env.MR_KUBE_ISSUER, mr_kube_project_id: env.MR_KUBE_PROJECT}' > "$vars"
     ansible-playbook playbooks/multica-daemon-restricted.yaml --ask-become-pass -e "@$vars"

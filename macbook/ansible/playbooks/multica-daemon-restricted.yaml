@@ -10,7 +10,9 @@
 #     ✅ homelab 只读 kubeconfig（2026-12-08 起是 ZITADEL 服务用户 svc-agent-triage，角色 k8s-viewer-homelab：
 #        view + 只读查 Prometheus，只在 homelab 绑定，oracle 上没有任何权限；RBAC 在
 #        k8s/helm/manifests/rbac/human-access.yaml。此前是不过期的 SA token multica-agent）
-#     ✅ Qwen Code → 本机 OMLX 的 Qwen3.8-27B（allow_unauthenticated_inference，无密钥）
+#     ✅ Qwen Code → LiteLLM 网关的 homelab/studio-first（Studio → DGX 自动降级），专用虚拟 key
+#        key_alias=multica-restricted：白名单只有这一组，rpm 60、并发 4（2026-12-16 起；此前直连本机
+#        OMLX 的 Qwen3.8-27B，用户要求不绑具体模型）。任务读得到这把 key，泄露了也只能调这一组。
 #     ✅（可选）Claude Code 长效 OAuth token（`claude setup-token` 生成，个人 Pro 额度）。
 #        Vault 里没有 studio_claude_oauth_token 就不装 Claude Code，这台只跑 Qwen；
 #        以后补上 token 重跑即可。
@@ -34,6 +36,7 @@
 # 凭据由 justfile 从 Vault / 集群现取，经 0600 临时 vars 文件传进来（不上命令行）：
 #   mr_pat            Vault secret/homelab/multica → daemon_pat
 #   mr_claude_token   Vault secret/homelab/multica → studio_claude_oauth_token（可为空）
+#   mr_litellm_key    Vault secret/homelab/multica → studio_litellm_key（网关虚拟 key，multica-restricted）
 #   mr_kube_client_id / mr_kube_client_secret   Vault secret/homelab/k8s-agent/svc-agent-triage
 #   mr_kube_ca        M5 kubeconfig 里 k3s-homelab 的 certificate-authority-data（保持 base64）
 #   mr_kube_issuer / mr_kube_project_id          k8s/ansible/files/apiserver/authn.yaml
@@ -77,6 +80,7 @@
       ansible.builtin.assert:
         that:
           - mr_pat | default('') | length > 0
+          - mr_litellm_key | default('') is match('^sk-')
           - mr_kube_client_secret | default('') | length > 0
           - mr_kube_ca | default('') | length > 0
           - mr_kube_issuer | default('') is match('https://')
@@ -246,31 +250,36 @@
         # 读不到 cwd，安装脚本和 Node 都会直接报错。下面的 qwen 冒烟测试同理。
         chdir: "{{ mr_home }}"
 
-    - name: Point Qwen Code at the local OMLX
-      # 与 matstudio 手写的那份同构（见 docs 里 mac-studio 的说明）；key 是占位符，
-      # OMLX 开着 allow_unauthenticated_inference。
+    # 模型只写网关的改道组名，不写具体模型：Studio / DGX 换模型只改网关的 deployment，这里不动。
+    # 参数与三台 Mac 的 Qwen Code 一致（files/llm-clients/llm_clients.py 的 QWEN_GEN / MODELS）：
+    # 网关自己降级，客户端不必重试 8 次；两级上游都认图片，不写 modalities 时 qwen 按名字猜不中、把图换成占位文本。
+    # key 放 settings.json 的 env（0600，只有这个用户读得到），daemon 和下面的冒烟测试都直接用得上。
+    - name: Point Qwen Code at the LiteLLM gateway (homelab/studio-first)
       ansible.builtin.copy:
         dest: "{{ mr_home }}/.qwen/settings.json"
         owner: "{{ mr_user }}"
         group: "{{ mr_user }}"
         mode: "0600"
         content: "{{ mr_qwen_settings | to_nice_json }}\n"
+      no_log: true
       vars:
+        mr_gateway: https://llm.meirong.dev/v1
+        mr_qwen_gen: { contextWindowSize: 262144, timeout: 300000, maxRetries: 3, modalities: { image: true } }
         mr_qwen_settings:
           "$version": 4
-          security: { auth: { selectedType: openai, baseUrl: "http://127.0.0.1:8000/v1" } }
+          security: { auth: { selectedType: openai, baseUrl: "{{ mr_gateway }}" } }
           model:
-            name: Qwen3.8-27B-MLX-4bit
-            baseUrl: "http://127.0.0.1:8000/v1"
-            generationConfig: { contextWindowSize: 262144 }
+            name: homelab/studio-first
+            baseUrl: "{{ mr_gateway }}"
+            generationConfig: "{{ mr_qwen_gen }}"
           modelProviders:
             openai:
-              - id: Qwen3.8-27B-MLX-4bit
-                name: Qwen3.8-27B MLX 4bit (Studio OMLX)
-                envKey: OMLX_LOCAL_API_KEY
-                baseUrl: "http://127.0.0.1:8000/v1"
-                generationConfig: { contextWindowSize: 262144, timeout: 900000, maxRetries: 8 }
-          env: { OMLX_LOCAL_API_KEY: dummy }
+              - id: homelab/studio-first
+                name: homelab/studio-first（网关：Studio → DGX 自动降级）
+                envKey: LITELLM_VK
+                baseUrl: "{{ mr_gateway }}"
+                generationConfig: "{{ mr_qwen_gen }}"
+          env: { LITELLM_VK: "{{ mr_litellm_key }}" }
 
     # ── 凭据 ────────────────────────────────────────────────────────────────
     - name: Exec credential plugin (ZITADEL client_credentials -> JWT)
@@ -475,9 +484,9 @@
       delay: 6
       until: "'qwen' in ((mr_agents.stdout | default('{}') | from_json).get('agents') | default([]))"
 
-    # 整条链路实测一次：这个用户 → Qwen Code → 127.0.0.1:8000 的 OMLX → 回答。
-    # 配置写错、OMLX 没模型、权限不对，都只会在这里暴露（daemon 注册 runtime 时不调模型）。
-    - name: Smoke-test Qwen Code against the local OMLX as the dedicated user
+    # 整条链路实测一次：这个用户 → Qwen Code → 网关 homelab/studio-first → 回答。
+    # 配置写错、key 白名单不对（403）、网关不通，都只会在这里暴露（daemon 注册 runtime 时不调模型）。
+    - name: Smoke-test Qwen Code through the gateway as the dedicated user
       ansible.builtin.command: "{{ as_mr }} env PATH={{ mr_path }} /opt/homebrew/bin/qwen -p '只回复两个字母：ok'"
       args:
         chdir: "{{ mr_home }}"
