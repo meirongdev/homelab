@@ -1,6 +1,6 @@
 # Homelab Roadmap
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-17
 > 本文只回答两件事：**还剩什么没做**，和**为什么不做**。做过什么在
 > [CHANGELOG.md](CHANGELOG.md)（2026-09-02 拆出，原因见那里）。
 > **实施细节不写在这里**：每条压到一句话，展开看链接指向的 `reference/`（事实）、
@@ -39,6 +39,7 @@
 | 26 | **平台凭据动态化**（2026-12-04 起） | apps-pg 之外还有几把高权限、永不过期的平台凭据：夜备 SSH key 实际能登 106 的 root shell、夜备的 periodic Vault token、oracle 上 ArgoCD 持有的 homelab cluster-admin token。A 106 收口为 sftp-only 的 `restic` 用户、B 快照 token 改 SA 登录、C ArgoCD token 改 Vault 每 24h 签发，12-04 已切换，待 12-05 跨过期边界复验；之后是 D 夜备 SSH 证书、E k3s 引导 token、G 零散项；F 人员 kubectl OIDC 已转入 #29，12-08 上线（[方案](plans/2026-12-04-dynamic-platform-credentials.md)） |
 | 28 | **收窄 106 的 `/storage` NFS 导出**（2026-12-04 发现） | `/storage` 对 `192.168.50.0/24` 读写导出且 `no_root_squash`，局域网任何一台机器的 root 都能改写或删除 pve 的 vzdump 备份和媒体（restic 仓库是独立数据集，碰不到；sanoid 快照兜底，见 [security.md](reference/security.md) 第 11 条）。唯一消费方是 pve 的 `backups`。路由器会把经它转发的局域网连接源地址改成 `.1`，12-04 手工补的规则重启即失效，所以导出不能只认 pve 的 `.4`。候选：客户端收到 `.4` + `.1`，不用重挂；规则在时只有 pve 能挂，路由器重启后退回到「经路由器的设备都能挂」，worker VM（`.107`）始终挡在外面。根治要让 pve 和 106 接同一台交换机，不经路由器 |
 | 29 | **K3s 身份与权限**（2026-12-07 设计） | 设计时人员访问只有一张多处共用、不可吊销的 `system:masters` 证书，无人类 RBAC 身份、无 apiserver 审计、Secret 未静态加密。目标：人走 ZITADEL OIDC + 显式 `--as` 提权，agent 用 ZITADEL 服务用户只读，审计进 Loki 告警，VAP 守护 RBAC。已做：P0 前四项、平台组件的 Secret 权限收窄、人员 RBAC 与 VAP（Warn）、两集群 apiserver 接 OIDC + 审计日志 + Secret 静态加密、agent 各自的只读身份、default SA 不再挂 token（12-08）。剩：main 禁 force push、审计告警观察一周调噪声、M5 改用 kubelogin 后去掉 admin 证书、agent 改走 GitHub App + PR 并确认 agent 主机上不留人员凭据（[方案](plans/2026-12-07-k8s-identity-and-access.md)） |
+| 30 | **音乐入库与离线播放**（2026-12-17 设计，未实施） | Navidrome 已上线但曲库为空，而且往 106 写进去的歌不会自动入库（NFS 客户端收不到 106 本机写入的变更通知，定时扫描默认关）。先开定时扫描，再做本机校验 → beets → rsync 推送流水线和离线客户端（[方案](plans/2026-12-17-music-ingest-and-offline-playback.md)） |
 
 ### 已知问题（不阻塞，无人认领）
 

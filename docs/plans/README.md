@@ -11,6 +11,7 @@ plan 文件，不再归档。旧方案在 git 历史里：
 
 | 日期 | 方案 | 状态 |
 |------|------|------|
+| 2026-12-17 | [音乐入库与离线播放：本机整理 → 推到 106 → Navidrome → 离线客户端](2026-12-17-music-ingest-and-offline-playback.md) | 📐 设计（未实施；P0 开定时扫描是一处 GitOps 改动；ROADMAP #30） |
 | 2026-12-07 | [K3s 身份与权限：OIDC 人员访问、agent 只读身份、审计与准入](2026-12-07-k8s-identity-and-access.md) | 🚧 P0 ①–④、P1 ②③、P2 ①②及 ③ 的 apiserver 侧完成，P3 的 kind 演练通过（ROADMAP #29） |
 | 2026-12-04 | [平台凭据动态化：夜备 SSH / Vault token、ArgoCD 纳管 token 及其余长期凭据](2026-12-04-dynamic-platform-credentials.md) | 🚧 阶段 A–C 12-04 已切换（106 收口、快照 token、ArgoCD token），12-05 跨过期边界复验；D–G 待做；ROADMAP #26 |
 | 2026-12-02 | [Vault 人员 OIDC 接入与应用数据库动态凭据](2026-12-02-vault-oidc-and-dynamic-db-creds.md) | 🚧 阶段 0–1 ✅（audit 已开、人员 OIDC 已验收）；ESO 已改 SA 认证（12-09 后吊销 root）；两边动态凭据已上线，12-04 后收尾 NOLOGIN；ROADMAP #23 |
