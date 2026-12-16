@@ -18,6 +18,7 @@ All subdomains point to the same Cloudflare Tunnel, which forwards traffic to th
   - **Zone** → `DNS` → **Edit**
   - **Zone** → `Zone WAF` → **Edit**
   - **Zone** → `Zone Settings` → **Edit**
+  - **Zone** → `Cache Rules` → **Edit**（`cache.tf`，2026-12-16 起）
   - **Account** → `Cloudflare Tunnel` → **Edit**
 
 ## Setup
@@ -186,6 +187,8 @@ The API token needs these permissions:
 - **Zone** → `DNS` → **Edit**
 - **Zone** → `Zone WAF` → **Edit**
 - **Zone** → `Zone Settings` → **Edit**
+- **Zone** → `Cache Rules` → **Edit** — `cache.tf` 的 `http_request_cache_settings` 规则集。`Zone WAF` 管不到这个 phase，
+  缺它时 apply 报 `403 request is not authorized`
 - **Account** → `Cloudflare Tunnel` → **Edit**
 
 That is the minimum for this root; `cloud/oracle/cloudflare` uses the same token. Where it is kept, how to
