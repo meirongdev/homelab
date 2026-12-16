@@ -299,12 +299,33 @@ herdr --machine studio workspace close <workspace_id>
 
 ```json
 "Qwen__Qwen4-35B-A3B": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "mtp_enabled": false, "trust_remote_code": true,
-                        "chat_template_kwargs": {"reasoning_effort": "xhigh"}, "is_default": true}
+                        "chat_template_kwargs": {"reasoning_effort": "xhigh"}, "is_default": true,
+                        "dflash_enabled": true, "dflash_draft_model": "/Users/matstudio/.omlx/drafts/RadixArk/Qwen4-35B-A3B-Dflash2"}
 ```
 
+**Qwen4 的 DFlash2**（2026-12-16 起，用户要求；OMLX 0.8.6 起原生引擎支持 Qwen4）：草稿模型是 0.8.6rc1 说明里指定的
+`RadixArk/Qwen4-35B-A3B-Dflash2`（5 层 causal、全 sliding attention，bf16 753 MB，加载时默认量化成 4-bit）。
+⚠️ 别用源码里 `incoai/Qwen4-35B-A3B-DFlash2`：那是给另一个引擎 Splash（`brew install incoai/tap/splash`）的默认。
+⚠️ `mtp_enabled` 与 `dflash_enabled` 不能同时为 true（OMLX 会拒绝）。重建机器时：
+
+```bash
+D=~/.omlx/drafts/RadixArk/Qwen4-35B-A3B-Dflash2      # 同样不放 ~/.omlx/models
+HF_HUB_DISABLE_XET=1 /opt/homebrew/opt/omlx/libexec/bin/hf download RadixArk/Qwen4-35B-A3B-Dflash2 --local-dir "$D"
+# model_settings.json 里 Qwen4 加 dflash_enabled / dflash_draft_model 两个键（见上），再 kickstart
+```
+
+生效判据：`~/.omlx/logs/server.log` 里 `DFlash drafter attached to engine: …Qwen__Qwen4-35B-A3B (kind=dflash2, …)`。
+实测（2026-12-16，热启动单请求、512 token、关思考，开前 139 tok/s，与提示类型无关）：
+
+| | 贪婪（temperature 0）| 模型默认采样（temperature 1.0，客户端不传时就是它）|
+|---|---|---|
+| 写代码 | 228 tok/s（+64%）| 189 tok/s（+36%）|
+| 中文长文 | 166 tok/s（+19%）| 152 tok/s（+9%）|
+
+第一个热请求会因自适应深度校准很慢（实测 19 tok/s），别拿它判回退。开思考的请求与图片输入经网关实测正常。
+
 ⚠️ 它比内存天花板大：OMLX 加载时把 PLE 留在 SSD 上 mmap 读（日志 `Qwen4-Exp PLE forced to SSD`，并提示比全常驻慢约 2.5 倍），
-实占约 68 GB，冷装载约 12s。热启动单请求解码约 139 tok/s（512 token、关思考，代码与中文一样；没开 MTP/DFlash，所以 2026-12-16
-0.8.5 → 0.8.6rc2 前后相同，0.8.6 的提速都在投机解码上）。日志另报 Metal 上限 107.5 GB 低于 OMLX 静态天花板 120 GB（`iogpu.wired_limit_mb` 未设），没动。
+实占约 68 GB，冷装载约 12s。日志另报 Metal 上限 107.5 GB 低于 OMLX 静态天花板 120 GB（`iogpu.wired_limit_mb` 未设），没动。
 
 **加模型**：OMLX 0.7 起的目录布局是 `~/.omlx/models/<org>/<name>/`，模型 ID **不带 org**；平铺的 `org__name`
 目录是旧版布局，两种都能识别。命令行下载与 admin 面板等价，但 OMLX **只在启动时扫描**，下完要
@@ -319,7 +340,7 @@ HF_HUB_DISABLE_XET=1 /opt/homebrew/opt/omlx/libexec/bin/hf download <org>/<name>
 最后一个固定消费方受限 multica 当天改走网关，此前 7 天日志里没有对它的调用）。权重与 DFlash2 草稿模型**挪走、没删**，
 放在 `~/.omlx/retired-20261216/` 下（保持 `models/lmstudio-community/…`、`drafts/z-lab/…` 原相对路径），
 `model_settings.json` 里它的 DFlash 条目也留着。恢复：两个目录挪回 `~/.omlx/` 下原处，再 kickstart。确定不要了就删整个
-`~/.omlx/retired-20261216/`。下面 DFlash 与预填充两段是它在线时的实测，配置方法对别的模型同样适用。
+`~/.omlx/retired-20261216/`。下面 DFlash 与预填充两段是它在线时的实测。
 
 **DFlash2 投机解码**（2026-10-03 在 Qwen3.8-27B 上开启，生成提速 1.3–3.4 倍。草稿模型猜、主模型逐个验证，
 设计上不改变输出分布；但 temp=0 下实测与基线**不逐字相同**（中文长文 444 vs 454 token），

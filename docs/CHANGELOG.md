@@ -247,6 +247,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-16 | **Studio 受限 multica 改走网关 `homelab/studio-first`**：Qwen Code 不再直连本机 OMLX 的 Qwen3.8-27B，模型名只写改道组（Studio → DGX），用专用窄 key `multica-restricted`（白名单只有这一组，rpm 60、并发 4，值在 Vault）。冒烟测试经网关由 Studio 作答 ([消费方](reference/litellm-gateway.md#消费方)) |
 | 2026-12-16 | **两台 OMLX 0.8.5 → 0.8.6rc2**：brew 已指向 rc，上游提速集中在投机解码。M2 向量 / TTS / ASR 闭环实测正常；Studio 的 Qwen4（未开 MTP/DFlash）单请求解码前后都是约 139 tok/s。0.8.5 keg 留作回退 ([macbook](../macbook/ansible/README.md)) |
 | 2026-12-16 | **Studio 的 Qwen3.8-27B 下线**（用户要求）：最后一个固定消费方受限 multica 当天改走网关，此前 7 天无调用。默认模型改为 Qwen4；权重与 DFlash2 草稿挪到 `~/.omlx/retired-20261216/`（约 19G，未删），可挪回恢复 ([macbook](../macbook/ansible/README.md)) |
+| 2026-12-16 | **Studio 的 Qwen4 开 DFlash2**（用户要求）：草稿 `RadixArk/Qwen4-35B-A3B-Dflash2`（4-bit 加载）。单请求解码默认采样代码 139→189、中文 139→152 tok/s，贪婪 228 / 166；开思考与图片经网关正常。multica「Homelab 排障」的说明不再自称 27B ([macbook](../macbook/ansible/README.md)) |
 
 ### 审计与清理（历史）
 
