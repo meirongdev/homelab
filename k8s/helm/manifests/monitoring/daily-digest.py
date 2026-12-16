@@ -1,0 +1,538 @@
+#!/usr/bin/env python3
+"""daily-digest — 每天一条 Telegram：全部主机过去 24h 的负载 + 各子域名的疑似真人访客。
+
+数据全来自 homelab 的 Prometheus（外加 Alertmanager 的活跃告警），本脚本只查不采：
+    · 9 台机器的 node_exporter 早就都汇到这里（集群内 2 台、pve/106 宿主、oracle 经
+      remote write、DGX ×2 与两台 Mac 经 Tailscale 拉取），见 observability-multicluster.md。
+    · 访客数来自 cf-analytics-exporter 的 cf_analytics_daily_client_ips_human，
+      口径见 public-traffic-analysis.md。
+零新增采集器、零新增抓取目标；再加一台机器只要它进了 Prometheus，日报自动带上。
+
+☠️ 写这类报告最容易静默说谎的几处（每条都在线上实测过）：
+  1. 主机清单必须从 `up` 的 7 天窗口里列出来，不能从 node_* 指标列：掉线的主机没有样本，
+     从指标列会让它直接从报告里消失，看起来「一切正常」。
+  2. 集群内的 node-exporter（k8s-node / worker / oracle）指标上**没有 nodename 标签**
+     （只有外部主机的 job 逐 target 写了），一律按 instance 关联 node_uname_info 取名。
+  3. kube_node_status_allocatable / kube_pod_container_resource_requests 被 opencost
+     **重复导出了一份**，不钉 job="kube-state-metrics" 数值翻倍；requests 还要只算
+     Running/Pending 的 pod，否则已完成的 Job pod 会把占比顶到 100% 以上（oracle 实测 113%）。
+  4. Darwin 的 node_exporter 没有 MemAvailable，Mac 的「已用」按
+     active + wired + compressed 近似（≈ 活动监视器的「已使用内存」）。
+  5. DGX（GB10 128G 统一内存）的 MemAvailable 被常驻模型长期压在 10% 以下，
+     **对会不会 OOM 没有预测力**（见 prometheus-rules.yaml 的 DgxSparkMemoryPressure 注释）。
+     所以「需要注意」里的内存判据是 PSI 停顿 + OOM 次数，占比只当参考数字展示。
+  6. 峰值一律是「最忙的 5 分钟」（rate[5m] 再取 24h 内最大），不是瞬时采样：
+     瞬时值对 GPU、CPU 几乎总能采到 100%，没有信息量。
+  7. 访客数是「完整的 UTC 自然日」，exporter 每 6h 刷一次，早上发时最新的一天
+     多半是前天（UTC）。所以消息里写的是数据本身的日期，而不是假定「昨天」。
+
+失败策略：每个分节各自 try，查不到就在消息里写一行原因，绝不让一节拖垮整条消息
+（报告发不出去比报告缺一节严重得多）。只有 Telegram 发送失败才以非零退出 ——
+CronJob 失败 + DailyDigestStale 告警才能接得住。
+
+用法：
+    PROM_URL=… AM_URL=… BOT_TOKEN=… CHAT_ID=… THREAD_ID=… python daily-digest.py
+    DRY_RUN=1 只打印消息、不发送（本地调试：PROM_URL 指向 Tailscale 上的 :31090）。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import html
+import json
+import math
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+PROM_URL = os.environ.get(
+    "PROM_URL", "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
+).rstrip("/")
+AM_URL = os.environ.get(
+    "AM_URL", "http://kube-prometheus-stack-alertmanager.monitoring.svc.cluster.local:9093"
+).rstrip("/")
+CHAT_ID = os.environ.get("CHAT_ID", "")
+THREAD_ID = os.environ.get("THREAD_ID", "")
+DRY_RUN = os.environ.get("DRY_RUN", "") == "1"
+# 镜像是 python:alpine，不带 tzdata，zoneinfo 用不了；固定偏移足够（上海/新加坡都无夏令时）
+TZ = dt.timezone(dt.timedelta(hours=float(os.environ.get("TZ_OFFSET_HOURS", "8"))))
+
+NODE = 'job=~"node-exporter.*"'
+KSM = 'job="kube-state-metrics"'
+
+# 主机分组：cluster 标签 → (组键, 标题)。没登记的 cluster 自成一组排在最后，不会丢。
+GROUPS = {
+    "homelab": ("homelab", "🏠 <b>homelab</b>"),
+    "oracle-k3s": ("oracle", "☁️ <b>oracle</b>"),
+    "dgx-spark": ("dgx", "🧠 <b>DGX Spark</b>"),
+    "mac-studio": ("mac", "🍎 <b>Mac</b>"),
+    "macbook": ("mac", "🍎 <b>Mac</b>"),
+}
+GROUP_ORDER = ["homelab", "oracle", "dgx", "mac"]
+# 有 K8s 的组在标题行带集群级数字
+GROUP_K8S = {"homelab": "homelab", "oracle": "oracle-k3s"}
+# uname 主机名与 K8s 节点名不一致的（worker VM 的主机名还是旧名）
+ALIASES = {"k3s-exp": "k8s-worker-106"}
+
+# 「需要注意」的阈值。依据都是 7 天实测分布，改之前先回放一遍。
+CPU_AVG_WARN = 0.60          # 24h 平均 CPU
+MEM_PSI_WARN = 0.05          # 最忙 5 分钟里等内存的时间占比（实测正常最高 oracle 1.1%）
+MEM_PEAK_WARN = 0.95         # 内存占比峰值：只用于没有 PSI 的 Mac
+DISK_WARN = 0.85
+DISK_GROWTH_WARN = 0.05      # 7 天涨 5 个百分点
+TEMP_WARN = {"dgx": 100.0, "mac": 100.0}   # DGX 推理满载实测 92–96°C 属正常
+TEMP_WARN_DEFAULT = 85.0                   # pve(5600H) / 106 7 天峰值 70°C / 64°C
+REQ_MEM_WARN = 0.90          # 集群内存 requests / 可分配
+VISITOR_SPIKE_RATIO = 3.0    # 某子域真人 IP ≥ 7 日均值 ×3 且多出 ≥100 → 提示
+VISITOR_SPIKE_ABS = 100
+VISITOR_TOP_N = 10
+IGNORED_ALERTS = {"Watchdog", "InfoInhibitor"}
+
+WEEKDAY = "一二三四五六日"
+
+
+# ── 数据源 ──────────────────────────────────────────────────────────────────
+
+def _get_json(url: str, timeout: int = 60):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.load(r)
+
+
+def prom(expr: str) -> list[tuple[dict, float]]:
+    try:
+        d = _get_json(f"{PROM_URL}/api/v1/query?" + urllib.parse.urlencode({"query": expr}))
+    except urllib.error.HTTPError as e:
+        # 4xx 的 body 里才有真正的原因（哪条表达式、错在哪），HTTPError 本身只有状态码
+        err = json.loads(e.read() or b"{}").get("error", "")
+        raise RuntimeError(f"prometheus {e.code}: {err} ← {expr[:120]}") from None
+    if d.get("status") != "success":
+        raise RuntimeError(f"prometheus: {d.get('error', d)}")
+    out = []
+    for s in d["data"]["result"]:
+        v = float(s["value"][1])
+        if not math.isnan(v):
+            out.append((s["metric"], v))
+    return out
+
+
+def vec(expr: str, key: str = "instance") -> dict[str, float]:
+    return {m.get(key, ""): v for m, v in prom(expr)}
+
+
+# ── 格式化 ──────────────────────────────────────────────────────────────────
+
+def esc(s: str) -> str:
+    return html.escape(s, quote=False)
+
+
+def pct(v: float | None) -> str:
+    return "—" if v is None else f"{v * 100:.0f}"
+
+
+def human(n: float) -> str:
+    if n >= 1e6:
+        return f"{n / 1e6:.1f}M"
+    if n >= 1e3:
+        return f"{n / 1e3:.1f}k"
+    return f"{n:.0f}"
+
+
+def gib(b: float) -> str:
+    return f"{b / 2**30:.0f}G"
+
+
+def ts(epoch: float) -> str:
+    return dt.datetime.fromtimestamp(epoch, TZ).strftime("%m-%d %H:%M")
+
+
+# ── 主机 ────────────────────────────────────────────────────────────────────
+
+def cpu_expr() -> str:
+    return f'(1 - avg by (instance) (rate(node_cpu_seconds_total{{{NODE}, mode="idle"}}[5m])))'
+
+
+def mem_expr() -> str:
+    # ZFS ARC 可回收却不算进 MemAvailable（106 上严重低估，同 StorageNodeMemoryLow 的口径）。
+    # clamp_min：pve 的 arc_size 常低于 c_min，差值为负会把占比反向推高；没有 ZFS 的主机补 0。
+    arc = (f"(clamp_min(node_zfs_arc_size{{{NODE}}} - node_zfs_arc_c_min{{{NODE}}}, 0)"
+           f" or node_memory_MemTotal_bytes{{{NODE}}} * 0)")
+    linux = (f"max by (instance) (1 - (node_memory_MemAvailable_bytes{{{NODE}}} + {arc})"
+             f" / node_memory_MemTotal_bytes{{{NODE}}})")
+    darwin = (f"max by (instance) ((node_memory_active_bytes{{{NODE}}}"
+              f" + node_memory_wired_bytes{{{NODE}}} + node_memory_compressed_bytes{{{NODE}}})"
+              f" / node_memory_total_bytes{{{NODE}}})")
+    return f"({linux} or {darwin})"
+
+
+def disk_expr(offset: str = "") -> str:
+    off = f" offset {offset}" if offset else ""
+    parts = []
+    # APFS 同一容器的各卷 size/avail 相同，只取数据卷，免得报出 /System/Volumes/VM 这种名字。
+    # /boot 不看：它装满是「内核装不上」，kube-prometheus 的 NodeFilesystem* 告警已经在盯，
+    # 放进来反而常把真正的数据盘挤掉（k8s-node 的 /boot 比 / 还满几个点）。
+    # ⚠️ DGX 两台的 node_exporter 跑在 docker 里、没挂宿主根目录（--path.rootfs），
+    #    filesystem collector「成功」但一条都不报，所以那两行显示「盘 —」。修在 nv-dgx-spark 仓库。
+    for sel in (f'{NODE}, fstype=~"ext4|xfs|btrfs|zfs", mountpoint!~"/boot.*"',
+                f'{NODE}, fstype="apfs", mountpoint="/System/Volumes/Data"'):
+        parts.append(f"max by (instance, mountpoint) (1 - node_filesystem_avail_bytes{{{sel}}}{off}"
+                     f" / node_filesystem_size_bytes{{{sel}}}{off})")
+    return " or ".join(parts)
+
+
+def collect_hosts(now: float) -> list[dict]:
+    hosts: dict[str, dict] = {}
+    for m, _ in prom(f"max by (instance, job, cluster) (max_over_time(up{{{NODE}}}[7d]))"):
+        h = hosts.setdefault(m["instance"], {"instance": m["instance"]})
+        h["job"] = m.get("job", "")
+        h["cluster"] = m.get("cluster", "")
+    names = {m["instance"]: m.get("nodename", "")
+             for m, _ in prom(f"max by (instance, nodename) (last_over_time(node_uname_info{{{NODE}}}[7d]))")}
+
+    up_now = vec(f"max by (instance) (up{{{NODE}}})")
+    avail = vec(f"max by (instance) (avg_over_time(up{{{NODE}}}[24h]))")
+    last_up = vec(f"max by (instance) (max_over_time(timestamp(up{{{NODE}}} == 1)[7d:5m]))")
+    cores = vec(f"count by (instance) (count by (instance, cpu) (node_cpu_seconds_total{{{NODE}}}))")
+    mem_total = vec(f"max by (instance) (node_memory_MemTotal_bytes{{{NODE}}} or node_memory_total_bytes{{{NODE}}})")
+    cpu_avg = vec(f"avg_over_time({cpu_expr()}[24h:5m])")
+    cpu_max = vec(f"max_over_time({cpu_expr()}[24h:5m])")
+    mem_avg = vec(f"avg_over_time({mem_expr()}[24h:5m])")
+    mem_max = vec(f"max_over_time({mem_expr()}[24h:5m])")
+    mem_psi = vec(f"max by (instance) (max_over_time(rate(node_pressure_memory_waiting_seconds_total{{{NODE}}}[5m])[24h:5m]))")
+    oom = vec(f"max by (instance) (increase(node_vmstat_oom_kill{{{NODE}}}[24h]))")
+    temp = vec(f'max by (instance) (max_over_time(node_hwmon_temp_celsius{{{NODE}, chip!~"nvme.*|ieee80211.*"}}[24h]))')
+    boot = vec(f"max by (instance) (node_boot_time_seconds{{{NODE}}})")
+
+    disk_now = prom(disk_expr())
+    disk_old = {(m["instance"], m.get("mountpoint", "")): v for m, v in prom(disk_expr("7d"))}
+
+    # 以下按 nodename 关联：macmon / OMLX / 推理引擎都是另外的 job，instance 端口不同
+    # CPU 与 GPU 温度分两次查再取大：用 {__name__=~…} 一次查，max_over_time 会丢掉 __name__，
+    # 两条序列标签撞车直接 422。（macbook 的 CPU 温度是坏读数，抓取时已丢，那台只有 GPU 的。）
+    mac_temp: dict[str, float] = {}
+    for metric in ("macmon_cpu_temp_celsius", "macmon_gpu_temp_celsius"):
+        for k, v in vec(f"max by (nodename) (max_over_time({metric}[24h]))", "nodename").items():
+            mac_temp[k] = max(v, mac_temp.get(k, v))
+    gpu_avg = vec("max by (nodename) (avg_over_time(macmon_gpu_active_ratio[24h]))", "nodename")
+    gpu_max = vec("max by (nodename) (max_over_time(avg_over_time(macmon_gpu_active_ratio[5m])[24h:5m]))", "nodename")
+    # 推理引擎换栈（vllm ↔ sglang）时这里静默变空，只是少一个数，不影响其余内容
+    infer_req = vec("sum by (nodename) (increase(omlx_alltime_requests_total[24h]))"
+                    " or sum by (nodename) (increase(vllm:request_success_total[24h]))", "nodename")
+    infer_tok = vec("sum by (nodename) (increase(omlx_alltime_completion_tokens_total[24h]))"
+                    " or sum by (nodename) (increase(vllm:generation_tokens_total[24h]))", "nodename")
+
+    out = []
+    for inst, h in hosts.items():
+        nodename = names.get(inst) or inst.split(":")[0]
+        h["nodename"] = nodename
+        h["name"] = ALIASES.get(nodename, nodename)
+        h["group"], _ = GROUPS.get(h["cluster"], (h["cluster"] or "other", ""))
+        h["up"] = up_now.get(inst) == 1
+        h["avail"] = avail.get(inst)
+        h["last_up"] = last_up.get(inst)
+        h["cores"] = cores.get(inst)
+        h["mem_total"] = mem_total.get(inst)
+        h["cpu_avg"], h["cpu_max"] = cpu_avg.get(inst), cpu_max.get(inst)
+        h["mem_avg"], h["mem_max"] = mem_avg.get(inst), mem_max.get(inst)
+        h["mem_psi"], h["oom"] = mem_psi.get(inst), oom.get(inst)
+        h["temp"] = temp.get(inst, mac_temp.get(nodename))
+        h["gpu_avg"], h["gpu_max"] = gpu_avg.get(nodename), gpu_max.get(nodename)
+        h["infer_req"], h["infer_tok"] = infer_req.get(nodename), infer_tok.get(nodename)
+        b = boot.get(inst)
+        h["rebooted"] = b if b and now - b < 86400 else None
+        fs = [(m.get("mountpoint", ""), v) for m, v in disk_now if m.get("instance") == inst]
+        if fs:
+            mp, v = max(fs, key=lambda x: x[1])
+            h["disk"], h["disk_mp"] = v, mp
+            old = disk_old.get((inst, mp))
+            h["disk_delta"] = None if old is None else v - old
+        out.append(h)
+    # 组内：集群内节点在前，宿主/外部主机在后
+    out.sort(key=lambda h: (h["job"] != "node-exporter", h["name"]))
+    return out
+
+
+def host_flags(h: dict) -> list[str]:
+    n = esc(h["name"])
+    if not h["up"]:
+        when = f"，最后在线 {ts(h['last_up'])}" if h.get("last_up") else ""
+        return [f"{n} 离线{when}"]
+    f = []
+    if h["avail"] is not None and h["avail"] < 0.99:
+        f.append(f"{n} 24h 在线率 {pct(h['avail'])}%")
+    if h["rebooted"]:
+        f.append(f"{n} {ts(h['rebooted'])} 重启过")
+    if h["cpu_avg"] is not None and h["cpu_avg"] >= CPU_AVG_WARN:
+        f.append(f"{n} CPU 24h 平均 {pct(h['cpu_avg'])}%")
+    if h["oom"]:
+        f.append(f"{n} 发生 {h['oom']:.0f} 次 OOM kill")
+    if h["mem_psi"] is not None:
+        if h["mem_psi"] >= MEM_PSI_WARN:
+            f.append(f"{n} 内存停顿峰值 {pct(h['mem_psi'])}%（PSI）")
+    elif h["mem_max"] is not None and h["mem_max"] >= MEM_PEAK_WARN:
+        f.append(f"{n} 内存峰值 {pct(h['mem_max'])}%")
+    if h.get("disk") is not None:
+        mp = esc(h["disk_mp"])
+        if h["disk"] >= DISK_WARN:
+            f.append(f"{n} {mp} 已用 {pct(h['disk'])}%")
+        elif h.get("disk_delta") is not None and h["disk_delta"] >= DISK_GROWTH_WARN:
+            f.append(f"{n} {mp} 7 天涨了 {pct(h['disk_delta'])} 个点")
+    limit = TEMP_WARN.get(h["group"], TEMP_WARN_DEFAULT)
+    if h["temp"] is not None and h["temp"] >= limit:
+        f.append(f"{n} 温度峰值 {h['temp']:.0f}°C")
+    return f
+
+
+def host_lines(h: dict) -> list[str]:
+    spec = []
+    if h["cores"]:
+        spec.append(f"{h['cores']:.0f}C")
+    if h["mem_total"]:
+        spec.append(gib(h["mem_total"]))
+    head = f"<b>{esc(h['name'])}</b>" + (f" <i>{'·'.join(spec)}</i>" if spec else "")
+    if not h["up"]:
+        when = f"，最后在线 {ts(h['last_up'])}" if h.get("last_up") else ""
+        return [f"{head} ❌ 离线{when}"]
+    if h["rebooted"]:
+        head += f" 🔄{ts(h['rebooted'])}"
+    m = [f"CPU {pct(h['cpu_avg'])}/{pct(h['cpu_max'])}%",
+         f"内存 {pct(h['mem_avg'])}/{pct(h['mem_max'])}%"]
+    if h["gpu_avg"] is not None:
+        m.append(f"GPU {pct(h['gpu_avg'])}/{pct(h['gpu_max'])}%")
+    if h.get("disk") is None:
+        m.append("盘 —")
+    else:
+        d = f"盘 {pct(h['disk'])}%"
+        if h["disk_mp"] not in ("/", "/System/Volumes/Data"):
+            d += f" {esc(h['disk_mp'])}"
+        if h.get("disk_delta") is not None and abs(h["disk_delta"]) >= 0.005:
+            d += f"({h['disk_delta'] * 100:+.1f})"
+        m.append(d)
+    if h["temp"] is not None:
+        m.append(f"{h['temp']:.0f}°C")
+    if h["infer_req"]:
+        s = f"推理 {human(h['infer_req'])} 次"
+        if h["infer_tok"]:
+            s += f"/{human(h['infer_tok'])} tok"
+        m.append(s)
+    return [head, " · ".join(m)]
+
+
+# ── 集群 / 告警 / 访客 ──────────────────────────────────────────────────────
+
+def collect_k8s() -> dict[str, dict]:
+    def req(res: str) -> dict[str, float]:
+        return vec(
+            f'sum by (cluster) (kube_pod_container_resource_requests{{{KSM}, resource="{res}"}}'
+            f" * on (cluster, namespace, pod) group_left ()"
+            f' (max by (cluster, namespace, pod) (kube_pod_status_phase{{{KSM}, phase=~"Running|Pending"}}) == 1))'
+            f' / sum by (cluster) (kube_node_status_allocatable{{{KSM}, resource="{res}"}})', "cluster")
+
+    cpu, mem = req("cpu"), req("memory")
+    restarts = vec(f"round(sum by (cluster) (increase(kube_pod_container_status_restarts_total{{{KSM}}}[24h])))", "cluster")
+    bad: dict[str, set[str]] = {}
+    for m, _ in prom(f'max by (cluster, namespace, pod) (kube_pod_status_phase{{{KSM}, phase=~"Pending|Failed|Unknown"}}) == 1'
+                     f" or max by (cluster, namespace, pod) (kube_pod_container_status_waiting_reason{{{KSM},"
+                     f' reason=~"CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError"}}) == 1'):
+        bad.setdefault(m.get("cluster", ""), set()).add(f"{m.get('namespace')}/{m.get('pod')}")
+    out = {}
+    for c in set(cpu) | set(mem):
+        out[c] = {"cpu": cpu.get(c), "mem": mem.get(c), "restarts": restarts.get(c, 0),
+                  "bad": sorted(bad.get(c, ()))}
+    return out
+
+
+def collect_alerts() -> list[tuple[str, str, int]]:
+    q = urllib.parse.urlencode({"active": "true", "silenced": "false", "inhibited": "false"})
+    counts: dict[tuple[str, str], int] = {}
+    for a in _get_json(f"{AM_URL}/api/v2/alerts?{q}", timeout=30):
+        name = a.get("labels", {}).get("alertname", "?")
+        if name in IGNORED_ALERTS:
+            continue
+        key = (name, a.get("labels", {}).get("severity", ""))
+        counts[key] = counts.get(key, 0) + 1
+    return sorted(((n, s, c) for (n, s), c in counts.items()), key=lambda x: (x[1] != "critical", x[0]))
+
+
+def collect_visitors() -> dict:
+    rows = prom("max by (host, date) (cf_analytics_daily_client_ips_human)")
+    by_date: dict[str, dict[str, float]] = {}
+    for m, v in rows:
+        by_date.setdefault(m["date"], {})[m["host"]] = v
+    dates = sorted(d for d in by_date if "__total__" in by_date[d])
+    if not dates:
+        raise RuntimeError("cf_analytics_daily_client_ips_human 没有数据")
+    latest, prev = dates[-1], dates[-8:-1]
+
+    def avg(host: str) -> float | None:
+        # 某天没有这个 host 的序列 = 那天它一个请求都没有，按 0 算
+        return sum(by_date[d].get(host, 0) for d in prev) / len(prev) if prev else None
+
+    hosts = []
+    for host, v in by_date[latest].items():
+        # `meirong.dev:443` 这类带端口的 Host 头是少数客户端的写法，不是独立的子域
+        if host == "__total__" or ":" in host:
+            continue
+        hosts.append((host, v, avg(host)))
+    hosts.sort(key=lambda x: -x[1])
+    health = vec("max(cf_analytics_scrape_success)", "")
+    failed = vec("max(cf_analytics_host_days_failed)", "")
+    return {"date": latest, "total": by_date[latest]["__total__"], "total_avg": avg("__total__"),
+            "hosts": hosts, "ok": health.get("") == 1 and not failed.get("")}
+
+
+def short_host(h: str) -> str:
+    return h[: -len(".meirong.dev")] if h.endswith(".meirong.dev") else h
+
+
+# ── 拼装 ────────────────────────────────────────────────────────────────────
+
+def build(now: float) -> str:
+    today = dt.datetime.fromtimestamp(now, TZ)
+    attention: list[str] = []
+    body: list[str] = []
+    errors: list[str] = []
+
+    hosts: list[dict] = []
+    try:
+        hosts = collect_hosts(now)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"主机负载查询失败：{esc(type(e).__name__)}: {esc(str(e))[:200]}")
+    k8s: dict = {}
+    try:
+        k8s = collect_k8s()
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"集群 requests 查询失败：{esc(type(e).__name__)}")
+    alerts: list | None = None
+    try:
+        alerts = collect_alerts()
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"Alertmanager 查询失败：{esc(type(e).__name__)}")
+    visitors: dict | None = None
+    try:
+        visitors = collect_visitors()
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"访客数据查询失败：{esc(type(e).__name__)}: {esc(str(e))[:200]}")
+
+    # 主机
+    groups: dict[str, list[dict]] = {}
+    for h in hosts:
+        groups.setdefault(h["group"], []).append(h)
+        attention += host_flags(h)
+    order = GROUP_ORDER + sorted(g for g in groups if g not in GROUP_ORDER)
+    titles = {g: t for g, t in GROUPS.values()}
+    for g in order:
+        if g not in groups:
+            continue
+        title = titles.get(g, f"🖥 <b>{esc(g)}</b>")
+        c = k8s.get(GROUP_K8S.get(g, ""))
+        if c:
+            title += f" · requests CPU {pct(c['cpu'])}% 内存 {pct(c['mem'])}% · 容器重启 {c['restarts']:.0f}"
+            if c["mem"] is not None and c["mem"] >= REQ_MEM_WARN:
+                attention.append(f"{esc(GROUP_K8S[g])} 内存 requests 已占可分配的 {pct(c['mem'])}%")
+            if c["bad"]:
+                shown = ", ".join(esc(p) for p in c["bad"][:3])
+                more = f" 等 {len(c['bad'])} 个" if len(c["bad"]) > 3 else ""
+                attention.append(f"{esc(GROUP_K8S[g])} 异常 pod：{shown}{more}")
+        body.append("")
+        body.append(title)
+        for h in groups[g]:
+            body += host_lines(h)
+
+    # 访客
+    if visitors:
+        body.append("")
+        stale = "" if visitors["ok"] else " ⚠️ 采集不完整"
+        body.append(f"🌐 <b>访客</b> · {visitors['date']}（UTC 日，疑似真人 IP）{stale}")
+        t, ta = visitors["total"], visitors["total_avg"]
+        body.append(f"全站 {t:,.0f}" + (f"（前 7 天均值 {ta:,.0f}）" if ta is not None else ""))
+        shown = [x for x in visitors["hosts"] if x[1] > 0][:VISITOR_TOP_N]
+        for host, v, a in shown:
+            line = f"{esc(short_host(host))} {v:,.0f}"
+            if a:
+                r = v / a
+                if r >= 1.5 or r <= 0.5:
+                    line += f" {'↑' if r > 1 else '↓'}{r:.1f}×"
+            body.append(line)
+            if a is not None and v >= a * VISITOR_SPIKE_RATIO and v - a >= VISITOR_SPIKE_ABS:
+                attention.append(f"{esc(short_host(host))} 访客 {v:,.0f}，是前 7 天均值的 {v / max(a, 1):.1f} 倍（可能是爬虫）")
+        rest = [x for x in visitors["hosts"] if x[1] > 0][VISITOR_TOP_N:]
+        zero = sum(1 for x in visitors["hosts"] if x[1] == 0)
+        tail = []
+        if rest:
+            tail.append(f"其余 {len(rest)} 个子域各 ≤ {rest[0][1]:,.0f}")
+        if zero:
+            tail.append(f"{zero} 个子域只有监控/爬虫访问")
+        if tail:
+            body.append(f"<i>{'；'.join(tail)}</i>")
+
+    # 头部
+    n_up = sum(1 for h in hosts if h["up"])
+    head = [f"📊 <b>每日概览</b> · {today:%m-%d} 周{WEEKDAY[today.weekday()]}"]
+    status = [f"主机 {n_up}/{len(hosts)} 在线"] if hosts else []
+    if alerts is not None:
+        status.append(f"告警 {sum(c for _, _, c in alerts)}")
+    head.append(" · ".join(status))
+    if alerts:
+        head.append("🔔 " + "、".join(f"{esc(n)}" + (f"×{c}" if c > 1 else "") for n, _, c in alerts[:6])
+                    + ("…" if len(alerts) > 6 else ""))
+    head.append("")
+    if attention or errors:
+        head.append("⚠️ <b>需要注意</b>")
+        head += [f"• {a}" for a in attention + errors]
+    else:
+        head.append("✅ 没有需要注意的")
+    foot = ["", "<i>CPU/内存/GPU：24h 均值/最忙 5 分钟 · 盘：最满分区（7 天变化，百分点）· 温度：24h 峰值</i>"]
+    return "\n".join(head + body + foot)
+
+
+# ── 发送 ────────────────────────────────────────────────────────────────────
+
+def chunks(text: str, limit: int = 4000) -> list[str]:
+    """Telegram 单条上限 4096 字符；超了按空行切，不把一台主机的两行拆开。"""
+    out, cur = [], ""
+    for block in text.split("\n\n"):
+        cand = f"{cur}\n\n{block}" if cur else block
+        if len(cand) > limit and cur:
+            out.append(cur)
+            cur = block
+        else:
+            cur = cand
+    out.append(cur)
+    return [c[:limit] for c in out]
+
+
+def send(text: str) -> None:
+    token = os.environ.get("BOT_TOKEN", "")
+    if not token or not CHAT_ID:
+        raise SystemExit("BOT_TOKEN / CHAT_ID 未设置")
+    for part in chunks(text):
+        data = {"chat_id": CHAT_ID, "text": part, "parse_mode": "HTML",
+                "link_preview_options": json.dumps({"is_disabled": True})}
+        if THREAD_ID:
+            data["message_thread_id"] = THREAD_ID
+        # ☠️ token 只在进程内拼进 URL，不进 argv（Tetragon 把 argv 送进 Loki）；
+        #    出错时也只打印 Telegram 返回的 description，不打印 URL。
+        req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage",
+                                     data=urllib.parse.urlencode(data).encode())
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                print(f"telegram HTTP {r.status}, {len(part)} chars")
+        except urllib.error.HTTPError as e:
+            desc = json.loads(e.read() or b"{}").get("description", "")
+            raise SystemExit(f"telegram HTTP {e.code}: {desc}")
+
+
+def main() -> None:
+    now = dt.datetime.now(dt.timezone.utc).timestamp()
+    text = build(now)
+    if DRY_RUN:
+        print(text)
+        print(f"\n[{len(text)} chars]", file=sys.stderr)
+        return
+    send(text)
+
+
+if __name__ == "__main__":
+    main()

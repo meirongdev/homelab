@@ -1,0 +1,28 @@
+# daily-digest（每日概览 Telegram）的兜底：日报自己没发出来时，得有别的东西说话。
+#
+# severity warning → 走 Alertmanager 的 telegram 接收器（「🚨 Homelab 告警」话题，不是日报那个）。
+# `release: kube-prometheus-stack` 标签是必需的，否则 ruleSelector 不认领这条规则。
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: daily-digest-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: daily-digest
+      rules:
+        # 每天 08:30 跑一次 → 26h 没成功 = 今天那轮没成，10:30 前后报。
+        # ⚠️ 判据是「有多久没成功过」而不是 KubeJobFailed：CronJob 被 suspend、对象被误删、
+        #    调度不上（bulk 优先级会被挤掉）都不产生失败的 Job，KubeJobFailed 一声不响。
+        # ⚠️ 已知盲区（刻意，同 BlogStatsRollupStale）：从未成功过一次时 KSM 不发这个序列，
+        #    `absent()` 变体分不清「还没跑过」和「对象被删」，上线首日会假阳性。只守「成功过、然后停了」。
+        - alert: DailyDigestStale
+          expr: time() - max(kube_cronjob_status_last_successful_time{cluster="homelab", namespace="monitoring", cronjob="daily-digest"}) > 26 * 3600
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "每日概览今天没发出来"
+            description: "daily-digest 已超过 26 小时没有成功过一轮。看最近的 Job：`kubectl --context k3s-homelab -n monitoring get pods -l app=daily-digest` 与 `kubectl --context k3s-homelab -n monitoring logs -l app=daily-digest --tail=20`。只有 Telegram 发送失败会让它失败（查询失败会写进消息里照常发），常见原因：bot token 被轮换后 ESO 没同步、话题被删（THREAD_ID 失效）、出网到 api.telegram.org 不通。手动补发：`kubectl --context k3s-homelab -n monitoring create job --from=cronjob/daily-digest daily-digest-manual`。"

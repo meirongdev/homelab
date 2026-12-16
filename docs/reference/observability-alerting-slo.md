@@ -1,6 +1,6 @@
 # Observability — 告警、看板组织与 SLO
 
-> Last updated: 2026-12-08
+> Last updated: 2026-12-16
 > Status: 生效事实
 >
 > 遥测的消费侧：告警路由与覆盖盲区、Grafana 看板组织约定、SLI/SLO 体系。
@@ -187,6 +187,37 @@ node-exporter mixin 规则（`NodeMemoryHighUtilization` / `NodeFilesystemAlmost
 - ⚠️ 写新规则前确认指标存在：DGX 没有 `node_filesystem_*`（容器化 node_exporter 未挂宿主根，磁盘
   只能靠 SMART），macbook 没有 `node_memory_MemAvailable_bytes`（darwin 无此指标）。在 homelab
   Prometheus 查 `count by (job) (node_filesystem_size_bytes)`。
+
+## 每日概览（Telegram）
+
+`monitoring/daily-digest` CronJob 每天 08:30（Asia/Shanghai）往群 MatthewDaily 的「📊 每日概览」话题
+（`messageThreadID: 4489`，与告警话题分开）发一条：
+
+- 全部主机过去 24h 的 CPU / 内存（均值 / 最忙 5 分钟）、最满分区与 7 天变化、温度峰值，Mac 另带 GPU，
+  推理机带请求量；两个 K8s 集群另带 requests 占可分配的比例与容器重启数。
+- 各子域名的疑似真人访客 IP（`cf_analytics_daily_client_ips_human`，口径见
+  [public-traffic-analysis.md](public-traffic-analysis.md)），与前 7 天均值比。
+- 顶部「需要注意」汇总越线项，并列出 Alertmanager 里未静默、未抑制的活跃告警名。
+
+只读 Prometheus 与 Alertmanager，不新增采集。主机清单从 `up` 的 7 天窗口列出，新机器进了 Prometheus
+就自动出现，掉线的显示「离线」而不是消失。脚本是 `k8s/helm/manifests/monitoring/daily-digest.py`
+（文件头列了每条会静默说谎的查询与阈值依据），改完在 `k8s/helm/` 跑 `just gen-embedded-scripts`。
+
+- ⚠️ 「需要注意」的内存判据是 PSI 停顿与 OOM 次数，不是占比：pve（内存分给了 K3s VM）和 DGX
+  （模型常驻统一内存）的占比长期在 85% 以上，对会不会 OOM 没有预测力，只作参考数字展示。
+- ⚠️ 访客段是完整的 UTC 日，exporter 每 6 小时刷新一次，早上发时最新的一天多半是前天（UTC）。
+  消息里写的是数据本身的日期。
+- ⚠️ DGX 两行的「盘 —」是采集缺口（容器化 node_exporter 未挂宿主根，见上文「告警覆盖 ≠ 抓取覆盖」），
+  不是脚本的问题。
+- 没发出来时 `DailyDigestStale`（26 小时没成功一轮）走告警话题。
+
+```bash
+# 手动补发一条
+kubectl --context k3s-homelab -n monitoring create job --from=cronjob/daily-digest daily-digest-manual
+# 在仓库根目录本地预览，只打印不发送（需在 tailnet 上）
+DRY_RUN=1 PROM_URL=http://100.94.186.7:31090 AM_URL=http://100.94.186.7:31093 \
+  python3 -I k8s/helm/manifests/monitoring/daily-digest.py
+```
 
 ## Dashboards 组织
 

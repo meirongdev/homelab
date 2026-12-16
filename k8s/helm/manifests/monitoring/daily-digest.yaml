@@ -1,0 +1,78 @@
+# daily-digest — 每天 08:30 往 Telegram「📊 每日概览」话题发一条：
+# 全部 9 台主机过去 24h 的负载 + 各子域名的疑似真人访客。
+#
+# 只读 Prometheus 与 Alertmanager，不采集任何东西：主机指标早已汇进 homelab Prometheus
+# （集群内节点、pve/106、oracle 经 remote write、DGX/Mac 经 Tailscale），访客数来自
+# cf-analytics-exporter。脚本与「哪些查询会静默说谎」的逐条说明见同目录 daily-digest.py 的文件头。
+#
+# 不需要 K8s API：没有 ServiceAccount 权限，且关掉 token 自动挂载。
+# 没跑成功的兜底：alerts/daily-digest-alerts.yaml 的 DailyDigestStale（26h 没成功一次就报）。
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: daily-digest
+  namespace: monitoring
+spec:
+  schedule: "30 8 * * *"
+  timeZone: "Asia/Shanghai"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # 本地实测一轮不到 1 秒（20 多条 PromQL + 1 次 Telegram）；10 分钟是卡死的上限，不是预期
+      activeDeadlineSeconds: 600
+      # 只有 Telegram 发送失败才以非零退出（查询失败会写进消息里照常发），
+      # 所以只有「没发出去」才会重试，不会因为重试刷屏
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: { app: daily-digest }
+          annotations:
+            # 由 `just gen-embedded-scripts` 写入 daily-digest.py 的 sha256 前 16 位。
+            # CronJob 每轮都新建 pod，必然读到当前 ConfigMap；留着是让「脚本改了」在
+            # git diff 与 ArgoCD 上可见（同 krr.yaml 的说明），CI 的 E1 校验它。
+            checksum/daily-digest-py: "a69f610eb8f14a1f"
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          priorityClassName: bulk
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: digest
+              # 与同 ns 的 node-mem-profile 同一个镜像：两个 homelab 节点上都已缓存，零新拉取。
+              # 脚本只用标准库；alpine 不带 tzdata，所以时区用固定偏移（TZ_OFFSET_HOURS，默认 +8）。
+              image: docker.io/library/python:3.12-alpine
+              command: ["python", "-I", "/scripts/daily-digest.py"]
+              env:
+                # 与 Alertmanager / KRR 共用同一个 bot（ESO ← Vault secret/homelab/telegram）。
+                # ☠️ 脚本从环境变量读 token、只在进程内拼 URL，不进 argv（Tetragon 把 argv 送进 Loki）。
+                - name: BOT_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: alertmanager-telegram, key: bot-token }
+                # 群 MatthewDaily（forum）。chat/thread id 不是密钥，明文写（同 alertmanager-config.yaml）。
+                - name: CHAT_ID
+                  value: "-1003981213530"
+                # 「📊 每日概览」话题：2026-12-16 由 bot 经 createForumTopic 建的。
+                # ⚠️ 刻意不是 2（「🚨 Homelab 告警」）：日报不进告警话题。
+                # 换话题：右键话题 → 复制链接，`t.me/c/<内部 id>/<thread_id>` 的第二个数字填这里。
+                - name: THREAD_ID
+                  value: "4489"
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+          volumes:
+            - name: scripts
+              configMap: { name: daily-digest, defaultMode: 0555 }

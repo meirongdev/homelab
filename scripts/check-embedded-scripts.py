@@ -120,6 +120,15 @@ TARGETS = [
         "stamp": ("cloud/oracle/manifests/monitoring/node-mem-profile.yaml",
                   "checksum/node-mem-profile-py"),
     },
+    # ── 每日概览（Telegram）─────────────────────────────────────────────────────
+    # 消费者是 CronJob，每轮新建 pod，stamp 只为让脚本变更在 diff / ArgoCD 上可见（同 krr）。
+    {
+        "src": "k8s/helm/manifests/monitoring/daily-digest.py",
+        "cm": "k8s/helm/manifests/monitoring/daily-digest-cm.yaml",
+        "key": "daily-digest.py",
+        "stamp": ("k8s/helm/manifests/monitoring/daily-digest.yaml",
+                  "checksum/daily-digest-py"),
+    },
 ]
 
 # 只做 (b)：哈希 ConfigMap 里的内嵌块 → 写进 pod 模板注解。无外部源文件、块不必在文件末尾。
