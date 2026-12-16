@@ -14,7 +14,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: metadata-enrich
-          image: crocodilestick/calibre-web-automated@sha256:4ff5be5cd6f18d91cc72bf316260d8c34c980f09a862372bc77d25c9ddb0efef
+          image: crocodilestick/calibre-web-automated@sha256:d39ca7ee93813a6a867a75e0af1cce0670ca3e79724c10fa5429a135b78d7e7f
           command:
             - python3
             - /scripts/enrich_metadata.py
