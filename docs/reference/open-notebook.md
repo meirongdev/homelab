@@ -1,6 +1,6 @@
 # Open Notebook — AI 研读知识库（架构事实）
 
-> Last updated: 2026-12-08
+> Last updated: 2026-12-16
 > Status: 生效事实
 > Scope: Open Notebook（NotebookLM 自托管替代）在 homelab 集群的部署形态、模型接线、
 > 配置真相源地图、备份口径，本文是 source of truth。
@@ -56,7 +56,7 @@ ctx / 冷启动 / 回滚）以 [litellm-upstreams.md](litellm-upstreams.md) 的�
 ### ☠️ DGX 换主力栈时要核的三件事
 
 1. **长上下文有硬上限 262144**：`large_context_model` 与三个播客 episode profile 塞整本书会
-   超窗，兜底的 Studio Qwen3.8-27B 也是 262k。长书截断或报超窗时先按这条判，别先怀疑上游挂了。
+   超窗（它的 key 带 `aliases`，平时先到 Studio 的 Qwen4-35B-A3B，`/v1/models` 报 1M ctx；降到 DGX 才撞这个上限）。长书截断或报超窗时先按这条判，别先怀疑上游挂了。
 2. **端点只在网关改**：凭据的 `base_url` 指向网关，换栈、换端口都只改 litellm.yaml。
    网关别名若跟着改名，这里的模型名、默认位、播客 profile 和 key 白名单要一起改（第 3 条的旧条目问题随之而来）；
    别名不改名就什么都不用动。凭据名**刻意不随引擎改名**（provisioner 只增不删，改名只会多一条死凭据）。
