@@ -193,6 +193,17 @@ gateway:
   # high(900)：它是日志写入的唯一入口（otel 推的是 gateway 不是 loki 本体），
   # 只保 loki-0 不保它，断流形态一样。
   priorityClassName: high
+  # 2026-12-16：chart 7.1.0 默认 docker.io/nginxinc/nginx-unprivileged:1.29-alpine，带 brotli-libs
+  # 1.2.0（CVE-2026-111497，Critical）。这个 tag 05-11 后再没推过，Docker Hub 上整个仓库 10-19
+  # 起停更，上游只往 ghcr.io/nginx/nginx-unprivileged 发了 —— 「等上游重建」在这里等不到。
+  # 1.30.x 是 1.29 主线分出的 stable 线；arm64 镜像层的 apk 库实测 brotli-libs 1.2.1-r0。
+  # 钉多架构 index digest（同时有 linux/amd64 与 linux/arm64）；设了 digest 时 chart 只渲染
+  # `@sha256:…`，tag 只作记录。
+  image:
+    registry: ghcr.io
+    repository: nginx/nginx-unprivileged
+    tag: 1.30.9-alpine
+    digest: sha256:4d4a6da0f8f556d28219a23cf9560936a6c340575989adb5446e56847bf74829
   resources:
     requests:
       cpu: 15m
