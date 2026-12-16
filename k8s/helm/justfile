@@ -438,6 +438,8 @@ calibre_ctx := "oracle-k3s"
 
 # ArgoCD chart version — 调整前先 helm search repo argo/argo-cd 看最新
 # 10.10.5 = appVersion v3.5.5（从 10.1.4 / v3.4.5 升级，修 CVE-2026-77459 权限绕过 CVE）。
+# ⚠️ 实际跑的镜像是 values/argocd.yaml 的 global.image.tag（2026-12-16 起 v3.5.13，修 brotli CVE），
+#    不是 chart 自带的 appVersion；升 chart 时连那一行一起删。
 # ⚠️ 这是 GitOps 控制器自升级：deploy-argocd 时若 gateway health 字段 SSA 冲突，加 --force-conflicts 重跑。
 # ⚠️ 2026-08-02 实测的另一处 SSA 冲突（同样用 --force-conflicts 解）：
 #   application-controller 的 resources.{limits,requests}.memory 被 field manager

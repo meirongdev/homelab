@@ -7,6 +7,13 @@
 
 global:
   domain: argocd.meirong.dev
+  # 2026-12-16：chart 10.10.5 自带 v3.5.5，其 libbrotli1 1.2.0-3build1 带 CVE-2026-111497（Critical，
+  # TrivyCriticalCVEStale 在 oracle 的来源之一）。chart 的 3.5 线停在 10.11.7 = v3.5.7，之后转跟 3.6，
+  # 所以 chart 不动，只把镜像钉到 3.5 线最新补丁：v3.5.13 的 arm64 层 dpkg 库实测 libbrotli1
+  # 1.2.0-3ubuntu0.1（已修），且带上 3.5.9 / 3.5.13 两批安全修复；3.5.5→3.5.13 无 CRD 变更。
+  # 升 chart 时删掉这一行，回到 chart 自带的 appVersion。
+  image:
+    tag: v3.5.13
 
 # Cloudflare Tunnel + Cilium Gateway 经 HTTP 路径转发，禁用 ArgoCD 自带 TLS。
 # 等价于旧的 argocd/install/argocd-cm-patch.yaml。
