@@ -1,6 +1,6 @@
 # Services — 服务清单
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-17
 > Status: 生效事实
 >
 > **这张表是服务清单的唯一真相源**：`docs/README.md`、`docs/ARCHITECTURE.md` 与各 runbook
@@ -36,6 +36,7 @@
 | Jellyfin (视频) | homelab | `media` | `media.meirong.dev` | 媒体读 106 只读 NFS，config 走 local-path（[OIDC 接入中](identity.md#原生-zitadel-oidc-应用)） |
 | Navidrome (音乐) | homelab | `media` | `music.meirong.dev` | 媒体读 106 只读 NFS，DB 走 local-path |
 | Podcast (自录 RSS 发布) | homelab | `media` | `podcast.meirong.dev` | nginx 伺服 106 只读 NFS 的 mp3 + rss.xml |
+| music-bot (Telegram 选歌下载) | homelab | `media` | Internal only | 钉 `k8s-worker-106`（唯一 `/storage/music` 写通道 `media-music-rw` + local-path `music-bot-data-local`）；Telegram 长轮询 + LiteLLM ASR/解析 + `yt-dlp` M4A + `beets` + Navidrome 扫库（见 [music-ingest.md](../guides/music-ingest.md)） |
 | SearXNG (元搜索引擎) | homelab | `personal-services` | Internal only | `searxng.personal-services.svc:8080`，**无认证所以不上公网**，无 PVC。☠️ wikipedia / wikidata / openstreetmap 三个引擎暂缺，见备忘 |
 | xiaogpt (小爱音箱接 LLM) | homelab | `personal-services` | Internal only | 钉 `k8s-worker-106`；无 Web 界面，走小米云 + 集群内 LiteLLM。☠️ 登录身份看 token 文件不看账号配置，见备忘 |
 | Grafana | homelab | `monitoring` | `grafana.meirong.dev` | |

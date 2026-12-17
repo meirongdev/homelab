@@ -91,7 +91,9 @@ data:
       # 别因为"这里有它"就以为控制面这份快照里有它们 —— 恢复时按 --host homelab-worker 找。
       # `xiaogpt-data`（2026-10-03）同理：钉在 k8s-worker-106，里面只有一个 mi-token.json
       # （小米 passToken，每次登录轮换，丢了能从 Vault 种子重建，见 xiaogpt.yaml 文件头）。
-      for pat in open-notebook-data jobs-sg-data jellyfin-config navidrome-data xiaogpt-data; do
+      # `music-bot-data`（2026-12-17）同理：钉在 k8s-worker-106，含 beets-library.db 与
+      # music-bot.db，真身由 worker-backup-script.yaml 整目录扫，这里仅过 H4 白名单。
+      for pat in open-notebook-data jobs-sg-data jellyfin-config navidrome-data xiaogpt-data music-bot-data; do
         for d in "$base"/*"$pat"*; do
           [ -d "$d" ] || continue
           dest="/work/pvc/$(basename "$d")"

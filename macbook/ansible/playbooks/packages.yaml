@@ -1,8 +1,9 @@
 ---
 # 开发环境里「装软件」的部分，每个 play 对应 inventory 里的一个层级组：
-#   base → 第 1 层：Homebrew + 基础 CLI + AWS/GCP CLI + oh-my-zsh/插件 + TPM（每台 Mac）
-#   family → 家人的 Air：精简的一组 brew 包（不进上面的 base 层）
-#   ops  → 第 3 层：k8s / IaC 工具
+#   base        → 第 1 层：Homebrew + 基础 CLI + AWS/GCP CLI + oh-my-zsh/插件 + TPM（每台 Mac）
+#   workstation → 仅工作站 M5：音乐入库本地工具（beets/ffmpeg/flac/rsync/yt-dlp）
+#   family      → 家人的 Air：精简的一组 brew 包（不进上面的 base 层）
+#   ops         → 第 3 层：k8s / IaC 工具
 # 第 2 层（语言运行时）在 mise.yaml。
 #
 # 配置文件（~/.zshrc、~/.tmux.conf）不归这里管，归 chezmoi dotfiles 仓库：这里只把
@@ -205,3 +206,26 @@
         path: "{{ homebrew_prefix }}/bin"
         update_homebrew: false
       when: not (ansible_check_mode and ops_untrusted | length > 0)
+
+# 仅本机工作站（M5）：音乐入库流水线（scripts/sync-music.sh）所需本地 CLI，
+# 不装到无头推理机（M2 / Studio），免得把 gcc/openblas/numpy 等编译链带过去。
+- name: Workstation media ingest tools (M5 only)
+  hosts: workstation
+  gather_facts: false
+  vars:
+    homebrew_prefix: /opt/homebrew
+    workstation_packages:
+      - beets                               # 音乐标签、MusicBrainz 匹配、封面与本地去重库
+      - ffmpeg                              # 音频解码校验、转码、YouTube 音频封装
+      - flac                                # flac -t 无损完整性校验
+      - rsync                               # 3.x：系统自带 openrsync 不支持新参数/行为不一致
+      - yt-dlp                              # YouTube 音乐查找与音频下载
+  tasks:
+    - name: Ensure workstation media packages are present (idempotent)
+      community.general.homebrew:
+        name: "{{ workstation_packages }}"
+        state: present
+        path: "{{ homebrew_prefix }}/bin"
+        update_homebrew: false
+      environment:
+        PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"

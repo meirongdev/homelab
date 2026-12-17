@@ -1,9 +1,9 @@
 # Storage & Backup — 存储与备份
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-17
 > Status: 生效事实
 >
-> 双集群存储布局（可写卷全 `local-path` + 媒体只读 NFS）、NFS 退役的确切范围、
+> 双集群存储布局（可写状态卷全 `local-path` + 媒体静态 NFS）、NFS 退役的确切范围、
 > PVC 清单与迁移程序，以及 restic 备份体系。
 > 运维 SOP 在 [../runbooks/backup-recovery.md](../runbooks/backup-recovery.md)；
 > 目录说明在 [`backup/README.md`](../../backup/README.md)。
@@ -27,7 +27,7 @@
   |---|---|
   | restic 备份目标 + PVE vzdump 目标 | 备份窗口暂停（可等） |
   | worker `k8s-worker-106` 的宿主（VM 200） | homelab 少一个节点，该节点上的 local-path PVC 一并不可达 |
-  | 媒体只读 NFS 源（`/storage/{movie,tv,anime,music,podcast}`） | Jellyfin/Navidrome/podcast 三个服务有进程无数据 |
+  | 媒体静态 NFS 源（`/storage/{movie,tv,anime,music,podcast}`） | Jellyfin/Navidrome/podcast/music-bot 有进程无数据或不可写 |
 
   重建前先 `kubectl --context k3s-homelab drain k8s-worker-106`，并预期 `media` ns 全程不可用。
 
@@ -36,12 +36,15 @@
 - 应用的可写数据一律不放 NFS：`nfs-client` provisioner 已卸载（`values/nfs-values.yaml` 已删），
   集群里没有 `nfs-client` StorageClass，引用它的 PVC 会永久 Pending。起因是 106 宕机 3 天
   （07-08→07-11），挂 NFS 的服务全部 Error、PVE 的 pvestatd 堆积 D-state。
-- ☠️ 例外：`media` ns 的 5 个静态只读 NFS PV（`media-{movie,tv,anime,music,podcast}`，手写 PV/PVC，
-  不经 provisioner、无 StorageClass）挂 106 的 ZFS，所以别写「运行时零依赖」。成立条件与边界 →
-  [decisions/multimedia-repository-nfs-readonly.md](../decisions/multimedia-repository-nfs-readonly.md)（唯一解释处）。
+- ☠️ 例外：`media` ns 的静态 NFS PV（手写 PV/PVC，不经 provisioner、无 StorageClass）挂 106 的 ZFS，
+  所以别写「运行时零依赖」：serving 层使用 5 个只读卷 `media-{movie,tv,anime,music,podcast}`（Pod 侧仍带 `readOnly: true`），
+  另在 2026-12-17 仅对 `k8s-worker-106`（`192.168.50.107`）放开 `/storage/music` 读写导出 `media-music-rw` 供 `music-bot` 落地音频（其 SQLite 仍严格放 `local-path` `music-bot-data-local`）。
+  成立条件与边界 → [decisions/multimedia-repository-nfs-readonly.md](../decisions/multimedia-repository-nfs-readonly.md)（唯一解释处）。
+  `/storage/music` 写入现有两条通道：① 集群内 `music-bot`（Telegram 文本/语音 → M4A → `beets` → 原子写 `/music`）；② 本机 M5 → SSH `rsync`（`mr` uid=1000，[`scripts/sync-music.sh`](../../scripts/sync-music.sh)）。
+  Navidrome 关掉无效的 NFS watcher（`ND_SCANNER_WATCHERWAIT=0`）、开每小时定时增量扫描（`ND_SCANNER_SCHEDULE=@every 1h`）
+  与 Subsonic `startScan` 兜底，详见 [guides/music-ingest.md](../guides/music-ingest.md)。
 - NFS export 共 7 个，全由 `storage-playbook.yaml` 的 `nfs_exports` 管，客户端一律限定 `192.168.50.0/24`：
-  `/storage` 现在只有 pve 的 `backups` 存储在用，`/storage/calibre` 是迁移前遗留、无人挂载；`/storage/{movie,tv,anime,music,podcast}` 是媒体的只读 export
-  （`ro` + `all_squash`）。旧数据（`/storage/calibre`、`/storage/nfs/k8s/`）原地保留作迁移前快照。
+  `/storage` 现在只有 pve 的 `backups` 存储在用，`/storage/calibre` 是迁移前遗留、无人挂载；`/storage/{movie,tv,anime,podcast}` 对 `192.168.50.0/24` 只读（`ro` + `all_squash`）；`/storage/music` 仅对 `192.168.50.107`（`k8s-worker-106`）放开 `rw`，其余 `192.168.50.0/24` 保持 `ro`。旧数据（`/storage/calibre`、`/storage/nfs/k8s/`）原地保留作迁移前快照。
   `/storage/generated`（2026-12-09 建）放机器生成的媒体（LTX-2.5 文生视频），**刻意不 export**：没走
   `nfs_exports`，集群看不见它，要取只能 ssh 到 106；目录里那份 README 写明来路。
   ⚠️ 只读靠服务端 export 的 `ro` 保证，PV 上的 `readOnly: true` 只是给 kubelet 的提示。
@@ -74,8 +77,8 @@ Prometheus TSDB 重启时挂在僵死的 NFS client 上 →
 | 集群 · 落点 | PVC |
 |---|---|
 | homelab · `k8s-node`（13） | `data-vault-0`、`audit-vault-0`、`data-trivy-server-0`、`alertmanager-…-db`、`prometheus-…-db`、`kube-prometheus-stack-grafana`、`open-notebook-data-local`、`open-notebook-surreal-local`、`jobs-sg-data`、`apps-pg-data-local`（共享 Postgres）、`multica-backend-uploads`、`garage-data`（S3 对象存储，清单 `nodeSelector` 钉控制面）、`openmaic-data`（钉控制面） |
-| homelab · `k8s-worker-106`（3） | `navidrome-data-local`、`jellyfin-config-local`（媒体服务跟着数据走）、`xiaogpt-data`（清单 `nodeSelector` 钉 worker），由 worker 侧夜备覆盖 |
-| homelab · `media` ns 只读 NFS（5） | `media-movie/tv/anime/music/podcast`：真身在 106 的 ZFS（raidz1+sanoid），刻意不进 restic（理由逐条写在 H4 的 `BACKUP_EXEMPT`） |
+| homelab · `k8s-worker-106`（4） | `navidrome-data-local`、`jellyfin-config-local`（媒体服务跟着数据走）、`music-bot-data-local`（`beets` 与下载索引 SQLite，钉 worker）、`xiaogpt-data`（清单 `nodeSelector` 钉 worker），由 worker 侧夜备覆盖 |
+| homelab · `media` ns 静态 NFS（6） | `media-{movie,tv,anime,music,podcast}`（只读）与 `media-music-rw`（仅 worker `192.168.50.107` 写入）：真身在 106 的 ZFS（raidz1+sanoid），刻意不进 restic（理由逐条写在 H4 的 `BACKUP_EXEMPT`） |
 | oracle-k3s（11） | `storage-loki-0`、`storage-tempo-0`、`calibre-books-local`、`calibre-web-automated-config-local`、`timeslot-pvc`、`trends-data`、`uptime-kuma-data-v2`、`data-trivy-server-0`、`readlist-data`、`zitadel-pg-1`、`apps-pg-1`（CNPG 共享库，见 [shared-postgres-platform.md](../decisions/shared-postgres-platform.md)） |
 
 ⚠️ homelab 还有两个待删的孤儿卷 `litellm-pg-data-local`、`multica-postgres-data`（旧 postgres 实例的

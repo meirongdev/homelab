@@ -1,7 +1,7 @@
 # 媒体 serving 重新引入 NFS：只读、只媒体，是 2026-07-11 退役后的唯一例外
 
 > 日期: 2026-08-16（本文补写于 2026-08-20，见文末「为什么补写」）
-> 状态: ✅ 已实施
+> 状态: ⚠️ 部分修订（2026-12-17：仅对 `k8s-worker-106` 的 `/storage/music` 放开 `rw` 供集群内音乐下载器使用，其余导出与两条核心护栏保持不变，见文末「2026-12-17 修订」）
 > 关联：[reference/storage.md](../reference/storage.md)（存储布局与 PVC 清单的**唯一真相源**）·
 > [cluster-placement-for-new-services](cluster-placement-for-new-services.md)
 
@@ -41,9 +41,9 @@ provisioner 卸载。那次退役的结论被反复引用成一句话：**「NFS
 
 三条边界，缺一条这个决策就不成立：
 
-1. **只读，且只读是服务端保证的。** PV 上的 `readOnly: true` 只是给 kubelet 的提示，
-   真正拦写的是 export 的 `ro`。**k8s 负载永远没有 106 的写权**：所有写路径
-   （上传 / 下载 / 整理）走非 k8s 侧（直接写 106 的 SMB/ssh）。
+1. **只读，且只读是服务端保证的（2026-12-17 修订见文末）。** PV 上的 `readOnly: true` 只是给 kubelet 的提示，
+   真正拦写的是 export 的 `ro`。serving 层（Jellyfin / Navidrome / podcast）容器内仍保持 `readOnly: true`；
+   `/storage/music` 仅对 `k8s-worker-106`（`192.168.50.107`）放开 `rw` 给受控下载器 `music-bot` 写入，其余目录与网段保持 `ro`。
 2. **只有顺序读的大文件。** 当初退役 NFS 的根因是 sqlite 的 `fcntl` 锁 + 小写入 fsync
    在 NLM 上能阻塞分钟级（[records](../records/2026-07-04-grafana-prometheus-nfs-crashloop.md) 有 Grafana CrashLoop 8 天
    的实例）。媒体是顺序流，恰是 NFS 能安全兜住的那类。
@@ -108,3 +108,12 @@ provisioner 卸载。那次退役的结论被反复引用成一句话：**「NFS
 而 `check-docs.py` 全绿。**结构检查看不出内容与集群不符**。
 2026-08-20 的文档复核一次性修掉那四处，并补上本文作为这个例外的**唯一解释处**：
 以后再有人问"不是说 NFS 退役了吗"，答案在这里，不必每篇文档各写一遍。
+
+## 2026-12-17 修订：对 `k8s-worker-106` 的 `/storage/music` 放开可写
+
+为了在 `homelab` 集群内运行自建 Telegram 音乐下载工作流（`media/music-bot`），用户决定移除「k8s 对 106 永远只读」这条边界，但收敛为最小权限范围：
+
+- **放开范围**：仅 `proxmox/ansible/storage-playbook.yaml` 中 `/storage/music` 对 `192.168.50.107`（`k8s-worker-106`，直连 106 `vmbr0`，源 IP 不经路由器 NAT 改写）开放 `rw`；`192.168.50.0/24` 其余客户端及 `movie`/`tv`/`anime`/`podcast` 保持 `ro`。
+- **Serving 层隔离不变**：`navidrome`、`jellyfin`、`podcast` 容器内仍保持 `readOnly: true` 挂载（公网服务即便被攻破也受 VFS 只读挂载限制，且 `music-bot` 钉死 `k8s-worker-106` 不对外暴露 HTTP 入口，仅允许白名单 Telegram 用户调用）。
+- **两条核心护栏不变**：① **SQLite / DB 绝不上 NFS**（`music-bot` 的 `beets-library.db` 与 `navidrome.db` 一律走 `local-path` 并进 restic 夜备，写入 `/storage/music` 只做整理后音频的顺序写与原子 rename）；② **不重装动态 NFS provisioner**（新增可写挂载只走手写静态 PV/PVC `media-music-rw`）。
+- **本机通道保留**：M5 侧 `scripts/sync-music.sh`（SSH `rsync` 推 106）继续保留用于高音质本地资源与人工补录。

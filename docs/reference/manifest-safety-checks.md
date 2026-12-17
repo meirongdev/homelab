@@ -1,6 +1,6 @@
 # 清单安全规则 (Manifest Safety Checks)
 
-> Last updated: 2026-12-10
+> Last updated: 2026-12-17
 > Status: 生效事实
 > Scope: CI 强制的仓库规则，本文是 source of truth。四个检查器：
 > `scripts/check-manifests.py` 的 **H1-H6**（清单结构）、
@@ -89,6 +89,7 @@
 | `garage-data` | Garage（S3）整目录纳入 restic：夜备先触发 Garage 自己的一致元数据快照（`backup-script.yaml` 2g）再拷，月度演练恢复最新快照并 `integrity_check`（[runbook](../runbooks/garage-s3.md)） |
 | `apps-pg-data-local` | homelab 共享 Postgres 逐库 `pg_dump`（数据目录无 WAL 自恢复，不能原样拷贝） |
 | `media-{movie,tv,anime,music,podcast}` | 只读 NFS，真身在 106 的 ZFS（raidz1+sanoid），再进 restic 无跨机冗余意义（[ADR](../decisions/multimedia-repository-nfs-readonly.md)） |
+| `media-music-rw` | 仅 `k8s-worker-106` 使用的 `/storage/music` 写入 NFS（`music-bot`），真身同在 106 ZFS；Pod 本地 SQLite 状态在 `local-path` `music-bot-data` 进 restic（[ADR](../decisions/multimedia-repository-nfs-readonly.md)） |
 
 - ☠️ 逻辑 dump 类豁免只保「卷不用进 restic」，保不住「库有没有被 dump」：共享实例或 CNPG 加库/租户，H4 看不见，
   必须手工在备份脚本加一行 `pg_dump`。

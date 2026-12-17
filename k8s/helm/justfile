@@ -112,6 +112,48 @@ cleanup-logs:
     @echo "=== 最后一次清理的详细信息 ==="
     @tail -30 $(ls -t ~/.local/share/calibre-cleanup/*.log 2>/dev/null | head -1) 2>/dev/null || echo "暂无清理日志"
 
+# ⬇️ 音乐入库 (Navidrome · storage-106 只读 NFS) ⬇️
+# 唯一实现: scripts/sync-music.sh · 流程与离线客户端设置见 docs/guides/music-ingest.md
+
+# 检查本机 ~/Downloads/music 中的待入库音频（完整性校验 + beets 去重检查，不推送）
+sync-music-check:
+    @echo "⏳ 检查本机待入库音频..."
+    bash ../../scripts/sync-music.sh --check
+
+# 本机音乐入库（校验 + beets 打标签整理 + rsync 推 106 + checksum 复核 + 清理源文件 + 触发 Navidrome 扫描）
+sync-music:
+    @echo "⏳ 同步音乐到 storage-106 并触发 Navidrome 入库..."
+    bash ../../scripts/sync-music.sh --push --cleanup
+
+# 本机音乐入库（保留 ~/Downloads/music 原文件）
+sync-music-keep:
+    @echo "⏳ 同步音乐到 storage-106（保留源文件）..."
+    bash ../../scripts/sync-music.sh --push
+
+# 在 YouTube 搜索音乐候选（列出标题/频道/时长/URL）
+yt-music-search query:
+    bash ../../scripts/sync-music.sh --yt-search "{{query}}"
+
+# 从 YouTube 下载指定 URL/ID 并直接打标签入库到 106（清理本地下载）
+yt-music-download target:
+    bash ../../scripts/sync-music.sh --yt-download "{{target}}" --push --cleanup
+
+# 在本地 beets 去重库与线上 Navidrome 搜索曲目
+music-search query:
+    bash ../../scripts/sync-music.sh --search-library "{{query}}"
+
+# 立即触发 Navidrome Subsonic 扫描（需已登录 Vault 或设 NAVIDROME_USER/NAVIDROME_PASS）
+music-scan:
+    bash ../../scripts/sync-music.sh --scan
+
+# 查看 Navidrome Pod 状态与最近扫描日志
+music-status:
+    @echo "=== Navidrome Pod ==="
+    kubectl --context {{ctx}} -n media get pods -l app=navidrome -o wide
+    @echo ""
+    @echo "=== 最近日志 ==="
+    kubectl --context {{ctx}} -n media logs deploy/navidrome --tail=25
+
 # IT-Tools / Stirling-PDF 的配方已删除（2026-07-31）——两个服务已迁往 oracle-k3s，
 # 现由 ArgoCD `oracle-k3s` App 从 cloud/oracle/manifests/personal-services/ 同步：改清单 → git push。
 # （oracle 侧的 per-app 手动 apply 配方 2026-09-02 一并删除，日常没有「手动部署」这条路。）

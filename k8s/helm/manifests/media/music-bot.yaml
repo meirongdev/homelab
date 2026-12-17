@@ -1,0 +1,184 @@
+---
+# music-bot —— Telegram 自然语言/语音选歌下载 + beets 整理 + Navidrome 触发入库。
+# 无 Web 界面：不暴露 Service / HTTPRoute，全走 Telegram Bot API getUpdates 长轮询（严格用户 ID 白名单）。
+#
+# 数据分工：
+#   · 音频文件 = worker 专属可写 NFS（media-music-rw，192.168.50.107 → 106:/storage/music）→ /music
+#   · SQLite 状态（beets-library.db + music-bot.db）= local-path PVC（绝不上 NFS，见 storage.md）→ /data
+#   · 下载暂存 + 转码校验 + beets 整理工作区 = emptyDir → /tmp
+#
+# ☠️ 必须强制调度到 k8s-worker-106：
+#   只有 192.168.50.107 在 storage-106 的 /etc/exports 里拥有 /storage/music rw 权限；
+#   调度到控制面（走 pve NAT）只拿得到 ro，且 local-path PVC 不跟随节点漂移。
+#
+# ⚠️ 启用前手工 bootstrap（三步，未完成前保持 replicas: 0 避免 Pod 报错）：
+#   1. 在 Vault 写 secret/homelab/music-bot（否则 ESO 会报 SecretSyncedError）：
+#        export VAULT_ADDR=https://vault.meirong.dev && just vault login
+#        vault kv put secret/homelab/music-bot \
+#          telegram_bot_token=<BotFather_Token> \
+#          telegram_allowed_user_ids=<你的数字Telegram_ID> \
+#          litellm_api_key=""   # 可选；配好 LiteLLM 虚拟 key 后开启 Qwen3-ASR 语音与语义解析
+#   2. 触发 .github/workflows/music-bot-image.yml 构建并在 GitHub Packages 把
+#      meirongdev/music-bot 可见性设为 Public。
+#   3. 取 workflow 产出的 sha-* tag digest 钉进 image 字段，把下方 replicas 从 0 改为 1。
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: music-bot-data-local
+  namespace: media
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Vault → music-bot-secrets（Telegram Bot token / 允许用户白名单 / 可选 LiteLLM key）。
+# 复用 Navidrome 管理员账号走同命名空间已有的 media-secrets（secret/homelab/media），不重复同步。
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: music-bot-secrets
+  namespace: media
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  target:
+    name: music-bot-secrets
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    template:
+      engineVersion: v2
+      metadata:
+        labels:
+          reloader.stakater.com/watch: "true"
+      data:
+        telegram-bot-token: "{{ .telegram_bot_token }}"
+        telegram-allowed-user-ids: "{{ .telegram_allowed_user_ids }}"
+        litellm-api-key: "{{ .litellm_api_key }}"
+  data:
+    - secretKey: telegram_bot_token
+      remoteRef: { key: homelab/music-bot, property: telegram_bot_token }
+    - secretKey: telegram_allowed_user_ids
+      remoteRef: { key: homelab/music-bot, property: telegram_allowed_user_ids }
+    - secretKey: litellm_api_key
+      remoteRef: { key: homelab/music-bot, property: litellm_api_key }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: music-bot
+  namespace: media
+  labels: { app: music-bot }
+spec:
+  # 初始保持 0：待完成上方三步 bootstrap（Vault secret + ghcr Public + 钉 digest）后再改 1。
+  replicas: 0
+  # 单副本 getUpdates 消费 + RWO PVC + SQLite WAL 写入锁：必须 Recreate，禁止滚动双跑。
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  selector:
+    matchLabels: { app: music-bot }
+  template:
+    metadata:
+      labels: { app: music-bot }
+    spec:
+      priorityClassName: bulk
+      automountServiceAccountToken: false
+      # ☠️ 钉死 k8s-worker-106（192.168.50.107）：唯一对 106:/storage/music 有 rw 权限的节点，
+      #    且与 Navidrome 同机直通 NFS 不走控制面 NAT。
+      nodeSelector:
+        kubernetes.io/hostname: k8s-worker-106
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: music-bot
+          # Bootstrap 阶段先占非 :latest tag（Kyverno disallow-latest-tag）；首次 CI 构建后请钉 @sha256:... digest。
+          image: ghcr.io/meirongdev/music-bot:0.1.0
+          env:
+            - name: HOME
+              value: /tmp/music-bot/home
+            - name: XDG_CONFIG_HOME
+              value: /tmp/music-bot/xdg-config
+            - name: XDG_CACHE_HOME
+              value: /tmp/music-bot/xdg-cache
+            - name: BEETSDIR
+              value: /tmp/music-bot/beets
+            - name: MUSIC_DIR
+              value: /music
+            - name: DATA_DIR
+              value: /data
+            - name: WORK_DIR
+              value: /tmp/music-bot/work
+            - name: HEALTH_PORT
+              value: "8080"
+            - name: SEARCH_LIMIT
+              value: "5"
+            - name: MAX_ALBUM_TRACKS
+              value: "25"
+            - name: NAVIDROME_URL
+              value: http://navidrome.media.svc.cluster.local:4533
+            - name: LITELLM_BASE_URL
+              value: http://litellm.litellm.svc.cluster.local:4000
+            - name: LITELLM_CHAT_MODEL
+              value: homelab/studio-first
+            - name: LITELLM_ASR_MODEL
+              value: mlx-community__Qwen3-ASR-1.7B-8bit
+            - name: TELEGRAM_BOT_TOKEN
+              valueFrom:
+                secretKeyRef: { name: music-bot-secrets, key: telegram-bot-token }
+            - name: TELEGRAM_ALLOWED_USER_IDS
+              valueFrom:
+                secretKeyRef: { name: music-bot-secrets, key: telegram-allowed-user-ids }
+            - name: LITELLM_API_KEY
+              valueFrom:
+                secretKeyRef: { name: music-bot-secrets, key: litellm-api-key }
+            - name: NAVIDROME_USER
+              valueFrom:
+                secretKeyRef: { name: media-secrets, key: nd-admin-user }
+            - name: NAVIDROME_PASS
+              valueFrom:
+                secretKeyRef: { name: media-secrets, key: nd-admin-password }
+          ports:
+            - containerPort: 8080
+              name: health
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: music
+              mountPath: /music
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { cpu: 1000m, memory: 768Mi }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 30
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: music-bot-data-local }
+        - name: music
+          persistentVolumeClaim: { claimName: media-music-rw }
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi

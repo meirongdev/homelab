@@ -26,13 +26,11 @@
       - path: /storage/calibre
         clients:
           - "192.168.50.0/24(rw,insecure,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)"
-      # --- 多媒体仓库 serving 用的只读 export（2026-08-16 multimedia-repository plan）---
-      # 只读 + all_squash：homelab 的 k8s serving 层（Jellyfin/Navidrome/静态 RSS）只能读，
-      # 永远没有 106 的写权（所有写路径走非 k8s 侧）。媒体是顺序读，NFS 安全兜住的那类。
-      # 授权 192.168.50.0/24 覆盖两个节点：k8s-node 无 LAN 接口，经 pve NAT 后是 .4，再经路由器
-      # 可能变成 .1（见上面 /storage 的注释），都在 /24 内；worker = 192.168.50.107。
-      # anonuid/anongid=1000（mr）与现有 /storage/calibre 的 all_squash 同规格，媒体属主兼容。
-      # 复用现有目录（movie/tv/anime/music），不迁移不动原数据；podcast 为新建。
+      # --- 多媒体仓库 serving 用的 NFS export（2026-12-17 修订：/storage/music 对 worker 开放 rw）---
+      # 其余目录保持只读 + all_squash：Jellyfin/Navidrome/podcast 容器内仍以 readOnly: true 挂载；
+      # /storage/music 仅对 192.168.50.107（k8s-worker-106，直挂 106 vmbr0，源 IP 不经路由器 NAT 改写）
+      # 开放 rw 供集群内音乐下载器（music-bot）写入；192.168.50.0/24 其余设备仍为 ro。
+      # 见 docs/decisions/multimedia-repository-nfs-readonly.md「2026-12-17 修订」。
       - path: /storage/movie
         clients:
           - "192.168.50.0/24(ro,insecure,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)"
@@ -44,6 +42,7 @@
           - "192.168.50.0/24(ro,insecure,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)"
       - path: /storage/music
         clients:
+          - "192.168.50.107(rw,insecure,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)"
           - "192.168.50.0/24(ro,insecure,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)"
       - path: /storage/podcast
         clients:
@@ -164,12 +163,11 @@
         content: |
           # /etc/exports: managed by Ansible
           {% for export in nfs_exports %}
-          {% for client in export.clients %}
-          {{ export.path }}	{{ client }}
-          {% endfor %}
+          {{ export.path }}	{{ export.clients | join(' ') }}
           {% endfor %}
         mode: "0644"
       register: exports_file
+      tags: [nfs]
 
     - name: Create /storage/calibre directory if not exists
       ansible.builtin.file:
@@ -198,12 +196,14 @@
       ansible.builtin.command:
         cmd: exportfs -ra
       when: exports_file.changed
+      tags: [nfs]
 
     - name: Enable and start NFS server
       ansible.builtin.systemd:
         name: nfs-server
         enabled: true
         state: started
+      tags: [nfs]
 
     - name: Enable and start ZFS Event Daemon
       ansible.builtin.systemd:

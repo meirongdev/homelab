@@ -1,18 +1,19 @@
 ---
-# 静态只读 NFS PV/PVC —— 多媒体仓库 serving 层读 NAS 106 的媒体。
+# 静态 NFS PV/PVC —— 多媒体仓库读取 NAS 106 的媒体（含受限的 music-bot 写入卷）。
 #
-# ⚠️ 手动 PV（no external provisioner）：每个 media 子目录一个 ReadOnlyMany PV。
-#   服务器 = storage-106 (192.168.50.106)，对应 Ansible 的只读 export
-#   /storage/{movie,tv,anime,music,podcast}（ro,all_squash,anonuid=1000）。
-#   k8s-node 无 LAN 接口 → 经 pve NAT 源 IP 落在 192.168.50.0/24 内、worker=192.168.50.107，
-#   都覆盖 read-only export 授权。媒体是顺序读，NFS 安全兜住（见
-#   docs/decisions/multimedia-repository-nfs-readonly.md）。
+# ⚠️ 手动 PV（no external provisioner）：每个 media 子目录对应静态 PV。
+#   服务器 = storage-106 (192.168.50.106)，对应 Ansible 的 export：
+#   - /storage/{movie,tv,anime,podcast}：对 192.168.50.0/24 只读（ro,all_squash,anonuid=1000）；
+#   - /storage/music：仅对 k8s-worker-106 (192.168.50.107) 开放 rw，其余 192.168.50.0/24 保持 ro。
+#   k8s-node 无 LAN 接口 → 经 pve NAT 源 IP 落在 192.168.50.0/24 内，仅拿到只读权限；
+#   详见 docs/decisions/multimedia-repository-nfs-readonly.md（2026-12-17 修订）。
 #
-# 只读 + all_squash：serving 层永远没有 106 写权（所有写路径走非 k8s 侧）。
-# metadata 与 DB 不由这些卷承载，各自走 local-path PVC（见 jellyfin.yaml / navidrome.yaml）。
+# 只读 + all_squash：serving 层（jellyfin/navidrome/podcast）永远保持只读挂载；
+# 仅 music-bot 使用 `media-music-rw` 且强制调度到 k8s-worker-106，写入音频文件。
+# metadata 与 SQLite DB（含 beets-library.db）绝不上 NFS，各自走 local-path PVC。
 #
 # 手动 PV 的 readOnly: true 是给 kubelet 的挂载提示；真正的只读由 NFS export 的 `ro`
-# 保证（客户端就算想写也会被 all_squash+ro 拒掉）。两者叠用。
+# 保证（非 worker 客户端就算想写也会被 all_squash+ro 拒掉）。两者叠用。
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -65,6 +66,19 @@ spec:
     server: 192.168.50.106
     path: /storage/music
     readOnly: true
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: media-music-rw
+spec:
+  capacity: { storage: 500Gi }
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  nfs:
+    server: 192.168.50.106
+    path: /storage/music
+    readOnly: false
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -134,3 +148,14 @@ spec:
   volumeName: media-podcast
   storageClassName: ""
   resources: { requests: { storage: 100Gi } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: media-music-rw
+  namespace: media
+spec:
+  accessModes: [ReadWriteMany]
+  volumeName: media-music-rw
+  storageClassName: ""
+  resources: { requests: { storage: 500Gi } }

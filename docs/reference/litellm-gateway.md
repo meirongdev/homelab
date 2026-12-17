@@ -1,6 +1,6 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
@@ -128,7 +128,7 @@ SDK 的 kwarg，从来没生效过，主上游一失败就 500 `LLM Provider NOT
 
 带 `aliases` 的内部 key（2026-11-26 才真正写入，见下方「写完必须回读」）：`LITELLM_VK`（sha256 前缀 2c15baf776…，三台 Mac 的 Qwen Code / codex / k8sgpt）、
 `m2-magpie`、`m5-magpie`、`studio-magpie`、`open-notebook`、`calibre-metadata-llm`、`xiaogpt`，
-以及 2026-12-05 新增的 `mba-m1`（家人的 Air）、2026-12-08 新增的 `exam-website`、2026-12-16 新增的 `multica-restricted`（回读因此是 10 行）。
+以及 2026-12-05 新增的 `mba-m1`（家人的 Air）、2026-12-08 新增的 `exam-website`、2026-12-16 新增的 `multica-restricted`、2026-12-17 新增的 `music-bot`（另含 `mlx-community__Qwen3-ASR-1.7B-8bit`）。
 `jobs-sg` 刻意没带：它只用 `dgx/main`（就要打 DGX、不降级），这个名字也不在改道表里。
 
 - ☠️ **白名单查哪个名字随版本变了**，内部 key 的白名单因此必须带 `homelab/studio-first`：

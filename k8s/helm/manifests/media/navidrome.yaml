@@ -65,6 +65,17 @@ spec:
               value: /data
             - name: ND_MUSICFOLDER
               value: /music
+            # 音乐目录挂载自 106 只读 NFS，写入在 106 本机完成，NFS 客户端收不到 inotify 事件，
+            # 且定时扫描默认关闭（启动日志 `Periodic scan is DISABLED`）。
+            # 开每小时增量扫描兜底，并关掉无效的文件监听，避免误以为写入会自动触发入库。
+            - name: ND_SCANNER_SCHEDULE
+              value: "@every 1h"
+            - name: ND_SCANNER_WATCHERWAIT
+              value: "0"
+            # iOS (Amperfy) / Android (Symfonium, subtracks) 离线缓存走 Cloudflare 隧道，
+            # 下载未显式指定格式时套用该播放器的转码设置，避免拉取原尺寸大文件。
+            - name: ND_AUTOTRANSCODEDOWNLOAD
+              value: "true"
             - name: ND_INITIALADMINUSER
               valueFrom:
                 secretKeyRef: { name: media-secrets, key: nd-admin-user }

@@ -168,6 +168,7 @@ BACKUP_EXEMPT = {
     "media-tv": "只读 NFS → 106 ZFS 保护（raidz1+sanoid），见 decisions/multimedia-repository-nfs-readonly.md",
     "media-anime": "只读 NFS → 106 ZFS 保护（raidz1+sanoid），见 decisions/multimedia-repository-nfs-readonly.md",
     "media-music": "只读 NFS → 106 ZFS 保护（raidz1+sanoid），见 decisions/multimedia-repository-nfs-readonly.md",
+    "media-music-rw": "音乐写入卷（仅 worker 192.168.50.107 rw NFS）→ 106 ZFS 保护（raidz1+sanoid），见 decisions/multimedia-repository-nfs-readonly.md",
     "media-podcast": "只读 NFS → 106 ZFS 保护（raidz1+sanoid），见 decisions/multimedia-repository-nfs-readonly.md",
 }
 

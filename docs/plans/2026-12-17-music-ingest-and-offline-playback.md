@@ -1,11 +1,12 @@
 # 音乐入库与离线播放：本机整理 → 推到 106 → Navidrome → 离线客户端
 
 > 日期: 2026-12-17
-> 状态: 📐 设计（未实施）
-> 结论: 不加服务端组件，沿用已上线的 Navidrome（`music.meirong.dev`，读 106 的只读 NFS）。缺三段：
->       ① Navidrome 开定时扫描：歌是在 106 本机写进去的，NFS 客户端收不到文件变更通知，而定时扫描默认是关的；
->       ② 本机入库流水线：校验 → beets 打标签 → rsync 推到 106 → 复核 → 触发扫描，照电子书同步的形态做成脚本 + 配方；
->       ③ 支持离线缓存的 Subsonic 客户端，手机上缓存转码版本。
+> 状态: 🚧 本机 P1（`sync-music.sh` + 技能 + 指南）、P0（Navidrome 扫描与转码）、`106:/storage/music` worker `rw` export（Ansible 已落地）以及 `music-bot` 镜像/工作流/清单已完成并本地验证；待 `git push` + Vault/GHCR 三步启用及 P3 手机实测
+> 结论: 采用「双写入通道 + 统一只读 serving」：本机 `sync-music.sh`（适合本地 FLAC/需浏览器 Cookie）与集群内 `music-bot` Telegram Bot（`images/music-bot/`，钉 `k8s-worker-106` 并走专属 `media-music-rw`），Navidrome（`music.meirong.dev`）仍只读挂载 `media-music`。四段推进：
+>       ① ✅ 清单已改（待 push 同步）：Navidrome 开 `@every 1h` + 关 watcher + 开 `ND_AUTOTRANSCODEDOWNLOAD`；
+>       ② ✅ 已实施：本机 M5 入库流水线（`scripts/sync-music.sh` + `just helm sync-music*` + `docs/guides/music-ingest.md` + `music-ingest` 技能）；
+>       ③ ✅ 架构与代码就绪：修订 [ADR](../decisions/multimedia-repository-nfs-readonly.md) 开放 worker `.107` 对 `/storage/music` 的 `rw`（106 已生效），新增 `media-music-rw`、`images/music-bot/`、`.github/workflows/music-bot-image.yml`、`k8s/helm/manifests/media/music-bot.yaml`（默认 `replicas: 0`）与 `music-bot-data` 备份白名单；
+>       ④ 🚧 待激活与手机验收：写 Vault `secret/homelab/music-bot` → push 构建镜像并设 Public → 钉 digest 开 `replicas: 1`；并在 iOS (Amperfy) + Android (Symfonium/subtracks) 做飞行模式缓存验证。
 > 关联: [ROADMAP 开放项 #30](../ROADMAP.md) · [媒体只读 NFS 决策](../decisions/multimedia-repository-nfs-readonly.md) ·
 >       [存储](../reference/storage.md) · [电子书同步流程](../guides/ebook-sync.md)（P1 照它的形态）
 
@@ -33,9 +34,9 @@
 
 | 不做 | 为什么 |
 |------|--------|
-| 针对某个网站的抓取 / 下载器 | 获取方式取决于来源（商店购买、CD 抓轨、厂牌直供……），一律手动下载到本机。流水线从「文件已在本机」开始，来源地址不进仓库 |
-| Lidarr 这类 *arr 自动获取 | 它围绕 usenet / BT 索引器自动追更，和「手动获取」对不上，还要多养两个服务和一个库 |
-| 集群里放上传 / 整理服务（filebrowser 之类） | 违反 ADR 边界 1：k8s 对 106 永远没有写权 |
+| 针对某个网站的抓取 / 下载器 | ~~不做~~ → **已修订范围（2026-12-17）**：用户需在办公网拦截外另配集群内聊天/语音下载入口；新增自研 `music-bot`（`images/music-bot/`，Telegram Bot + LiteLLM ASR/语义解析 + `yt-dlp` 原生 M4A + `beets`），与本机 `sync-music.sh` 并行，不写具体来源域名或脆弱站外爬虫进 Git |
+| Lidarr 这类 *arr 自动获取 | 它围绕 usenet / BT 索引器自动追更，和「按需选歌/专辑」对不上，还要多养额外下载器与索引器 |
+| 通用文件管理器或动态 NFS provisioner | 仅对 `k8s-worker-106` 放开 `/storage/music` 静态 `rw` 给 `music-bot`（见 [ADR 2026-12-17 修订](../decisions/multimedia-repository-nfs-readonly.md)）；`Navidrome`/`Jellyfin`/`podcast` 仍保持 `readOnly: true`，不重装 `nfs-client`，SQLite 严禁上 NFS |
 | 本机读写挂载 106 的 NFS 来写 | 写路径只走 ssh；106 的 NFS 导出另有收窄计划（ROADMAP #28），不能当写入通道 |
 | 音乐改由 Jellyfin + Finamp 承担 | ADR 已定音乐走 Navidrome（元数据与 Subsonic 客户端生态更好） |
 
@@ -56,8 +57,8 @@
 ### P1 本机入库流水线
 
 照 [电子书同步](../guides/ebook-sync.md) 的形态：`scripts/sync-music.sh` 是唯一实现，先 `--check` 只看不传，再 `--push`。
-根 justfile 加配方 `just sync-music` 调它，流程写进 `docs/guides/music-ingest.md`（实施时新建），需要的话再加 skill 壳。 <!-- just-ok: P1 计划新增的配方 -->
-工具（`flac`、`ffmpeg`、beets）装在 M5 上，实施时决定是否纳入 `macbook/ansible`。
+`k8s/helm/justfile`（由根 `justfile` 经 `mod helm` 聚合）已加 `sync-music` / `yt-music-*` 配方，流程写进 [音乐入库指南](../guides/music-ingest.md)，并加了 `.claude/skills/music-ingest/SKILL.md` 技能壳（软链到 `.agents/skills/music-ingest`）。
+工具（`flac`、`ffmpeg`、`beets`、`yt-dlp`、`rsync`）已装在 M5 上并纳入 `macbook/ansible/playbooks/packages.yaml` 的 `workstation` 组。
 
 | 步 | 做什么 | 判据 / 坑 |
 |----|--------|-----------|
@@ -110,15 +111,15 @@ rsync -av --chmod=D755,F644 -e "ssh -i $HOME/.ssh/vgio" \
 - **在家不绕 Cloudflare**：要另做设计（Tailscale 或局域网直达 Gateway），不在本方案内。
 - **Finder 拖拽入库（D3）**：要在 106 开 SMB 共享，多一套凭据、多一个服务，默认不做。
 
-## 待定
+## 待定（已拍板部分）
 
-| # | 问题 | 影响 |
-|---|------|------|
-| D1 | 手机是 iOS 还是 Android | P3 选哪个客户端 |
-| D2 | 本机要不要留整库副本（多一份拷贝 vs 占本机盘） | 备份面；不留的话 beets 去重改成推送前查 Navidrome（`search3`） |
-| D3 | 要不要 Finder 拖拽入库 | 106 上要不要多一个 SMB 服务 |
+| # | 问题 | 结论 / 影响 |
+|---|------|-------------|
+| D1 | 手机是 iOS 还是 Android | **已定（2026-12-17）**：iOS（Amperfy）与 Android（Symfonium / subtracks）都要用；已开 `ND_AUTOTRANSCODEDOWNLOAD=true` |
+| D2 | 本机要不要留整库副本 | **已定（2026-12-17）**：不留音频副本，仅在本机保留 `beets-library.db` 作去重索引（并可调 Navidrome `search3`），推送复核通过后清理本地暂存 |
+| D3 | 要不要 Finder 拖拽入库 | 默认不做 |
+| Y1 | YouTube 搜索下载触发入口与格式 | **已定（2026-12-17）**：本机 AI 对话技能（Antigravity / Claude Code / Qwen）；列出候选确认后下载原生 M4A + 嵌入封面再入库 |
 
 ## 做完以后
 
-按 [RULES.md](../RULES.md)：流程写进 `docs/guides/music-ingest.md`；扫描配置、写路径、推送身份这些事实回写
-[storage.md](../reference/storage.md)；ROADMAP #30 关掉并记进 CHANGELOG；删掉本 plan 并更新 [plans 索引](README.md)。
+待 `git push` 同步 P0 改动并完成 P0 启动日志验收、推入真实专辑以及 P3 手机飞行模式播放验收后，按 [RULES.md](../RULES.md)：确认 `docs/guides/music-ingest.md` 与 [storage.md](../reference/storage.md) 无漂移，把 ROADMAP #30 关掉并记进 CHANGELOG，删掉本 plan 并更新 [plans 索引](README.md)。

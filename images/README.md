@@ -21,6 +21,11 @@ images/
 │   └── Dockerfile
 ├── excalidraw-room/
 │   └── Dockerfile
+├── music-bot/
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   ├── music_bot/
+│   └── tests/
 ├── openmaic/
 │   └── Dockerfile
 └── squoosh/
@@ -32,6 +37,7 @@ images/
 |------|-----------|----------|
 | `excalidraw` | 官方镜像 2026-05 后停更，运行层 brotli Critical 修不掉；只取其静态前端换进新 nginx 壳（同 squoosh） | `.github/workflows/excalidraw-image.yml` |
 | `excalidraw-room` | 官方镜像只发 amd64，oracle-k3s 是 arm64 | `.github/workflows/excalidraw-room-image.yml` |
+| `music-bot` | Telegram 自然语言/语音选歌下载 + `beets` 整理 + Navidrome 扫库；打包 `yt-dlp` + `ffmpeg` + `flac` + `nodejs` + `beets`，强制跑在 `homelab` `k8s-worker-106`（只出 `linux/amd64`） | `.github/workflows/music-bot-image.yml` |
 | `openmaic` | 上游 THU-MAIC/OpenMAIC 不发布镜像，`NEXT_PUBLIC_*` 又是构建期参数；按 commit 拉源码构建，运行层加 ffmpeg、删掉用不到的 npm。只出 amd64（只部署在 homelab） | `.github/workflows/openmaic-image.yml` |
 | `squoosh` | 上游 `dko0/squoosh` 2022-07 停更，入口是 EOL 的 Node 16 静态服务器且公网可达（15 条 Critical CVE）；只取其静态产物换进新 nginx 壳 | `.github/workflows/squoosh-image.yml` |
 

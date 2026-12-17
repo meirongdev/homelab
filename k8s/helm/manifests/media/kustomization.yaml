@@ -8,6 +8,7 @@ resources:
   - limits.yaml
   - jellyfin.yaml
   - navidrome.yaml
+  - music-bot.yaml
   - podcast.yaml
   # 网络策略：私网出口护栏（2026-11-10）
   - network-policy.yaml
