@@ -11,16 +11,9 @@
 #   只有 192.168.50.107 在 storage-106 的 /etc/exports 里拥有 /storage/music rw 权限；
 #   调度到控制面（走 pve NAT）只拿得到 ro，且 local-path PVC 不跟随节点漂移。
 #
-# ⚠️ 启用前手工 bootstrap（三步，未完成前保持 replicas: 0 避免 Pod 报错）：
-#   1. 在 Vault 写 secret/homelab/music-bot（否则 ESO 会报 SecretSyncedError）：
-#        export VAULT_ADDR=https://vault.meirong.dev && just vault login
-#        vault kv put secret/homelab/music-bot \
-#          telegram_bot_token=<BotFather_Token> \
-#          telegram_allowed_user_ids=<你的数字Telegram_ID> \
-#          litellm_api_key=""   # 可选；配好 LiteLLM 虚拟 key 后开启 Qwen3-ASR 语音与语义解析
-#   2. 触发 .github/workflows/music-bot-image.yml 构建并在 GitHub Packages 把
-#      meirongdev/music-bot 可见性设为 Public。
-#   3. 取 workflow 产出的 sha-* tag digest 钉进 image 字段，把下方 replicas 从 0 改为 1。
+# ✅ Bootstrap 已完成（2026-12-17）：Vault secret/homelab/music-bot 已就绪，ghcr 包已 Public，
+#    image 已钉 sha-* digest，replicas=1 运行在 k8s-worker-106。
+#    后续升级镜像：改 images/music-bot/ 推 main → 等 music-bot-image workflow 产新 digest → 更新下方 image。
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -76,8 +69,7 @@ metadata:
   namespace: media
   labels: { app: music-bot }
 spec:
-  # 初始保持 0：待完成上方三步 bootstrap（Vault secret + ghcr Public + 钉 digest）后再改 1。
-  replicas: 0
+  replicas: 1
   # 单副本 getUpdates 消费 + RWO PVC + SQLite WAL 写入锁：必须 Recreate，禁止滚动双跑。
   strategy:
     type: Recreate
@@ -102,8 +94,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: music-bot
-          # Bootstrap 阶段先占非 :latest tag（Kyverno disallow-latest-tag）；首次 CI 构建后请钉 @sha256:... digest。
-          image: ghcr.io/meirongdev/music-bot:0.1.0
+          image: ghcr.io/meirongdev/music-bot:sha-617138d6bb72be1f7e7e993b7a3109197c7aa46d@sha256:715a747fe867c7f555a2cd5dc0adf211efbc9c86f510d40240bceb64c34b496c
           env:
             - name: HOME
               value: /tmp/music-bot/home
