@@ -24,6 +24,7 @@ promtool 版本：钉在现网 Prometheus 的版本（`prometheus_build_info`）
 import copy
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,23 @@ import yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEST_DIR = os.path.join(ROOT, "scripts", "alert-rule-tests")
 PROMTOOL_IMAGE = "prom/prometheus:v3.13.0"
+
+
+class SeriesLoader(yaml.SafeLoader):
+    """测试文件专用的 loader：整数只认十进制。
+
+    ☠️ promtool 的序列记法 `0x200`（0 重复 200 次）在 PyYAML 的 YAML 1.1 里是**十六进制整数 512**，
+    本脚本读进来再写回去，promtool 就只拿到一个值为 512 的样本：测试照样能过，测的却不是写的那条序列
+    （2026-12-17 一个停更告警的用例因此失败才发现，此前 eso / tetragon 的测试里已有同样的写法）。
+    """
+
+
+SeriesLoader.yaml_implicit_resolvers = {
+    first: [(tag, rx) for tag, rx in resolvers if tag != "tag:yaml.org,2002:int"]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+SeriesLoader.add_implicit_resolver(
+    "tag:yaml.org,2002:int", re.compile(r"^[-+]?(?:0|[1-9][0-9]*)$"), list("-+0123456789"))
 
 
 def runner():
@@ -72,7 +90,7 @@ def main():
     try:
         for path in tests:
             name = os.path.basename(path)[: -len(".test.yaml")]
-            spec = yaml.safe_load(open(path, encoding="utf-8"))
+            spec = yaml.load(open(path, encoding="utf-8"), Loader=SeriesLoader)
             src = spec.pop("source", None)
             if not src:
                 print(f"❌ {name}: 测试文件缺少顶层 `source:`")
