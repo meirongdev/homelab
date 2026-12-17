@@ -1,0 +1,42 @@
+---
+# 宿主层安全监控的固定版本与默认监视清单。由 tasks/main.yaml、tasks/audit-shipper.yaml 用 include_vars 读入。
+
+# Trivy：与集群里 Trivy Operator 的 trivy 同版本（k8s/helm/values/trivy-operator.yaml 的 trivy.image.tag），
+# 一起升。校验和取自该版本 release 的 trivy_<版本>_checksums.txt。
+host_trivy_version: "0.72.0"
+host_trivy_assets:
+  x86_64:
+    file: trivy_0.72.0_Linux-64bit.tar.gz
+    sha256: bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea
+  aarch64:
+    file: trivy_0.72.0_Linux-ARM64.tar.gz
+    sha256: 2ca2c023109c2db6b2b77366b6717291452d4531167377d95c79547f0c8e3467
+
+# OTel collector（只装在两台 PVE 上）：与 homelab DaemonSet 同发行版同版本
+# （k8s/helm/values/opentelemetry-collector.yaml 的 image.tag），一起升。
+# 校验和取自 release 的 opentelemetry-collector-releases_otelcol-k8s_checksums.txt。
+host_otelcol_version: "0.156.0"
+host_otelcol_sha256: 2e6fb53af441062ca788785d8bdfd827fbb75d4405d3906eecac449e24475a80
+
+# auditd 只记这些路径的写入（-p wa，目录递归）。key 是 Loki 里按类查询和告警的依据：
+#   identity / sudoers / sshd / ssh-keys 这四类有告警（loki-rules.yaml 的 HostAuditSensitiveFileChanged），
+#   其余只记录，事后追查用。
+# 不存在的路径会被 tasks 跳过（auditctl 遇到不存在的路径直接报错）。
+host_audit_watches:
+  - {path: /etc/passwd, key: identity}
+  - {path: /etc/shadow, key: identity}
+  - {path: /etc/group, key: identity}
+  - {path: /etc/gshadow, key: identity}
+  - {path: /etc/security/opasswd, key: identity}
+  - {path: /etc/sudoers, key: sudoers}
+  - {path: /etc/sudoers.d, key: sudoers}
+  - {path: /etc/ssh/sshd_config, key: sshd}
+  - {path: /etc/ssh/sshd_config.d, key: sshd}
+  - {path: /root/.ssh, key: ssh-keys}
+  - {path: /home/ubuntu/.ssh, key: ssh-keys}
+  - {path: /etc/pam.d, key: pam}
+  - {path: /etc/crontab, key: cron}
+  - {path: /etc/cron.d, key: cron}
+  - {path: /var/spool/cron, key: cron}
+  - {path: /etc/systemd/system, key: systemd-units}
+  - {path: /etc/audit, key: audit-config}

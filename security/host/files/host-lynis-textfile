@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""宿主加固基线（Lynis）→ node_exporter textfile 指标（host_lynis.prom）。
+
+由 ansible 管理（security/host/tasks/main.yaml），别在节点上手改。host-lynis-textfile.timer 每周一次。
+告警在 k8s/helm/manifests/monitoring/alerts/host-security-alerts.yaml。
+
+Lynis 不是 CIS 基准，它给的是一个加固指数和一串 warning / suggestion，适合拿来盯「有没有变差」：
+告警只看指数相对上周掉了多少，不看绝对值（每台机器都有因角色而合理的存量项）。
+明细在 /var/lib/host-security/lynis-report.dat（0600），在宿主上看：
+`sudo grep -E '^(warning|suggestion)\\[\\]=' /var/lib/host-security/lynis-report.dat`。
+⚠️ 失败时沿用上次成功的数值、只把 success 置 0，理由同 host-trivy-textfile。
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+TEXTFILE_DIR = "/var/lib/node_exporter/textfile"
+STATE_DIR = "/var/lib/host-security"
+PROM_FILE = os.path.join(TEXTFILE_DIR, "host_lynis.prom")
+REPORT_FILE = os.path.join(STATE_DIR, "lynis-report.dat")
+LOG_FILE = os.path.join(STATE_DIR, "lynis.log")
+LAST_GOOD_FILE = os.path.join(STATE_DIR, "lynis-last-good.json")
+COLLECTOR = "lynis"
+INTERVAL_SECONDS = 7 * 86400
+
+
+def atomic_write(path, text, mode=0o644):
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".%s." % os.path.basename(path), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def audit():
+    # --cronjob：不交互、不上色、不暂停。报告和日志都放 STATE_DIR，不碰 /var/log/lynis*
+    subprocess.run(
+        ["lynis", "audit", "system", "--cronjob", "--report-file", REPORT_FILE, "--log-file", LOG_FILE],
+        check=True, timeout=1800, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+    for path in (REPORT_FILE, LOG_FILE):
+        os.chmod(path, 0o600)
+    index, warnings, suggestions = None, 0, 0
+    with open(REPORT_FILE) as fh:
+        for line in fh:
+            if line.startswith("hardening_index="):
+                index = int(line.split("=", 1)[1].strip())
+            elif line.startswith("warning[]="):
+                warnings += 1
+            elif line.startswith("suggestion[]="):
+                suggestions += 1
+    if index is None:
+        raise ValueError("no hardening_index in %s" % REPORT_FILE)
+    return {"index": index, "warnings": warnings, "suggestions": suggestions}
+
+
+def main():
+    now = int(time.time())
+    ok = 1
+    try:
+        data = audit()
+        atomic_write(LAST_GOOD_FILE, json.dumps(data, sort_keys=True), mode=0o600)
+    except Exception as exc:  # noqa: BLE001 —— 任何失败都要落成 success=0
+        ok = 0
+        print("host-lynis-textfile: %s" % exc, file=sys.stderr)
+        try:
+            with open(LAST_GOOD_FILE) as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            data = None
+
+    lines = []
+
+    def metric(name, help_text, value, labels=""):
+        lines.extend([
+            "# HELP %s %s" % (name, help_text),
+            "# TYPE %s gauge" % name,
+            "%s%s %s" % (name, labels, value),
+        ])
+
+    if data is not None:
+        metric("host_lynis_hardening_index", "Lynis 加固指数（0–100）", data["index"])
+        metric("host_lynis_warnings", "Lynis warning 条数", data["warnings"])
+        metric("host_lynis_suggestions", "Lynis suggestion 条数", data["suggestions"])
+    collector = '{collector="%s"}' % COLLECTOR
+    metric("host_security_collector_success", "该采集器上次是否完整跑通", ok, collector)
+    metric("host_security_collector_last_run_timestamp_seconds", "该采集器上次运行的时间", now, collector)
+    metric("host_security_collector_interval_seconds", "该采集器的运行间隔", INTERVAL_SECONDS, collector)
+
+    atomic_write(PROM_FILE, "\n".join(lines) + "\n")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

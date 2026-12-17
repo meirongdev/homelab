@@ -1,0 +1,26 @@
+---
+# homelab 两个 k8s 节点（k8s-node、k8s-worker-106）的宿主层安全监控：补丁状态 / Lynis 两个 textfile
+# 采集器 + auditd。审计日志由集群里的 OTel DaemonSet 读（k8s/helm/values/opentelemetry-collector.yaml
+# 的 filelog/host-audit），这里不装转发进程。共用任务在 security/host/，取舍见 docs/decisions/host-security-monitoring.md。
+#
+# 用法（k8s/ansible/ 下）：just host-security       （根目录：just ansible host-security）
+#
+# 补丁方式是 auto：unattended-upgrades 每天自动装安全更新，所以安全更新待装超过 2 天就说明自动补丁坏了。
+# 内核更新要重启才生效，重启走 just os-patch 的维护窗口。
+- name: Host security monitoring on the homelab k8s nodes
+  hosts: k8s_cluster
+  serial: 1
+  become: true
+  vars:
+    host_security_dir: "{{ playbook_dir }}/../../../security/host"
+    host_security_cluster: homelab
+    host_patch_mode: auto
+    host_patch_security_sla_days: 2
+    # Trivy 0.72 处理 Ubuntu 26.04 的包列表内存失控（见 security/host/files/host-trivy-textfile 文件头），
+    # 暂不跑；这几台的补丁靠 unattended-upgrades + host-apt-textfile 的待装期限告警
+    host_trivy_enabled: false
+    host_audit_extra_watches:
+      - {path: /etc/rancher/k3s, key: k3s-config}
+  tasks:
+    - name: Collectors and auditd
+      ansible.builtin.include_tasks: "{{ host_security_dir }}/tasks/main.yaml"

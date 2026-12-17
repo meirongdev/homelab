@@ -1,0 +1,211 @@
+# promtool 单元测试：k8s/helm/manifests/monitoring/alerts/host-security-alerts.yaml
+# 跑法：`uv run --with pyyaml python scripts/test-alert-rules.py`（source 是本仓库加的键，见该脚本文件头）。
+#
+# 2026-12-17 随规则一起加入。覆盖的是「写错了也看不出来」的那几处：
+#   · since=0（没有待装）时不报：time() - 0 恒大于任何期限，漏了 `> 0` 那半就是全舰队常响；
+#   · 期限按每台机器自己导出的 host_patch_sla_seconds 判：同样待装 3 天，auto 的报、manual 的不报；
+#   · CRITICAL 漏洞要持续 26h 才报（自动补丁的宿主一天内清零就不该响）；
+#   · 采集器：没部署 / 缺一个 / 一个都没有 / 停更，各自能报出来，且只看 homelab 与 oracle-k3s。
+# promtool 里 time() 从 0 起算，所以下面的「首次看见的时间」写成小的秒数。
+# ☠️ 输入序列的 interval 必须 ≤ 5m（PromQL lookback 5 分钟），理由见 eso-alerts.test.yaml 文件头。
+source: k8s/helm/manifests/monitoring/alerts/host-security-alerts.yaml
+rule_files:
+- host-security-alerts.rules.yaml
+evaluation_interval: 1m
+tests:
+- name: security updates pending 3 days -> auto host fires, manual host does not, none-pending host does not
+  interval: 5m
+  input_series:
+  # auto：期限 2 天，t=1h 开始待装
+  - series: host_apt_security_upgrades_pending_since_timestamp_seconds{cluster="homelab",instance="192.168.50.107:9100"}
+    values: 3600x1000
+  - series: host_patch_sla_seconds{cluster="homelab",instance="192.168.50.107:9100"}
+    values: 172800x1000
+  # manual：期限 14 天，同样 t=1h 开始待装
+  - series: host_apt_security_upgrades_pending_since_timestamp_seconds{cluster="homelab",instance="192.168.50.4:9100"}
+    values: 3600x1000
+  - series: host_patch_sla_seconds{cluster="homelab",instance="192.168.50.4:9100"}
+    values: 1209600x1000
+  # 没有待装（since=0）
+  - series: host_apt_security_upgrades_pending_since_timestamp_seconds{cluster="oracle-k3s",instance="10.0.0.26:9100"}
+    values: 0x1000
+  - series: host_patch_sla_seconds{cluster="oracle-k3s",instance="10.0.0.26:9100"}
+    values: 172800x1000
+  alert_rule_test:
+  - eval_time: 1d
+    alertname: HostSecurityUpdatesOverdue
+    exp_alerts: []
+  - eval_time: 3d
+    alertname: HostSecurityUpdatesOverdue
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: host
+        cluster: homelab
+        instance: 192.168.50.107:9100
+
+- name: patch window and reboot thresholds ignore hosts with nothing pending
+  interval: 5m
+  input_series:
+  - series: host_apt_upgrades_pending_since_timestamp_seconds{cluster="homelab",instance="192.168.50.4:9100"}
+    values: 600x11000
+  - series: host_apt_upgrades_pending_since_timestamp_seconds{cluster="homelab",instance="10.10.10.10:9100"}
+    values: 0x11000
+  - series: host_reboot_required{cluster="homelab",instance="10.10.10.10:9100"}
+    values: 1x11000
+  - series: host_reboot_required_since_timestamp_seconds{cluster="homelab",instance="10.10.10.10:9100"}
+    values: 600x11000
+  # 重启标记清掉了，但 since 还留着旧值（采集器下一轮才写 0）：只要 required=0 就不报
+  - series: host_reboot_required{cluster="homelab",instance="192.168.50.107:9100"}
+    values: 0x11000
+  - series: host_reboot_required_since_timestamp_seconds{cluster="homelab",instance="192.168.50.107:9100"}
+    values: 600x11000
+  alert_rule_test:
+  - eval_time: 34d
+    alertname: HostPatchWindowOverdue
+    exp_alerts: []
+  - eval_time: 36d
+    alertname: HostPatchWindowOverdue
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: host
+        cluster: homelab
+        instance: 192.168.50.4:9100
+  - eval_time: 29d
+    alertname: HostRebootPendingTooLong
+    exp_alerts: []
+  - eval_time: 31d
+    alertname: HostRebootPendingTooLong
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: host
+        cluster: homelab
+        instance: 10.10.10.10:9100
+
+- name: fixable CRITICAL must persist 26h; a host patched within a day stays quiet
+  interval: 5m
+  input_series:
+  # 一直没修
+  - series: host_trivy_vulnerabilities{cluster="homelab",instance="192.168.50.4:9100",cve_severity="CRITICAL",fixable="true"}
+    values: 2x400
+  # 当天修掉（20h 后清零）
+  - series: host_trivy_vulnerabilities{cluster="homelab",instance="10.10.10.10:9100",cve_severity="CRITICAL",fixable="true"}
+    values: 1x240 0x160
+  # 没有修复版本的不算
+  - series: host_trivy_vulnerabilities{cluster="oracle-k3s",instance="10.0.0.26:9100",cve_severity="CRITICAL",fixable="false"}
+    values: 5x400
+  alert_rule_test:
+  - eval_time: 25h
+    alertname: HostFixableCriticalVulnerability
+    exp_alerts: []
+  - eval_time: 27h
+    alertname: HostFixableCriticalVulnerability
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: host
+        cluster: homelab
+        instance: 192.168.50.4:9100
+        cve_severity: CRITICAL
+        fixable: "true"
+
+- name: collectors -> missing, incomplete, none at all, and out-of-scope hosts ignored
+  interval: 5m
+  input_series:
+  # 没部署：有 node_exporter，没有 expected
+  - series: node_uname_info{cluster="homelab",instance="192.168.50.106:9100",nodename="storage"}
+    values: 1x40
+  # 部署了、三个都在（PVE 有 trivy）
+  - series: node_uname_info{cluster="homelab",instance="192.168.50.4:9100",nodename="pve"}
+    values: 1x40
+  - series: host_security_collectors_expected{cluster="homelab",instance="192.168.50.4:9100"}
+    values: 3x40
+  - series: host_security_collector_last_run_timestamp_seconds{cluster="homelab",instance="192.168.50.4:9100",collector="apt"}
+    values: 1x40
+  - series: host_security_collector_last_run_timestamp_seconds{cluster="homelab",instance="192.168.50.4:9100",collector="trivy"}
+    values: 1x40
+  - series: host_security_collector_last_run_timestamp_seconds{cluster="homelab",instance="192.168.50.4:9100",collector="lynis"}
+    values: 1x40
+  # 部署了、应有两个（k8s 节点不跑 trivy）只剩一个
+  - series: node_uname_info{cluster="homelab",instance="10.10.10.10:9100",nodename="k8s-node"}
+    values: 1x40
+  - series: host_security_collectors_expected{cluster="homelab",instance="10.10.10.10:9100"}
+    values: 2x40
+  - series: host_security_collector_last_run_timestamp_seconds{cluster="homelab",instance="10.10.10.10:9100",collector="apt"}
+    values: 1x40
+  # 部署了、一个都没有
+  - series: node_uname_info{cluster="oracle-k3s",instance="10.0.0.26:9100",nodename="node0"}
+    values: 1x40
+  - series: host_security_collectors_expected{cluster="oracle-k3s",instance="10.0.0.26:9100"}
+    values: 2x40
+  # 不在范围内的机器（DGX / Mac）
+  - series: node_uname_info{cluster="dgx-spark",instance="100.97.87.120:9100",nodename="dgx-spark-1"}
+    values: 1x40
+  alert_rule_test:
+  - eval_time: 3h
+    alertname: HostSecurityCollectorMissing
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: host
+        cluster: homelab
+        instance: 192.168.50.106:9100
+  - eval_time: 3h
+    alertname: HostSecurityCollectorIncomplete
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: host
+        cluster: homelab
+        instance: 10.10.10.10:9100
+    - exp_labels:
+        severity: warning
+        component: host
+        cluster: oracle-k3s
+        instance: 10.0.0.26:9100
+
+- name: collector stale after 1.5 intervals + 2h, per collector
+  interval: 5m
+  input_series:
+  # 每小时一次的 apt：t=0 之后就再没跑过
+  - series: host_security_collector_last_run_timestamp_seconds{cluster="homelab",instance="10.10.10.10:9100",collector="apt"}
+    values: 0x200
+  - series: host_security_collector_interval_seconds{cluster="homelab",instance="10.10.10.10:9100",collector="apt"}
+    values: 3600x200
+  # 每天一次的 trivy：同样 t=0 之后没跑，但 1.5 天 + 2h 之内不算停更
+  - series: host_security_collector_last_run_timestamp_seconds{cluster="homelab",instance="192.168.50.4:9100",collector="trivy"}
+    values: 0x200
+  - series: host_security_collector_interval_seconds{cluster="homelab",instance="192.168.50.4:9100",collector="trivy"}
+    values: 86400x200
+  alert_rule_test:
+  - eval_time: 3h
+    alertname: HostSecurityCollectorStale
+    exp_alerts: []
+  - eval_time: 4h
+    alertname: HostSecurityCollectorStale
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: host
+        cluster: homelab
+        instance: 10.10.10.10:9100
+        collector: apt
+
+- name: hardening index drop of 5 within 8 days fires, small drift does not
+  interval: 5m
+  input_series:
+  - series: host_lynis_hardening_index{cluster="homelab",instance="192.168.50.4:9100"}
+    values: 70x288 64x288
+  - series: host_lynis_hardening_index{cluster="homelab",instance="10.10.10.10:9100"}
+    values: 70x288 67x288
+  alert_rule_test:
+  - eval_time: 1d12h
+    alertname: HostHardeningRegressed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: host
+        cluster: homelab
+        instance: 192.168.50.4:9100

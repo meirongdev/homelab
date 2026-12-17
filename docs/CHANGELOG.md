@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -250,6 +250,8 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-16 | **Studio 的 Qwen4 开 DFlash2**（用户要求）：草稿 `RadixArk/Qwen4-35B-A3B-Dflash2`（4-bit 加载）。单请求解码默认采样代码 139→189、中文 139→152 tok/s，贪婪 228 / 166；开思考与图片经网关正常。multica「Homelab 排障」的说明不再自称 27B ([macbook](../macbook/ansible/README.md)) |
 | 2026-12-16 | **Studio 的 Qwen3.8-27B 权重删除**（用户要求）：`~/.omlx/retired-20261216/`（19G）、`model_settings.json` 里的条目与 HF 缓存残留一并删掉，Studio 只剩 Qwen4。README 里 27B 的 DFlash 重建步骤压成通用经验 ([macbook](../macbook/ansible/README.md)) |
 | 2026-12-16 | **网关删掉兼容别名 `studio/qwen3.8-27b`**（用户要求，不等两周）：12-07 后无调用。12 把 key 的白名单与 `aliases` 同步拿掉（经 `/key/update`，回读改道判据仍是 10 行）；过期的 `ext-mint` 改不了、`ext-team-1` 账户层没动。外部用户指南同步 ([网关](reference/litellm-gateway.md#别名)) |
+| 2026-12-17 | **宿主层安全监控**：五台 Linux 宿主装上补丁状态与 Lynis 采集器（两台 PVE 另有 Trivy 扫包库）和只记关键文件写入的 auditd，审计日志进 Loki 留 90 天；13 条告警含采集器自身的缺失、失败、停更（[ADR](decisions/host-security-monitoring.md) · [现状](reference/host-security-monitoring.md)） |
+| 2026-12-17 | **告警单测里的 `0x200` 不再被读成 512**：promtool 的序列记法在 PyYAML 里是十六进制整数，`test-alert-rules.py` 读进再写回时整条序列塌成一个样本，测试照过、测的却不是写的那条。改用只认十进制整数的 loader，现有 43 组用例在正确的序列上仍全部通过 |
 
 ### 审计与清理（历史）
 

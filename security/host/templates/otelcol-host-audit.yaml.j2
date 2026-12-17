@@ -1,0 +1,78 @@
+# 由 ansible 管理（security/host/tasks/audit-shipper.yaml），别在节点上手改。
+# 不在 k8s 里的宿主（两台 PVE）把 auditd 日志送进 Loki。k8s 节点不用这个：集群里的 OTel DaemonSet
+# 直接读 /var/log/audit（k8s/helm/values/opentelemetry-collector.yaml 与 oracle 的 otel-collector-config.yaml，
+# filelog/host-audit 三处同一段，改一处要同步另外两处）。
+#
+# 发行版用 otelcol-k8s（与 homelab DaemonSet 同一发行版同一版本）：组件面比 contrib 小，常驻内存也小，
+# 而 pve 是全舰队内存最紧的机器。
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol-host-audit
+    create_directory: true
+
+receivers:
+  # 每行一条 auditd 记录，原样送、查询时用 `|=` / `| logfmt`。
+  # · include 带上轮转出的 audit.log.N：auditd 轮转是改名，只盯 audit.log 会丢改名前没读完的尾巴。
+  # · start_at: end：首次启动不回灌已有文件；之后靠 checkpoint 续读，重启不丢不重。
+  # · 记录时间取事件自己的 msg=audit(<epoch>.<ms>:<序号>)，跨 Tailscale 断线后补发的事件时间才对。
+  filelog/host-audit:
+    include: [/var/log/audit/audit.log*]
+    start_at: end
+    include_file_name: false
+    storage: file_storage
+    operators:
+      - type: regex_parser
+        regex: 'msg=audit\((?P<ts>\d+\.\d+):'
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: epoch
+          layout: s.ms
+      - type: remove
+        field: attributes.ts
+
+processors:
+  memory_limiter:
+    check_interval: 5s
+    limit_mib: 80
+    spike_limit_mib: 20
+  resource:
+    attributes:
+      - key: service.name
+        value: host-audit
+        action: upsert
+      # service.instance.id 是 Loki 默认就建索引的标签，告警按它分主机；host.name 是 semconv 的正名
+      - key: service.instance.id
+        value: {{ host_audit_instance }}
+        action: upsert
+      - key: host.name
+        value: {{ host_audit_instance }}
+        action: upsert
+      - key: cluster
+        value: {{ host_security_cluster }}
+        action: upsert
+  batch:
+    send_batch_size: 1000
+    timeout: 10s
+
+exporters:
+  # Loki 原生 OTLP 端点（oracle 的 loki-gateway NodePort 31080，经 Tailscale）。
+  # 持久化发送队列：链路断了先落盘，恢复后续传。
+  otlphttp/loki:
+    endpoint: http://100.107.166.37:31080/otlp
+    tls:
+      insecure: true
+    sending_queue:
+      storage: file_storage
+
+service:
+  extensions: [file_storage]
+  telemetry:
+    logs:
+      level: warn
+    metrics:
+      level: none
+  pipelines:
+    logs:
+      receivers: [filelog/host-audit]
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlphttp/loki]

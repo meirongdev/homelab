@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""宿主 OS 包的已知 CVE（trivy rootfs）→ node_exporter textfile 指标（host_trivy.prom）。
+
+由 ansible 管理（security/host/tasks/main.yaml），别在节点上手改。host-trivy-textfile.timer 每天一次。
+告警在 k8s/helm/manifests/monitoring/alerts/host-security-alerts.yaml。
+
+只扫一个现拷的「包库 rootfs」：发行版标识文件 + dpkg 的 status，别的什么都不给 Trivy 看。
+  · 直接扫 / 会遍历整个文件系统（`--pkg-types os` 也一样，2026-12-17 在 worker 上实测匿名内存 > 2GB）：
+    k8s 节点有容器快照，106 上还挂着 10T 的 /storage。
+  · 只认发行版的包：Proxmox 自己的包（proxmox-kernel、pve-*、qemu-server 等）不在 Debian 的漏洞数据里
+    （按 Debian 源码包重编的 proxmox-grub 除外），PVE 的内核修复由 host-apt-textfile 的「维护窗口超期」兜。
+  · 只在两台 PVE（Debian 13）上启用：Trivy 0.72 处理 Ubuntu 26.04 的包列表时内存失控（单机 > 2GB，
+    交给集群里的 trivy server 则把它拖到存活探针超时重启），三台 Ubuntu 节点暂不跑，
+    见 docs/decisions/host-security-monitoring.md。
+
+完整报告留在 /var/lib/host-security/trivy-rootfs.json（0600）：指标只放计数，CVE 明细在宿主上用
+`sudo jq` 看，不进 Prometheus。
+⚠️ 扫描失败时沿用上次成功的计数、只把 success 置 0：要是把计数一起丢掉，漏洞类告警会因为序列消失
+   而静默，外观和「已清零」一样（Trivy Operator 吃过这个亏，见 docs/reference/trivy-cve-ops.md）。
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime
+
+TRIVY = "/usr/local/bin/trivy"
+CACHE_DIR = "/var/cache/trivy"
+TEXTFILE_DIR = "/var/lib/node_exporter/textfile"
+STATE_DIR = "/var/lib/host-security"
+PROM_FILE = os.path.join(TEXTFILE_DIR, "host_trivy.prom")
+REPORT_FILE = os.path.join(STATE_DIR, "trivy-rootfs.json")
+LAST_GOOD_FILE = os.path.join(STATE_DIR, "trivy-last-good.json")
+PKGDB_ROOT = os.path.join(STATE_DIR, "trivy-pkgdb")
+# Trivy 认发行版靠这几个文件（Debian 看 debian_version，Ubuntu 看 lsb-release），认包靠 dpkg status
+PKGDB_FILES = ["/etc/os-release", "/usr/lib/os-release", "/etc/lsb-release", "/etc/debian_version",
+               "/var/lib/dpkg/status"]
+COLLECTOR = "trivy"
+INTERVAL_SECONDS = 86400
+SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
+# 关掉 Trivy 自己的联网项：版本更新检查与匿名遥测。漏洞库照常下载（默认 mirror.gcr.io，失败回落 ghcr.io）
+COMMON_FLAGS = ["--cache-dir", CACHE_DIR, "--skip-version-check", "--disable-telemetry", "--quiet"]
+
+
+def atomic_write(path, text, mode=0o644):
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".%s." % os.path.basename(path), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def parse_time(value):
+    # Trivy 写的是 RFC 3339，纳秒精度、可能带 Z；秒以下不要，去掉后 fromisoformat 在任何 3.x 上都认
+    value = re.sub(r"\.\d+", "", value).replace("Z", "+00:00")
+    return int(datetime.fromisoformat(value).timestamp())
+
+
+def build_pkgdb():
+    shutil.rmtree(PKGDB_ROOT, ignore_errors=True)
+    for src in PKGDB_FILES:
+        if os.path.exists(src):
+            dst = PKGDB_ROOT + src
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, dst)  # 跟随软链（/etc/os-release 通常指向 /usr/lib/os-release）
+
+
+def scan():
+    started = time.time()
+    build_pkgdb()
+    try:
+        subprocess.run(
+            [TRIVY, "rootfs", *COMMON_FLAGS, "--pkg-types", "os", "--scanners", "vuln",
+             "--format", "json", "--output", REPORT_FILE, "--timeout", "30m", PKGDB_ROOT],
+            check=True, timeout=3600, stdout=subprocess.DEVNULL,
+        )
+    finally:
+        shutil.rmtree(PKGDB_ROOT, ignore_errors=True)
+    os.chmod(REPORT_FILE, 0o600)
+    with open(REPORT_FILE) as fh:
+        report = json.load(fh)
+
+    counts = {(s, f): 0 for s in SEVERITIES for f in ("true", "false")}
+    seen = set()
+    for result in report.get("Results") or []:
+        for v in result.get("Vulnerabilities") or []:
+            key = (v.get("VulnerabilityID"), v.get("PkgName"))
+            if key in seen:
+                continue
+            seen.add(key)
+            sev = v.get("Severity", "UNKNOWN")
+            sev = sev if sev in SEVERITIES else "UNKNOWN"
+            fixable = "true" if v.get("FixedVersion") else "false"
+            counts[(sev, fixable)] += 1
+
+    os_meta = (report.get("Metadata") or {}).get("OS") or {}
+    if not os_meta.get("Family") or os_meta.get("Family") == "none":
+        # 没认出发行版时 Trivy 照样 exit 0、报 0 个漏洞，外观和「干净」一样
+        raise ValueError("trivy did not detect the OS from %s" % PKGDB_FILES)
+    version = json.loads(subprocess.run(
+        [TRIVY, "version", "--format", "json", "--cache-dir", CACHE_DIR],
+        capture_output=True, text=True, timeout=60, check=True,
+    ).stdout)
+    db_updated = (version.get("VulnerabilityDB") or {}).get("UpdatedAt")
+    return {
+        "counts": {"%s|%s" % k: n for k, n in counts.items()},
+        "os_family": os_meta.get("Family", ""),
+        "os_name": os_meta.get("Name", ""),
+        "eosl": 1 if os_meta.get("EOSL") else 0,
+        "db_updated": parse_time(db_updated) if db_updated else 0,
+        "duration": round(time.time() - started, 1),
+        "trivy_version": version.get("Version", ""),
+    }
+
+
+def main():
+    now = int(time.time())
+    ok = 1
+    try:
+        data = scan()
+        atomic_write(LAST_GOOD_FILE, json.dumps(data, sort_keys=True), mode=0o600)
+    except Exception as exc:  # noqa: BLE001 —— 任何失败都要落成 success=0
+        ok = 0
+        print("host-trivy-textfile: %s" % exc, file=sys.stderr)
+        try:
+            with open(LAST_GOOD_FILE) as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            data = None
+
+    lines = []
+
+    def header(name, help_text):
+        lines.extend(["# HELP %s %s" % (name, help_text), "# TYPE %s gauge" % name])
+
+    if data is not None:
+        # 标签叫 cve_severity 不叫 severity：告警规则自己的 severity 标签会把同名的序列标签盖掉
+        header("host_trivy_vulnerabilities", "宿主 OS 包的已知漏洞数（按 CVE×包 去重）；fixable=有修复版本")
+        for key, n in sorted(data["counts"].items()):
+            sev, fixable = key.split("|")
+            lines.append('host_trivy_vulnerabilities{cve_severity="%s",fixable="%s"} %d' % (sev, fixable, n))
+        header("host_trivy_os_info", "Trivy 识别出的发行版")
+        lines.append('host_trivy_os_info{family="%s",name="%s"} 1' % (data["os_family"], data["os_name"]))
+        header("host_trivy_os_eosl", "发行版是否已停止安全支持（1 = 已 EOL）")
+        lines.append("host_trivy_os_eosl %d" % data["eosl"])
+        header("host_trivy_db_updated_timestamp_seconds", "所用漏洞库的发布时间")
+        lines.append("host_trivy_db_updated_timestamp_seconds %d" % data["db_updated"])
+        header("host_trivy_scan_duration_seconds", "上次成功扫描的耗时")
+        lines.append("host_trivy_scan_duration_seconds %s" % data["duration"])
+
+    collector = '{collector="%s"}' % COLLECTOR
+    header("host_security_collector_success", "该采集器上次是否完整跑通")
+    lines.append("host_security_collector_success%s %d" % (collector, ok))
+    header("host_security_collector_last_run_timestamp_seconds", "该采集器上次运行的时间")
+    lines.append("host_security_collector_last_run_timestamp_seconds%s %d" % (collector, now))
+    header("host_security_collector_interval_seconds", "该采集器的运行间隔")
+    lines.append("host_security_collector_interval_seconds%s %d" % (collector, INTERVAL_SECONDS))
+
+    atomic_write(PROM_FILE, "\n".join(lines) + "\n")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

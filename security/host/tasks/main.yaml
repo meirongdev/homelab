@@ -1,0 +1,444 @@
+---
+# 宿主层安全监控：五台 Linux 宿主共用（两台 PVE、k8s-node、k8s-worker-106、oracle 的 node0）。
+# 由三棵 ansible 树的 host-security.yaml 剧本 include（proxmox/ansible、k8s/ansible、cloud/oracle/ansible），
+# 各自传进集群名、补丁方式和资源上限。取舍见 docs/decisions/host-security-monitoring.md，
+# 现状与指标见 docs/reference/host-security-monitoring.md。
+#
+# 装的东西：
+#   · node_exporter textfile 采集器：补丁状态（每小时）、加固基线（Lynis，每周），以及只在两台 PVE 上的
+#     OS 包 CVE（trivy rootfs，每天；Ubuntu 26.04 上 Trivy 0.72 内存失控，理由见 host-trivy-textfile 文件头）
+#   · auditd：只记关键文件的写入与内核模块装卸，外加每 30 分钟一条心跳；日志由 OTel 送进 Loki
+#     （k8s 节点走集群里的 DaemonSet，PVE 走 audit-shipper.yaml 装的宿主进程）
+#
+# 调用方必须传：
+#   host_security_dir             本目录的绝对路径（模板和脚本从这里取）
+#   host_security_cluster         homelab / oracle-k3s
+#   host_patch_mode               auto（unattended-upgrades）/ manual（维护窗口）
+#   host_patch_security_sla_days  安全更新允许待装几天
+#   host_trivy_enabled            要不要跑 trivy 采集器（false 时会把装过的拆掉）
+#   host_trivy_memory_max         trivy 扫描的 cgroup 内存上限（host_trivy_enabled 时）
+# 可选：host_audit_extra_watches（追加的 auditd 监视路径）
+
+- name: Required variables are set
+  ansible.builtin.assert:
+    that:
+      - host_security_dir is defined
+      - host_security_cluster in ['homelab', 'oracle-k3s']
+      - host_patch_mode in ['auto', 'manual']
+      - host_patch_security_sla_days | float > 0
+      - host_trivy_enabled is boolean
+      - not host_trivy_enabled or host_trivy_memory_max is defined
+
+- name: Collectors on this host
+  ansible.builtin.set_fact:
+    host_security_collectors: "{{ ['apt', 'lynis'] + (['trivy'] if host_trivy_enabled else []) }}"
+
+- name: Pinned versions and the default watch list
+  ansible.builtin.include_vars:
+    file: "{{ host_security_dir }}/vars.yaml"
+
+- name: Packages (auditd, Lynis, python3-apt)
+  ansible.builtin.apt:
+    name: [auditd, lynis, python3-apt]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: State directory (reports with CVE / finding details stay root-only)
+  ansible.builtin.file:
+    path: /var/lib/host-security
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# 已存在时不改它的属主和权限：PVE 上是 root:node_exporter，k8s 节点上由 setup-tailscale 建
+- name: node_exporter textfile directory exists
+  ansible.builtin.file:
+    path: /var/lib/node_exporter/textfile
+    state: directory
+
+# ── Trivy（固定版本 + 校验和，与集群里 Trivy Operator 的 trivy 同版本）────────────────
+- name: Trivy
+  when: host_trivy_enabled
+  block:
+    - name: Trivy release for this architecture
+      ansible.builtin.set_fact:
+        host_trivy_asset: "{{ host_trivy_assets[ansible_facts.architecture] }}"
+
+    - name: Download Trivy
+      ansible.builtin.get_url:
+        url: "https://github.com/aquasecurity/trivy/releases/download/v{{ host_trivy_version }}/{{ host_trivy_asset.file }}"
+        dest: "/var/cache/{{ host_trivy_asset.file }}"
+        checksum: "sha256:{{ host_trivy_asset.sha256 }}"
+        mode: "0644"
+
+    - name: Versioned Trivy directory
+      ansible.builtin.file:
+        path: "/usr/local/lib/trivy/{{ host_trivy_version }}"
+        state: directory
+        mode: "0755"
+
+    - name: Extract Trivy
+      ansible.builtin.unarchive:
+        src: "/var/cache/{{ host_trivy_asset.file }}"
+        dest: "/usr/local/lib/trivy/{{ host_trivy_version }}"
+        remote_src: true
+        include: [trivy]
+        creates: "/usr/local/lib/trivy/{{ host_trivy_version }}/trivy"
+
+    - name: /usr/local/bin/trivy points at the pinned version
+      ansible.builtin.file:
+        src: "/usr/local/lib/trivy/{{ host_trivy_version }}/trivy"
+        dest: /usr/local/bin/trivy
+        state: link
+
+    # 漏洞库是 GB 级的，每天更新一次
+    - name: Trivy cache directory
+      ansible.builtin.file:
+        path: /var/cache/trivy
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+# 不跑 trivy 的宿主：把装过的拆干净（含 GB 级的漏洞库），免得留下一个没人看的 timer
+- name: Remove Trivy where it is disabled
+  when: not host_trivy_enabled
+  block:
+    - name: Stop the trivy timer
+      ansible.builtin.systemd:
+        name: host-trivy-textfile.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Remove trivy files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/host-trivy-textfile.timer
+        - /etc/systemd/system/host-trivy-textfile.service
+        - /usr/local/sbin/host-trivy-textfile
+        - /usr/local/bin/trivy
+        - /usr/local/lib/trivy
+        - /var/cache/trivy
+        - /var/lib/node_exporter/textfile/host_trivy.prom
+        - /var/lib/host-security/trivy-rootfs.json
+        - /var/lib/host-security/trivy-last-good.json
+      register: host_trivy_removed
+
+    - name: Forget the removed units
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: host_trivy_removed is changed
+
+# ── Lynis：不做联网的版本检查 ───────────────────────────────────────────────────
+- name: Lynis local profile
+  ansible.builtin.copy:
+    dest: /etc/lynis/custom.prf
+    mode: "0644"
+    content: |
+      # 由 ansible 管理（security/host/tasks/main.yaml）
+      # 不做「Lynis 有没有新版本」的 DNS 查询：版本由发行版的包管
+      skip-upgrade-test=yes
+
+# ── 采集器 ───────────────────────────────────────────────────────────────────
+- name: Install collectors
+  ansible.builtin.copy:
+    src: "{{ host_security_dir }}/files/host-{{ item }}-textfile"
+    dest: "/usr/local/sbin/host-{{ item }}-textfile"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ host_security_collectors }}"
+  register: host_security_installed
+
+- name: Collector services
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}.service"
+    mode: "0644"
+    content: |
+      # 由 ansible 管理（security/host/tasks/main.yaml）
+      [Unit]
+      Description={{ item.description }}
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart={{ item.exec }}
+      # 热笔记本约束：后台低优先级，CPU 封顶，扫描再慢也不抢业务
+      Nice=19
+      IOSchedulingClass=idle
+      CPUQuota={{ item.cpu_quota }}
+      MemoryMax={{ item.memory_max }}
+      TimeoutStartSec={{ item.timeout }}
+  loop:
+    - name: host-apt-textfile
+      collector: apt
+      description: Write apt patch status as node_exporter textfile metrics
+      exec: >-
+        /usr/local/sbin/host-apt-textfile --patch-mode {{ host_patch_mode }}
+        --security-sla-days {{ host_patch_security_sla_days }}
+      cpu_quota: 50%
+      memory_max: 256M
+      timeout: 10min
+    - name: host-trivy-textfile
+      collector: trivy
+      description: Scan OS packages with trivy rootfs and write textfile metrics
+      exec: /usr/local/sbin/host-trivy-textfile
+      cpu_quota: 50%
+      memory_max: "{{ host_trivy_memory_max | default('512M') }}"
+      timeout: 1h
+    - name: host-lynis-textfile
+      collector: lynis
+      description: Run a Lynis audit and write textfile metrics
+      exec: /usr/local/sbin/host-lynis-textfile
+      cpu_quota: 50%
+      memory_max: 256M
+      timeout: 40min
+  when: item.collector in host_security_collectors
+  loop_control:
+    label: "{{ item.name }}"
+
+# 时间都用 UTC 写死、避开夜备（restic 在北京时间 02:00–03:30 = 18:00–19:30 UTC）
+- name: Collector timers
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}.timer"
+    mode: "0644"
+    content: |
+      # 由 ansible 管理（security/host/tasks/main.yaml）
+      [Unit]
+      Description={{ item.description }}
+
+      [Timer]
+      {{ item.schedule }}
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+  loop:
+    - name: host-apt-textfile
+      collector: apt
+      description: Refresh apt patch status hourly
+      schedule: |-
+        OnBootSec=3min
+        OnUnitActiveSec=1h
+    - name: host-trivy-textfile
+      collector: trivy
+      description: Scan OS packages for CVEs daily
+      schedule: |-
+        OnCalendar=*-*-* 05:00:00 UTC
+        RandomizedDelaySec=1h
+    - name: host-lynis-textfile
+      collector: lynis
+      description: Run a Lynis audit weekly
+      schedule: |-
+        OnCalendar=Wed *-*-* 06:30:00 UTC
+        RandomizedDelaySec=1h
+  when: item.collector in host_security_collectors
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Enable collector timers
+  ansible.builtin.systemd:
+    name: "host-{{ item }}-textfile.timer"
+    daemon_reload: true
+    enabled: true
+    state: started
+  loop: "{{ host_security_collectors }}"
+  loop_control:
+    label: host-{{ item }}-textfile.timer
+
+# 采集器自己不知道还有别的采集器，「这台机器应该有几个」由这里写，告警拿它对账
+# （HostSecurityCollectorMissing / Incomplete）。
+- name: Expected collector count
+  ansible.builtin.copy:
+    dest: /var/lib/node_exporter/textfile/host_security_expected.prom
+    mode: "0644"
+    content: |
+      # HELP host_security_collectors_expected 本机应有的宿主安全采集器个数（ansible 写入）
+      # TYPE host_security_collectors_expected gauge
+      host_security_collectors_expected {{ host_security_collectors | length }}
+
+# ── auditd ───────────────────────────────────────────────────────────────────
+- name: Watch list filtered to paths that exist on this host
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  loop: "{{ host_audit_watches + (host_audit_extra_watches | default([])) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: host_audit_watch_stat
+
+- name: Collect present watches
+  ansible.builtin.set_fact:
+    host_audit_watches_present: >-
+      {{ host_audit_watch_stat.results | selectattr('stat.exists') | map(attribute='item') | list }}
+
+# 文件名必须排在发行版自带的 audit.rules 之后：augenrules 按文件名自然排序拼接，后写的设置生效，
+# 而 audit.rules 里写着 --backlog_wait_time 60000。叫 99-*.rules 会排在它前面（数字 < 字母），
+# fail-open 的设置被盖掉（2026-12-17 首次部署时下面的断言抓到过）。
+- name: auditd rules
+  ansible.builtin.template:
+    src: "{{ host_security_dir }}/templates/zz-homelab.rules.j2"
+    dest: /etc/audit/rules.d/zz-homelab.rules
+    owner: root
+    group: root
+    mode: "0640"
+  register: host_audit_rules_file
+
+# 日志组给 adm：PVE 上的转发进程以 adm 组读日志（k8s 节点的 DaemonSet 以 root 读，不受影响）。
+# 0640 / 0750 也是 CIS 对审计日志的要求。其余 auditd.conf 保持发行版默认：磁盘满时 SUSPEND（停记，不停机）。
+- name: auditd log group
+  ansible.builtin.lineinfile:
+    path: /etc/audit/auditd.conf
+    regexp: '^\s*log_group\s*='
+    line: log_group = adm
+  register: host_auditd_conf
+
+- name: auditd is running
+  ansible.builtin.systemd:
+    name: auditd
+    enabled: true
+    state: started
+
+# 不用 handler：本文件被 include 进三棵树的剧本，handler 得在每个剧本里各写一份。
+# auditd 的 unit 拒绝手动 stop/restart（RefuseManualStop），改配置发 HUP 让它重读。
+- name: Reload auditd after a config change
+  ansible.builtin.command: systemctl kill --signal=HUP auditd
+  when: host_auditd_conf is changed
+
+- name: Load audit rules
+  ansible.builtin.command: augenrules --load
+  when: host_audit_rules_file is changed
+
+- name: Audit log directory and file readable by adm
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    group: adm
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /var/log/audit, mode: "0750"}
+    - {path: /var/log/audit/audit.log, mode: "0640"}
+
+- name: Loaded audit rules
+  ansible.builtin.command: auditctl -l
+  register: host_audit_loaded
+  changed_when: false
+
+- name: Every watch made it into the kernel
+  ansible.builtin.assert:
+    that: host_audit_loaded.stdout_lines | select('search', '-k ' ~ item.key ~ '$') | list | length > 0
+    fail_msg: "auditctl -l 里没有 -k {{ item.key }}（{{ item.path }}）：规则没加载，看 augenrules --check / journalctl -u auditd"
+    quiet: true
+  loop: "{{ host_audit_watches_present }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Kernel audit status
+  ansible.builtin.command: auditctl -s
+  register: host_audit_status
+  changed_when: false
+
+# fail-open 的两个开关要真在内核里生效（发行版自带的 audit.rules 写的是等 60 秒）
+- name: Audit backlog never blocks processes, failures only printk
+  ansible.builtin.assert:
+    that:
+      - host_audit_status.stdout is search('(?m)^backlog_wait_time 0$')
+      - host_audit_status.stdout is search('(?m)^failure 1$')
+    fail_msg: "auditctl -s：{{ host_audit_status.stdout_lines }}"
+
+# 心跳：Loki 的 HostAuditLogMissing 只认这条记录（systemd 的 SERVICE_START 在 Ubuntu 26.04 上一条都没有，
+# 监视的文件又可能几周不被写），2 小时没有心跳 = 整条日志链断了某一段。
+- name: Audit heartbeat units
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/host-audit-heartbeat.{{ item.ext }}"
+    mode: "0644"
+    content: "{{ item.content }}"
+  loop:
+    - ext: service
+      content: |
+        # 由 ansible 管理（security/host/tasks/main.yaml）
+        [Unit]
+        Description=Write a heartbeat record into the audit log
+        After=auditd.service
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/sbin/auditctl -m host-audit-heartbeat
+    - ext: timer
+      content: |
+        # 由 ansible 管理（security/host/tasks/main.yaml）
+        [Unit]
+        Description=Audit heartbeat every 30 minutes
+
+        [Timer]
+        OnBootSec=2min
+        OnUnitActiveSec=30min
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "host-audit-heartbeat.{{ item.ext }}"
+
+- name: Enable the audit heartbeat
+  ansible.builtin.systemd:
+    name: host-audit-heartbeat.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Write a heartbeat now
+  ansible.builtin.systemd:
+    name: host-audit-heartbeat.service
+    state: started
+  changed_when: false
+
+- name: The heartbeat reached audit.log
+  ansible.builtin.command: grep -c 'text=host-audit-heartbeat' /var/log/audit/audit.log
+  register: host_audit_heartbeat
+  changed_when: false
+  retries: 5
+  delay: 2
+  until: host_audit_heartbeat.rc == 0
+
+# ── 现在就跑一次，并读回结果核对（exit 0 不代表产出对了）────────────────────────
+# apt 每次都跑（几秒）；Lynis（十分钟以上）和 trivy 只在脚本换了、或还没有一次成功的结果时跑，
+# 免得为了改一条 auditd 规则重跑剧本也要等十几分钟。
+- name: Current collector results
+  ansible.builtin.command: cat /var/lib/node_exporter/textfile/host_{{ item }}.prom
+  loop: "{{ host_security_collectors }}"
+  register: host_security_prom_before
+  changed_when: false
+  failed_when: false
+
+- name: Run collectors once
+  ansible.builtin.systemd:
+    name: "host-{{ item.item }}-textfile.service"
+    state: started
+  loop: "{{ host_security_prom_before.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: >-
+    item.item == 'apt'
+    or (host_security_installed.results | selectattr('item', 'equalto', item.item) | first) is changed
+    or ('host_security_collector_success{collector="' ~ item.item ~ '"} 1') not in item.stdout
+  async: 3600
+  poll: 15
+
+- name: Read back the metrics
+  ansible.builtin.command: cat /var/lib/node_exporter/textfile/host_{{ item }}.prom
+  loop: "{{ host_security_collectors }}"
+  register: host_security_prom
+  changed_when: false
+
+- name: Every collector reports success
+  ansible.builtin.assert:
+    that: >-
+      ('host_security_collector_success{collector="' ~ item.item ~ '"} 1') in item.stdout
+    fail_msg: "{{ item.item }} 采集器失败：journalctl -u host-{{ item.item }}-textfile.service -n 30"
+  loop: "{{ host_security_prom.results }}"
+  loop_control:
+    label: "{{ item.item }}"

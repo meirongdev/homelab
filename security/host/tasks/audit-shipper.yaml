@@ -1,0 +1,117 @@
+---
+# 不在 k8s 里的宿主（两台 PVE）：装一个 OTel collector 把 /var/log/audit 送进 Loki。
+# k8s 节点不 include 本文件，它们的审计日志由集群里的 OTel DaemonSet 读。
+# 先跑 tasks/main.yaml（它装 auditd、读入 vars.yaml、把日志组改成 adm）。
+#
+# 调用方必须传：host_security_dir、host_security_cluster、host_audit_instance（Loki 里的 service_instance_id）
+
+- name: Collector user (reads audit logs through the adm group, nothing else)
+  ansible.builtin.user:
+    name: otelcol-host-audit
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    groups: [adm]
+    append: true
+
+- name: Download otelcol-k8s
+  ansible.builtin.get_url:
+    url: "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{{ host_otelcol_version }}/otelcol-k8s_{{ host_otelcol_version }}_linux_amd64.tar.gz"
+    dest: "/var/cache/otelcol-k8s_{{ host_otelcol_version }}_linux_amd64.tar.gz"
+    checksum: "sha256:{{ host_otelcol_sha256 }}"
+    mode: "0644"
+
+- name: Versioned otelcol-k8s directory
+  ansible.builtin.file:
+    path: "/usr/local/lib/otelcol-k8s/{{ host_otelcol_version }}"
+    state: directory
+    mode: "0755"
+
+- name: Extract otelcol-k8s
+  ansible.builtin.unarchive:
+    src: "/var/cache/otelcol-k8s_{{ host_otelcol_version }}_linux_amd64.tar.gz"
+    dest: "/usr/local/lib/otelcol-k8s/{{ host_otelcol_version }}"
+    remote_src: true
+    include: [otelcol-k8s]
+    creates: "/usr/local/lib/otelcol-k8s/{{ host_otelcol_version }}/otelcol-k8s"
+
+- name: /usr/local/bin/otelcol-k8s points at the pinned version
+  ansible.builtin.file:
+    src: "/usr/local/lib/otelcol-k8s/{{ host_otelcol_version }}/otelcol-k8s"
+    dest: /usr/local/bin/otelcol-k8s
+    state: link
+  register: host_otelcol_binary
+
+- name: Config and checkpoint directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: otelcol-host-audit
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/otelcol-host-audit, owner: root, mode: "0750"}
+    - {path: /var/lib/otelcol-host-audit, owner: otelcol-host-audit, mode: "0700"}
+
+- name: Collector config
+  ansible.builtin.template:
+    src: "{{ host_security_dir }}/templates/otelcol-host-audit.yaml.j2"
+    dest: /etc/otelcol-host-audit/config.yaml
+    owner: root
+    group: otelcol-host-audit
+    mode: "0640"
+  register: host_otelcol_config
+
+- name: Config is valid for this collector build
+  ansible.builtin.command: /usr/local/bin/otelcol-k8s validate --config=/etc/otelcol-host-audit/config.yaml
+  changed_when: false
+
+- name: Collector service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/otelcol-host-audit.service
+    mode: "0644"
+    content: |
+      # 由 ansible 管理（security/host/tasks/audit-shipper.yaml）
+      [Unit]
+      Description=Ship auditd logs to Loki (OTel collector)
+      After=network-online.target auditd.service
+      Wants=network-online.target
+
+      [Service]
+      User=otelcol-host-audit
+      Group=otelcol-host-audit
+      SupplementaryGroups=adm
+      ExecStart=/usr/local/bin/otelcol-k8s --config=/etc/otelcol-host-audit/config.yaml
+      Restart=always
+      RestartSec=10
+      # pve 是全舰队内存最紧的机器：硬上限 + Go 软上限，宁可丢日志也不挤 VM
+      Environment=GOMEMLIMIT=96MiB
+      MemoryMax=128M
+      CPUQuota=20%
+      Nice=10
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      ReadWritePaths=/var/lib/otelcol-host-audit
+
+      [Install]
+      WantedBy=multi-user.target
+  register: host_otelcol_unit
+
+- name: Collector is running (restarted when binary, config or unit changed)
+  ansible.builtin.systemd:
+    name: otelcol-host-audit
+    daemon_reload: true
+    enabled: true
+    state: >-
+      {{ 'restarted' if (host_otelcol_binary is changed or host_otelcol_config is changed or host_otelcol_unit is changed)
+         else 'started' }}
+
+- name: Collector stays up
+  ansible.builtin.command: systemctl is-active otelcol-host-audit
+  register: host_otelcol_active
+  retries: 3
+  delay: 10
+  until: host_otelcol_active.stdout == 'active'
+  changed_when: false

@@ -1,0 +1,30 @@
+---
+# 两台 PVE 宿主的宿主层安全监控：补丁状态 / OS 包 CVE / Lynis 三个 textfile 采集器 + auditd，
+# 外加把审计日志送进 Loki 的 OTel collector（k8s 节点不需要这一步，它们由集群里的 DaemonSet 读）。
+# 共用任务在 security/host/，取舍见 docs/decisions/host-security-monitoring.md。
+#
+# 用法（proxmox/ansible/ 下）：just host-security       （根目录：just proxmox-ansible host-security）
+#
+# 补丁方式是 manual：宿主没有 unattended-upgrades，补丁走 just install-updates 的维护窗口
+# （重启 pve = homelab 控制面停机），所以安全更新的待装期限放宽到 14 天，超过就告警。
+- name: Host security monitoring on the PVE hosts
+  hosts: proxmox
+  serial: 1
+  become: true
+  vars:
+    host_security_dir: "{{ playbook_dir }}/../../../security/host"
+    host_security_cluster: homelab
+    host_patch_mode: manual
+    host_patch_security_sla_days: 14
+    host_trivy_enabled: true
+    # 只扫包库时实测峰值约 220MB（2026-12-17，Debian 13 的 dpkg status）；pve 可用内存常年只有几百 MB，
+    # 超了只杀 trivy 自己
+    host_trivy_memory_max: 512M
+  tasks:
+    - name: Collectors and auditd
+      ansible.builtin.include_tasks: "{{ host_security_dir }}/tasks/main.yaml"
+
+    - name: Ship audit logs to Loki
+      ansible.builtin.include_tasks: "{{ host_security_dir }}/tasks/audit-shipper.yaml"
+      vars:
+        host_audit_instance: "{{ ansible_facts.hostname }}"

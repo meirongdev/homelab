@@ -52,6 +52,11 @@ os-release-upgrade host mode="check":
     ansible-playbook playbooks/os-release-upgrade.yaml --limit "{{ host }}" -e "os_upgrade_apply=$apply"
     if [ "$apply" = true ] && [ "{{ host }}" = k8s-node ]; then just verify-node; fi
 
+# 两台节点的宿主层安全监控（幂等，一次一台）：补丁状态 / Lynis 两个 textfile 采集器 + auditd。
+# 审计日志由集群里的 OTel DaemonSet 送 Loki。limit 可填单台节点名。见 docs/reference/host-security-monitoring.md
+host-security limit="k8s_cluster":
+    ansible-playbook playbooks/host-security.yaml --limit "{{ limit }}"
+
 # 节点重启 / 重建 / 改了 apiserver 文件之后的巡检（只读）：匿名 401、认证 / 审计 / 加密文件与仓库一致、
 # 改了没重启的提示、Secret 静态加密、审计日志在写。oracle 的同一组检查在 just oracle verify-node 里。
 verify-node:

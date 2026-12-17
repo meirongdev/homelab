@@ -30,11 +30,14 @@ loki:
       - selector: '{service_name=~"hubble-flows|hubble-verdicts"}'
         priority: 1
         period: 720h
-      # apiserver 审计日志留 30 天（2026-12-08）：事后追查「谁什么时候提的权、读了哪个 Secret」，一周不够。
-      # 降噪后两集群合计约 27MB / 天原始量（实测重放，见 k8s/ansible/files/apiserver/audit-policy.yaml 的 4a–4c）。
-      - selector: '{service_name="kube-apiserver-audit"}'
+      # 审计类日志留 90 天（2026-12-17 从 30 天拉长，对齐 CIS Controls 8.10 的下限）：apiserver 审计与宿主 auditd。
+      # 事后追查「谁什么时候提的权、读了哪个 Secret、改了哪台机器的 sshd」，攻击被发现时往往已过去几周。
+      # apiserver 降噪后两集群合计约 27MB / 天原始量（实测重放，见 k8s/ansible/files/apiserver/audit-policy.yaml
+      # 的 4a–4c）；宿主 auditd 只记关键文件写入与登录，量级小得多（security/host/templates/zz-homelab.rules.j2）。
+      # Loki 卷与节点盘都还有大量余量（2026-12-17 核）：90 天按压缩后估算增加不到 1GB。
+      - selector: '{service_name=~"kube-apiserver-audit|host-audit"}'
         priority: 1
-        period: 720h
+        period: 2160h
     otlp_config:
       resource_attributes:
         attributes_config:

@@ -29,6 +29,11 @@ os-patch mode="check":
       -e "os_patch_apply=$apply" -e "os_patch_reboot=$reboot"
     if [ "$apply" = true ] && [ "$reboot" = true ]; then bash ../../../scripts/verify-oracle-node.sh; fi
 
+# 节点的宿主层安全监控（幂等）：补丁状态 / Lynis 两个 textfile 采集器 + auditd。
+# 审计日志由集群里的 OTel DaemonSet 送 Loki。见 docs/reference/host-security-monitoring.md
+host-security:
+    ansible-playbook playbooks/host-security.yaml --private-key ~/.ssh/vgio
+
 # 从 Ubuntu 24.04 原地升到 26.04。mode：check（默认，只预检）· apply（要求 terraform 里已有 pre-2604-* 启动卷备份，
 # 先 cd ../terraform && just apply；升级 → 重启 → 验收 → verify-oracle-node.sh）。☠️ oracle 整个停几十分钟
 os-release-upgrade mode="check":

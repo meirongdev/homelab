@@ -1,0 +1,26 @@
+## 由 ansible 管理（security/host/tasks/main.yaml），别在节点上手改。
+## 审计日志 /var/log/audit/audit.log → OTel → Loki 的 {service_name="host-audit"}（留 90 天），
+## 告警在 cloud/oracle/manifests/monitoring/loki-rules.yaml 的 host-audit 组。
+##
+## fail-open（热笔记本约束）：
+##   -f 1                     审计子系统出错只 printk，不 panic
+##   --backlog_wait_time 0    积压满了直接丢事件，不让产生事件的进程等（发行版默认等 60 秒）
+## 刻意不加 -e 2（锁定规则）：锁定后改规则要重启，与「安全组件不阻断运维」冲突。
+##
+## 只记「写」（-p wa），不记读：sshd / PAM / systemd 起 User= 单元都会读 /etc/shadow，记读就是满屏噪声。
+## 刻意没有 execve 规则：命令行里的密钥会跟着进 Loki（同 Tetragon 的 argv 问题）。人在宿主上做了什么，
+## 看 PAM 自带的 USER_LOGIN / USER_START 和 sudo 的 USER_CMD 事件，这些不用规则也会记。
+## 不存在的路径不写进来（auditctl 遇到不存在的路径会报错），清单由 tasks 里的 stat 过滤。
+-b 8192
+-f 1
+--backlog_wait_time 0
+
+{% for w in host_audit_watches_present %}
+-w {{ w.path }} -p wa -k {{ w.key }}
+{% endfor %}
+
+## 内核模块装卸。开机和 Cilium 起来时会有一批，只记录、不告警（host-audit 组没有这条的告警）
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k kernel-modules
+{% if ansible_facts.architecture == "x86_64" %}
+-a always,exit -F arch=b32 -S init_module,finit_module,delete_module -k kernel-modules
+{% endif %}

@@ -40,6 +40,7 @@
 | 28 | **收窄 106 的 `/storage` NFS 导出**（2026-12-04 发现） | `/storage` 对 `192.168.50.0/24` 读写导出且 `no_root_squash`，局域网任何一台机器的 root 都能改写或删除 pve 的 vzdump 备份和媒体（restic 仓库是独立数据集，碰不到；sanoid 快照兜底，见 [security.md](reference/security.md) 第 11 条）。唯一消费方是 pve 的 `backups`。路由器会把经它转发的局域网连接源地址改成 `.1`，12-04 手工补的规则重启即失效，所以导出不能只认 pve 的 `.4`。候选：客户端收到 `.4` + `.1`，不用重挂；规则在时只有 pve 能挂，路由器重启后退回到「经路由器的设备都能挂」，worker VM（`.107`）始终挡在外面。根治要让 pve 和 106 接同一台交换机，不经路由器 |
 | 29 | **K3s 身份与权限**（2026-12-07 设计） | 设计时人员访问只有一张多处共用、不可吊销的 `system:masters` 证书，无人类 RBAC 身份、无 apiserver 审计、Secret 未静态加密。目标：人走 ZITADEL OIDC + 显式 `--as` 提权，agent 用 ZITADEL 服务用户只读，审计进 Loki 告警，VAP 守护 RBAC。已做：P0 前四项、平台组件的 Secret 权限收窄、人员 RBAC 与 VAP（Warn）、两集群 apiserver 接 OIDC + 审计日志 + Secret 静态加密、agent 各自的只读身份、default SA 不再挂 token（12-08）。剩：main 禁 force push、审计告警观察一周调噪声、M5 改用 kubelogin 后去掉 admin 证书、agent 改走 GitHub App + PR 并确认 agent 主机上不留人员凭据（[方案](plans/2026-12-07-k8s-identity-and-access.md)） |
 | 30 | **音乐入库与离线播放**（2026-12-17 设计，🚧 部分实施） | 本机 P1（`scripts/sync-music.sh` + `music-ingest` 技能）、`106:/storage/music` 仅 `.107` 可写导出、P0（Navidrome 扫描/转码）与集群内 Telegram `music-bot`（`images/music-bot/` + `media/music-bot.yaml`，默认 `replicas: 0`）已完成并本地验证；剩写 Vault、push 构建镜像设 Public 后开 `replicas: 1` 及 P3 手机飞行模式验收（[方案](plans/2026-12-17-music-ingest-and-offline-playback.md)） |
+| 31 | **宿主层安全监控补全**（2026-12-17） | 两件都在等外部条件：① 三台 Ubuntu 26.04 宿主的 OS 包 CVE 扫描，等 Trivy 修好该版本上的内存问题后打开 `host_trivy_enabled`，先在一台上单独量；② CIS 基线工具 USG，需要 Ubuntu Pro 订阅并确认 26.04 的基准已发布，之前由 Lynis 覆盖（[ADR](decisions/host-security-monitoring.md)） |
 
 ### 已知问题（不阻塞，无人认领）
 
@@ -122,6 +123,7 @@
 | [自研应用不打 chart](decisions/no-helm-chart-for-in-house-apps.md) | ADR 文末四条，满足任一 | 未满足 | ✅ 结论有效 |
 | [ArgoCD project 按集群拆](decisions/argocd-project-per-cluster.md) | 要消费 orphanedResources 告警，或第三个集群入编 | 未满足 | ✅ 结论有效 |
 | [跨集群高可用默认不做](decisions/multicloud-service-ha.md) | ADR 文末三条，满足其一 | 未满足 | ✅ 结论有效 |
+| [宿主层不上 Wazuh / 宿主 Tetragon](decisions/host-security-monitoring.md) | ADR 文末重评条件 | 未满足 | ✅ 结论有效 |
 
 ---
 

@@ -24,6 +24,11 @@ install-updates mode="check":
       just --justfile ../../k8s/ansible/justfile verify-node
     fi
 
+# 两台宿主的宿主层安全监控（幂等，一次一台）：补丁状态 / OS 包 CVE / Lynis 三个 textfile 采集器 + auditd，
+# 外加把审计日志送进 Loki 的 OTel collector。limit 可填 pve-1 / storage。见 docs/reference/host-security-monitoring.md
+host-security limit="proxmox":
+    ansible-playbook playbooks/host-security.yaml --limit "{{ limit }}"
+
 # 下载 Ubuntu 26.04 cloud image 到 pve-1（重建 k8s-node VM 时用；106 的镜像由 proxmox/terraform-storage 管）
 download-cloud-image:
     ansible-playbook playbooks/download-cloud-image.yaml

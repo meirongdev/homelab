@@ -414,3 +414,71 @@ data:
                 是你自己排障时提权读的就忽略。不是 → 这个 ZITADEL 账号的会话可能被盗：在 ZITADEL 里停用该用户（`oidc:` 后面是 sub），
                 再查它提权后还做了什么：
                   {service_name="kube-apiserver-audit", cluster="{{ $labels.cluster }}"} |= "{{ $labels.user }}" |= "impersonatedUser"
+  host-audit.yaml: |
+    groups:
+      - name: host-audit
+        interval: 1m
+        rules:
+          # 宿主 auditd 日志（2026-12-17）：五台 Linux 宿主，规则在 security/host/templates/zz-homelab.rules.j2，
+          # 采集见 k8s/helm/values/opentelemetry-collector.yaml 的 filelog/host-audit。按 service_instance_id 分主机：
+          #   k8s 节点是节点名（k8s-node / k8s-worker-106 / node0），两台 PVE 是主机名（pve / storage）。
+          # 宿主层的另一半（补丁 / CVE / 加固）在 Prometheus：k8s/helm/manifests/monitoring/alerts/host-security-alerts.yaml。
+          #
+          # 管道断了（auditd 停了、collector 没挂上 /var/log/audit、PVE 上的转发进程挂了）时下面那条会静默不响。
+          # 心跳是 host-audit-heartbeat.timer 每 30 分钟 `auditctl -m host-audit-heartbeat` 写的一条 type=USER 记录
+          # （别指望 systemd 的 SERVICE_START：Ubuntu 26.04 上一条都没有，2026-12-17 实测）。只认心跳不认任意记录：
+          # 证明的是「auditd 在收、文件在写、有人在读、Loki 在存」整条链。主机逐台写死（absent 不会替没出现过的主机报）。
+          - alert: HostAuditLogMissing
+            expr: |
+              absent_over_time({service_name="host-audit", service_instance_id="pve"} |= "text=host-audit-heartbeat" [2h])
+              or
+              absent_over_time({service_name="host-audit", service_instance_id="storage"} |= "text=host-audit-heartbeat" [2h])
+              or
+              absent_over_time({service_name="host-audit", service_instance_id="k8s-node"} |= "text=host-audit-heartbeat" [2h])
+              or
+              absent_over_time({service_name="host-audit", service_instance_id="k8s-worker-106"} |= "text=host-audit-heartbeat" [2h])
+              or
+              absent_over_time({service_name="host-audit", service_instance_id="node0"} |= "text=host-audit-heartbeat" [2h])
+            for: 10m
+            labels:
+              severity: warning
+              component: audit
+            annotations:
+              summary: "{{ $labels.service_instance_id }} 的宿主审计心跳 2 小时没有进 Loki，宿主审计告警对它失明"
+              description: |
+                逐段查：
+                  1. auditd 在写吗：ssh 到该主机，`sudo grep -c host-audit-heartbeat /var/log/audit/audit.log`、`sudo auditctl -s`、
+                     `systemctl list-timers host-audit-heartbeat.timer`
+                     （没在写 → `systemctl status auditd`；规则丢了 → 重跑对应的 host-security 剧本）
+                  2. 谁在读：k8s 节点是该节点上的 otel-collector pod（日志里搜 host-audit）；
+                     PVE 是宿主上的 `systemctl status otelcol-host-audit`、`journalctl -u otelcol-host-audit -n 30`
+                  3. homelab 与 PVE 的日志要过 Tailscale 到 oracle 的 Loki（NodePort 31080），跟别的日志一起断的话先查链路
+
+          # 关键文件被写：账号 / 口令（identity）、sudo 规则（sudoers）、sshd 配置（sshd）、SSH 公钥（ssh-keys）。
+          # 每次写入是一条 SYSCALL 记录（后面跟着 PATH / CWD / PROCTITLE，不重复计数）。
+          # 合法来源都会响一次，这是有意的：ansible 剧本、发行版升级（exe 是 dpkg / apt）、节点重启后 cloud-init 重写
+          # sshd_config.d 与 authorized_keys。auditd 4 的 ENRICHED 格式在记录末尾带解析好的 AUID（登录时的用户名），
+          # 拿来判断是谁：unset 表示不是从登录会话来的（服务、cron、cloud-init）。
+          - alert: HostAuditSensitiveFileChanged
+            expr: |
+              sum by (cluster, service_instance_id, key, exe, who) (
+                count_over_time(
+                  {service_name="host-audit"}
+                  |= "type=SYSCALL"
+                  |~ "key=\"(identity|sudoers|sshd|ssh-keys)\""
+                  | regexp `exe="(?P<exe>[^"]*)".*key="(?P<key>[^"]*)"`
+                  | regexp `AUID="(?P<who>[^"]*)"`
+                  [5m]
+                )
+              ) > 0
+            labels:
+              severity: warning
+              component: audit
+            annotations:
+              summary: "{{ $labels.service_instance_id }} 上的 {{ $labels.key }} 文件被 {{ $labels.exe }} 改了（登录用户：{{ $labels.who }}）"
+              description: |
+                是 ansible / 升级 / 重启后的 cloud-init → 忽略。都不是 → 看同一事件的完整记录（同一个 msg=audit(...) 序号的
+                PATH 行里有被改的文件名）：
+                  {service_name="host-audit", service_instance_id="{{ $labels.service_instance_id }}"} |= "key=\"{{ $labels.key }}\""
+                再看这个登录用户同一时段还做了什么：
+                  {service_name="host-audit", service_instance_id="{{ $labels.service_instance_id }}"} |~ "type=(USER_LOGIN|USER_CMD|USER_START)"

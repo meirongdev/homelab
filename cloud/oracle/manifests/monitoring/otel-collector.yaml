@@ -170,6 +170,10 @@ spec:
             - name: apiserver-audit
               mountPath: /var/log/kubernetes/audit
               readOnly: true
+            # 宿主 auditd 日志（filelog/host-audit，见 otel-collector-config.yaml）
+            - name: host-audit
+              mountPath: /var/log/audit
+              readOnly: true
           env:
             - name: K8S_NODE_NAME
               valueFrom:
@@ -208,6 +212,11 @@ spec:
         - name: apiserver-audit
           hostPath:
             path: /var/log/kubernetes/audit
+            type: DirectoryOrCreate
+        # 宿主 auditd 日志（2026-12-17，ansible 的 host-security 剧本装的，见 security/host/）
+        - name: host-audit
+          hostPath:
+            path: /var/log/audit
             type: DirectoryOrCreate
       tolerations:
         - operator: Exists

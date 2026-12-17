@@ -1,6 +1,6 @@
 # K3s 集群安全架构 (Security Architecture)
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-17
 > Status: 生效事实
 > Scope: 双集群（homelab + oracle-k3s）的纵深防御模型，本文是 source of truth。
 > 部署/验证/回滚步骤见 [../runbooks/security-hardening.md](../runbooks/security-hardening.md)；
@@ -33,7 +33,7 @@
 | 5 | 准入：策略即代码 | Kyverno（2 Audit + 2 Enforce，§5）| ✅ 生产 | `values/kyverno.yaml`, `manifests/kyverno-policies/` | homelab（oracle 无引擎，§11） |
 | 6 | 供应链/CVE | Trivy Operator（运行中镜像）；镜像与 digest 更新手动（Renovate 2026-11-25 撤销） | ✅ 生产 | 两集群各自的 `values/trivy-operator.yaml` | 双 |
 | 7 | CIS 合规 | kube-bench（周巡检，钉 control-plane；worker node 级未覆盖，有意接受） | ✅ 生产 | `manifests/kube-bench/kube-bench.yaml` | homelab |
-| 8 | 节点加固 | k3s `protect-kernel-defaults` + sysctl | ✅ 生效（两节点 k3s 都在配置之后重启过，2026-10-28 核） | `k8s/ansible/playbooks/setup-k3s.yaml` | homelab |
+| 8 | 节点加固 + 宿主监控 | k3s `protect-kernel-defaults` + sysctl；五台宿主的补丁状态 / auditd / Lynis / Trivy rootfs（[host-security-monitoring.md](host-security-monitoring.md)） | ✅ 生效（k3s 两节点都在配置之后重启过，2026-10-28 核；宿主监控 2026-12-17 起） | `k8s/ansible/playbooks/setup-k3s.yaml`、`security/host/` | 双 + 两台 PVE |
 | 9 | 网络 | Cilium NetworkPolicy + Hubble 可见性 | 🟡 仅可见性 | Cilium（默认拒绝刻意延后） | 双 |
 | 10 | 运行时检测 | Tetragon（两集群统一，2026-11-24 起；Falco 退役） | ✅ 已实现 | `security/tetragon/`（共用策略 + values）、各集群 `values/tetragon.yaml` | 双 |
 | 11 | 备份/恢复 | restic（106 ZFS 加密仓库）| 🟡 Phase1（每夜备份 + 恢复演练通过；**离站副本待做**）| `runbooks/backup-recovery.md` | 双 |
@@ -141,6 +141,7 @@
   - ⚠️ 必须钉 control-plane（`nodeSelector: node-role.kubernetes.io/control-plane`）：控制面检查项只在控制面节点上有意义，排到 `k8s-worker-106` 会「看起来通过」而实际没审控制面。
   - 残余缺口（有意接受）：worker 的 node 级检查项（kubelet 文件权限等）无覆盖。要补就改 DaemonSet 式逐节点审计，或给 worker 加一个 `--targets node` 的第二 CronJob。
 - **主机 SSH 与防火墙**：全舰队 sshd 只认 key。三台 Ubuntu 节点（k8s-node / worker / oracle）cloud-init 出厂即如此；两台 PVE 宿主（pve-1 / storage-106）由 `proxmox/ansible` 的 `just sshd-harden` 落 drop-in `00-homelab-hardening.conf`，盖掉 PVE 安装器写死的 `PermitRootLogin yes`（2026-11-06 起，此前宿主可被局域网爆破 root 密码）。8006 网页的 root 密码走 pveproxy+PAM，不受影响，是 SSH 进不去时的后门。⚠️ 主机防火墙只有 oracle 开着（firewalld + fail2ban，公网实测只通 22）；homelab 四台全关（pve-firewall disabled、k8s 节点的 ufw 被 `setup-k3s.yaml` 故意关），靠「NAT 后无公网入站」挡，局域网与 tailnet 内全端口可达。
+- **宿主层监控**（2026-12-17 起，五台 Linux 宿主）：补丁状态（安全更新待装期限 auto 2 天 / PVE 14 天、维护窗口 35 天、待重启 30 天）、auditd 只记关键文件写入并进 Loki 留 90 天、Lynis 周跑、两台 PVE 每天 Trivy 扫包库，采集器自身的缺失 / 失败 / 停更也告警。取舍见 [ADR](../decisions/host-security-monitoring.md)，指标、告警与部署入口见 [host-security-monitoring.md](host-security-monitoring.md)。
 - **节点加固**（`setup-k3s.yaml`）：先落盘 `/etc/sysctl.d/31-k8s-protect-kernel.conf`，再在 config.yaml 开 `protect-kernel-defaults:true`。**现网需维护窗口 `systemctl restart k3s` 才生效**。
 - **API 审计日志与 Secret 静态加密**（2026-12-08 起，两集群）：apiserver 参数以 drop-in 放在节点 `/etc/rancher/k3s/config.yaml.d/`，
   源文件在 `k8s/ansible/files/apiserver/`，两集群的 `setup-k3s.yaml` 在首次启动 k3s 之前就放好（重建出的节点从第一次启动起就加密、审计），
@@ -173,7 +174,7 @@ Loki ruler（策略命中 / 应用起 shell / 无文件执行 / 攻击工具命�
 
 - **告警链路**（Alertmanager → Telegram、`Watchdog` 死人开关）的唯一真相源是 [observability-alerting-slo.md](observability-alerting-slo.md)；⚠️ 死人开关有已证实的失明盲区（[dead-mans-switch.md](dead-mans-switch.md)）。运行时检测（两集群 Tetragon）经 Loki ruler 进同一个 Alertmanager（§8.5）；Falcosidekick 那条绕过 Alertmanager 的直推通路随 Falco 于 2026-11-24 退役，Alertmanager 本身的失效靠死人开关兜。Gotify 与旧 bridge 已退役（[决策](../decisions/alerting-telegram-migration.md)）。
 - **新增 `PrometheusRule`/`ServiceMonitor` 必须带 `release:kube-prometheus-stack`**，否则 operator selector 忽略。
-- **安全相关规则**：`eso-alerts.yaml`、`trivy-alerts.yaml`、`tetragon-alerts.yaml`（Prometheus）+ `loki-rules.yaml` 的 tetragon-runtime 组与 `k8s-audit` 组（Loki ruler；后者 4 条：审计管道断流 / admin 证书在节点外被用 /
+- **安全相关规则**：`eso-alerts.yaml`、`trivy-alerts.yaml`、`tetragon-alerts.yaml`、`host-security-alerts.yaml`（Prometheus）+ `loki-rules.yaml` 的 tetragon-runtime 组、`host-audit` 组与 `k8s-audit` 组（Loki ruler；后者 4 条：审计管道断流 / admin 证书在节点外被用 /
   GitOps 之外改 RBAC / 人提权读 Secret），多集群靠 `cluster` 标签区分。
 - **看板**：Grafana `Security` 文件夹 3 张：Trivy 漏洞概览（Prometheus）、Kyverno 准入策略（Prometheus，各 controller ServiceMonitor）、运行时与审计事件（两集群 Tetragon + kube-bench，Loki）。网络流用 Hubble CLI。
 - **别处的可见性**：Kyverno 存量违规看 `kubectl get polr -A`（counter 指标只适合看趋势）；PSA violation 在 `kubectl get events`。
@@ -191,6 +192,8 @@ Loki ruler（策略命中 / 应用起 shell / 无文件执行 / 攻击工具命�
 | 配置劣化（无 limits/probes/不可信仓库） | Kyverno Audit + LimitRange 护栏 | 🟡 Audit + 护栏 |
 | 镜像已知 CVE | Trivy（HIGH/CRITICAL）→ Telegram + 看板 | ✅ |
 | 节点/控制面配置不合规 | kube-bench 周巡检 + protect-kernel-defaults | ✅ |
+| 宿主补丁滞后 / OS 包已知 CVE | 补丁状态告警（按宿主的补丁方式分期限）+ Trivy rootfs（PVE）+ Lynis 加固指数趋势 | ✅ |
+| 宿主关键文件被改（账号、sudo、sshd、SSH 密钥） | auditd → Loki ruler（按宿主、文件类、进程、登录用户报） | 🟡 观察期 |
 | 集群内越权 / 绕过 GitOps | apiserver 审计 → Loki ruler（admin 证书离开节点、GitOps 之外改 RBAC、人提权读 Secret） | 🟡 观察期 |
 | 容器内运行时入侵 | Tetragon（两集群：2 条观察版 TracingPolicy + Loki ruler 的应用起 shell / 无文件执行 / 攻击工具命令行 → Telegram） | ✅ 观察版，调优持续 |
 | 东西向横向移动 | 网络默认拒绝 | ❌ 延后（仅 Hubble 可见性） |

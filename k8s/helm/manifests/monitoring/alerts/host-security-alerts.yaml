@@ -1,0 +1,209 @@
+---
+# 宿主层安全监控的告警：五台 Linux 宿主（两台 PVE、k8s-node、k8s-worker-106、oracle 的 node0）。
+# 指标来自 security/host/files/ 下的 textfile 采集器（host_apt.prom / host_lynis.prom，两台 PVE 另有 host_trivy.prom）
+# 和 ansible 写的 host_security_expected.prom，经各自的 node_exporter textfile collector 暴露
+# （PVE：宿主 node_exporter；k8s 节点：kps 的 node-exporter；oracle：exporters.yaml，经 otel remote-write 汇入）。
+# 审计日志（auditd）那一半的告警在 Loki ruler：cloud/oracle/manifests/monitoring/loki-rules.yaml 的 host-audit 组。
+# 现状与指标说明：docs/reference/host-security-monitoring.md；取舍：docs/decisions/host-security-monitoring.md。
+#
+# 分三组，按「先少出漏洞，再看得见，最后看得见这件事本身不静默失效」排：
+#   host-patching     补丁：安全更新待装超期、维护窗口超期、重启拖太久、包列表陈旧
+#   host-exposure     暴露面：有修复版本的 CRITICAL CVE、发行版 EOL、加固指数倒退
+#   host-collectors   采集器自身：没部署、缺了某个、跑失败、停更 —— 这组不响，前两组的「没告警」才可信
+#
+# 只看 cluster=homelab / oracle-k3s：Prometheus 里还有 DGX Spark 与 Mac 的 node_exporter，不在这套监控的范围内。
+# label release=kube-prometheus-stack 是 operator ruleSelector 收编的必要条件。
+# 单元测试：scripts/alert-rule-tests/host-security-alerts.test.yaml。
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: host-security-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: host-patching
+      rules:
+        # 期限由采集器导出（host_patch_sla_seconds，ansible 按补丁方式给）：auto 的宿主 2 天，
+        # 超了说明 unattended-upgrades 坏了；manual 的两台 PVE 14 天，超了说明维护窗口没跑。
+        # 「待装多久」按包记首次看见的时间，只装了一部分也算得对。since=0 表示没有待装，要排除。
+        - alert: HostSecurityUpdatesOverdue
+          expr: |
+            (time() - host_apt_security_upgrades_pending_since_timestamp_seconds
+              > on (cluster, instance) host_patch_sla_seconds)
+            and on (cluster, instance)
+            (host_apt_security_upgrades_pending_since_timestamp_seconds > 0)
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 有安全更新待装了 {{ $value | humanizeDuration }}"
+            description: |
+              这台宿主上来自 -security 频道的更新超过了允许的待装期限（自动补丁的宿主 2 天、PVE 14 天）。
+              自动补丁的宿主：unattended-upgrades 没在装，查 `sudo tail /var/log/unattended-upgrades/unattended-upgrades.log`
+              和 `systemctl status apt-daily-upgrade.timer`。
+              PVE：跑维护窗口 `just proxmox-ansible install-updates`（先 check，再 apply；重启 pve = homelab 停机）。
+              待装清单：`apt-get -s dist-upgrade | grep ^Inst`。
+
+        # 每月一个维护窗口（CIS Controls 7：OS 补丁至少每月一次）。unattended-upgrades 只装 -security，
+        # -updates 频道的修复和 Proxmox 源里的内核 / pve 包都要靠维护窗口；Proxmox 没有单独的安全频道，
+        # PVE 的内核修复只能被这条兜住。
+        - alert: HostPatchWindowOverdue
+          expr: |
+            (time() - host_apt_upgrades_pending_since_timestamp_seconds > 35 * 86400)
+            and on (cluster, instance)
+            (host_apt_upgrades_pending_since_timestamp_seconds > 0)
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 有更新待装超过 35 天（月度维护窗口没跑）"
+            description: |
+              最早一个待装的包已经挂了 {{ $value | humanizeDuration }}。
+              PVE：`just proxmox-ansible install-updates`；homelab 节点：`just ansible os-patch`；
+              oracle：`just oracle-ansible os-patch`（都先跑 check，再 apply）。
+
+        # 内核和 libc 这类更新装了不重启不生效。重启 pve / oracle 都是整个集群停几分钟，所以给 30 天。
+        - alert: HostRebootPendingTooLong
+          expr: |
+            (time() - host_reboot_required_since_timestamp_seconds > 30 * 86400)
+            and on (cluster, instance)
+            (host_reboot_required == 1)
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 装了新内核 {{ $value | humanizeDuration }} 还没重启"
+            description: |
+              已装的最新内核和正在跑的不一样（或系统标记了 /var/run/reboot-required），已经超过 30 天。
+              重启走维护窗口：PVE `just proxmox-ansible install-updates apply`，
+              homelab 节点 `just ansible os-patch apply`，oracle `just oracle-ansible os-patch apply`。
+
+        # 包列表陈旧时「0 个待装」不可信，上面三条会静默。Ubuntu 的 apt-daily 与 PVE 的 pve-daily-update 每天都刷。
+        - alert: HostAptListsStale
+          expr: time() - host_apt_lists_updated_timestamp_seconds > 3 * 86400
+          for: 1h
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 的 apt 包列表 3 天没刷新了"
+            description: |
+              补丁类告警依赖包列表，列表不刷新就看不到新的安全更新。
+              查 `systemctl list-timers apt-daily.timer pve-daily-update.timer` 与 `sudo apt-get update` 的报错。
+
+    - name: host-exposure
+      rules:
+        # 26h = 一个扫描周期（每天 05:00 UTC）加余量：自动补丁的宿主当天装上、第二天扫描清零，不会响；
+        # 修复版本已经出了、一天多还在的才报。
+        - alert: HostFixableCriticalVulnerability
+          # 序列标签是 cve_severity：叫 severity 的话会被下面的 severity: warning 盖掉
+          expr: host_trivy_vulnerabilities{cve_severity="CRITICAL", fixable="true"} > 0
+          for: 26h
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 有 {{ $value }} 个有修复版本的 CRITICAL 漏洞"
+            description: |
+              trivy rootfs 扫到的宿主 OS 包漏洞，修复版本已发布超过一天还没装上。
+              明细在宿主上看：`sudo jq -r '.Results[].Vulnerabilities[]? | select(.Severity=="CRITICAL" and .FixedVersion) | "\(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion)"' /var/lib/host-security/trivy-rootfs.json`。
+              装补丁的入口同 HostSecurityUpdatesOverdue。
+
+        - alert: HostOSEndOfLife
+          expr: host_trivy_os_eosl == 1
+          for: 1h
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 的发行版已停止安全支持"
+            description: |
+              Trivy 判定这台宿主的发行版版本已 EOL，之后不会再有安全更新。
+              升级入口：homelab 节点 `just ansible os-release-upgrade <host>`，oracle `just oracle-ansible os-release-upgrade`，
+              PVE 照 docs/runbooks/proxmox-host-upgrade.md。
+
+        # 只看「比过去 8 天的最好成绩掉了多少」，不看绝对值：每台机器都有因角色而合理的存量项。
+        # Lynis 每周跑一次，8 天窗口恰好盖住上一次。
+        - alert: HostHardeningRegressed
+          expr: max_over_time(host_lynis_hardening_index[8d]) - host_lynis_hardening_index >= 5
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 的 Lynis 加固指数一周内掉了 {{ $value }} 分"
+            description: |
+              有加固项被改回去了。对照报告看新增的 warning / suggestion：
+              `sudo grep -E '^(warning|suggestion)\[\]=' /var/lib/host-security/lynis-report.dat`。
+
+    - name: host-collectors
+      rules:
+        # 有 node_exporter、却没有 ansible 写的 expected 文件：这台宿主没跑过 host-security 剧本
+        # （新建 / 重建的节点最容易漏）。
+        - alert: HostSecurityCollectorMissing
+          expr: |
+            count by (cluster, instance) (node_uname_info{cluster=~"homelab|oracle-k3s"})
+              unless on (cluster, instance) host_security_collectors_expected
+          for: 2h
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 没有部署宿主安全采集器"
+            description: |
+              这台宿主有 node_exporter 却没有 host_security_expected.prom，补丁 / CVE / 加固三类告警对它都是盲的。
+              跑对应的剧本：PVE `just proxmox-ansible host-security`、homelab 节点 `just ansible host-security`、
+              oracle `just oracle-ansible host-security`。
+
+        # 部署了，但采集器个数对不上（某个从没跑出过文件，或文件被删了）。
+        - alert: HostSecurityCollectorIncomplete
+          expr: |
+            (
+              count by (cluster, instance) (host_security_collector_last_run_timestamp_seconds)
+                < on (cluster, instance) host_security_collectors_expected
+            )
+            or on (cluster, instance)
+            (
+              host_security_collectors_expected
+                unless on (cluster, instance) host_security_collector_last_run_timestamp_seconds
+            )
+          for: 2h
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 的宿主安全采集器缺了几个"
+            description: |
+              导出指标的采集器个数少于 host_security_expected.prom 写的个数。
+              宿主上看：`ls -l /var/lib/node_exporter/textfile/host_*.prom` 与
+              `systemctl list-timers 'host-*-textfile.timer'`。
+
+        # 跑了但没跑通：apt 模拟失败、trivy 下不来漏洞库或被 cgroup 内存上限杀掉、Lynis 报错。
+        # trivy / Lynis 失败时沿用上次的计数，所以漏洞类告警不会因此静默，但数据在变旧。
+        - alert: HostSecurityCollectorFailing
+          expr: host_security_collector_success == 0
+          for: 1h
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 的 {{ $labels.collector }} 采集器上次运行失败"
+            description: |
+              宿主上看：`journalctl -u host-{{ $labels.collector }}-textfile.service -n 50`。
+              trivy 被内存上限杀掉时日志里是 oom-kill，上限在各剧本的 host_trivy_memory_max。
+
+        # 停更：timer 被停、宿主长时间关机、脚本在写文件之前就崩了。node_exporter 会一直拿旧文件答复抓取，
+        # 不看时间戳的话指标「看起来还在」。阈值 = 1.5 个周期 + 2 小时（timer 有随机延迟）。
+        - alert: HostSecurityCollectorStale
+          expr: |
+            time() - host_security_collector_last_run_timestamp_seconds
+              > on (cluster, instance, collector) (1.5 * host_security_collector_interval_seconds + 7200)
+          labels:
+            severity: warning
+            component: host
+          annotations:
+            summary: "{{ $labels.cluster }}/{{ $labels.instance }} 的 {{ $labels.collector }} 采集器 {{ $value | humanizeDuration }} 没跑了"
+            description: |
+              宿主上看：`systemctl list-timers host-{{ $labels.collector }}-textfile.timer` 与
+              `journalctl -u host-{{ $labels.collector }}-textfile.service -n 30`。

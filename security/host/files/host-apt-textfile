@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""宿主的补丁状态 → node_exporter textfile 指标（host_apt.prom）。
+
+由 ansible 管理（security/host/tasks/main.yaml），别在节点上手改。host-apt-textfile.timer 每小时一次。
+告警在 k8s/helm/manifests/monitoring/alerts/host-security-alerts.yaml。
+
+数据来源全是本地只读操作，不联网、不拿 apt 锁：
+  · 可升级的包：`apt-get -s dist-upgrade` 的 Inst 行（Debug::NoLocking，和 unattended-upgrades 并发也不冲突）
+  · 包列表多新：/var/lib/apt/lists/partial 的 mtime（每次 apt update 都会在里面建删临时文件）。
+    ⚠️ 别看 lists/ 里的文件本身：apt 把它们的 mtime 设成服务器的 Last-Modified，内容没变的不会动。
+    Ubuntu 的 apt-daily 与 PVE 的 pve-daily-update 每天各刷一次；列表陈旧时「0 个待装」不可信，所以单独导出
+  · 要不要重启：已装的最新内核 ≠ 正在跑的内核，或 /var/run/reboot-required 存在（只有 Ubuntu 会写）
+
+「从什么时候开始待装」按包记首次看见的时间（state 文件），所以只装了一部分也算得对；首次部署时
+存量待装的包从部署那一刻起算。
+"""
+import argparse
+import functools
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+import apt_pkg
+
+TEXTFILE_DIR = "/var/lib/node_exporter/textfile"
+STATE_DIR = "/var/lib/host-security"
+PROM_FILE = os.path.join(TEXTFILE_DIR, "host_apt.prom")
+STATE_FILE = os.path.join(STATE_DIR, "apt-state.json")
+COLLECTOR = "apt"
+INTERVAL_SECONDS = 3600
+
+# Inst <包> [<旧版本>] (<新版本> <来源, 来源…> [<架构>]) [...]；新装的依赖没有 [旧版本]
+INST_RE = re.compile(r"^Inst (\S+)(?: \[[^\]]*\])? \((\S+) (.+?) \[[^\]]+\]\)")
+
+
+def pending_upgrades():
+    out = subprocess.run(
+        ["apt-get", "-s", "-o", "Debug::NoLocking=true", "dist-upgrade"],
+        capture_output=True, text=True, timeout=300, check=True,
+        env=dict(os.environ, LC_ALL="C"),
+    ).stdout
+    pkgs = {}
+    for line in out.splitlines():
+        if not line.startswith("Inst "):
+            continue
+        m = INST_RE.match(line)
+        if m is None:
+            # 格式变了就当采集失败，别静默少算
+            raise ValueError("unparsable Inst line: %s" % line)
+        # Ubuntu 的来源形如 Ubuntu:26.04/resolute-security，Debian 是 Debian-Security:13/stable-security。
+        # Proxmox 源没有单独的安全频道（内核和 pve 包的安全修复都在 pve-no-subscription 里），
+        # 所以 PVE 上「安全更新」只数得到 Debian 的那部分，内核靠 HostPatchWindowOverdue 兜。
+        pkgs[m.group(1)] = "security" in m.group(3).lower()
+    return pkgs
+
+
+def lists_updated_at():
+    candidates = ["/var/lib/apt/lists/partial", "/var/lib/apt/periodic/update-success-stamp"]
+    stamps = [os.stat(p).st_mtime for p in candidates if os.path.exists(p)]
+    return int(max(stamps)) if stamps else 0
+
+
+def reboot_required():
+    if os.path.exists("/var/run/reboot-required"):
+        return True
+    running = os.uname().release
+    flavour = running.rsplit("-", 1)[-1] if not running.rsplit("-", 1)[-1].isdigit() else None
+    kernels = []
+    for path in glob.glob("/boot/vmlinuz-*"):
+        ver = os.path.basename(path)[len("vmlinuz-"):]
+        if flavour is None or ver.endswith("-" + flavour):
+            kernels.append(ver)
+    if not kernels:
+        return False
+    newest = max(kernels, key=functools.cmp_to_key(apt_pkg.version_compare))
+    return newest != running
+
+
+def load_state():
+    try:
+        with open(STATE_FILE) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def atomic_write(path, text, mode=0o644):
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".%s." % os.path.basename(path), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--patch-mode", choices=["auto", "manual"], required=True,
+                    help="auto = unattended-upgrades 自动装安全更新；manual = 按维护窗口手动装")
+    ap.add_argument("--security-sla-days", type=float, required=True,
+                    help="安全更新允许待装多久（超过即告警）")
+    args = ap.parse_args()
+
+    apt_pkg.init_system()
+    now = int(time.time())
+    state = load_state()
+    first_seen = state.get("pkg_first_seen", {})
+    ok = 1
+    lines = []
+
+    def metric(name, help_text, value, labels=""):
+        lines.extend([
+            "# HELP %s %s" % (name, help_text),
+            "# TYPE %s gauge" % name,
+            "%s%s %s" % (name, labels, value),
+        ])
+
+    try:
+        pkgs = pending_upgrades()
+        # 只保留仍在待装的包；新出现的记下首次看见的时间
+        first_seen = {p: first_seen.get(p, now) for p in pkgs}
+        sec = [p for p, is_sec in pkgs.items() if is_sec]
+        metric("host_apt_upgrades_pending", "可升级的包数（apt-get -s dist-upgrade）", len(pkgs))
+        metric("host_apt_security_upgrades_pending", "来自 -security 频道的可升级包数", len(sec))
+        metric("host_apt_upgrades_pending_since_timestamp_seconds",
+               "仍在待装的包里最早被看见的时间（没有待装时为 0）",
+               min(first_seen.values()) if first_seen else 0)
+        metric("host_apt_security_upgrades_pending_since_timestamp_seconds",
+               "仍在待装的安全更新里最早被看见的时间（没有时为 0）",
+               min(first_seen[p] for p in sec) if sec else 0)
+    except Exception as exc:  # noqa: BLE001 —— 任何失败都要落成 success=0，不能是空文件
+        ok = 0
+        print("host-apt-textfile: %s" % exc, file=sys.stderr)
+
+    try:
+        reboot = reboot_required()
+        since = (state.get("reboot_since") or now) if reboot else 0
+        state["reboot_since"] = since
+        metric("host_reboot_required", "已装新内核未重启，或系统标记了需要重启", int(reboot))
+        metric("host_reboot_required_since_timestamp_seconds", "从什么时候开始需要重启（不需要时为 0）", since)
+    except Exception as exc:  # noqa: BLE001
+        ok = 0
+        print("host-apt-textfile: reboot check: %s" % exc, file=sys.stderr)
+
+    metric("host_apt_lists_updated_timestamp_seconds", "apt 包列表上次刷新的时间", lists_updated_at())
+    metric("host_patch_sla_seconds", "安全更新允许待装的时长", int(args.security_sla_days * 86400))
+    metric("host_patch_mode_info", "补丁方式：auto = unattended-upgrades，manual = 维护窗口",
+           1, '{mode="%s"}' % args.patch_mode)
+    collector = '{collector="%s"}' % COLLECTOR
+    metric("host_security_collector_success", "该采集器上次是否完整跑通", ok, collector)
+    metric("host_security_collector_last_run_timestamp_seconds", "该采集器上次运行的时间", now, collector)
+    metric("host_security_collector_interval_seconds", "该采集器的运行间隔", INTERVAL_SECONDS, collector)
+
+    if ok:
+        state["pkg_first_seen"] = first_seen
+    atomic_write(STATE_FILE, json.dumps(state, sort_keys=True), mode=0o600)
+    atomic_write(PROM_FILE, "\n".join(lines) + "\n")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
