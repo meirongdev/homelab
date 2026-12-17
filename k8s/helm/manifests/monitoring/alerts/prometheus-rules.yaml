@@ -442,7 +442,7 @@ spec:
             severity: warning
             component: workload
           annotations:
-            summary: "{{ $labels.cluster }} 有节点发生 OOM kill，但没有任何 ContainerOOMKilled 与之对应"
+            summary: "{{ $labels.cluster }} 的 {{ $labels.instance }} 发生 OOM kill，但没有任何 ContainerOOMKilled 与之对应"
             description: |
               内核在 6h 内杀过进程（node_vmstat_oom_kill 增长），而容器级归因规则
               ContainerOOMKilled 一次都没烧 —— **归因链路可能已失守**，别当成"没事发生"。
@@ -450,7 +450,14 @@ spec:
                  `kubectl --context k3s-homelab get pods -A -o json | jq -r '.items[]|select(.status.containerStatuses[]?.lastState.terminated.reason=="OOMKilled")|.metadata.namespace+"/"+.metadata.name'`
               2) 若有，说明 kube-state-metrics 的 reason 标签值变了，查实际值：
                  `count by (cluster,reason) (kube_pod_container_status_last_terminated_reason == 1)`
-              3) 若没有，可能是节点上的**非容器进程**被杀（宿主侧内存压力），查 dmesg。
+              3) 若没有，去该节点查内核日志（重启过就加 `-b -1`）：
+                 `sudo journalctl -k -b | grep -E 'oom-kill:|Killed process'`
+                 看 `oom_memcg=` 指向哪：
+                 · `/system.slice/<unit>`：宿主上的 systemd 服务撞了自己的 MemoryMax，与 k8s 无关。
+                 · `kubepods…-pod<UID>.slice`：是容器，但 pod 在 kube-state-metrics 抓到之前就被删了
+                   （典型是 trivy 扫描 Job：失败即删，同时会响 TrivyScanJobFailed）。
+                   UID 把 `_` 换成 `-` 后查是谁：`last_over_time(kube_pod_labels{uid="<UID>"}[7d])`
+                 · 都不是：真正的节点级内存压力（global OOM），先看 `free -m` 的 available。
               ⚠️ 注：`reason="OOMKilled"` 这个标签值 2026-08-18 已被实测证实可用
               （当天 ContainerOOMKilled 正常烧了），此前一直是未经验证的假设。
 

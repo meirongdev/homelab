@@ -400,7 +400,12 @@ trivy:
       memory: 128Mi
     limits:
       cpu: 500m
-      memory: 512Mi
+      # 2026-12-17 512Mi → 1Gi。12-14 jellyfin 换镜像后的首扫在 512Mi 被内核 OOM kill（memcg
+      # peak 512.5M，Job BackoffLimitExceeded）；同参数冷扫实测峰值 RSS 629Mi。上面那句「无 OOM、
+      # 最重约 350Mi」是 cAdvisor 采样：日常重扫走 server 的层缓存、几 MB 就扫完，只有新镜像首扫才
+      # 吃满内存，limit 要按冷扫定（量法见 docs/reference/trivy-cve-ops.md ⑦）。
+      # 不是预留：requests 不变，调度不受影响；扫描串行，worker 的 MemAvailable 日最低约 1.65Gi。
+      memory: 1Gi
   # 内置 Trivy server：持久化漏洞 DB（local-path，2026-07-11 从 nfs-client 迁移，
   # 消除对 106 的运行时依赖）；DB 可丢可重建，重下一次即可
   storageClassName: local-path
@@ -412,7 +417,11 @@ trivy:
         memory: 256Mi
       limits:
         cpu: 500m
-        memory: 512Mi
+        # 2026-12-17 512Mi → 768Mi。常态 RSS 20–30Mi，但给大镜像做漏洞匹配时会冲高：12-03~12-07
+        # 每次扫 xiaogpt 都到 434–451Mi（88%，ContainerMemoryNearLimit 连响 7 天，xiaogpt 12-07
+        # 停掉后才消失），12-17 宿主 Trivy 实验把 Ubuntu 包列表交给它时到 506Mi（98.9%）。
+        # server 在 k8s-node 上，那台 MemAvailable 7d 最低约 4Gi。
+        memory: 768Mi
 
 # Prometheus 集成 —— ServiceMonitor 必须带 release 标签，否则被 operator 的 ruleSelector 忽略
 serviceMonitor:

@@ -252,6 +252,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-16 | **网关删掉兼容别名 `studio/qwen3.8-27b`**（用户要求，不等两周）：12-07 后无调用。12 把 key 的白名单与 `aliases` 同步拿掉（经 `/key/update`，回读改道判据仍是 10 行）；过期的 `ext-mint` 改不了、`ext-team-1` 账户层没动。外部用户指南同步 ([网关](reference/litellm-gateway.md#别名)) |
 | 2026-12-17 | **宿主层安全监控**：五台 Linux 宿主装上补丁状态与 Lynis 采集器（两台 PVE 另有 Trivy 扫包库）和只记关键文件写入的 auditd，审计日志进 Loki 留 90 天；13 条告警含采集器自身的缺失、失败、停更（[ADR](decisions/host-security-monitoring.md) · [现状](reference/host-security-monitoring.md)） |
 | 2026-12-17 | **告警单测里的 `0x200` 不再被读成 512**：promtool 的序列记法在 PyYAML 里是十六进制整数，`test-alert-rules.py` 读进再写回时整条序列塌成一个样本，测试照过、测的却不是写的那条。改用只认十进制整数的 loader，现有 43 组用例在正确的序列上仍全部通过 |
+| 2026-12-17 | **Telegram 报的 OOM 是 Trivy 扫描**：12-14 jellyfin 换镜像后首扫在 512Mi 被杀（Job 失败即删，`ContainerOOMKilled` 看不到），冷扫实测 629Mi，扫描 limit 改 1Gi；trivy-server 扫大镜像时顶到 88%，limit 改 768Mi。12-17 那次是宿主 Trivy 实验，已不在 k8s 节点上跑（[trivy-cve-ops ⑦](reference/trivy-cve-ops.md)） |
 
 ### 审计与清理（历史）
 
