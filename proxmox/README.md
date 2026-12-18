@@ -29,3 +29,4 @@
 - 宿主功耗/散热/内存分配（唯一真相源）：[docs/reference/homelab-host-power-thermal.md](../docs/reference/homelab-host-power-thermal.md)
 - 106 的角色与三重身份：[docs/reference/storage.md](../docs/reference/storage.md)
 - worker 入编决策：[docs/decisions/storage106-as-homelab-worker.md](../docs/decisions/storage106-as-homelab-worker.md)
+- VM 跨宿主机迁移：[docs/runbooks/vm-host-migration.md](../docs/runbooks/vm-host-migration.md)

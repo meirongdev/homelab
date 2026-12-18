@@ -1,7 +1,7 @@
 # Runbooks
 
 > 可直接执行的运维操作手册（SOP）。**只收针对本 homelab 基础设施、可照抄执行的流程。**
-> Last updated: 2026-12-13
+> Last updated: 2026-12-18
 
 | Runbook | 什么时候用 |
 |---------|-----------|
@@ -19,6 +19,7 @@
 | [os-patching.md](os-patching.md) | 五台 Linux 的例行补丁：三条 `check`/`apply` 配方的顺序（VM 只装 → 宿主重启带起 VM → oracle）、停机面、回旧内核 |
 | [os-release-upgrade.md](os-release-upgrade.md) | 三台 k3s 节点换 Ubuntu 发行版（原地 `do-release-upgrade` + 升级前快照）：顺序 worker → oracle → `k8s-node`、停机面、回滚，26.04 那次撞上的坑 |
 | [proxmox-host-upgrade.md](proxmox-host-upgrade.md) | 升 `pve` / `storage-106` 宿主的内核与 PVE 本体；含「两台都没配 Proxmox 源」的根因、☠️ 顺序反了会装上 `zfs-dkms` 的陷阱、停机面与 GRUB 回滚 |
+| [vm-host-migration.md](vm-host-migration.md) | 把 `k8s-node` / `k8s-worker-106` VM 迁到其他宿主：PVE `vzdump` 平移 / 重建恢复 / 新增 worker 三条路线、`10.10.10.0/24` 与 TS 无 tag 约束、NFS 路由器坑及 Terraform state 对齐 |
 | [k3s-cluster-upgrade.md](k3s-cluster-upgrade.md) | 升两个集群的 k3s/Kubernetes 版本；含不可跳 minor / 控制面先于 worker / 不可降级三条硬约束、升级前的兼容性闸门（☠️ Kyverno 是当前天花板）、SQLite 后端下的回滚点与三处 pin 的收尾 |
 | [oracle-k3s-rebuild.md](oracle-k3s-rebuild.md) | oracle-k3s 节点不可恢复时重建（OCI 终止/OS 损坏）；含数据盘点、ArgoCD 控制面重装、ClusterMesh 重连 |
 | [argocd-control-plane-on-oracle.md](argocd-control-plane-on-oracle.md) | 重装/升级 ArgoCD、集群凭据过期、回滚控制面、`argocd.meirong.dev` 跨集群搬家 |
