@@ -1,6 +1,6 @@
 # Services — 服务清单
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-18
 > Status: 生效事实
 >
 > **这张表是服务清单的唯一真相源**：`docs/README.md`、`docs/ARCHITECTURE.md` 与各 runbook
@@ -200,5 +200,5 @@ token 若是另一个小米账号的，表现是「音箱永远 offline（ubus �
 ---
 
 新增服务的完整流程（manifest → HTTPRoute → homepage → monitor）见
-[runbooks/add-service.md](../runbooks/add-service.md)（skill `.claude/skills/add-service/SKILL.md` 只是它的入口壳）；
+[runbooks/add-service.md](../runbooks/add-service.md)（skill `.agents/skills/add-service/SKILL.md` 只是它的入口壳）；
 「写 HTTPRoute 即建 DNS」的机制见 [networking-ingress.md](networking-ingress.md)。

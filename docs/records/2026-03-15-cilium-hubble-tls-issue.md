@@ -1,6 +1,7 @@
 # Cilium Hubble Relay TLS Certificate Issue
 
 **Date:** 2026-03-15  
+**Impact:** Hubble Relay TLS handshake failure (1 error in `cilium status`, no flow visibility)  
 **Cluster:** oracle-k3s  
 **Cilium Version:** v1.19.1
 

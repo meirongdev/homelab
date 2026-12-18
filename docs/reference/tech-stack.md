@@ -52,7 +52,7 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 | 组件 | 是什么 · 在这里的特殊之处 |
 |------|------|
 | **Proxmox VE** | 裸机上跑虚拟机。跑在笔记本 `pve` 上，VM 由 Terraform 声明 |
-| **storage-106** | NAS，ZFS raidz1 + sanoid 快照。☠️ 不只是备份目标：还是 worker VM 的宿主和媒体只读 NFS 源 → [storage.md](storage.md) |
+| **storage-106** | NAS，ZFS raidz1 + sanoid 快照。☠️ 不只是备份目标：还是 worker VM 的宿主和媒体 NFS 源（5 只读 + `/storage/music` 仅 worker 可写）→ [storage.md](storage.md) |
 | **Oracle Cloud Free Tier** | 永久免费的 ARM（Ampere A1）云主机，承载对外服务面。shape 缩容不可逆 → [runbook](../runbooks/oracle-k3s-shape-downsize.md) |
 | **Mac M2 / Mac Studio / DGX Spark** | 本地推理算力，不是集群节点，LiteLLM 按 Tailscale IP 直连 → [litellm-upstreams.md](litellm-upstreams.md) · [为何不接 ClusterMesh](../decisions/dgx-clustermesh-not-adopted.md) |
 
@@ -152,18 +152,18 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 |------|------|
 | **Pod Security Admission (PSA)** | 内置 Pod 安全基线。⚠️ Namespace 必须显式写等级，漏写静默吃 `privileged`（CI 的 H5） |
 | **Kyverno** | 策略即代码。只在 homelab |
-| **Trivy Operator** | 持续扫镜像 CVE 与配置。两集群都有；☠️ 五类静默失败 → [trivy-cve-ops.md](trivy-cve-ops.md) |
+| **Trivy Operator** | 持续扫镜像 CVE 与配置。两集群都有；☠️ 七类静默失败 → [trivy-cve-ops.md](trivy-cve-ops.md) |
 | **kube-bench** | CIS 基线自查，CronJob 定期跑 |
 | **Tetragon** | eBPF 运行时检测，两集群统一（2026-11-24 起，oracle 的 Falco 退役，[ADR](../decisions/runtime-detection-tetragon-both-clusters.md)）。⚠️ 检测规则自己维护；规则误报会吃掉整条通道 |
 | **auditd · Lynis · Trivy rootfs（宿主）** | 五台 Linux 宿主的关键文件审计、加固基线与 OS 包 CVE，外加补丁状态，全部进现有的 Prometheus / Loki（[host-security-monitoring.md](host-security-monitoring.md)）。不上 Wazuh |
-| **Hubble** | Cilium 的网络流可见性。⚠️ 第 9 层只到可见性：没有自建 `CiliumNetworkPolicy`，默认拒绝刻意延后 |
+| **Hubble** | Cilium 的网络流可见性。⚠️ 第 9 层只到可见性：两集群 22 条 CNP + IMDS CCNP 处于全局 audit（只记录不拦截），默认拒绝刻意延后 |
 
 ### 3.10 仓库工程（CI 与护栏）
 
-`just check` 在本地跑与 CI 同款的 6 个检查器，每条都由一次真实事故反推：
-`check-manifests.py`（H1–H5）· `check-docs.py`（文档规则）· `check-terminology.py`（T1–T4）·
-`check-public-ips.py` · `check-version-pairs.py`（V1–V5，必须同步升级的版本对与多处同一份列表）·
-`check-embedded-scripts.py`（E1）。逐个说明见 [scripts/README.md](../../scripts/README.md)，
+`just check` 在本地跑与 CI 同款的静态检查器，每条都由真实事故反推：
+`check-manifests.py`（H1–H6）· `check-docs.py`（R1–R8）· `check-terminology.py`（T1–T4）·
+`check-public-ips.py` · `check-version-pairs.py`（V1–V5）· `check-embedded-scripts.py`（E1）·
+`test-alert-rules.py`。逐个说明见 [scripts/README.md](../../scripts/README.md)，
 清单规则全文 [manifest-safety-checks.md](manifest-safety-checks.md)。
 
 ☠️ 删任何清单文件前先 `grep '^kind:' <file>`：内嵌的 `Namespace` 被 prune 会连带删光同 ns 的数据
@@ -210,7 +210,7 @@ Cert-Manager（TLS 在边缘终结）· Crossplane · Vault HA · Thanos/Mimir �
 
 ## 7. 接下来读什么
 
-整体拓扑 [ARCHITECTURE.md](../ARCHITECTURE.md) · 上手改仓库 [AGENTS.md](../AGENTS.md)（命令、约定、硬约束）·
+整体拓扑 [ARCHITECTURE.md](../ARCHITECTURE.md) · 上手改仓库 [AGENTS.md](../../AGENTS.md)（全局约束、路由与局部上下文）·
 加新服务 [add-service.md](../runbooks/add-service.md) · 深入某一层 [reference/ 索引](README.md) ·
 为什么不是另一种做法 [decisions/ 索引](../decisions/README.md) ·
 这套系统怎么坏过 [records/ 索引](../records/README.md)（多数「为什么这么规定」的答案在这里）。

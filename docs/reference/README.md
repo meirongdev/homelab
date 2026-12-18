@@ -53,6 +53,7 @@
 ### 硬件与功耗
 
 - [homelab-host-power-thermal.md](homelab-host-power-thermal.md) — homelab 宿主功耗/散热事实 + 降温度抓手（AGENTS/security 硬约束唯一真相源）
+- [mac-fleet.md](mac-fleet.md) — 四台 Apple Silicon Mac（M2 / Studio / M5 / Air）的分组边界、OMLX/DFlash2 模型配置与实测、`herdr` 派活、开发环境边界、无头系统更新与防火墙 CDHash 机制
 
 ### 安全与身份
 
@@ -81,7 +82,7 @@
 
 ### 仓库工程与 agent 工具链
 
-- [agent-tooling.md](agent-tooling.md) — agent 上下文的唯一入口（`docs/AGENTS.md` + 三个软链）、哪些 agent 文件是仓库内容哪些是本机各装一份、技能壳/vendored/ignored 三类来源、☠️ opsx 已整套移除（产物不落库）及别加回来的理由
+- [agent-tooling.md](agent-tooling.md) — agent 上下文分层（根 `AGENTS.md` + 三个软链 + 子树局部 `AGENTS.md`）、`.agents/skills/` 统一单向软链与壳预算、☠️ opsx 已整套移除及别加回来的理由
 
 ---
 

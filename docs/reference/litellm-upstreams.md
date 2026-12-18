@@ -1,6 +1,6 @@
 # LiteLLM 网关的上游与兼容层
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-18
 > Status: 生效事实
 > Scope: 网关背后各上游的生效事实（DGX 主力栈、Mac Studio、思维链模型的共性陷阱、OpenRouter 免费档），
 > 以及两个兼容 hook（坑 D `codex_compat`、坑 E `upstream_compat`）。2026-11-25 从
@@ -55,12 +55,12 @@ DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名�
 | 降级 | 2026-11-15 起是 DGX 首选降级组（12-05 起只剩 `qwen3.8-flash-next-tp2`）的第 2 级（[litellm-gateway.md](litellm-gateway.md)「自动降级」）、内部改道组 `homelab/studio-first` 的第 1 级（同篇「按 key 分首选」）。换 Qwen4 前直连实测（2026-12-05，短提示）：`reasoning_effort` none…max 七档和 `bogus` 全 200；对话中间的 system 在 chat 与 `/v1/responses` 都 200；工具调用 `finish_reason=tool_calls`；图片输入 200 |
 | key 白名单 | 有 `studio/main` 的（2026-12-05 起；calibre 同日加；旧名 `studio/qwen3.8-27b` 2026-12-16 从网关、各 key 白名单与 `aliases` 删掉，只剩已过期的 `ext-mint` 和没动的 `ext-team-1` 账户层还写着它）：`LITELLM_VK`（sha256 前缀 2c15baf776…）、三把 magpie、`key_alias=xiaogpt`（只有这一个模型及改道组）、`key_alias=open-notebook`（第二备选）、4 把 `ext-*`、`ext-team-1` 账户层。其余窄 key 刻意没加，谁要用按 [litellm-gateway.md](litellm-gateway.md) 坑 A 单独加 |
 
-主机侧（OMLX 安装、key、模型下载、Qwen4 的 per-model 设置、DFlash2 与实测性能）→ `macbook/ansible/README.md`；指标 →
+主机侧（OMLX 安装、key、模型下载、Qwen4 的 per-model 设置、DFlash2 与实测性能）→ [mac-fleet.md](mac-fleet.md)；指标 →
 [omlx-inference-metrics.md](omlx-inference-metrics.md)。
 
 - ⚠️ **Studio 的容量**（homelab 内部流量首选它，外发 key 的流量在 DGX 挂掉时降到它）：Qwen4 预填充约 3300 tok/s
   （46.8k token 用 14.2s，2026-12-05，两个模型同时常驻时测）；短提示单请求解码 2026-12-16 开 DFlash2 后约 150–190 tok/s
-  （默认采样，中文低、代码高；开前 139），细节见 `macbook/ansible/README.md`；更长的窗口没测，内存余量见上表「模型」行。
+  （默认采样，中文低、代码高；开前 139），细节见 [mac-fleet.md](mac-fleet.md)；更长的窗口没测，内存余量见上表「模型」行。
   homelab 内部的全部流量与外发 key 的降级流量挤同一个 OMLX 进程；Qwen3.8 时 N=2 总吞吐不涨、每路减半（2026-10-22），
   Qwen4 的并发没测。Studio 忙到探测超时（60s）时内部请求会降到 DGX，这是设计如此。
 - **推理档位交给模型自己的 chat template，OMLX 从不因档位报错**（2026-12-05 直连 Qwen4 实测）：七档与 `bogus` 全 200；

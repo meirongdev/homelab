@@ -1,6 +1,6 @@
 # calibre-web 电子书同步
 
-> Last updated: 2026-11-26
+> Last updated: 2026-12-18
 >
 > ☠️ **calibre 全家在 oracle-k3s**（2026-08-03 迁走），脚本默认 `--context oracle-k3s`；
 > 别按「homelab 的书库」去规划。本文是这个流程的真相源，`scripts/README.md` 不再复制它。
@@ -29,6 +29,13 @@
 会在非 ASCII 文件名上**退出码 0 却什么都没拷**（实测 1/41 个文件、32% 字节、产出无效 zip），
 而书名里中文很常见。传完还逐个比对 sha256（2026-09-08 实测：内容不同 → 非零、
 远端缺文件 → 非零、一致 → 0）。别"简化"成 `kubectl cp`。
+
+执行与校验时必须记住的四条边界：
+
+- ⚠️ **去重是启发式的**（文件名推标题 vs DB 标题，忽略 `(author)`/`[tag]` 与尾部 ` - author`）：曾把 11 本里的 5 本误判成重复，`--check` 的输出要人眼过一遍。
+- ☠️ **数据库读不到即中止，绝不当成空书库**：没有标题列表 = 去重被绕过 = 整批重复入库，脚本在查询失败或 0 条标题时都会 abort。
+- ⚠️ **ingest 目录空不代表传失败**：CWA 入库后会把文件从 ingest 移走，判据看书库 DB 的书数前后对比。
+- ⚠️ **大写扩展名（如 `.PDF`）**：本脚本能识别，但 CWA 自己的 ingest 匹配区分大小写；进了 ingest 不识别时在 pod 内改成小写触发新 inotify 事件。
 
 ### ☠️ 2026-09-08 修掉的三个先前缺陷（都是静默的）
 
@@ -70,18 +77,18 @@
 - 上报磁盘用量
 - ingest > 50 文件堆积时标记为失败
 
-该文件由 ArgoCD **`oracle-k3s`** App（kustomize 树 `cloud/oracle/manifests/`）管理，改动走 GitOps：
+该文件由 ArgoCD **`oracle-personal-services`** App（目录源 `cloud/oracle/manifests/personal-services/`，2026-09-08 从 `oracle-k3s` 拆出，无需再登记 `kustomization.yaml`）管理，改动走 GitOps：
 
 ```bash
 git add cloud/oracle/manifests/personal-services/calibre-ebook-sync.yaml
-# ⚠️ kustomize 树是显式 resources: 列表——新增文件还要登记进同目录的 kustomization.yaml
 git commit -m "chore(calibre): 更新 ebook-sync 监控"
 git push   # ArgoCD 3 分钟内自动同步
 
 kubectl --context oracle-k3s -n personal-services get cronjob ebook-sync-monitor
 ```
 
-⚠️ **不要手动 `kubectl apply`**：该树归 `oracle-k3s` App（prune+selfHeal+SSA），手动应用会被 ArgoCD 改回去。
+⚠️ **不要手动 `kubectl apply`**：该目录归 `oracle-personal-services` App（prune+selfHeal+SSA），手动应用会被 ArgoCD 改回去。
+⚠️ **别搞混同名脚本**：本文件内嵌的 `sync-ebooks.sh` 是 CronJob 在 pod 内跑的健康检查，与本机传输脚本 `scripts/sync-ebooks.sh` 是两个完全不同的脚本。
 
 ## 传输流程
 

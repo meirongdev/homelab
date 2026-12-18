@@ -1,7 +1,7 @@
 # Homelab Architecture
 
 > 单页架构总览，双集群 homelab（homelab + oracle-k3s）。
-> Last updated: 2026-11-25
+> Last updated: 2026-12-18
 
 ## Network Topology
 
@@ -25,7 +25,7 @@ Internet → Cloudflare DNS → Cloudflare Tunnel(cloudflared) → Cilium Gatewa
   │  ZFS raidz1 + sanoid                      │
   │    ① restic 仓库（双集群备份目标）        │
   │    ② 承载 worker VM        （2026-08-13） │
-  │    ③ 媒体只读 NFS 源       （2026-08-16） │
+  │    ③ 媒体 NFS 源（5 只读 + 1 music rw）   │
   │  TS 100.110.27.111                        │
   └───────────────────────────────────────────┘
 ```
@@ -40,7 +40,7 @@ Internet → Cloudflare DNS → Cloudflare Tunnel(cloudflared) → Cilium Gatewa
 | 节点数 | 2（control-plane `k8s-node` + worker `k8s-worker-106`，2026-08-13 起） | 1（单节点） |
 | 硬件 | 控制面：Ryzen 5600H 笔记本，16GB 物理 / OS 可见 15.0GB / k8s VM 13312MB（分配链与判据见 [homelab-host-power-thermal.md](reference/homelab-host-power-thermal.md)，那里是**唯一真相源**）；worker：106 上的 2c/4G VM | Oracle Cloud Free Tier (ARM, **2 OCPU / 12GB**；2026-08-05 由 4/24 缩容，见 [runbook](runbooks/oracle-k3s-shape-downsize.md)) |
 | 角色 | 指标中枢 + Vault + 本地模型接入 (Prometheus/Grafana/Vault/Open Notebook) | 公网服务 + GitOps 控制面 + 日志/追踪 + 身份面 (ArgoCD/Loki/Tempo/ZITADEL/Calibre/…) |
-| 存储 | 可写卷全 local-path（NFS 于 2026-07-11 退出读写路径）+ `media` ns 的 **5 个只读 NFS PV**（106 ZFS，2026-08-16） | local-path only |
+| 存储 | 可写卷全 local-path（NFS 于 2026-07-11 退出通用读写路径）+ `media` ns 静态 NFS PV（5 只读 + 仅对 `.107` 开放可写的 `media-music-rw`，2026-12-17 修订） | local-path only |
 | 备份 | restic CronJob ×2 → 106 sftp（控制面 03:00 / worker 02:00） | restic CronJob → 106 sftp (via TS) |
 | 安全 | Tetragon + Kyverno + Trivy | Tetragon + Trivy（oracle 无 Kyverno；Tetragon 于 2026-11-24 取代 Falco） |
 | GitOps | ArgoCD spoke（2026-08-02 起被 oracle 控制面经 TS 纳管） | ArgoCD hub（2026-08-02 起控制面在此，in-cluster；`kubernetes.default.svc` = oracle） |
@@ -71,11 +71,10 @@ Internet → Cloudflare DNS → Cloudflare Tunnel(cloudflared) → Cilium Gatewa
 
 11 层纵深防御: 边缘(WAF) → 身份(OIDC) → 密钥(Vault+ESO) → 准入(PSA) → 策略(Kyverno) → 供应链(Trivy) → CIS → 节点加固 → 网络(**仅 Hubble 可见性**) → 运行时(Tetragon) → 备份(restic)。
 
-⚠️ 第 9 层是 11 层里唯一没落到"管控"的一层：集群内没有自建 `CiliumNetworkPolicy`，**网络默认拒绝是刻意延后的**。
+⚠️ 第 9 层是 11 层里唯一尚未落到强制拦截的一层：两集群已上线 22 条定向 `CiliumNetworkPolicy` 与 oracle IMDS `CCNP`，但当前全局处于 **audit 模式（只记录不拦截）**，集群级默认拒绝刻意延后（见 ROADMAP #24）。
 
 详见: [`reference/security.md`](reference/security.md)（逐层状态表 + 威胁覆盖矩阵）
 
 ## Current Active Work
 
-开放项（离站备份、prometheus-operator CRD 补升、DGX Spark 入编 等）
-统一维护在 [`ROADMAP.md`](ROADMAP.md)，此处不复制。
+全部开放项、已知问题与待重评清单统一维护在 [`ROADMAP.md`](ROADMAP.md)，此处不复制。

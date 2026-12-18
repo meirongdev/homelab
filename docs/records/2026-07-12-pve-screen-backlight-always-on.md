@@ -1,6 +1,7 @@
 # pve 屏幕常亮排查:setterm powersave 静默失败
 
 **Date:** 2026-07-12
+**影响:** pve 笔记本内置屏幕常亮无法休眠断电
 **Host:** pve (192.168.50.4,小新 Pro 14 笔记本,AMD Ryzen 5600H / amdgpu)
 **Kernel:** 6.14.8-2-pve
 

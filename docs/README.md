@@ -1,6 +1,6 @@
 # Homelab Docs Portal
 
-> Last updated: 2026-11-10
+> Last updated: 2026-12-18
 > 这是入口索引。运行态事实都在下面链接的文档里，本页不复制副本。
 > 写文档的强制规则（R1–R8）见 [RULES.md](RULES.md)，本页只做导航。
 
@@ -10,7 +10,7 @@
 |-----------|--------|
 | **第一次接触这套系统** | [reference/tech-stack.md](reference/tech-stack.md)：技术栈全景 —— 每个组件是什么、为什么是它、配置钉在哪 |
 | 整体长什么样 | [ARCHITECTURE.md](ARCHITECTURE.md)：单页双集群总览 |
-| 怎么在这个 repo 里干活 | [AGENTS.md](AGENTS.md)：命令、约定、硬约束。它是**唯一的 AI 上下文文件**，根 `AGENTS.md`/`CLAUDE.md`/`.gemini.md`/copilot 都软链到它；各组件细节按域在 [reference/](reference/README.md) |
+| 怎么在这个 repo 里干活 | [AGENTS.md](../AGENTS.md)：全局常驻入口（硬约束、路由表、验收纪律；`CLAUDE.md`/`.gemini.md`/copilot 软链至此），各子树有局部 `AGENTS.md`，组件细节按域在 [reference/](reference/README.md) |
 | 现在跑着哪些服务 | [reference/services.md](reference/services.md)：**服务清单的唯一真相源** |
 | 还剩什么没做 | [ROADMAP.md](ROADMAP.md)：开放项 + 明确不做 + **待重评**（触发条件已满足但没重看的结论） |
 | 做过什么 | [CHANGELOG.md](CHANGELOG.md)：已完成条目，一条一行（2026-09-02 从 ROADMAP 拆出） |
@@ -41,7 +41,7 @@
 
 **第 2 阶段 · 能动手（约 1 小时）**
 
-4. [AGENTS.md](AGENTS.md) — 命令、约定、硬约束（怎么在这个 repo 里干活而不搞坏东西？）
+4. [AGENTS.md](../AGENTS.md) — 全局约束与路由（怎么在这个 repo 里干活而不搞坏东西？改具体子树前读对应局部 `AGENTS.md`）
 5. [reference/argocd-app-patterns.md](reference/argocd-app-patterns.md) — GitOps 模型（改一行 YAML 之后发生了什么？）
 6. [runbooks/add-service.md](runbooks/add-service.md) — 跟着加一个服务（端到端走一遍最省事）
 7. [reference/manifest-safety-checks.md](reference/manifest-safety-checks.md) — CI 护栏 H/V/E 系列（我会被拦在哪，为什么）

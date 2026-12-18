@@ -8,7 +8,7 @@ Network note: both clusters now use Cilium for the local data plane and Gateway 
 
 - **[Docs Portal](docs/README.md)**: start here — 分层说明、全部入口与**分阶段学习路径**。
 - **[Tech Stack](docs/reference/tech-stack.md)**: 技术栈全景 —— 用了哪些技术、各自解决什么问题、为什么是它、配置与版本钉在哪。不熟悉这套栈就从这里开始。
-- **[Project Conventions & AI Guide](docs/AGENTS.md)**: 唯一的 AI 助手上下文文件（命令、约定、硬约束）；各组件细节在 [docs/reference/](docs/reference/README.md)。
+- **[Project Conventions & AI Guide](AGENTS.md)**: 全局 AI 上下文入口（硬约束、路由表与验收纪律）；高频子树另有局部 `AGENTS.md`，组件细节在 [docs/reference/](docs/reference/README.md)。
 - **[New machine bootstrap](docs/guides/dev-machine-bootstrap.md)**: 换机器后把本机配到能 clone/改/验这个 repo。
 - **[Project Roadmap](docs/ROADMAP.md)**: 还剩什么没做 · 明确不做 · 待重评。
 - **[Changelog](docs/CHANGELOG.md)**: 做过什么（2026-09-02 从 ROADMAP 拆出）。
@@ -24,11 +24,13 @@ Network note: both clusters now use Cilium for the local data plane and Gateway 
 | [cloudflare/](cloudflare/README.md) | 对外接入：DNS + Tunnel + WAF |
 | [tailscale/](tailscale/README.md) | 跨集群网络：ACL + 预授权密钥 |
 | [zitadel/](zitadel/README.md) | 身份 / SSO（`auth.meirong.dev`） |
+| [vault/](vault/terraform/README.md) | Vault 认证方式、policy、audit 与动态数据库引擎 Terraform |
 | [backup/](backup/README.md) | restic 夜备（双集群 → 106） |
-| [macbook/](macbook/README.md) | 远程无头 M2 MacBook 的 Ansible 配置 |
+| [macbook/](macbook/README.md) | 四台 Mac（M2 / Studio / M5 / Air）的 Ansible 配置 |
 | [aiven/](aiven/README.md) | Aiven free-tier PostgreSQL（外部托管的**额外**库，与集群内 `apps-pg` 无关） |
 | [images/](images/README.md) | 自建容器镜像（Dockerfile 源） |
-| [scripts/](scripts/README.md) | CI 的 6 个检查器（`just check` 跑的就是这些）+ oracle 节点巡检 |
+| [security/](docs/reference/security.md) | 双集群 Tetragon 策略与五台宿主安全监控共用配置（`security/tetragon/`、`security/host/`） |
+| [scripts/](scripts/README.md) | CI 与本地检查器（`just check` / `just check-render`）+ 节点巡检与运维脚本 |
 
 ## 本地检查
 
@@ -53,12 +55,12 @@ git config core.hooksPath .githooks   # 一次性：让 just check 在 push 前�
 5. **External Access**: `cd cloudflare/terraform && just init && just apply`
 
 ---
-For AI assistant context this project uses **one file**, symlinked so each tool finds its own name:
+For AI assistant context this project uses a **tiered `AGENTS.md` layout** + unified **`.agents/skills/`** (details in [agent-tooling.md](docs/reference/agent-tooling.md)):
 
 | File | Symlinked from | Role |
 |---|---|---|
-| `docs/AGENTS.md` | `AGENTS.md`, `CLAUDE.md`, `.gemini.md`, `.github/copilot-instructions.md` | 唯一常驻上下文：命令、约定、硬约束 + 按域指向 `docs/reference/`。**有字节预算**（R8，由 `check-docs.py` 强制）——此处刻意不写具体大小，写了就会漂 |
+| `AGENTS.md` | `CLAUDE.md`, `.gemini.md`, `.github/copilot-instructions.md` | 全局常驻入口：跨全仓硬约束、路由表与验收纪律（R8 预算强制，刻意不写死具体数值） |
+| `{k8s,cloud/oracle,vault,macbook,docs}/AGENTS.md` | — | 按目录作用域加载的局部上下文（各有独立 R8 字节预算） |
+| `.agents/skills/<name>/SKILL.md` | `.claude/skills/<name>` | 跨 agent 技能入口薄壳（流程真相源一律在 `docs/`） |
 
-2026-08-03 起收敛为单文件（此前的长版 CONVENTIONS 文件已按 R1 拆进 `docs/reference/`
-各域文档并删除）：常驻上下文保持精简，组件级细节按需读 reference——**长内容不要往
-AGENTS.md 里搬**。
+2026-12-18 从单文件 `docs/AGENTS.md` 演进为「薄全局 + 子树局部上下文」，避免全局上下文随仓库演进反复膨胀；组件级细节仍按需读 `docs/reference/`。

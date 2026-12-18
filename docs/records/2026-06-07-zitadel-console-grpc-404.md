@@ -1,5 +1,7 @@
 # Runbook: ZITADEL console 404 (v1 gRPC through Cilium Gateway)
 
+> Date: 2026-06-07 | Impact: ZITADEL Console v1 gRPC APIs returned 404 via Cilium Gateway | Root Cause: `enableAppProtocol=false` forwarded native gRPC over HTTP/1.1
+
 ## Symptom
 
 `https://auth.meirong.dev/ui/console/users/me` (and other console pages) throw **404**.

@@ -1,7 +1,7 @@
 # k8s/helm/ — homelab 应用部署
 
 > 本目录管 **homelab 集群**的应用层：Helm values、原生清单、以及部署配方。
-> 集群装机在 [`../ansible/`](../ansible/README.md)，CNI values 在 [`../cilium/`](../cilium/)，
+> 集群装机在 [`../ansible/`](../ansible/)，CNI values 在 [`../cilium/`](../cilium/)，
 > oracle-k3s 的对应物在 [`cloud/oracle/`](../../cloud/oracle/README.md)。
 >
 > 架构事实不在这里：服务清单看 [reference/services.md](../../docs/reference/services.md)，
@@ -63,8 +63,8 @@ Vault（KV v2）存凭据，ESO 同步成 K8s Secret。给应用加密钥 = 在�
 
 ## 存储
 
-可写 PVC 一律 `local-path`（k3s 内置，节点本地盘）。NFS 于 2026-07-11 退出读写路径；
-唯一的例外是 `media` ns 的 5 个**只读** NFS PV（106 的 ZFS，2026-08-16 起）。
+可写 PVC 一律 `local-path`（k3s 内置，节点本地盘）。NFS 于 2026-07-11 退出通用读写路径；
+例外是 `media` ns 的静态 NFS PV（106 的 ZFS：5 个只读 + 仅对 `k8s-worker-106` 开放可写的 `media-music-rw`，2026-12-17 修订）。
 ⚠️ 新增 PVC 必须进备份白名单，CI 的 H4 查这个。详见
 [reference/storage.md](../../docs/reference/storage.md) 与
 [decisions/multimedia-repository-nfs-readonly.md](../../docs/decisions/multimedia-repository-nfs-readonly.md)。

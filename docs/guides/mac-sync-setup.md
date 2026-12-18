@@ -1,9 +1,9 @@
 # 新 Mac 初始化与跨机同步 (mac-sync)
 
-> Last updated: 2026-10-24
+> Last updated: 2026-12-18
 > 
 > 面向「多台 Mac 之间切换工作、让 Agent 在不同机器上协作」的同步约定，以及新机器的初始化工具 `mac-sync`。
-> 架构自动化实现由 `macbook/ansible` 托管（[README](../../macbook/ansible/README.md)）；AI 助手上下文见 [../AGENTS.md](../AGENTS.md)。
+> 架构自动化实现由 `macbook/ansible` 托管（[README](../../macbook/ansible/README.md)）；AI 助手上下文见仓库根 [AGENTS.md](../../AGENTS.md)。
 
 ## 1. 分工：日常走 git，mac-sync 只初始化新机器
 

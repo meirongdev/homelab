@@ -7,7 +7,7 @@
 
 ## 速览
 
-- **11 层纵深防御**：WAF → OIDC → Vault+ESO → PSA → Kyverno → Trivy → CIS →
+- **11 层纵深防御（加第 12 行横切安全可观测）**：WAF → OIDC → Vault+ESO → PSA → Kyverno → Trivy → CIS →
   节点加固 → 网络 → 运行时 → restic。
 - **第 9 层（网络）只到"可见性"**：两集群 22 条定向 CNP 与 oracle 拦 IMDS 的 CCNP 都在，但 2026-11-10 起开着全局 audit，
   只记录不拦截，翻 enforce 待定（ROADMAP #24，§8）；集群级默认拒绝刻意延后。

@@ -1,6 +1,6 @@
 # Oracle K3s Cluster
 
-> Last updated: 2026-12-10
+> Last updated: 2026-12-18
 >
 > 本文只讲**这个目录里有什么、怎么跑**。架构事实不在这里：集群角色与对比见
 > [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md)，服务清单见
@@ -16,16 +16,16 @@ Oracle Cloud Free Tier 上的单节点 K3s（Ampere A1，arm64；shape 见 ARCHI
 cloud/oracle/
 ├── ansible/        # 节点预配：K3s、Tailscale、firewalld（playbooks/ + inventory/）
 ├── cloudflare/     # 本集群的 Cloudflare Tunnel terraform（与 homelab 那份独立；DNS 记录不在这里，见下）
-├── manifests/      # ArgoCD `oracle-k3s` App 同步的 kustomize 树。⚠️ 新文件必须登记进 kustomization.yaml
+├── manifests/      # 5 个业务目录为独立目录源 App，其余地基与全部 Namespace 归 `oracle-k3s` 根 kustomize 树（详见 manifests/README.md）
 │   ├── base/               # gateway、cloudflared、ClusterSecretStore、CoreDNS 扩展、PriorityClass、external-dns 的 ns 与密钥
 │   ├── argocd/             # 控制面的 ns、ESO 凭据、路由（ArgoCD 本体是 manual-helm，见 k8s/helm/justfile）
 │   ├── calibre-metadata/   # 独立 ArgoCD App（需要专门的 ignoreDifferences），不在整树里
 │   ├── databases/          # CNPG 共享实例 apps-pg
-│   ├── tetragon/ monitoring/ opencost/   # ns + 密钥 + 配置；工作负载由各自的 Helm App 部署
+│   ├── tetragon/ monitoring/ opencost/   # ns + 密钥 + 配置（monitoring 为独立 kustomize App，工作负载由各自 Helm App 部署）
 │   ├── homepage/ rss-system/ uptime-kuma/ zitadel/
-│   ├── personal-services/  # 个人服务（清单即真相源，名单见 services.md）
+│   ├── personal-services/  # 个人服务（独立目录源 App `oracle-personal-services`，名单见 services.md）
 │   └── kustomization.yaml
-├── terraform/      # OCI 基础设施（VCN、实例）。全仓库唯一用 make 的 terraform root
+├── terraform/      # OCI 基础设施（VCN、实例），入口 `just oracle-terraform`（2026-09-06 从 Makefile 迁入 just）
 ├── values/         # **oracle 集群**全部 helm values：ArgoCD App 的 <app>.yaml + manual-helm 的
 │                   # cilium.yaml、external-secrets.yaml。一棵集群一棵树（CI H2 ②）
 └── justfile        # 节点 / CNI / bootstrap / 巡检。日常部署不走这里
@@ -57,7 +57,7 @@ just logs <deploy> [ns] # 默认 ns rss-system
 
 ## 加子域名
 
-在对应的 `manifests/<app>/` 目录写一条 HTTPRoute（并登记进 `kustomization.yaml`），push 即可：
+在对应的 `manifests/<app>/` 目录写一条 HTTPRoute（归根树的目录如 `base/` 需同步登记 `kustomization.yaml`，已拆出的目录源 App 如 `personal-services/` 放进即生效），push 即可：
 DNS 记录由 external-dns 自动创建，隧道是每个 zone 一条 `*.<zone>` 通配路由（zone 列表在
 `cloudflare/zones.yaml`）。**不要改 `cloudflare/` 的 terraform**。机制见 [docs/reference/networking-ingress.md](../../docs/reference/networking-ingress.md)。
 

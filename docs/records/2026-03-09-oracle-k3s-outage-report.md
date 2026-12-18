@@ -1,5 +1,7 @@
 # 2026-03-09 Oracle / Public Sites Outage Report
 
+> Date: 2026-03-09 | Impact: Most public sites on `oracle-k3s` returned Cloudflare 530 | Root Cause: See below
+
 ## Summary
 
 On 2026-03-09, most public sites backed by the `oracle-k3s` cluster became unreachable.

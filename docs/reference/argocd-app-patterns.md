@@ -1,6 +1,6 @@
 # ArgoCD Application Patterns
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-18
 > Status: 生效事实
 >
 > GitOps 现状：App 结构与源写法、控制面形态、Application 清单、新增 App 的坑；文末是未采用的备选 pattern。
@@ -98,15 +98,15 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
 源与路径看 `argocd/applications/<app>.yaml`；总数以命令为准。
 
 **project `homelab`（destination 显式 `https://100.94.186.7:6443`）**:
-`backup` · `cloudflare` · `databases` · `external-dns` · `gateway` · `jobs-sg` · `kube-bench` ·
+`backup` · `cloudflare` · `databases` · `external-dns` · `garage` · `gateway` · `jobs-sg` · `kube-bench` ·
 `kube-prometheus-stack` · `kyverno` · `kyverno-policies` · `litellm` · `media` · `monitoring-dashboards` ·
-`multica` · `namespace-guardrails` · `opencost` · `otel-collector` · `personal-services` · `sloth` ·
-`tetragon` · `trivy-operator` · `vault-eso`
+`multica` · `namespace-guardrails` · `opencost` · `otel-collector` · `personal-services` · `rbac` · `reloader` · `sloth` ·
+`tetragon` · `tetragon-policies` · `trivy-operator` · `vault-eso`
 
 **project `oracle-k3s`（destination in-cluster `kubernetes.default.svc`）**:
 `oracle-k3s` · `oracle-rss` · `oracle-uptime-kuma` · `oracle-personal-services` ·
 `oracle-monitoring` · `oracle-zitadel` · `calibre-metadata` · `cnpg-operator` ·
-`external-dns-oracle` · `tetragon-oracle` · `tetragon-policies-oracle` · `loki` · `tempo` ·
+`external-dns-oracle` · `tetragon-oracle` · `tetragon-policies-oracle` · `loki` · `reloader-oracle` · `tempo` ·
 `trivy-operator-oracle` · `opencost-oracle`
 
 **project `default`（元 App，只写 argocd ns）**: `root`（App-of-Apps）· `projects`（托管 `argocd/projects/`）

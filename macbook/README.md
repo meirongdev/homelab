@@ -1,13 +1,13 @@
 # MacBook — 本地 macOS 自动化
 
-管理两台**远程无头 Apple Silicon Mac**，都经 Tailscale 访问，都是 homelab 的 AI 本地推理（OMLX）节点；
-另外纳管一台家人的日用机（只做连通性和只读的更新检查）：
+管理四台 Apple Silicon Mac：两台**远程无头推理/agent 主机**（M2 MacBook Pro、Mac Studio）、本机 **M5 工作站**（仅软件环境与工具链），以及一台**家人 Air**（精简包 + `qwen`/`herdr`）：
 
 | inventory 主机 | 机器 | Tailscale | 登录用户 | Prometheus |
 |---|---|---|---|---|
 | `mbp-m2-pro` | MacBook Pro M2（合盖运行） | `100.89.15.120` | `matthew` | `cluster=macbook` |
 | `mac-studio` | Mac Studio M5 Max / 128G（2026-10-03 入列） | `100.98.220.75` | **`matstudio`** | `cluster=mac-studio` |
-| `mba-m1` | MacBook Air M1 / 8G，家人的日用机（2026-12-05 入列，**不是**推理节点） | `100.66.141.0` | 见下 | 无 |
+| `m5` | MacBook Pro M5（控制端/工作站） | 本地 | `matthew` | 无 |
+| `mba-m1` | MacBook Air M1 / 8G（家人日用机，**非**推理节点） | `100.66.141.0` | 见 `host_vars/mba-m1.yaml` | 无 |
 
 目录名仍叫 `macbook/`（十几个文件里的路径、根 justfile 的 `mod macbook` 都指着它，改名收益抵不上代价），
 实际管的是两台；哪台跑哪些 playbook 由 [ansible/inventory.yaml](ansible/inventory.yaml) 的分组决定。
@@ -29,7 +29,8 @@ just os-update-no-restart <host>    # 系统更新：只装免重启的
 
 ## 详见
 
-- 配置归档: [ansible/README.md](ansible/README.md)
+- 架构事实与实测基线（唯一真相源）: [docs/reference/mac-fleet.md](../docs/reference/mac-fleet.md)
+- Ansible 操作与配方速查: [ansible/README.md](ansible/README.md) · 局部红线: [AGENTS.md](AGENTS.md)
 - 模型接线（Open Notebook → Mac OMLX）: [docs/reference/open-notebook.md](../docs/reference/open-notebook.md)
 - OMLX 指标采集与面板（**OMLX 无原生 `/metrics`**，集群内 json-exporter 翻两个 JSON 端点）:
   [docs/reference/omlx-inference-metrics.md](../docs/reference/omlx-inference-metrics.md)

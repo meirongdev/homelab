@@ -44,7 +44,7 @@
 | `k8s-worker-106` | homelab **worker** 节点（VM on `storage-106`） | k3s-homelab · amd64 · 2c/4G | `192.168.50.107` · TS `100.74.162.97` |
 | `oracle-k3s` | oracle 的**唯一节点**（与集群同名） | oracle-k3s · arm64 | `10.0.0.26` · TS `100.107.166.37` |
 | `pve` | Proxmox VE **宿主**（Ryzen 5600H 笔记本），不是 k8s 节点 | — | `192.168.50.4` |
-| `storage-106` | NAS **宿主**（Celeron J4105）：备份目标 + 承载 worker VM + 媒体只读 NFS 源 | — | `192.168.50.106` · TS `100.110.27.111` |
+| `storage-106` | NAS **宿主**（Celeron J4105）：备份目标 + 承载 worker VM + 媒体 NFS 源（5 只读 + `/storage/music` 仅 worker 可写） | — | `192.168.50.106` · TS `100.110.27.111` |
 
 ⚠️ **`k8s-worker-106` 的 VM 名是 `k3s-exp`**（改名要 destroy/recreate，不值得）。Ansible 里它只在 `k8s/ansible` 登记为 `k8s-worker-106`。
 节点叫 `k8s-worker-106`、VM 叫 `k3s-exp`，两个都是有效标识符，按层用。
@@ -113,7 +113,7 @@
 
 | 该写 | 说明 |
 |---|---|
-| **local-path** | 唯一的 StorageClass，所有**可写**卷都用它（媒体的 5 个只读 NFS PV 是静态 PV，不属于任何 SC）|
+| **local-path** | 唯一的 StorageClass，所有应用**可写**卷都用它（`media` ns 的静态 NFS PV 不属于任何 SC）|
 | **restic 仓库** | 备份目标（106 上的 ZFS 加密仓库，sftp）。别和 "restic repo/repository" 混用 |
 | **vzdump** | PVE 每周整 VM 备份，与 restic 是两条独立路径 |
 
@@ -122,7 +122,7 @@ provisioner 已卸载。** 它不等于"哪儿都没有 NFS"，也不等于"运�
 
 | 还在用 NFS 的地方 | 状态 |
 |---|---|
-| `media` ns 的 5 个静态只读 PV（`/storage/{movie,tv,anime,music,podcast}`） | **运行时挂着** |
+| `media` ns 的 6 个静态 NFS PV（5 只读 + 仅对 `k8s-worker-106` 可写的 `media-music-rw`，2026-12-17 修订） | **运行时挂着** |
 | `/storage`、`/storage/calibre` 两个遗留 export | 仍在（Ansible 管理），无人挂载 |
 | PVE 的 `backups` storage | 一直是 NFS |
 

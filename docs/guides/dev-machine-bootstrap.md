@@ -1,8 +1,8 @@
 # 新机器开发环境 bootstrap（配到能改 homelab repo）
 
-> Last updated: 2026-12-09
+> Last updated: 2026-12-18
 > 面向「换了一台 Mac，要把本机环境配到能 clone、改、验证这个 repo」的流程。
-> 排障/恢复类走 [runbooks/](../runbooks/README.md)；AI 助手上下文见 [../AGENTS.md](../AGENTS.md)（唯一上下文文件，细节按域在 [reference/](../reference/README.md)）。
+> 排障/恢复类走 [runbooks/](../runbooks/README.md)；AI 助手上下文见仓库根 [AGENTS.md](../../AGENTS.md)（各子树另有局部 `AGENTS.md`，细节按域在 [reference/](../reference/README.md)）。
 
 ## 1. 前置：账号与密钥
 
@@ -15,8 +15,7 @@
 
 ## 2. 工具链
 
-工具清单的唯一来源是 `macbook/ansible`（[README](../../macbook/ansible/README.md) 的「开发环境」一节，
-分 base / dev / ops 三层）。手工只做 Ansible 自己跑起来之前的那几步：
+工具清单与分层边界见 [mac-fleet.md](../reference/mac-fleet.md#4-开发环境边界base--dev--ops)（Ansible 配方入口在 [macbook/ansible/README.md](../../macbook/ansible/README.md)）。手工只做 Ansible 自己跑起来之前的那几步：
 
 ```bash
 xcode-select --install          # 没有 CLT 时 /usr/bin/python3 只是占位程序，Ansible 的模块跑不起来
