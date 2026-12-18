@@ -1,6 +1,6 @@
 # Homelab 文档组织规则 (R1–R8)
 
-> Last updated: 2026-12-09
+> Last updated: 2026-12-18
 > 2026-08-14 从 [docs/README.md](README.md)（门户）拆出：门户只做导航，写文档的规则集中在本页。
 >
 > 以下 8 条是强制的。新增或改动文档前先对照，违反的按下面的处理方式修。
@@ -10,44 +10,37 @@
 ```bash
 python3 scripts/check-docs.py          # 有违规则 exit 1
 python3 scripts/check-docs.py --list   # 看哪几条能自动查
+python3 scripts/check-docs.py --health # 月度体检：逾期 plans / 挂起待重评 / 久未更新 / 偏大子目录 README（非阻断）
 ```
 
 CI 在每次 PR 与 push to main 时跑（`.github/workflows/docs-check.yml`）。
 
 > 另有 `.github/workflows/static-checks.yml` 管代码侧的静态检查（YAML 语法+重复键 /
-> `just --list` 可解析 / `terraform fmt` / shellcheck），与本文的文档规则互不重叠。
+> `just --list` 可解析 / `terraform fmt` / shellcheck / 全量渲染），与本文的文档规则互不重叠。
 
 | | 规则 | 谁来查 |
-|---|------|--------|
+|---|---|---|
 | R2 | 命名 | ✅ 脚本 |
-| R3 | H1 位置 + 文首必填字段 | ✅ 脚本 |
+| R3 | H1 位置 + 文首必填字段（`reference` / `decisions` / `plans` / `runbooks` / `records`） | ✅ 脚本（ADR 三段正文由人看） |
 | R4 | 状态标记 | ✅ 脚本 |
 | R5 | 目录索引双向完整 | ✅ 脚本 |
-| R8 | 索引行与 CHANGELOG 行长度上限 + `AGENTS.md` 字节预算 | ✅ 脚本 |
-| — | 相对链接 + 非 docs 文件对 `docs/` 的引用 | ✅ 脚本 |
-| — | 链接里的 `#锚点` 指向真实存在的标题（同文件内的也查） | ✅ 脚本 |
+| R8 | 索引 / `ROADMAP` / `CHANGELOG` 行长度上限 + 根/局部 `AGENTS.md` 字节预算 + 自有技能壳行数上限 | ✅ 脚本 |
+| SKILL | 技能实体统一落 `.agents/skills/` + `.claude/skills/` 单向软链 | ✅ 脚本 |
+| SYNC | `argocd/applications/` ↔ `argocd-app-patterns.md` · `scripts/` ↔ `scripts/README.md` | ✅ 脚本 |
+| — | 全仓非 vendored Markdown 相对链接与 `#锚点` + 非 docs 文件（含 `.py`）对 `docs/` 的引用 | ✅ 脚本 |
 | — | 现状文档与 README 里写成代码的 `just <配方>` 真实存在 | ✅ 脚本 |
 | — | 非 docs README 的目录树只画真实存在的子目录 | ✅ 脚本 |
-| — | `Last updated` 不早于最后一次内容提交（R3 的时效部分）| ✅ 脚本 |
+| — | `Last updated` 工作区未提交改动预检 + 不早于最后一次内容提交 | ✅ 脚本 |
 | R1 | 目录归属 | ⚠️ 人 |
-| R6 | 唯一真相源 | ⚠️ 人 |
+| R6 | 唯一真相源（除 SYNC 机械对账外） | ⚠️ 人 |
 | R7 | 命令带执行上下文 | ⚠️ 人 |
 
-> ⚠️ **脚本只看结构，看不出内容是否属实。**2026-07-31 发现的那处 NFS 描述错误
-> （文档说 4 个 PVC 还在 NFS 上，实际全在 local-path）格式完全合规，是 `kubectl` 照出来的。
-> 改了架构就得手动核对文档，没有检查能代劳。
->
-> 改规则时**必须同步改 `scripts/check-docs.py`**。两边不一致的话，规则要么是摆设，
-> 要么在误伤。
+> ⚠️ **脚本只看结构与机械对账，看不出内容是否与集群实态一致。**改了架构仍须手动核对文档并实测。
+> **改规则时必须同步改 `scripts/check-docs.py`**，两边必须一一对应。
 
-**锚点与 `just` 配方**（2026-11-25 加，都是「文档还在、东西没了」的静默失效）：
-
-- 锚点按 GitHub 的规则从标题生成：渲染后的文字转小写，保留字母、数字、下划线、连字符，空格变 `-`，
-  重名依次加 `-1`。标题改名后，链向它的地方会被报出来。
-- `just` 只查写成代码的命令（反引号或代码块里），认 `just <模块> <配方>`。`records/`、`decisions/`、
-  CHANGELOG 记的是历史，不查。占位写法（`just deploy-*`、`just deploy-<app>`）跳过。
-  方案里还没实现的配方、或说明「以前用过」的旧配方，在同一行写 `<!-- just-ok: 理由 -->`。
-  由来：`macbook/ansible/README.md` 写着 `just herdr`，配方却在 10-23 一次提交里被误回退，一个月没人发现。
+**锚点与 `just` 配方**：
+- 锚点按 GitHub 规则从标题生成（小写、保留字母/数字/下划线/连字符，空格变 `-`，重名加 `-1`）。
+- `just` 只查写成代码的命令，认 `just <模块> <配方>`；`records/`、`decisions/`、`CHANGELOG` 不查；占位写法跳过；计划中或历史配方在同一行写 `<!-- just-ok: 理由 -->`。
 
 ## R1 目录归属：一篇文档只属于一类
 
@@ -60,27 +53,12 @@ CI 在每次 PR 与 push to main 时跑（`.github/workflows/docs-check.yml`）�
 | `runbooks/` | 出事了怎么办？ | 针对本基础设施、可照抄执行的 SOP | 一次性迁移记录、非基础设施的工具说明 |
 | `guides/` | 这个跨领域任务怎么走？ | 非故障处置的流程（含本地工具） | 单组件故障 SOP |
 | `records/` | 那次到底怎么回事？ | 已发生的故障/排障复盘 | 计划、建议 |
-| `plans/` | 打算怎么做？ | **还没做完**的带日期方案 | 已完成 / 已放弃的方案（见下）· 需要长期维护的事实 |
-| `ROADMAP.md` | 还剩什么没做？为什么不做？ | 唯一的开放项清单 + 不做的结论 + 待重评表 | 实施细节（链到 decisions/plans）· **已完成的条目**（进 `CHANGELOG.md`） |
-| `CHANGELOG.md` | 做过什么？ | 已完成条目，一条一行 | 开放项 · 展开的实施细节 |
+| `plans/` | 打算怎么做？ | **还没做完**的带日期方案 | 已完成 / 已放弃的方案 · 长期架构事实 |
+| `ROADMAP.md` | 还剩什么没做？为什么不做？ | 唯一开放项清单 + 不做结论 + 待重评表 | 实施细节（链到 plans/decisions）· 已完成条目 |
+| `CHANGELOG.md` | 做过什么？ | 已完成条目，一条一行（按年滚动，跨年归档到 `docs/changelog/YYYY.md`） | 开放项 · 展开细节 |
 
-`plans/` 自 2026-09-09 起**不分类别子目录**：按类别归档的收益抵不上六份索引的维护成本，
-且多数方案本来就横跨两三个类别。
-
-**plan 做完即删，不归档**（2026-11-09 起；此前的 `plans/archive/` 与 30 份已完成方案同日删除）。
-删之前做三件事，顺序不能反：
-1. 稳定结论回写：事实进 `reference/`，「为什么选 A 不选 B」进 `decisions/`，会复现的坑进
-   `records/` 或对应 runbook。**删除的前提是常青文档里已经有它的全部有用结论**，plan 不得是唯一副本。
-2. `git grep <plan 文件名>` 把仓库里所有指向它的链接（含清单与脚本注释）改指常青文档。
-3. 删文件、更新 `plans/README.md`。
-放弃的方案同样删除；「为什么不做」值得留的，进 ROADMAP「不做 / 已取消」表或否决 ADR。
-历史只在 git 里：`git log --diff-filter=D --name-only -- docs/plans/`。
-
-背景：留着的已完成方案不会被维护，却会被 agent 当成现状读（一份挂着"✅ 生产运行"的死方案
-曾经误导了 5 天），而它的有用部分按 R6 本来就该已经在常青文档里了。
-
-判据：一篇文档如果需要「随架构变化持续更新」，它属于 `reference/`；如果它「记录某一天的
-判断」，它属于 `plans/` 或 `decisions/`。建议不等于事实。
+- **非 `docs/` 的子目录 `README.md` 只作局部入口**（管什么、入口命令、本目录硬坑、指向 `docs/reference/` 真相源的链接），不承载长篇架构参考（`--health` 对超 12 KB 的子目录 README 预警）。
+- **`plans/` 扁平化、做完即删不归档**：删前严格按三步：① 稳定结论回写常青文档（`reference/` / `decisions/` / `records/`）；② `git grep <文件名>` 改掉全仓引用；③ 删文件并更新 `plans/README.md`。放弃方案同删，「为什么不做」进 ROADMAP 或否决 ADR。
 
 ## R2 命名
 
@@ -89,69 +67,33 @@ CI 在每次 PR 与 push to main 时跑（`.github/workflows/docs-check.yml`）�
 | `plans/`、`records/` | `YYYY-MM-DD-<topic>.md` | `2026-08-03-offsite-backup.md` |
 | `reference/`、`decisions/`、`runbooks/`、`guides/` | `<topic>.md`，文件名不带日期 | `tailscale-network.md` |
 
-全部小写 kebab-case。常青文档的文件名带日期是 R1 违规的信号，说明它其实是快照。
+全部小写 kebab-case。常青文档的文件名带日期是 R1 违规信号。
 
 ## R3 文首必填字段
 
-所有文档：H1 标题必须是文件第一行（banner/warning 放 H1 之后）。
+所有 `docs/` 文档：H1 标题必须是文件第一行（banner/warning 放 H1 之后）。
 
-| 目录 | 还必须有 |
-|------|---------|
-| `reference/` | `Last updated` + `Status` |
-| `decisions/` | `日期` + `状态` + Context / Decision / Consequences |
-| `plans/` | `日期` + `状态` + 结论 |
-| `runbooks/` | 触发条件 + 成功判定 + 回滚（恢复类 runbook 本身即回滚，注明豁免） |
-| `records/` | 日期 + 影响 + 根因 |
+| 目录 | 必填字段（脚本强制） | 补充要求（人审） |
+|---|---|---|
+| `reference/` | `Last updated:` + `Status:` | — |
+| `decisions/` | `日期`/`Date` + `状态`/`Status` | Context / Decision / Consequences |
+| `plans/` | `日期`/`Date` + `状态`/`Status` + `结论`/`目标` | — |
+| `runbooks/` | 触发条件/目标 + 成功判定/验证 + 回滚（恢复类注明豁免） | — |
+| `records/` | 日期/时间 + 影响/现象 + 根因 | — |
 
-**改了内容就要改 `Last updated`**（脚本强制）：它不得早于该文件最后一次内容提交，判据是
-`git log`，只改这一行的提交不算数。2026-08-13 清理时有 21 篇文档的时间戳落在实际内容
-之后（`services.md` 写 08-06，正文已含 08-11 的 BentoPDF），读者据此判断"这页还新鲜"，
-判断的是假的。浅克隆时该检查整条跳过，所以 CI 用 `fetch-depth: 0`。
-
-☠️ **提交前跑 `check-docs.py` 对这一条是假绿。**判据是该文件最后一次内容提交的日期，
-而未提交的改动没有提交日期，所以在工作区里改完就跑，STAMP 永远不报，一 push 就红
-（2026-08-24 真这么红过一次）。要么改内容时顺手把 `Last updated` 改成今天，
-要么 `git commit` 之后再跑一次 `check-docs.py`，红了就 `--amend`。
+**改了内容就要改 `Last updated`**（脚本强制）：同时检查工作区未提交内容改动（须更新为当天）与 `git log` 最后一次内容提交日期（只改 `Last updated` 行的提交不算；CI 用 `fetch-depth: 0`）。
 
 ## R4 状态标记
 
-`plans/` 与 `decisions/` 的状态行必须以这五个标记之一开头，便于扫读——**脚本查的就是这个**：
+`plans/` 与 `decisions/` 的状态行必须以这五个标记之一开头（脚本只查 emoji，后面措辞不限）：
 
 `✅` 做完了 · `🚧` 在做 · `📐` 只有设计 · `⚠️` 部分完成 / 已被取代 · `❌` 没做 / 已取消 / 已退役
 
-标记后面的措辞不限（`✅ 已完成` / `✅ 已部署` / `✅ 已实施` 都行）——真正决定读者判断的是
-那个 emoji 和后面括号里的日期与限定语。
-
-> 2026-09-09 更正：本条原先写死七个枚举值，而脚本从头到尾只查 emoji，实际在用的措辞有十几种。
-> 规则文本与执行不一致时，规则要么是摆设要么在误伤——这里选择让规则说实话。
-
-`⚠️` 和 `❌` 必须链到取代它的文档，或者说明原因。
+`⚠️` 和 `❌` 必须链到取代它的文档，或说明原因。
 
 ## R5 每个目录的 README 是完整索引
 
-`reference/` `decisions/` `runbooks/` `guides/` `records/` `plans/` 都必须有 README，
-**列出该目录的全部文档**，且只列自己目录的（不跨目录索引）。加文档就更新索引。
-
-## R8 索引行有长度上限，AGENTS.md 有字节预算
-
-**索引行与 `CHANGELOG.md` 的表格行 ≤ 300 字符；`AGENTS.md` ≤ 14000 字节。**都由脚本强制。
-
-一次事故会同时落进四处：`records/` 正文、`records/README.md` 索引行、
-`reference/README.md` 索引行、`AGENTS.md`。写第二遍时人总想把整个教训抄进去，于是索引
-长成了小文档 —— 2026-09-02 盘点时 records 索引最长一行 **675 字符**、reference 索引 478，
-要横着读三屏才看得到下一条。更糟的是这些副本各自漂移：reference 索引写着「30 个
-Application」时实际已经是 32 个。
-
-**索引是导航，不是文档**：一行放得下「是什么 + 一句判据」就够，细节留在正文里，
-读者点进去看。上限给到 300 是刻意宽松的，只拦「把正文搬进索引」那种。
-
-`CHANGELOG.md` 是同一个病（2026-10-28 起纳入）：它文首写着「一条一行」，盘点时 105 条里
-38 条超过 300 字符、最长 1821，过程、数值、编号清单整段搬了进来，而这些在链接的文档里
-本来就有。一行只写「做了什么 + 最关键的结论 + 链接」。
-
-`AGENTS.md` 的预算是另一回事：它是唯一一份**每次会话都全量加载**的文件，越长越稀释。
-超预算时正确的动作是把细节挪进 `reference/` 再从那里指过去，不是删字。
-（根 README 一度写着「~9 KB」而实际 12.6 KB —— 声明和事实分头漂，也是这条要防的。）
+`reference/` `decisions/` `runbooks/` `guides/` `records/` `plans/` 都必须有 `README.md`，**列出本目录全部文档**且不跨目录索引。`records/README.md` 额外维护「域」列便于按故障域检索。
 
 ## R6 唯一真相源
 
@@ -160,16 +102,28 @@ Application」时实际已经是 32 个。
 | 事实 | 唯一位置 |
 |------|---------|
 | 服务清单 | [reference/services.md](reference/services.md) |
+| Application 清单 | [reference/argocd-app-patterns.md](reference/argocd-app-patterns.md)（CI `SYNC` 对账 `argocd/applications/`） |
 | 开放项 / 待办 | [ROADMAP.md](ROADMAP.md) |
 | 安全逐层状态 | [reference/security.md](reference/security.md) |
-| 凭据存在哪、谁能拿、怎么拿 | [reference/credentials.md](reference/credentials.md) |
-| 资源实际数值 | `k8s/helm/values/`（homelab）· `cloud/oracle/values/`（oracle）· 集群本身；文档只写原则与判据 |
+| 凭据地图 | [reference/credentials.md](reference/credentials.md) |
+| Mac 舰队架构与实测 | [reference/mac-fleet.md](reference/mac-fleet.md) |
+| 脚本索引 | [scripts/README.md](../scripts/README.md)（CI `SYNC` 对账 `scripts/`） |
+| 资源实际数值 | `k8s/helm/values/` · `cloud/oracle/values/` · 集群本身；文档只写原则与判据 |
 
 ## R7 命令必须可执行
 
-写明执行目录与集群 context（`cd k8s/helm && just …`、`kubectl --context oracle-k3s …`），
-避免「思路型」描述。过期内容：仍有用的结论先挪进常青文档，再**删除**并改掉指向它的链接，
-不留 `Deprecated` 墓碑（git 历史可查）。例外是否决 / 退役的 ADR，见 `decisions/README.md`。
+写明执行目录与集群 context（`cd k8s/helm && just …`、`kubectl --context oracle-k3s …`）。过期内容迁走有用结论后**删除**并改掉指向它的链接，不留 `Deprecated` 墓碑（否决 / 退役的 ADR 除外，见 `decisions/README.md`）。
+
+## R8 长度与上下文预算
+
+全部由 `scripts/check-docs.py` 强制：
+
+| 对象 | 上限 | 目的 |
+|---|---|---|
+| 6 个目录索引行、`ROADMAP.md` 与 `CHANGELOG.md` 表格行 | **≤ 300 字符** | 导航与清单不是正文，细节留进链接文档 |
+| 仓库根 `AGENTS.md`（实体，`CLAUDE.md` 等软链到此） | **≤ 8000 字节** | 全局常驻上下文保持精薄，只留跨仓红线与路由表 |
+| 子树局部 `*/AGENTS.md`（`k8s/`、`cloud/oracle/`、`vault/`、`macbook/`、`docs/`） | **≤ 3000 字节** | 按目录作用域按需加载，不互相稀释 |
+| 项目自有技能壳 `.agents/skills/<name>/SKILL.md`（非 `skills-lock.json` vendored） | **≤ 45 行** | 流程真相源必须留在 `docs/`，壳只留发现入口与硬约束 |
 
 ---
 
