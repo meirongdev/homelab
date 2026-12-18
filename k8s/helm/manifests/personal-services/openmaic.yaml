@@ -269,7 +269,7 @@ spec:
                 name: openmaic-env
           resources:
             # requests 先按保守值填，上线后按 rssBytes 实测回填（别信 kubectl top）。
-            # CPU limit 必须显式写：控制面是热笔记本，跑飞会连累同机的 Prometheus/Vault。
+            # CPU limit 必须显式写：控制面是资源紧凑的 5600H 笔记本，跑飞会连累同机的 Prometheus/Vault。
             requests: { cpu: 50m, memory: 384Mi }
             limits: { cpu: 1500m, memory: 1536Mi }
           securityContext:

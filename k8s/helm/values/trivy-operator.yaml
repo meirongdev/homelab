@@ -2,8 +2,8 @@
 # Chart: aqua/trivy-operator  (仓库 https://aquasecurity.github.io/helm-charts)
 # 由 ArgoCD Helm App 部署（argocd/applications/trivy-operator.yaml），dest ns: trivy-system
 #
-# 设计要点（单节点 5600H 笔记本，idle ~74°C，必须控 CPU）：
-#   - scanJobsConcurrentLimit=1：串行扫描，杜绝热节点上的"扫描器风暴"
+# 设计要点（资源紧凑的 5600H 笔记本控制面 + 2c/4G worker，必须控 CPU）：
+#   - scanJobsConcurrentLimit=1：串行扫描，杜绝节点上的"扫描器风暴"
 #   - ClientServer + builtInTrivyServer：内置长驻 Trivy server 持久化漏洞 DB（PVC），
 #     避免每个扫描 Job 重新下载 ~几百 MB 的 DB（网络 + CPU 反复开销）
 #   - severity=HIGH,CRITICAL + ignoreUnfixed：只报可修复的高危，降噪 + 省算力
@@ -17,17 +17,17 @@ targetNamespaces: ""
 excludeNamespaces: "kube-system,kube-public,kube-node-lease,trivy-system"
 
 operator:
-  scanJobsConcurrentLimit: 1            # 串行扫描（热节点关键）
+  scanJobsConcurrentLimit: 1            # 串行扫描（防节点过载）
   # ⚠️ 别把这个值调大回 1h —— 它不只是"清理时间"，还决定扫描吞吐。
   # Complete 状态的 Job 仍占着 scanJobsConcurrentLimit 的槽，直到被 TTL 回收，
   # 所以 **吞吐上限 ≈ limit ÷ TTL**：
   #     1h + limit=1 ⇒ 1 个镜像/小时 = 24 次/天（旧值）
-  #     5m + limit=1 ⇒ 12 个镜像/小时（现值，散热不变）
+  #     5m + limit=1 ⇒ 12 个镜像/小时（现值，并发不变）
   # 旧值下 29 个工作负载对着 24 次/天的天花板已经顶格，叠加 scannerReportTTL=24h
   # （报告 24h 过期需重扫）——再加几个负载就会出现"报告先过期、轮不上重扫"的盲区。
   # 2026-08-03 在 oracle 上实测确诊：2 个 Complete Job 占满 limit=2 后，
   # 队列静止 33 分钟、零日志零报错，46 个负载只产出 7 份报告。
-  # 5m 只影响 Job 对象的回收速度，**不改变同时运行的扫描数**（散热约束仍由
+  # 5m 只影响 Job 对象的回收速度，**不改变同时运行的扫描数**（并发约束仍由
   # scanJobsConcurrentLimit=1 独立保证，与 TTL 正交）。
   # ⚠️ 改这个值需要 operator 重启才生效（env 来自 configMapRef）——chart 带
   # checksum/config 注解，ArgoCD 同步 cm 时会自动滚动，无需手动 rollout。
@@ -453,7 +453,7 @@ trivyOperator:
   scanJobPodPriorityClassName: bulk
 
   # 落 106 worker（2026-08-16）——**这一条才是真正的分担**：扫描 Job 是周期性 CPU 脉冲，
-  # 把它从 5600H 热笔记本挪到 106 的 VM 上，正是 decisions/cluster-placement 里
+  # 把它从 5600H 笔记本控制面挪到 106 的 VM 上，正是 decisions/cluster-placement 里
   # 「无状态周期扫描 → k8s-worker-106」那条通道的本意。
   # 键名与顶层的 `nodeSelector`（管 operator 本体）**不是同一个**，两个都要设 —— 同
   # priorityClassName 那两处一样的层级坑。

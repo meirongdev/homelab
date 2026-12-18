@@ -11,7 +11,7 @@
 #                          所以单节点选 SQLite（慢一点，这个量级无所谓）。一旦有数据就别改：
 #                          换引擎要 `garage convert-db`。
 #   metadata_fsync = true  SQLite 同步写，进一步降低断电后元数据损坏的概率（代价是写慢，无所谓）。
-#   data_fsync = true      数据块落盘后 fsync。热笔记本偶尔会掉电/被杀，单副本丢块没有第二份。
+#   data_fsync = true      数据块落盘后 fsync。笔记本宿主偶尔会掉电/被杀，单副本丢块没有第二份。
 #   metadata_auto_snapshot_interval = "6h"
 #                          Garage 自己拍一致的元数据快照（只留最近两份，在 meta/snapshots/<UTC 时间戳>/db.sqlite，
 #                          每份一个目录；官方恢复文档写成单文件，与 v2.6.0 实测不符）。
@@ -19,7 +19,7 @@
 #                          显式触发失败那晚，备份里仍有 ≤6h 前的一致快照。
 #   replication_factor = 1 单节点；与 consistency_mode 默认的 consistent 搭配没问题。
 #   compression_level = "none"
-#                          块默认 zstd-1。试卷页图是 PNG、音频是 MP3/M4A，本来就压不动，白烧热笔记本的 CPU。
+#                          块默认 zstd-1。试卷页图是 PNG、音频是 MP3/M4A，本来就压不动，白烧控制面 CPU。
 #   rpc_bind_addr 只绑回环：单节点不需要集群 RPC 对外；`kubectl exec … /garage …` 走本机回环。
 #
 # 以上配置、安全上下文（uid 1000 + 只读根 + 丢光 capability）、快照 API、以及「restic 备份 → 恢复 →
@@ -114,7 +114,7 @@ spec:
             - { name: s3, containerPort: 3900 }
             - { name: admin, containerPort: 3903 }
           # requests 先按保守值填，**上线后按 rssBytes 实测回填**（别信 kubectl top，见 CLAUDE.md）。
-          # 控制面是热笔记本：必须带显式 CPU limit，否则跑飞会连累同机的 Prometheus/Vault。
+          # 控制面是资源紧凑的 5600H 笔记本：必须带显式 CPU limit，否则跑飞会连累同机的 Prometheus/Vault。
           resources:
             requests: { cpu: 25m, memory: 64Mi }
             limits: { cpu: 500m, memory: 256Mi }

@@ -1,6 +1,6 @@
 # KRR 报告分诊与采纳
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-18
 > Status: 生效 SOP
 > 触发条件：周一收到 KRR 推送到 Telegram 的两份报告（homelab 09:00 / oracle-k3s 09:15）；
 > 或改 shape、加服务、扩容之后主动跑一次核对。
@@ -213,7 +213,7 @@ requests 是那里真正稀缺的东西。逐容器按实测 p95 下调，能一
 
 KRR 无条件建议移除所有 CPU limit。本环境两个理由都不接受：
 
-- **homelab** 是 5600H 热笔记本，CLAUDE.md 的硬约束是「所有安全组件 fail-open + 控 CPU」
+- **homelab** 控制面是资源紧凑的 5600H 笔记本（2.8GHz 封顶控温、内存紧），AGENTS.md 的硬约束是「所有安全组件 fail-open + 控 CPU」
 - **oracle** 只有 2 OCPU，limits 已超卖 1200%+，那是唯一阻止单个 Pod 吃满整机的护栏
 
 真要判断该不该放宽 limit，看**节流率**而不是听 KRR：

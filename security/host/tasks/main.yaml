@@ -169,7 +169,7 @@
       [Service]
       Type=oneshot
       ExecStart={{ item.exec }}
-      # 热笔记本约束：后台低优先级，CPU 封顶，扫描再慢也不抢业务
+      # 控制面资源约束：后台低优先级，CPU 封顶，扫描再慢也不抢业务
       Nice=19
       IOSchedulingClass=idle
       CPUQuota={{ item.cpu_quota }}

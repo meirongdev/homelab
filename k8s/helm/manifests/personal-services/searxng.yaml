@@ -108,7 +108,7 @@ spec:
           resources:
             # 内存：本地容器实测（arm64）空闲约 97MiB、8 路并发搜索后稳在约 111MiB，requests 取 128Mi。
             #   ⚠️ homelab 是 amd64、本地数字只是起点，上线后按 rssBytes 复核一次。
-            # CPU：空闲近 0，突发是一次搜索并发打十几个上游引擎。homelab 控制面是会发热的笔记本，
+            # CPU：空闲近 0，突发是一次搜索并发打十几个上游引擎。homelab 控制面是资源紧凑的笔记本，
             #   所以显式 CPU limit 不能省。
             requests: { cpu: 25m, memory: 128Mi }
             limits: { cpu: 500m, memory: 384Mi }

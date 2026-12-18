@@ -1,6 +1,6 @@
 # Runbook — 新增一个服务
 
-> Last updated: 2026-09-06
+> Last updated: 2026-12-18
 >
 > **触发条件**：要往 homelab 或 oracle-k3s 部署一个新的自研 / 自托管服务（会带一个新子域名）。
 > **成功判定**：五条同时成立——① `rollout status` 完成且 pod `Running`；② 该 HTTPRoute 的
@@ -35,7 +35,7 @@
 容量数值去那里或现测，别在本文维护。速记：
 
 - **homelab**：持续吃 CPU（转码 / 索引 / 构建 / 推理 / 批处理）、公网大流量、要 LAN 或本地数据、
-  **只有 amd64 镜像**。⚠️ 控制面是热笔记本且同机跑 Prometheus/Grafana/Alertmanager/Vault，
+  **只有 amd64 镜像**。⚠️ 控制面是内存紧的 5600H 笔记本且同机跑 Prometheus/Grafana/Alertmanager/Vault，
   计算型 pod **必须带显式 CPU limit**，否则跑飞会连累监控栈。
 - **oracle-k3s**（轻量无状态的默认落点）：☠️ **不是随便塞**——requests 按实测填，
   别照搬上游 manifest 常见的 50m–100m；非核心服务挂 `priorityClassName: bulk`。

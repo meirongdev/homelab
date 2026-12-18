@@ -242,7 +242,7 @@ spec:
             # 前端据此拼 API 地址；必须是对外 https URL。
             - name: API_URL
               value: https://notebook.meirong.dev
-            # 默认 5。这台是 idle ~74°C 的 5600H 单节点笔记本，后台任务
+            # 默认 5。控制面是资源紧凑的 5600H 笔记本，后台任务
             # （切片/向量化/播客渲染）压到 2 条，避免和 LGTM/Vault 抢 CPU。
             - name: OPEN_NOTEBOOK_WORKER_MAX_TASKS
               value: "2"

@@ -1,6 +1,6 @@
 # K3s 集群安全架构 (Security Architecture)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-18
 > Status: 生效事实
 > Scope: 双集群（homelab + oracle-k3s）的纵深防御模型，本文是 source of truth。
 > 部署/验证/回滚步骤见 [../runbooks/security-hardening.md](../runbooks/security-hardening.md)；
@@ -11,12 +11,12 @@
   节点加固 → 网络 → 运行时 → restic。
 - **第 9 层（网络）只到"可见性"**：两集群 22 条定向 CNP 与 oracle 拦 IMDS 的 CCNP 都在，但 2026-11-10 起开着全局 audit，
   只记录不拦截，翻 enforce 待定（ROADMAP #24，§8）；集群级默认拒绝刻意延后。
-- **硬约束**：热笔记本 fail-open + 控 CPU；GitOps 优先（PSA 标签 / Vault / ESO / argocd 例外）。
+- **硬约束**：homelab 笔记本控制面（内存紧、靠降频控温）fail-open + 控 CPU；GitOps 优先（PSA 标签 / Vault / ESO / argocd 例外）。
 - 威胁覆盖矩阵见 § 10，已知缺口与路线图见 § 11。
 
 ## 0. 设计原则（硬约束驱动）
 
-- **热笔记本约束**：homelab 控制面 `k8s-node` 是 Ryzen 5600H 笔记本（空闲 ~60–62°C、内存紧、重启需 `just homelab-recover`，见 [homelab-host-power-thermal.md](homelab-host-power-thermal.md)）；有了 worker `k8s-worker-106` 也仍以控制面为准。所有安全组件 **fail-open + 控 CPU**：不引入故障时会阻断调度的准入，周期/串行扫描优先于常驻高负载。
+- **笔记本控制面约束**：homelab 控制面 `k8s-node` 是 Ryzen 5600H 笔记本（16GB 内存紧、2.8GHz 封顶稳态 ~55°C、重启需 `just homelab-recover`，见 [homelab-host-power-thermal.md](homelab-host-power-thermal.md)）；有了 worker `k8s-worker-106` 也仍以控制面为准。所有安全组件 **fail-open + 控 CPU**：不引入故障时会阻断调度的准入，周期/串行扫描优先于常驻高负载。
 - **GitOps 优先**：例外只有两类，清单外 ns 的 PSA 标签用 `just`、Vault/ESO/argocd 用 Helm。
 - **单用户威胁模型**：一个可信运维者、无敌对多租户，据此延后集群级网络默认拒绝（横向移动收益边际低、debug 成本高）。
 
@@ -128,7 +128,7 @@
 
 ## 6. 供应链与漏洞扫描 (Supply chain / CVE) — Trivy Operator
 
-- **扫描面**：运行中镜像的 CVE（`HIGH,CRITICAL` + `ignoreUnfixed`）+ 配置审计 + RBAC 评估 + 镜像内暴露密钥（最高信号），结果落为 CR；告警 `trivy-alerts.yaml` → Telegram，看板在 Grafana `Security` 文件夹。homelab 扫描串行（`scanJobsConcurrentLimit:1`，热约束；oracle 2），CIS 交给 kube-bench。
+- **扫描面**：运行中镜像的 CVE（`HIGH,CRITICAL` + `ignoreUnfixed`）+ 配置审计 + RBAC 评估 + 镜像内暴露密钥（最高信号），结果落为 CR；告警 `trivy-alerts.yaml` → Telegram，看板在 Grafana `Security` 文件夹。homelab 扫描串行（`scanJobsConcurrentLimit:1`，控并发防抢占；oracle 2），CIS 交给 kube-bench。
 - ☠️ **失败几乎全静默**：告警只数现存报告，缺报告按 0 计，「漏扫」与「已清零」外观一致。**判据永远是报告数 vs 工作负载数**，不是告警绿不绿。
 - 配置、各类静默失败的机制、强制重扫与覆盖率体检见 [trivy-cve-ops.md](trivy-cve-ops.md)（唯一真相源）。
 

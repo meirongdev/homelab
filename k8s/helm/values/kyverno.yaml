@@ -94,7 +94,7 @@ cleanupController:
     limits:
       memory: 256Mi
 
-# 后台扫描间隔拉长，降低热节点常驻 CPU（默认 1h）
+# 后台扫描间隔拉长，降低控制面常驻 CPU（默认 1h）
 features:
   backgroundScan:
     backgroundScanInterval: 24h

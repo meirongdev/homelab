@@ -21,7 +21,7 @@ data:
   proxmox-pve-node.json: |-
     {
       "annotations": {"list": []},
-      "description": "Proxmox host (Ryzen 5600H 笔记本) 主机指标：CPU/负载、内存、文件系统、磁盘IO、SMART硬盘健康（NVMe/SSD 磨损/温度/寿命）、CPU功耗(RAPL)、网络流量。该主机散热受限(idle ~74°C)，关注温度与功耗。",
+      "description": "Proxmox host (Ryzen 5600H 笔记本) 主机指标：CPU/负载、内存、文件系统、磁盘IO、SMART硬盘健康（NVMe/SSD 磨损/温度/寿命）、CPU功耗(RAPL)、网络流量。该主机 16GB 内存紧张且 2.8GHz 封顶控温（稳态 ~55°C），关注内存、温度与功耗。",
       "editable": true,
       "graphTooltip": 1,
       "links": [],

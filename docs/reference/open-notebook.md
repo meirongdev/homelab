@@ -1,6 +1,6 @@
 # Open Notebook — AI 研读知识库（架构事实）
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-18
 > Status: 生效事实
 > Scope: Open Notebook（NotebookLM 自托管替代）在 homelab 集群的部署形态、模型接线、
 > 配置真相源地图、备份口径，本文是 source of truth。
@@ -147,6 +147,6 @@ HTTP `/export`/`/import`，与 Vault raft snapshot 同属"逻辑 dump"路线）�
     force-sync="$(date +%s)" --overwrite
   kubectl --context k3s-homelab -n personal-services rollout restart deploy/open-notebook
   ```
-- 后台任务并发 `OPEN_NOTEBOOK_WORKER_MAX_TASKS=2`（5600H 热约束，别与 LGTM/Vault 抢 CPU）。
+- 后台任务并发 `OPEN_NOTEBOOK_WORKER_MAX_TASKS=2`（5600H 笔记本控制面资源约束，别与 LGTM/Vault 抢 CPU）。
 - HTTPRoute 首次部署若见 `ResolvedRefs=False/BackendNotFound`：Cilium 不会因 Service 后到而重算，
   给路由加个临时注解碰一下，见 [runbooks/add-service.md](../runbooks/add-service.md) 步骤 3。

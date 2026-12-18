@@ -1,6 +1,6 @@
 # Security Hardening Runbook — 集群内部安全（Phase 0 + 1）
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-18
 >
 > **触发条件**：部署/验证/回滚集群内部安全组件（PSA / kube-bench / Trivy / Kyverno / 节点加固 / Hubble）。
 > **成功判定**：各层验证步骤通过（每 Phase 内嵌验证命令与冒烟/巡检判据）。
@@ -19,8 +19,8 @@
 | CIS 巡检 | kube-bench CronJob（每周） | ArgoCD plain-manifest | homelab | 极低（周期一次） |
 | 网络可见性 | Hubble（已启用） | — | 双 | 已有 |
 
-**硬约束**：homelab 控制面 = 5600H 笔记本，idle ~74°C，重启需 `just homelab-recover`。故全部选型 fail-open、控 CPU。
-（2026-08-13 起集群另有 worker `k8s-worker-106`，但它只有 2c/4G：热预算与安全组件的判断仍以控制面为准。）
+**硬约束**：homelab 控制面 = 5600H 笔记本（内存紧、2.8GHz 封顶控温，重启需 `just homelab-recover`）。故全部选型 fail-open、控 CPU。
+（2026-08-13 起集群另有 worker `k8s-worker-106`，但它只有 2c/4G：资源与安全组件的判断仍以控制面为准。）
 
 **刻意延后**：Cilium 网络默认拒绝（单命名空间灰度，独立门控变更，见末节）；API 审计日志（磁盘紧）。
 

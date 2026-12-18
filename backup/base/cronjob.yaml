@@ -37,7 +37,7 @@ spec:
               command: ["sh", "/scripts/backup.sh"]
               resources:
                 requests: { cpu: "50m", memory: "128Mi" }
-                # limits 由各 overlay 设置（homelab 热节点收紧 / oracle 余量大）
+                # limits 由各 overlay 设置（homelab 笔记本控制面收紧 / oracle 余量大）
               volumeMounts:
                 - { name: script,    mountPath: /scripts,   readOnly: true }
                 - { name: creds,     mountPath: /creds,     readOnly: true }

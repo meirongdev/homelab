@@ -1,6 +1,6 @@
 # jobs-sg — 新加坡 SWE 岗位趋势周报（架构事实）
 
-> Last updated: 2026-12-05
+> Last updated: 2026-12-18
 > Status: 生效事实
 > Scope: jobs-sg 在 homelab 集群的部署形态、镜像固定方式、备份口径、首次上线依赖顺序；
 > LLM 富化、分类与技术栈重算各拆一篇（[jobs-sg-enrich.md](jobs-sg-enrich.md)、[jobs-sg-classification.md](jobs-sg-classification.md)）。
@@ -119,7 +119,7 @@ rate(container_cpu_cfs_throttled_periods_total{namespace="jobs-sg",container="we
   / rate(container_cpu_cfs_periods_total{namespace="jobs-sg",container="web"}[5m])
 ```
 
-⚠️ 不要再往上加：homelab 控制面是热笔记本（[homelab-host-power-thermal.md](homelab-host-power-thermal.md)），
+⚠️ 不要再往上加：homelab 控制面是资源紧凑的 5600H 笔记本（[homelab-host-power-thermal.md](homelab-host-power-thermal.md)），
 真需要更多就该去修上游查询或那个 5s 预算。
 
 ### 手动跑写侧进程会和 web 抢锁

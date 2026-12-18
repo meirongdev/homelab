@@ -2,7 +2,7 @@
 ## 审计日志 /var/log/audit/audit.log → OTel → Loki 的 {service_name="host-audit"}（留 90 天），
 ## 告警在 cloud/oracle/manifests/monitoring/loki-rules.yaml 的 host-audit 组。
 ##
-## fail-open（热笔记本约束）：
+## fail-open（安全组件硬约束）：
 ##   -f 1                     审计子系统出错只 printk，不 panic
 ##   --backlog_wait_time 0    积压满了直接丢事件，不让产生事件的进程等（发行版默认等 60 秒）
 ## 刻意不加 -e 2（锁定规则）：锁定后改规则要重启，与「安全组件不阻断运维」冲突。

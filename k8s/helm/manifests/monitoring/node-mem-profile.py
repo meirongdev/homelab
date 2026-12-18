@@ -7,7 +7,7 @@
       ① 「request 该设多少」 → cgroup RSS 就够（krr-mem-profile.py 已经用它做了修正表）
       ② 「这台机器还塞不塞得下」 → 要的是 USS（删掉这个 pod 能真正**还回来**多少），
          而不是 RSS ——后者把与别的容器共享的页也算在自己头上。
-    oracle 长期在 75% requests 水位、homelab 是热笔记本，②是本仓库反复要回答的问题。
+    oracle 长期在 75% requests 水位、homelab 宿主内存紧凑，②是本仓库反复要回答的问题。
 
     PSS 的用处则是**识破账面虚高**：cgroup 按「谁先碰谁记账」收费，所以同一批共享页
     （镜像层只读代码段、共享 tmpfs）会整块记在最先启动的那个容器上。PSS ≪ RSS 就是
@@ -23,7 +23,7 @@
     且它挂了不影响节点指标（blast radius 收敛）。
 
     CPU 成本实测：一轮全扫 237ms（含 cgroup 解析）。5 分钟一轮 = 一个核的 0.079%，
-    热笔记本上无感 —— 别为了省这点把间隔拉长到看不出峰值。
+    控制面上无感 —— 别为了省这点把间隔拉长到看不出峰值。
 
 出口选择：写 node-exporter 的 textfile collector，不自己起 HTTP 服务。
     两集群的 node-exporter **都已经**开着 `--collector.textfile.directory=

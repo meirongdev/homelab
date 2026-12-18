@@ -1,6 +1,6 @@
 # Terminology — 术语与命名正典
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-18
 > Status: 生效事实
 >
 > **全仓库技术用语的唯一真相源。** 写文档、注释、commit message 前对一下这里。
@@ -69,7 +69,7 @@
 - 讲历史成因（如 values 注释里的 "单节点无需反亲和"）→ 保留，新写的要加时间限定
 - `plans/` 与 `decisions/` 是冻结快照（R1），里面的"单节点"不改也不算错
 
-⚠️ 热约束仍以**控制面**为准：worker 只有 2c/4G，安全组件与热预算的判断没有因此放宽。
+⚠️ 资源与安全约束仍以**控制面**为准：worker 只有 2c/4G，安全组件 fail-open 与控 CPU 的判断没有因此放宽。
 → [homelab-host-power-thermal.md](homelab-host-power-thermal.md)
 
 ## 平台与发行版

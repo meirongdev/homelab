@@ -129,7 +129,7 @@ TF state `terraform-state.md`（走 `just tf`）。出事先查 [runbooks/](runb
   `--expand-header`；别写 `psql -v pw=…`、`env TOKEN=… cmd`、`-H "X-Vault-Token: $T"`。判断变量在不在只写 `${VAR:+set}`（`${VAR:-…}` 会展开出密钥本身）。→ [tetragon-runtime-detection.md](reference/tetragon-runtime-detection.md)
 - 🚫 **不提交公网 IP**（`check-public-ips.py`）：用 Tailscale 或内网地址；文档写 `<ORACLE_PUBLIC_IP>`，真值现取
   `cd cloud/oracle/terraform && just tf output -raw instance_public_ip`；第三方 anycast DNS 写行内 `public-ip-ok: <理由>`。
-- **硬约束**：homelab 控制面是会发热的 5600H 笔记本（→ [homelab-host-power-thermal.md](reference/homelab-host-power-thermal.md)），
+- **硬约束**：homelab 控制面是内存紧、靠降频控温的 5600H 笔记本（→ [homelab-host-power-thermal.md](reference/homelab-host-power-thermal.md)），
   所有安全组件 **fail-open + 控 CPU**。
 
 ## Storage Notes

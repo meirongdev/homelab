@@ -74,7 +74,7 @@ spec:
           # ⚠️ **别用 `kubectl top` 判这个**：它报 25m，看着离 200m 还很远 ——
           # metrics-server 的窗口是几十秒，5 秒的突发被平掉了。节流计数器才是判据。
           # 限额不预留资源（requests 仍 25m），只是允许每次请求突发几百毫核几秒；
-          # 节点当时 requests 才 27%，够。⚠️ 但 homelab 是笔记本（idle ~74°C），
+          # 节点当时 requests 才 27%，够。⚠️ 但 homelab 控制面是资源紧凑的 5600H 笔记本，
           # 不要再往上加 —— 真需要更多就该去修上游查询或那个 5s 预算。
           resources:
             requests: { cpu: 25m, memory: 64Mi }

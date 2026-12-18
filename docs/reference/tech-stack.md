@@ -1,6 +1,6 @@
 # Tech Stack — 技术栈全景
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-18
 > Status: 生效事实
 >
 > 这套系统由哪些技术组成、每个是干什么的、为什么是它、配置和版本钉在哪。
@@ -38,7 +38,7 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 | 约束 | 后果 |
 |------|------|
 | **单人运维，没有 on-call** | 以「静默失败可被发现」为准，不以功能多为准；所以[故障复盘](../records/README.md)比功能文档多 |
-| **控制面是一台热笔记本（Ryzen 5600H）** | 安全组件一律 fail-open + 限 CPU → [homelab-host-power-thermal.md](homelab-host-power-thermal.md) |
+| **控制面是内存紧的笔记本（Ryzen 5600H）** | 2.8GHz 封顶控温，安全组件一律 fail-open + 限 CPU → [homelab-host-power-thermal.md](homelab-host-power-thermal.md) |
 | **oracle 是 Free Tier ARM，两边都不宽裕** | 不照搬上游 `requests`；新服务落哪有判据 → [cluster-placement-for-new-services.md](../decisions/cluster-placement-for-new-services.md) |
 | **威胁模型是「单用户 + 公网暴露面」** | 边缘和身份做厚（WAF/OIDC/Vault），集群内横向移动的管控刻意延后 → [security.md](security.md) |
 | **运维负担算进选型成本** | 很多东西故意不装，见 [§5](#5-故意没有的东西) |

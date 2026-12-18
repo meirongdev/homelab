@@ -2,10 +2,10 @@
 # 由 ArgoCD Helm App 部署（argocd/applications/tetragon.yaml），dest ns: tetragon
 # 两集群共用的部分（导出过滤、argv 脱敏、优先级、导出器/operator 资源、选型理由）都在 values-common.yaml，
 # 这里只放与 homelab 硬件有关的：agent 资源、ServiceMonitor。
-# homelab 控制面是 5600H 热笔记本 —— 资源按实测给，CPU limit 必须有（CLAUDE.md「安全组件控 CPU」）。
+# homelab 控制面是资源紧凑的 5600H 笔记本 —— 资源按实测给，CPU limit 必须有（AGENTS.md「安全组件控 CPU」）。
 
 tetragon:
-  # --- agent DaemonSet 资源（热节点严格受限）---
+  # --- agent DaemonSet 资源（笔记本控制面与 4G worker 严格受限）---
   # 实测 7d 峰值 181Mi（超过原先想给的 128Mi request），故 request 给到 224Mi、
   # limit 384Mi。CPU 维持 50m/500m。
   #

@@ -17,7 +17,7 @@
 #         --command -- ls /opt/kube-bench/cfg/
 #
 # 需 hostPID + 只读 host 挂载来检视节点配置 → 专用 namespace 标 PSA privileged。
-# Job 短暂运行（每周一次），对热节点几乎无常驻开销。
+# Job 短暂运行（每周一次），对控制面几乎无常驻开销。
 # 由独立 ArgoCD App `kube-bench` 同步（见 argocd/applications/kube-bench.yaml）。
 apiVersion: v1
 kind: Namespace

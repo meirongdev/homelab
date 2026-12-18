@@ -628,7 +628,7 @@ spec:
                   且要同时看内存（这类负载内存也是突发型，见
                   records/2026-08-18-multica-frontend-idle-rightsizing-oom.md）。
                 · 亚秒级突发的采集器/agent → 抬 limit 治不好，应考虑**不设 CPU limit**。
-              ⚠️ 控制面是热笔记本（reference/homelab-host-power-thermal.md），抬 CPU 有热代价，
+              ⚠️ 控制面是 2.8GHz 封顶控温的 5600H 笔记本（reference/homelab-host-power-thermal.md），
               别无脑往上加；优先抬到上游 chart 的默认值为止。
 
         # ☠️ 2026-08-30 加：上一条的**分子来源守卫**，同 ContainerMemoryRssAbsent 的口径。
