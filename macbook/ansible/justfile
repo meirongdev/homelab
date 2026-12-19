@@ -31,6 +31,13 @@ mise target="dev":
 ai-clis target="all":
     ansible-playbook playbooks/ai-clis.yaml --limit '{{target}}'
 
+# base 三台（M5 / M2 / Studio）同时跑，无人值守：要密码的 cask 当场失败、下载卡住自动重连、每台限时 1 小时。
+# omlx / macmon / mlx-serve 与 omlx 的 python 扣着不升（要先 just firewall，再跑各自的 playbook）。
+# M5 是控制端，caffeinate 防它中途睡眠。dry=1 只列出会升什么。
+# 并行 brew update + upgrade（无需 sudo）
+brew-upgrade target="base" dry="0":
+    caffeinate -i ansible-playbook playbooks/brew-upgrade.yaml --limit '{{target}}' -e brew_upgrade_dry='{{dry}}'
+
 # 三台 Mac 的 Qwen Code + codex 统一走 LiteLLM 网关；清掉直连上游的旧配置（先备份），最后两个客户端各经网关答一句验收。
 # 家人的 Air（family 组）要显式传主机名：它用自己的 key，从 Vault secret/homelab/llm-clients（字段名 = 主机名）
 # 现取，整份 JSON 经环境变量 LLM_CLIENTS_KEYS 传给 playbook，不上命令行、不落盘。base 那三台用不到它。

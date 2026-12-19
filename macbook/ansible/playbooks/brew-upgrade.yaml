@@ -1,0 +1,62 @@
+---
+# 三台（base 组：M5 + M2 + Studio）同时跑 brew update + brew upgrade，无人值守、不卡住。
+# 入口：just brew-upgrade [target] [dry]（dry=1 只列出会升什么，不升）。无需 sudo。
+#
+# 不卡住靠这几条（细节在 files/brew-upgrade/brew-upgrade.sh 文件头）：
+#   - strategy: free，三台各跑各的；每台 async 限时 brew_upgrade_timeout 秒，到点整组杀掉，照常收尾
+#   - 要密码的 cask 当场失败（不等输入），留在结果的 LEFT 里，自己去那台的终端升
+#   - 下载卡在低速时断开重连、续传
+#   - M5 是控制端：just 用 caffeinate -i 跑，防它跑到一半睡过去，把三台的轮询一起挂住
+#
+# 扣着不升（临时 brew pin，跑完解开）：常驻服务 omlx / macmon / mlx-serve，以及 omlx 用的 python@3.x。
+#   它们升级后旧的防火墙放行对不上（ALF 按签名认，见 firewall.yaml），进程也还跑着旧版本，所以要单独升：
+#   brew upgrade <它> → just firewall <host> → just omlx / just macmon / just mlx-serve（重启到新版本）。
+#   结果里的 HELD 就是这些包里有新版的。
+# 升完顺手去掉 codex / agy 的 Gatekeeper 隔离标记（带着它经 SSH 启动会永远卡在 _dyld_start，见 ai-clis.yaml）。
+- name: brew upgrade on every Mac at once
+  hosts: base
+  gather_facts: false
+  strategy: free
+  vars:
+    homebrew_prefix: /opt/homebrew
+    brew_upgrade_timeout: 3600
+    brew_upgrade_dry: false
+    brew_hold: [omlx, macmon, mlx-serve]
+    work_dir: ~/.cache/homelab
+  tasks:
+    - name: Ensure the work directory exists
+      ansible.builtin.file:
+        path: "{{ work_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Ship the upgrade script
+      ansible.builtin.copy:
+        src: ../files/brew-upgrade/brew-upgrade.sh
+        dest: "{{ work_dir }}/brew-upgrade.sh"
+        mode: "0755"
+
+    - name: Upgrade, then always unpin and report
+      block:
+        - name: brew update && brew upgrade (held back {{ brew_hold | join(', ') }} + omlx's python)
+          ansible.builtin.shell: >-
+            {{ work_dir }}/brew-upgrade.sh {{ '--dry-run' if brew_upgrade_dry | bool else '' }}
+            {{ brew_hold | map('quote') | join(' ') }}
+          async: "{{ brew_upgrade_timeout }}"
+          poll: 15
+          register: brew_up
+          changed_when: 'brew_up.stdout is search("(?m)^UPGRADED: [a-z0-9]")'   # 包名以小写字母或数字开头
+      always:
+        # 脚本被 async 超时 SIGKILL 时自己的 trap 不跑，pin 会留下；这里补解（文件里只有本次临时 pin 的）
+        - name: Unpin whatever the script pinned for this run
+          ansible.builtin.shell: |
+            f={{ work_dir }}/brew-upgrade.pinned
+            [ -s "$f" ] || exit 0
+            xargs {{ homebrew_prefix }}/bin/brew unpin < "$f" && rm -f "$f"
+          changed_when: false
+
+        - name: Summary
+          ansible.builtin.debug:
+            msg: >-
+              {{ brew_up.stdout_lines | select('match', '^(WARN|UPGRADED|WOULD|HELD|LEFT|BREW_RC|LOG):') | list
+                 if brew_up.stdout_lines is defined else (brew_up.msg | default('no output')) }}

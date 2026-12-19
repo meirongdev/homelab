@@ -20,6 +20,7 @@
 ```bash
 just ping                           # 连通性检查
 just packages [host]                # brew 软件：base / ops / workstation / family（幂等）
+just brew-upgrade [host] [dry]      # 三台并行 brew update + upgrade，无人值守、每台限时 1 小时（dry=1 只列出）
 just mise [host]                    # 语言运行时（mise，三台）
 just ai-clis [host]                 # AI CLI（agy / claude / codex / qwen）
 just llm-clients [host] [scope]     # Qwen Code + codex 统一接入 LiteLLM 网关（scope=codex 只改 codex）
@@ -52,6 +53,7 @@ just os-upgrade-major <host>        # 大版本升级（需有人可现场处理
 | Playbook | 组 | 用途 | sudo |
 |---|---|---|---|
 | `packages.yaml` | base · workstation · family · ops | Homebrew 软件包、oh-my-zsh/TPM（首次装 brew 需人工） | 否 |
+| `brew-upgrade.yaml` | base | 并行 `brew upgrade`；临时 pin 住 omlx / macmon / mlx-serve 与 omlx 的 python，升完去 codex / agy 隔离标记 | 否 |
 | `mise.yaml` | dev | 写 `~/.config/mise/config.toml` 并装齐运行时 | 否 |
 | `ai-clis.yaml` | base · macbook · macs · qwen · family | `agy` / `claude` / `codex`（去隔离标记）/ `qwen`（钉版本） | 否 |
 | `llm-clients.yaml` | base · family | 配置 Qwen Code 与 codex 经 LiteLLM 网关并验收 | 否 |

@@ -2,7 +2,7 @@
 
 > Last updated: 2026-12-19
 > Status: 生效事实
-> Scope: 四台 Apple Silicon Mac（M2 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air）的角色分工、推理栈（OMLX / mlx-serve / ltx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新策略与无头 GUI 手动基线。
+> Scope: 四台 Apple Silicon Mac（M2 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air）的角色分工、推理栈（OMLX / mlx-serve / ltx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
 > Ansible 配方与操作入口见 [macbook/ansible/README.md](../../macbook/ansible/README.md)，局部红线见 [macbook/AGENTS.md](../../macbook/AGENTS.md)。
 
 ## 1. 节点角色与分组边界
@@ -105,6 +105,12 @@ herdr --machine studio workspace close <workspace_id>
 - **前置拒绝条件**：FileVault 开启、自动登录用户不匹配、未插电、磁盘余量不足（小版本 20 GiB / 大版本 40 GiB）、已有 `softwareupdate` 运行。
 - **重启后验收**：版本到位、控制台为登录用户、node_exporter 200、重启前在跑的 LaunchAgent 全恢复、`SleepDisabled == 1`。日志在 `/var/log/macbook-os-update.log`。
 - ☠️ `os-upgrade-major` 可能触发 Tailscale 系统扩展重新审批或设置助手，仅在有人可现场接触机器时执行。
+
+### Homebrew 升级（`brew-upgrade.yaml`）
+- `just macbook brew-upgrade` 让 base 三台（M5 / M2 / Studio）同时 `brew update` + `brew upgrade`，各跑各的（`strategy: free`），每台限时 1 小时（async，到点整组杀掉）；`dry=1` 只列出会升什么。结果按台列出 `UPGRADED` / `HELD` / `LEFT`，完整日志在各台 `~/.cache/homelab/brew-upgrade.log`。
+- **不卡住**：stdin 接 `/dev/null`；`SUDO_ASKPASS=/usr/bin/false` 让 brew 改用 `sudo -A`，要密码的 cask 当场失败、留在 `LEFT`；`HOMEBREW_CURLRC` 让 curl 低于 50KB/s 持续 60s 就断开重试续传（防 ghcr 那种单连接卡死）；控制端 M5 用 `caffeinate -i` 防睡眠。
+- ☠️ **常驻服务扣着不升**：omlx、macmon、mlx-serve 以及 omlx 依赖的 `python@3.x` 在升级期间临时 `brew pin`，结束（含超时被杀）后解开，有新版的列在 `HELD`。它们要单独升：`brew upgrade <包>` → `just macbook firewall <host>`（应用防火墙按签名放行）→ 跑各自 playbook 把进程重启到新版本。
+- 升完自动去掉 codex / agy 的 Gatekeeper 隔离标记（带着它经 SSH 启动会永远卡在 `_dyld_start`）。
 
 ### 无头 GUI 手动基线（Ansible 无法可靠代劳）
 1. **远程登录（SSH）+ Tailscale「Run when logged out」**：所有后续自动化的前提（须先经 Screen Sharing 或接显示器开一次）。
