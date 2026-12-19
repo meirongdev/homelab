@@ -1,0 +1,6 @@
+vps:
+  hosts:
+    vps-1:
+      # Tailscale IP；公网 IP 不进仓库，tailnet 连不上时用 just 配方的 addr 参数临时给
+      ansible_host: 100.127.205.116
+      tailscale_hostname: vps-1

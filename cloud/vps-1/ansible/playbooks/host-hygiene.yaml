@@ -1,0 +1,48 @@
+---
+# vps-1 上服务商镜像留下的残留，修掉后 `just verify` 才能一直是绿的。
+#
+# eth1：镜像的 /etc/network/interfaces 声明了 eth1（DHCP），这台 VPS 只有 eth0，于是 networking.service
+# 每次开机都 `ifup: failed to bring up eth1` 失败（升级之前的那次开机就是，不是补丁带来的）。无害，但会让「无失败 unit」
+# 这条验收永远红。只在 eth1 确实不存在时才删（以后服务商加了网卡就不动），删之前留 .bak，删之后核对 eth0 仍在。
+- name: Host hygiene on vps-1
+  hosts: vps
+  gather_facts: false
+  tasks:
+    - name: Does eth1 exist?
+      ansible.builtin.command: ip -br link show eth1
+      register: eth1_link
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Drop the eth1 stanza (this VPS has no second NIC)
+      ansible.builtin.lineinfile:
+        path: /etc/network/interfaces
+        regexp: "{{ item }}"
+        state: absent
+        backup: true
+      loop:
+        - '^auto eth1\s*$'
+        - '^iface eth1 inet dhcp\s*$'
+      when: eth1_link.rc != 0
+      notify: Clear networking.service failed state
+
+    - name: Interfaces ifupdown will bring up
+      ansible.builtin.command: ifquery --list
+      register: ifquery_list
+      changed_when: false
+      check_mode: false
+
+    - name: eth0 is still configured, eth1 is not (when it does not exist)
+      ansible.builtin.assert:
+        that:
+          - "'eth0' in ifquery_list.stdout_lines"
+          - "eth1_link.rc == 0 or 'eth1' not in ifquery_list.stdout_lines"
+        quiet: true
+
+  handlers:
+    # 只清掉「failed」标记，不重启 networking.service：它的 stop 是 `ifdown -a`，会把正在承载 ssh 的 eth0 拉下来。
+    # 真正的验证在下一次开机（os-patch 重启后的验收看 unit 状态）。
+    - name: Clear networking.service failed state
+      ansible.builtin.command: systemctl reset-failed networking.service
+      changed_when: true

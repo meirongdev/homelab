@@ -1,0 +1,17 @@
+---
+- name: Setup Tailscale on vps-1
+  hosts: vps
+  vars:
+    tailscale_advertise_routes: ""
+    tailscale_ip_forwarding: false
+    tailscale_accept_routes: false
+    tailscale_up_extra_args: "--accept-dns=false"
+  pre_tasks:
+    # 最小镜像没有 gpg，role 的 apt_repository 要它
+    - name: Ensure gpg is present
+      ansible.builtin.apt:
+        name: gpg
+        state: present
+        update_cache: true
+  roles:
+    - tailscale_node

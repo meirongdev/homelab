@@ -1,0 +1,62 @@
+---
+# vps-1 的自动安全更新。最小镜像没装 unattended-upgrades，公网机器上 -security 更新只能靠人想起来才装。
+# 只装 -security（Ubuntu 默认的 origins），不自动重启：新内核装好后由 `just os-patch apply` 统一重启，
+# 与 k3s 节点一致（docs/runbooks/os-patching.md）。-updates 与第三方源（tailscale）同样走 os-patch。
+- name: Unattended security upgrades on vps-1
+  hosts: vps
+  gather_facts: false
+  tasks:
+    - name: Install unattended-upgrades
+      ansible.builtin.apt:
+        name: unattended-upgrades
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Enable the daily timers' work (update lists + unattended-upgrade)
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          // Managed by homelab cloud/vps-1/ansible/playbooks/unattended-upgrades.yaml — do not edit by hand.
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Never reboot on its own
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/52homelab-unattended-upgrades
+        content: |
+          // Managed by homelab cloud/vps-1/ansible/playbooks/unattended-upgrades.yaml — do not edit by hand.
+          Unattended-Upgrade::Automatic-Reboot "false";
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Timers are enabled
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: [apt-daily.timer, apt-daily-upgrade.timer]
+
+    - name: Dry-run (config parses, -security origin is selected)
+      ansible.builtin.command: unattended-upgrade --dry-run
+      register: uu_dry
+      changed_when: false
+      check_mode: false
+
+    - name: Effective config
+      ansible.builtin.command: apt-config dump
+      register: uu_cfg
+      changed_when: false
+      check_mode: false
+
+    - name: Assert
+      ansible.builtin.assert:
+        that:
+          - "'APT::Periodic::Unattended-Upgrade \"1\"' in uu_cfg.stdout"
+          - "'Unattended-Upgrade::Automatic-Reboot \"false\"' in uu_cfg.stdout"
+          - "'-security' in uu_cfg.stdout"
+        quiet: true

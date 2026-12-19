@@ -1,0 +1,8 @@
+---
+# vps-1 的健康验收（只读）：`just verify`。与 os-patch 重启之后的验收是同一份（tasks/verify.yaml）。
+- name: Verify vps-1
+  hosts: vps
+  gather_facts: false
+  tasks:
+    - name: Health checks
+      ansible.builtin.import_tasks: ../tasks/verify.yaml

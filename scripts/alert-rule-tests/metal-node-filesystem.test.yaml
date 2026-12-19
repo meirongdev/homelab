@@ -1,0 +1,89 @@
+# promtool 单元测试：k8s/helm/manifests/monitoring/alerts/prometheus-rules.yaml 里的 MetalNodeFilesystemLow / Critical。
+# 跑法：`uv run --with pyyaml python scripts/test-alert-rules.py`（source 是本仓库加的键，见该脚本文件头）。
+#
+# 2026-12-20 vps-1 的 job（node-exporter-vps-1）并进这两条规则时加入，只覆盖「选择器」：
+#   · vps-1 的 / 与 /boot 低于阈值要报，且 nodename / mountpoint 原样带出；
+#   · 水位正常不报；
+#   · 不在名单里的 job（这里用 dgx-spark）同样低的文件系统不报：并进一个 job 不等于放宽成 node-exporter.*；
+#   · 非真实盘的 fstype（tmpfs）不报。
+# ☠️ 输入序列的 interval 必须 ≤ 5m（PromQL 的 lookback，见 eso-alerts.test.yaml 的说明）。
+source: k8s/helm/manifests/monitoring/alerts/prometheus-rules.yaml
+rule_files:
+- prometheus-rules.rules.yaml
+evaluation_interval: 1m
+tests:
+- name: vps-1 root at 10% available for 30m -> Low (warning) only, not Critical
+  interval: 1m
+  input_series:
+  - series: node_filesystem_size_bytes{job="node-exporter-vps-1",nodename="vps-1",cluster="vps-1",instance="100.127.205.116:9100",device="/dev/sda2",fstype="ext4",mountpoint="/"}
+    values: 40000000000x100
+  - series: node_filesystem_avail_bytes{job="node-exporter-vps-1",nodename="vps-1",cluster="vps-1",instance="100.127.205.116:9100",device="/dev/sda2",fstype="ext4",mountpoint="/"}
+    values: 4000000000x100
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: MetalNodeFilesystemLow
+    exp_alerts: []
+  - eval_time: 40m
+    alertname: MetalNodeFilesystemLow
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: infrastructure
+        job: node-exporter-vps-1
+        nodename: vps-1
+        cluster: vps-1
+        instance: 100.127.205.116:9100
+        device: /dev/sda2
+        fstype: ext4
+        mountpoint: /
+  - eval_time: 40m
+    alertname: MetalNodeFilesystemCritical
+    exp_alerts: []
+
+- name: vps-1 /boot at 5% available for 15m -> Critical, with the mountpoint carried through
+  interval: 1m
+  input_series:
+  - series: node_filesystem_size_bytes{job="node-exporter-vps-1",nodename="vps-1",cluster="vps-1",instance="100.127.205.116:9100",device="/dev/sda1",fstype="ext4",mountpoint="/boot"}
+    values: 1475190784x100
+  - series: node_filesystem_avail_bytes{job="node-exporter-vps-1",nodename="vps-1",cluster="vps-1",instance="100.127.205.116:9100",device="/dev/sda1",fstype="ext4",mountpoint="/boot"}
+    values: 70000000x100
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: MetalNodeFilesystemCritical
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        component: infrastructure
+        job: node-exporter-vps-1
+        nodename: vps-1
+        cluster: vps-1
+        instance: 100.127.205.116:9100
+        device: /dev/sda1
+        fstype: ext4
+        mountpoint: /boot
+
+- name: healthy water mark, a job outside the list, and tmpfs -> nothing
+  interval: 1m
+  input_series:
+  # vps-1 / 在 90%：不报
+  - series: node_filesystem_size_bytes{job="node-exporter-vps-1",nodename="vps-1",instance="100.127.205.116:9100",device="/dev/sda2",fstype="ext4",mountpoint="/"}
+    values: 40000000000x100
+  - series: node_filesystem_avail_bytes{job="node-exporter-vps-1",nodename="vps-1",instance="100.127.205.116:9100",device="/dev/sda2",fstype="ext4",mountpoint="/"}
+    values: 36000000000x100
+  # 名单外的 job 同样只剩 2%：不报（选择器没有被放宽成 node-exporter.*）
+  - series: node_filesystem_size_bytes{job="node-exporter-dgx-spark",nodename="dgx-spark-1",instance="x:9100",device="/dev/nvme0n1p2",fstype="ext4",mountpoint="/"}
+    values: 1000000000x100
+  - series: node_filesystem_avail_bytes{job="node-exporter-dgx-spark",nodename="dgx-spark-1",instance="x:9100",device="/dev/nvme0n1p2",fstype="ext4",mountpoint="/"}
+    values: 20000000x100
+  # vps-1 的 tmpfs 写满：不是真实盘，不报
+  - series: node_filesystem_size_bytes{job="node-exporter-vps-1",nodename="vps-1",instance="100.127.205.116:9100",device="tmpfs",fstype="tmpfs",mountpoint="/run"}
+    values: 200000000x100
+  - series: node_filesystem_avail_bytes{job="node-exporter-vps-1",nodename="vps-1",instance="100.127.205.116:9100",device="tmpfs",fstype="tmpfs",mountpoint="/run"}
+    values: 0x100
+  alert_rule_test:
+  - eval_time: 60m
+    alertname: MetalNodeFilesystemLow
+    exp_alerts: []
+  - eval_time: 60m
+    alertname: MetalNodeFilesystemCritical
+    exp_alerts: []

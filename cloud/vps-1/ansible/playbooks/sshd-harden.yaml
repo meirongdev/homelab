@@ -1,0 +1,51 @@
+---
+# sshd 只认 key：drop-in 排在主文件的 PermitRootLogin yes 之前（sshd 同一关键字先读到的生效）
+- name: Harden sshd on vps-1 (key-only)
+  hosts: vps
+  gather_facts: false
+  tasks:
+    - name: Deploy sshd hardening drop-in
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/00-homelab-hardening.conf
+        content: |
+          # Managed by homelab cloud/vps-1/ansible/playbooks/sshd-harden.yaml — do not edit by hand.
+          PermitRootLogin prohibit-password
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload sshd
+
+    - name: Validate sshd config
+      ansible.builtin.command: sshd -t
+      changed_when: false
+      check_mode: false
+
+  handlers:
+    - name: Reload sshd
+      ansible.builtin.systemd:
+        name: ssh
+        state: reloaded
+
+- name: Assert effective sshd settings
+  hosts: vps
+  gather_facts: false
+  tasks:
+    - name: Read effective sshd config
+      ansible.builtin.command: sshd -T
+      register: sshd_effective
+      changed_when: false
+      when: not ansible_check_mode
+
+    # ⚠️ 别和 proxmox/ansible 那份的断言统一：drop-in 两边都写 prohibit-password，但 `sshd -T` 的规范写法
+    #    随发行版不同 —— 这台 Ubuntu（OpenSSH 10.2p1）输出 prohibit-password，Debian 13 的 PVE 宿主
+    #    （10.0p2）输出旧别名 without-password（2026-12-19 实测）。两者都只认 key，都是对的。
+    - name: Effective values must be key-only
+      ansible.builtin.assert:
+        that:
+          - "'permitrootlogin prohibit-password' in sshd_effective.stdout_lines"
+          - "'passwordauthentication no' in sshd_effective.stdout_lines"
+          - "'kbdinteractiveauthentication no' in sshd_effective.stdout_lines"
+        quiet: true
+      when: not ansible_check_mode

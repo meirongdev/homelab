@@ -1,0 +1,54 @@
+---
+# vps-1 的健康验收，两处共用：playbooks/os-patch.yaml（重启之后）与 playbooks/verify.yaml（`just verify`，随时可跑）。
+# 核：跑的内核就是装好的最高版本（否则是欠重启）· tailscaled Running · ufw 开着 · fail2ban 的 sshd jail 在读日志 ·
+# 没有失败的 unit · node_exporter 可抓 · apt 源干净。
+- name: Gather facts (kernel)
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+- name: Newest installed kernel (GRUB boots the highest version by default)
+  ansible.builtin.shell: |
+    set -o pipefail
+    find /boot -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -1
+  args:
+    executable: /bin/bash
+  register: verify_newest_kernel
+  changed_when: false
+
+- name: Collect state
+  ansible.builtin.command: "{{ item.cmd }}"
+  loop:
+    - { name: tailscale, cmd: "tailscale status --json" }
+    - { name: ufw, cmd: "ufw status verbose" }
+    - { name: f2b, cmd: "fail2ban-client status sshd" }
+    - { name: failed, cmd: "systemctl list-units --failed --no-legend" }
+    - { name: apt, cmd: "apt-get update" }
+  loop_control:
+    label: "{{ item.name }}"
+  register: verify_state
+  changed_when: false
+
+# node_exporter 是 `just node-exporter` 装的；没装的机器上这一项会红，这台是装了的。用 Tailscale 地址抓，和 Prometheus 同一条路
+- name: Scrape node_exporter the way Prometheus does
+  ansible.builtin.uri:
+    url: "http://{{ ansible_host }}:9100/metrics"
+  register: verify_node_exporter
+  failed_when: false
+  changed_when: false
+
+- name: Everything is healthy
+  vars:
+    _by: "{{ dict(verify_state.results | map(attribute='item.name') | zip(verify_state.results | map(attribute='stdout'))) }}"
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.kernel == verify_newest_kernel.stdout
+      - (_by.tailscale | from_json).BackendState == 'Running'
+      - "'Status: active' in _by.ufw"
+      - "'Journal matches' in _by.f2b"
+      - _by.failed | trim | length == 0
+      - verify_node_exporter.status | default(0) == 200
+      - "'E:' not in _by.apt and 'W:' not in _by.apt"
+    fail_msg: >-
+      验收没过。running kernel {{ ansible_facts.kernel }}（已装最高 {{ verify_newest_kernel.stdout }}）·
+      tailscaled {{ (_by.tailscale | from_json).BackendState }} · 失败的 unit：{{ _by.failed | trim | default('无', true) }} · node_exporter HTTP {{ verify_node_exporter.status | default('不通') }}
+    success_msg: "vps-1 健康：内核 {{ ansible_facts.kernel }}，tailscaled / ufw / fail2ban 正常，无失败 unit"

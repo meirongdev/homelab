@@ -1,0 +1,141 @@
+---
+# 主机防火墙（ufw）+ sshd 暴力破解封禁（fail2ban）。vps-1 是公网机器，sshd 一直有人在试用户名。
+#
+# 取舍：
+#   · ufw 入站默认拒绝，只放 22/tcp（公网 sshd）、41641/udp（Tailscale 直连，不放则全走 DERP 中继）、
+#     整个 tailscale0（tailnet 内谁能连什么由 tailscale/terraform 的 ACL 管，这里不重复）。
+#   · fail2ban 显式用 iptables 动作（这台的 iptables 是 nf_tables 后端，与 ufw 同一套），封禁规则插在 ufw 链之前。
+#     ⚠️ 必须显式写：Ubuntu 26.04 的 fail2ban 默认 banaction 是 nftables，而这台没装 nft 命令，jail 照常启动、
+#     `status` 全绿，第一次真封人才报 `nft: not found`（2026-12-19 用文档地址手动 ban 才测出来）。不装 nftables
+#     包的理由：Debian 系的该包可能随开机加载一份 `flush ruleset`，会清掉 ufw / Tailscale 的规则。
+#   · ignoreip 写死我们自己的 tailnet 地址段：运维 ssh 走这里，失败几次也不能把自己封了。
+# ⚠️ 先放行 22 与 tailscale0 再 enable：enable 之前规则不生效，顺序反了会把正在跑的这条 ssh 自己锁在外面。
+- name: Host firewall and fail2ban on vps-1
+  hosts: vps
+  gather_facts: false
+  tasks:
+    - name: Install ufw and fail2ban
+      ansible.builtin.apt:
+        name: [ufw, fail2ban]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: ufw default policies
+      community.general.ufw:
+        default: "{{ item.policy }}"
+        direction: "{{ item.direction }}"
+      loop:
+        - { direction: incoming, policy: deny }
+        - { direction: outgoing, policy: allow }
+        - { direction: routed, policy: deny }
+
+    - name: ufw allow rules
+      community.general.ufw:
+        rule: allow
+        port: "{{ item.port }}"
+        proto: "{{ item.proto }}"
+        comment: "{{ item.comment }}"
+      loop:
+        - { port: "22", proto: tcp, comment: "sshd (public)" }
+        - { port: "41641", proto: udp, comment: "tailscale direct path" }
+
+    - name: ufw allow everything arriving over the tailnet (ACL is the policy there)
+      community.general.ufw:
+        rule: allow
+        direction: in
+        interface: tailscale0
+        comment: "tailnet (ACL governs)"
+
+    - name: Enable ufw
+      community.general.ufw:
+        state: enabled
+        logging: "low"
+
+    - name: Deploy fail2ban sshd jail
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.d/00-homelab.local
+        content: |
+          # Managed by homelab cloud/vps-1/ansible/playbooks/host-firewall.yaml — do not edit by hand.
+          [DEFAULT]
+          ignoreip = 127.0.0.1/8 ::1 100.64.0.0/10 fd7a:115c:a1e0::/48
+          banaction = iptables-multiport
+          banaction_allports = iptables-allports
+          findtime = 10m
+          maxretry = 3
+          bantime = 1h
+          bantime.increment = true
+          bantime.factor = 2
+          bantime.maxtime = 1w
+
+          [sshd]
+          enabled = true
+          backend = systemd
+          mode = aggressive
+          port = ssh
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart fail2ban
+
+    - name: Validate fail2ban config
+      ansible.builtin.command: fail2ban-client --test
+      changed_when: false
+      check_mode: false
+
+    - name: Enable and start fail2ban
+      ansible.builtin.systemd:
+        name: fail2ban
+        enabled: true
+        state: started
+
+    - name: Apply pending fail2ban restart now (the asserts below read the live jail)
+      ansible.builtin.meta: flush_handlers
+
+  handlers:
+    - name: Restart fail2ban
+      ansible.builtin.systemd:
+        name: fail2ban
+        state: restarted
+
+- name: Assert the firewall and the jail are live
+  hosts: vps
+  gather_facts: false
+  tasks:
+    - name: Read ufw status
+      ansible.builtin.command: ufw status verbose
+      register: ufw_status
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Read the sshd jail
+      ansible.builtin.command: fail2ban-client status sshd
+      register: f2b_sshd
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: ufw is active, default-deny, with the three allow rules
+      ansible.builtin.assert:
+        that:
+          - "'Status: active' in ufw_status.stdout"
+          - "'deny (incoming)' in ufw_status.stdout"
+          - "ufw_status.stdout is search('22/tcp\\s+ALLOW IN')"
+          - "ufw_status.stdout is search('41641/udp\\s+ALLOW IN')"
+          - "ufw_status.stdout is search('Anywhere on tailscale0\\s+ALLOW IN')"
+        quiet: true
+      when: not ansible_check_mode
+
+    - name: Read the jail's ban action
+      ansible.builtin.command: fail2ban-client get sshd actions
+      register: f2b_actions
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: The sshd jail is running, reads the journal, and bans through iptables
+      ansible.builtin.assert:
+        that:
+          - "'Journal matches' in f2b_sshd.stdout"
+          - "'iptables-multiport' in f2b_actions.stdout"
+          - "'nftables' not in f2b_actions.stdout"
+        quiet: true
+      when: not ansible_check_mode

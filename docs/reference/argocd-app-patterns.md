@@ -1,6 +1,6 @@
 # ArgoCD Application Patterns
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-20
 > Status: 生效事实
 >
 > GitOps 现状：App 结构与源写法、控制面形态、Application 清单、新增 App 的坑；文末是未采用的备选 pattern。
@@ -17,7 +17,7 @@
 |--------|------|------|
 | Helm chart + 本地 values（多源） | `loki`、`kyverno`、`kube-prometheus-stack` | remote chart + `$values/<该集群的 values 树>/<name>.yaml`（homelab `k8s/helm/values/`，oracle `cloud/oracle/values/`）。`external-dns` 的 git 源另带 `path: k8s/helm/manifests/external-dns`（管 ExternalSecret）。OCI chart 见坑 1 |
 | Kustomize 目录 | `oracle-k3s`、`oracle-monitoring`、`calibre-metadata`、`jobs-sg`、`media`、`backup` | `oracle-k3s` = `cloud/oracle/manifests/` 根树（只剩地基与全部 Namespace）；`oracle-monitoring` 必须留 kustomize（`configMapGenerator`）；`jobs-sg` 靠 `images` 转换器按 digest 固定镜像。`resources:` 是显式清单（坑 3） |
-| 目录源（目录即清单） | `personal-services`、`monitoring-dashboards`（`recurse: true`）、`oracle-rss`、`oracle-zitadel` | 一个 App ↔ 一个子目录，目录内文件全部纳管。归属地图：`k8s/helm/manifests/README.md`、`cloud/oracle/manifests/README.md` |
+| 目录源（目录即清单） | `personal-services`、`monitoring-dashboards`（`recurse: true`）、`oracle-rss`、`oracle-zitadel`、`oracle-litellm` | 一个 App ↔ 一个子目录，目录内文件全部纳管。归属地图：`k8s/helm/manifests/README.md`、`cloud/oracle/manifests/README.md` |
 
 怎么选：第 1 种只用于上游第三方 chart；自研应用一律用后两种，不打 chart，
 理由与推翻条件见 [decisions/no-helm-chart-for-in-house-apps](../decisions/no-helm-chart-for-in-house-apps.md)。
@@ -104,7 +104,7 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
 `tetragon` · `tetragon-policies` · `trivy-operator` · `vault-eso`
 
 **project `oracle-k3s`（destination in-cluster `kubernetes.default.svc`）**:
-`oracle-k3s` · `oracle-rss` · `oracle-uptime-kuma` · `oracle-personal-services` ·
+`oracle-k3s` · `oracle-rss` · `oracle-uptime-kuma` · `oracle-personal-services` · `oracle-litellm` ·
 `oracle-monitoring` · `oracle-zitadel` · `calibre-metadata` · `cnpg-operator` ·
 `external-dns-oracle` · `tetragon-oracle` · `tetragon-policies-oracle` · `loki` · `reloader-oracle` · `tempo` ·
 `trivy-operator-oracle` · `opencost-oracle`

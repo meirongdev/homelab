@@ -14,6 +14,7 @@ mod ansible 'k8s/ansible/justfile'                    # K3s 装机 / 加 worker 
 mod helm 'k8s/helm/justfile'                          # 应用部署、Vault、ArgoCD、Cilium（homelab）
 mod oracle 'cloud/oracle/justfile'                    # oracle-k3s：节点、CNI、bootstrap、巡检
 mod oracle-ansible 'cloud/oracle/ansible/justfile'    # oracle 节点预配剧本
+mod vps-ansible 'cloud/vps-1/ansible/justfile'          # 公网 VPS vps-1：入网 / sshd / 防火墙 / 补丁
 mod oracle-terraform 'cloud/oracle/terraform/justfile'  # oracle OCI 基础设施（2026-09-06 前是 Makefile）
 mod oracle-cloudflare 'cloud/oracle/cloudflare/justfile'  # oracle 侧 Tunnel terraform
 mod cloudflare 'cloudflare/terraform/justfile'        # homelab 侧 DNS + Tunnel + WAF terraform
@@ -43,9 +44,12 @@ check:
     just --list >/dev/null || fail=1
     # CI 的 static-checks 查 terraform fmt，本地以前不查：2026-12-07 一行注释没对齐，main 红了一下午。
     # 只喂已跟踪的文件：本地被 gitignore 的 terraform.tfvars 不该拦 push（CI 的干净 checkout 里本来就没有）。
+    # 已删除但还没提交的文件仍在索引里，要跳过（否则 fmt 报 No file or directory）。
     echo "── terraform fmt（已跟踪的 .tf / .tfvars / .tftest.hcl）"
     if command -v terraform >/dev/null 2>&1; then
-        git ls-files -z '*.tf' '*.tfvars' '*.tftest.hcl' | xargs -0 terraform fmt -check -list=true \
+        git ls-files -z '*.tf' '*.tfvars' '*.tftest.hcl' \
+            | while IFS= read -r -d '' f; do if [ -e "$f" ]; then printf '%s\0' "$f"; fi; done \
+            | xargs -0 terraform fmt -check -list=true \
             || { echo "   修：对上面列出的文件跑 terraform fmt"; fail=1; }
     else
         echo "   ⚠️ 未装 terraform，跳过。CI 的 static-checks 仍会查"

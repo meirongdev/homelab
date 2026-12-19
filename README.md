@@ -19,10 +19,10 @@ Network note: both clusters now use Cilium for the local data plane and Gateway 
 |---|---|
 | [proxmox/](proxmox/README.md) | Proxmox VM 预配与宿主机准备 |
 | [k8s/](k8s/README.md) | K3s 集群安装与节点配置（应用部署见 [k8s/helm/](k8s/helm/README.md)） |
-| [cloud/](cloud/README.md) | 云厂商基础设施（目前只有 [Oracle Cloud](cloud/oracle/README.md)） |
+| [cloud/](cloud/README.md) | 云厂商基础设施（[Oracle Cloud](cloud/oracle/README.md) 的 oracle-k3s，外加一台公网 VPS [vps-1](cloud/vps-1/README.md)） |
 | [argocd/](argocd/README.md) | GitOps 控制面：Application / AppProject（**控制面在 oracle-k3s**） |
 | [cloudflare/](cloudflare/README.md) | 对外接入：DNS + Tunnel + WAF |
-| [tailscale/](tailscale/README.md) | 跨集群网络：ACL + 预授权密钥 |
+| [tailscale/](tailscale/README.md) | 跨集群网络：ACL + DNS |
 | [zitadel/](zitadel/README.md) | 身份 / SSO（`auth.meirong.dev`） |
 | [vault/](vault/terraform/README.md) | Vault 认证方式、policy、audit 与动态数据库引擎 Terraform |
 | [backup/](backup/README.md) | restic 夜备（双集群 → 106） |

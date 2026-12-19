@@ -302,7 +302,10 @@ metadata:
   labels:
     app: litellm
 spec:
-  replicas: 1
+  # 2026-12-20：网关已迁到 oracle（node0），本实例停用，清单与库原样保留作回退（把 replicas 改回 1，
+  # 并让 litellm-forwarder 副本数归 0 即可；回退前先确认 homelab 的 litellm 库没被新实例写过）。
+  # 集群内的 `litellm.litellm.svc:4000` 与 NodePort 31400 现在由 litellm-forwarder.yaml 的 TCP 转发接住。
+  replicas: 0
   selector:
     matchLabels:
       app: litellm

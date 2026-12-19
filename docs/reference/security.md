@@ -1,6 +1,6 @@
 # K3s 集群安全架构 (Security Architecture)
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 > Status: 生效事实
 > Scope: 双集群（homelab + oracle-k3s）的纵深防御模型，本文是 source of truth。
 > 部署/验证/回滚步骤见 [../runbooks/security-hardening.md](../runbooks/security-hardening.md)；
@@ -109,7 +109,7 @@
   ☠️ 别给 `apps-pg-*`、`zitadel-masterkey` 加：前者会让一次 KV 改动重启共享数据库，后者换了值本来就解不开存量数据。
 - **audit**（2026-12-02 起）：`stdout/` 设备 → otel filelog → Loki，密钥值是 HMAC。⚠️ 这是「fail-open」约束的有意例外：
   Vault 的 audit 是 fail-closed，所有设备都写不进时拒绝一切请求（理由见 [ADR](../decisions/vault-human-access-oidc.md)）。
-- **Terraform state 是 Vault 之外另一处成规模的明文密钥**（两台 VM 的 cloud-init 用户密码、Tailscale 预授权 key、Aiven 服务的连接信息与密码；Cloudflare/Oracle 那三个 root 没有）：
+- **Terraform state 是 Vault 之外另一处成规模的明文密钥**（两台 VM 的 cloud-init 用户密码、Aiven 服务的连接信息与密码；Cloudflare/Oracle 那三个 root 没有）：
   放在 R2 私有桶 `homelab-tfstate`，token 只授权这一个桶，☠️ 不与公开仓库 home-stack 的 CI 共用桶；
   执行机本地另有改动前快照 `.tfstate-snapshots/`（0600、gitignored）→ [terraform-state.md](terraform-state.md)。
 - ☠️ 密钥别进命令行：argv 会被 Tetragon 送进 Loki（§8.5）。
@@ -140,7 +140,7 @@
   `just ansible verify-node` / `just oracle verify-node` 为准。
   - ⚠️ 必须钉 control-plane（`nodeSelector: node-role.kubernetes.io/control-plane`）：控制面检查项只在控制面节点上有意义，排到 `k8s-worker-106` 会「看起来通过」而实际没审控制面。
   - 残余缺口（有意接受）：worker 的 node 级检查项（kubelet 文件权限等）无覆盖。要补就改 DaemonSet 式逐节点审计，或给 worker 加一个 `--targets node` 的第二 CronJob。
-- **主机 SSH 与防火墙**：全舰队 sshd 只认 key。三台 Ubuntu 节点（k8s-node / worker / oracle）cloud-init 出厂即如此；两台 PVE 宿主（pve-1 / storage-106）由 `proxmox/ansible` 的 `just sshd-harden` 落 drop-in `00-homelab-hardening.conf`，盖掉 PVE 安装器写死的 `PermitRootLogin yes`（2026-11-06 起，此前宿主可被局域网爆破 root 密码）。8006 网页的 root 密码走 pveproxy+PAM，不受影响，是 SSH 进不去时的后门。⚠️ 主机防火墙只有 oracle 开着（firewalld + fail2ban，公网实测只通 22）；homelab 四台全关（pve-firewall disabled、k8s 节点的 ufw 被 `setup-k3s.yaml` 故意关），靠「NAT 后无公网入站」挡，局域网与 tailnet 内全端口可达。
+- **主机 SSH 与防火墙**：全舰队 sshd 只认 key。三台 Ubuntu 节点（k8s-node / worker / oracle）cloud-init 出厂即如此；两台 PVE 宿主（pve-1 / storage-106）由 `proxmox/ansible` 的 `just sshd-harden` 落 drop-in `00-homelab-hardening.conf`，盖掉 PVE 安装器写死的 `PermitRootLogin yes`（2026-11-06 起，此前宿主可被局域网爆破 root 密码）；公网 VPS vps-1 由 `cloud/vps-1/ansible` 的 `just sshd-harden` 落同款 drop-in。8006 网页的 root 密码走 pveproxy+PAM，不受影响，是 SSH 进不去时的后门。⚠️ 主机防火墙开着的是 oracle（firewalld + fail2ban，公网实测只通 22）和 vps-1（ufw 入站默认拒绝，只放 22、Tailscale 直连与 `tailscale0`，加 fail2ban 的 sshd jail，`cloud/vps-1/ansible` 的 `just firewall`）；homelab 四台全关（pve-firewall disabled、k8s 节点的 ufw 被 `setup-k3s.yaml` 故意关），靠「NAT 后无公网入站」挡，局域网与 tailnet 内全端口可达。
 - **宿主层监控**（2026-12-17 起，五台 Linux 宿主）：补丁状态（安全更新待装期限 auto 2 天 / PVE 14 天、维护窗口 35 天、待重启 30 天）、auditd 只记关键文件写入并进 Loki 留 90 天、Lynis 周跑、两台 PVE 每天 Trivy 扫包库，采集器自身的缺失 / 失败 / 停更也告警。取舍见 [ADR](../decisions/host-security-monitoring.md)，指标、告警与部署入口见 [host-security-monitoring.md](host-security-monitoring.md)。
 - **节点加固**（`setup-k3s.yaml`）：先落盘 `/etc/sysctl.d/31-k8s-protect-kernel.conf`，再在 config.yaml 开 `protect-kernel-defaults:true`。**现网需维护窗口 `systemctl restart k3s` 才生效**。
 - **API 审计日志与 Secret 静态加密**（2026-12-08 起，两集群）：apiserver 参数以 drop-in 放在节点 `/etc/rancher/k3s/config.yaml.d/`，

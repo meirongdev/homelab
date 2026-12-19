@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 > Status: 生效事实
 
 ## 速览
@@ -34,7 +34,7 @@ node0↔k8s-node 应是 **direct** WireGuard（约 75–87ms），不是 DERP �
 Pod/Service CIDR（10.42/10.43/10.52/10.53）不通告。
 
 ☠️ **路由投毒：别通告一个本该由别的 tailnet subnet router 送达给你的 IP。** `k8s-node` 绝不能通告
-`10.10.10.10/32`：pve 转发该段流量（家用路由 → pve → 10.10.10.0/24），带 `--accept-routes` 会把这条 /32
+`10.10.10.10/32`（worker 同理，不能通告 `192.168.50.107/32`：它在 pve 通告的 `192.168.50.0/24` 上）：pve 转发该段流量（家用路由 → pve → 10.10.10.0/24），带 `--accept-routes` 会把这条 /32
 学进 table 52，table 52 排在它的 main 表前面，于是发往该节点的全部 v4 回程（TCP 握手、DNS 应答、
 WireGuard disco）被劫进 tailnet 黑洞，homelab 整条 v4 出网断掉。node0 通告自己的 /32 安全，只因 tailnet
 里没有谁转发去往 OCI VCN 的流量。
@@ -181,15 +181,15 @@ flush 全部 iptables 表，连 Cilium 的 masquerade 链一起清，pod 出站�
 
 ## Tailscale Tags and ACL
 
-| Tag / owner | 节点 | 自动批准的路由 |
-|-------------|------|---------------|
-| `tag:oracle` + meirongdev@gmail.com | node0 | 10.0.0.26/32 |
-| meirongdev@gmail.com（**无 tag**） | k8s-node | 无（不许通告） |
-| `tag:homelab` | k8s-worker-106 | 无（不许通告） |
-| meirongdev@gmail.com | pve | 10.10.10.0/24, 192.168.50.0/24（控制台手工批准） |
+2026-12-20 起**在网的自家设备全部是用户设备（`meirongdev@gmail.com`），没有任何 tag**，三台服务器的 key 过期也都已关闭：
 
-⚠️ `k8s-node` 某次重注册时没带 `tag:homelab`，是用户设备，按 tag 的 autoApprovers 匹配不到它，所以 ACL
-在 node0 那条路由的 autoApprovers 里保留了用户账号。
+| 节点 | 通告的路由 |
+|------|-----------|
+| node0 | 10.0.0.26/32（`autoApprovers` 按用户账号自动批准） |
+| pve | 10.10.10.0/24, 192.168.50.0/24（控制台手工批准） |
+| k8s-node、k8s-worker-106（`k3s-exp`）、storage、vps-1 | 无（不许通告） |
+
+ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terraform` 不再托管入网 key（见下文「节点入网与重新入网」）。
 
 ### ACL：服务器之间只开实测用到的端口（2026-12-19 起）
 
@@ -200,17 +200,20 @@ flush 全部 iptables 表，连 Cilium 的 masquerade 链一起清，pod 出站�
 |---|---|---|---|
 | 运维终端 `mbpm5`、`phone` | 全部（含 pve 通告的两段 LAN） | 全部 | ssh、kubectl、pve UI、terraform / ansible |
 | agent 主机 `m2`、`studio` | k8s-node、node0 | tcp 6443 | OIDC 只读 kubectl |
-| k8s-node、worker | node0 | tcp 32379 / 31080 / 31317 / 31320 / 4240、icmp | ClusterMesh、Loki、Tempo 写入与查询、健康探测 |
+| k8s-node、worker | node0 | tcp 32379 / 31080 / 31317 / 31320 / 31400 / 4240、icmp | ClusterMesh、Loki、Tempo 写入与查询、LiteLLM（迁入 oracle 后 homelab 的转发 Service 用）、健康探测 |
 | k8s-node、worker（含两者 LAN IP） | node0 的 VCN IP `10.0.0.26` | tcp 4240、udp 8472、icmp | cilium-health、VXLAN 外层 |
 | k8s-node、worker | m2 | tcp 8000 / 9090 / 9100 / 11234 / 11235 | OMLX、macmon、node_exporter、mlx-serve、ltx-serve |
 | k8s-node、worker | studio | tcp 8000 / 9090 / 9100 / 11236 | OMLX、macmon、node_exporter、mineru |
-| `tag:oracle` | k8s-node | tcp 6443 / 31090 / 31093 / 31400 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、LiteLLM、Vault、ClusterMesh |
-| `tag:oracle`、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 同上第 4 行的反方向 |
-| `tag:oracle` | storage | tcp 22 | oracle 夜备 restic sftp |
+| k8s-node、worker | vps-1 | tcp 9100 | node_exporter（Prometheus 抓取） |
+| node0 | m2 | tcp 8000 / 11234 / 11235 | oracle 的 LiteLLM 调 OMLX、mlx-serve、ltx-serve |
+| node0 | studio | tcp 8000 | oracle 的 LiteLLM 调 OMLX |
+| node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31400 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、LiteLLM、Vault、ClusterMesh |
+| node0、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 同上第 4 行的反方向 |
+| node0 | storage | tcp 22 | oracle 夜备 restic sftp |
 | pve、storage | node0 | tcp 31080 | 宿主审计日志（`otelcol-host-audit`）→ Loki |
 
 - ☠️ **只有 allow、没有 deny**：任何一条 src 覆盖某台服务器的宽规则都会让它收不紧，所以服务器一律按 IP 点名，
-  不用 `autogroup:member`（k8s-node、pve 是用户设备，又不能打 tag，见上一条）。
+  不用 `autogroup:member`（它会把所有用户设备一并放行）。
 - ☠️ **加跨节点 / 跨集群的 tailnet 端口要同时加 grant 和 test**，否则上线即超时。流程：
   `cd tailscale/terraform && just validate`（把 plan 里即将生效的策略送 Tailscale 校验接口跑 tests，不生效）→
   `just plan`（应只有 `tailscale_acl.main` 原地更新）→ `just apply`。新的个人设备要加进运维终端那条，否则什么都连不上；
@@ -222,11 +225,13 @@ flush 全部 iptables 表，连 Cilium 的 masquerade 链一起清，pod 出站�
   macOS 上用 `nc -z -G 3 <ip> <port>`。
 - **回滚**：管理控制台 Access controls 贴回旧策略（半分钟，事后从 git 再 apply 一次消除漂移），或 `git revert` + `just apply`。
 
-☠️ **worker 是 tagged 设备，看不见共享进来的 DGX**（下节同一个机制，`tailscale status` 里 0 台 Spark；k8s-node
-是用户设备，看得见）。worker 没有 taint，普通负载会被调度上去，所以连 DGX 的负载必须留在 k8s-node：LiteLLM
-用 `nodeSelector` 钉控制面，jobs-sg 与 open-notebook 靠 local-path 卷的节点亲和间接钉住。新加连 DGX 的负载照此办理。
+worker 与 node0 在 2026-12-20 去 tag 后，`tailscale status` 里已能看到两台共享进来的 DGX，推理口 `:8000` 与 `:22`
+实测可连（此前它们是 tagged 设备，看不见）。但 LiteLLM 的 `nodeSelector` 钉控制面、jobs-sg 与 open-notebook 靠
+local-path 卷亲和钉在 k8s-node，这些钉子是此前为绕开该限制留下的，**尚未重评**，别因为 worker 现在看得见就直接撤。
 
 ### ☠️ Tagged devices cannot reach *shared* nodes
+
+（2026-12-20 前 worker、node0 都是 tagged 设备，下文以当时为例；现已全部去 tag，机制本身对任何 tagged 设备仍成立。）
 
 不是 ACL 问题。两台 **DGX Spark**（`100.97.87.120` 推理主机；`100.67.164.92` 第二台，跑 `fndgx` vLLM 栈；
 两台的 k3s 已于 2026-09-20 移除）属于别人的 tailnet（`*.tailf63175.ts.net`，owner `k***@`），经
@@ -247,10 +252,15 @@ homelab k8s-node → curl 100.97.87.120:8888/v1/models   → 200
 - ⚠️ 对共享节点 `tailscale ping` 成功时真实 TCP 可能照样失败（对 homelab `:32379` 验证过）：它是路径层探测，
   不经 ACL 包过滤，别拿它当端口可达的证据。
 - homelab 消费 DGX 是各负载按 Spark 的 Tailscale IP 直连（如 LiteLLM 的 `api_base`），不涉及 CNI；只有 k8s-node 上的 pod 连得到，见上节。
-- ⚠️ **把 node0 去 tag 不是小改动**：OAuth client 只能创建 tagged 设备，node0 用的是 `tags = ["tag:oracle"]`
-  的预授权 key。改用户设备要用户 key 重认证，期间掉出 tailnet（ClusterMesh underlay 断）；用户设备有
-  **180 天 key 过期**，必须到控制台关掉，漏了就是几个月后静默掉线。autoApprovers 不受影响
-  （`10.0.0.26/32` 同时列了 `tag:oracle` 与用户账号），真正的风险是 key 过期。
+- **把一台已经是 tagged 的设备转成用户设备**（2026-12-20 对 worker、storage、node0 做过，全程在线）：
+  - 节点上 `sudo tailscale up --force-reauth --timeout 15m <该节点原有的全部参数>`，打印登录链接，用户用 `meirongdev@`
+    在浏览器批准，tag 随之清掉。原有参数用 `tailscale debug prefs` 读，漏一个会被 `up` 拒绝；经 tailnet SSH 进去的节点
+    （node0）还要加 `--accept-risk=lose-ssh`，命令放 `nohup` 后台跑。
+  - ☠️ **别用 `tailscale_force_reregister`**：它会 `rm -rf /var/lib/tailscale`，设备变成新的、IP 也变，而这三个 IP
+    写死在约 30 个文件里。`--force-reauth` 保留状态：IP、已批准的路由都不变，等待批准期间节点保持 `Running`，不掉线。
+  - **先改 ACL 再认证**：规则里的 `src` 若写 tag，转换的瞬间就不匹配了；先让 `src` 按 host（IP）点名，再动节点。
+  - 用户设备默认 180 天 key 过期；这次三台实测都是关闭的（`GET /api/v2/tailnet/-/devices?fields=all` 的
+    `keyExpiryDisabled=true`），新入网的设备仍要核对这一项，漏了就是几个月后静默掉线。
 - **采用的绕法是代理能力，不搬节点**：oracle 要用 DGX 只能经 homelab 上的代理。原跨集群 global Service
   `dgx-proxy` 已于 2026-08-08 随旧 LLM 网关退役，接替者是 homelab 的 LiteLLM（[litellm-gateway.md](litellm-gateway.md)）。
   oracle 侧 `calibre-metadata-llm` 的接法与现状以
@@ -268,7 +278,7 @@ cloudflared 会 CrashLoopBackOff。
 
 ## 文件
 
-- `tailscale/terraform/`：ACL + 预授权密钥（`main.tf`），OAuth client 凭据放 `.env`（模板 `.env.example`），
+- `tailscale/terraform/`：ACL + 全局 DNS（`main.tf`），OAuth client 凭据放 `.env`（模板 `.env.example`），
   配方看 `just --list`。
 - 两个 `setup-tailscale.yaml` 都是共享 role `tailscale/ansible/roles/tailscale_node` 的薄封装，集群差异
   （up 参数、firewalld、UDP GRO、对端 CIDR）走 playbook vars。
@@ -382,23 +392,26 @@ kubectl --context <ctx> -n kube-system rollout restart deploy/clustermesh-apiser
 所以仍不值得加探针。经过：
 [records/2026-08-05-clustermesh-up-but-stuck.md](../records/2026-08-05-clustermesh-up-but-stuck.md)。
 
-## Pre-auth Key Renewal
+## 节点入网与重新入网
 
-密钥 90 天过期。过期后：
+入网不再用 Terraform 托管的预授权 key：OAuth client 只能签**带 tag** 的 key（无 tag 会
+`tailnet-owned auth key must have tags set (400)`，2026-12-20 实测），带 tag 入网的节点是 tagged 设备，看不见共享进来的
+DGX，还得再交互登录一次才能转成用户设备。role（`tailscale/ansible/roles/tailscale_node/tasks/join.yaml`）按节点状态自动选：
+
+| 节点状态 | 做法 |
+|---|---|
+| 已入网 | 只带同一组参数重跑 `tailscale up`，把 prefs 收敛回仓库里的值，**不要 key、不要登录** |
+| 未入网，导出了 `TS_AUTHKEY` | 用该 key 入网（无人值守）。key 自己在控制台生成，只走环境变量，节点上只落 `/run` 下的临时文件，任何一层的 argv 里都没有 key；⚠️ 带 tag 的 key 得到的是 tagged 设备 |
+| 未入网，没有 key | 交互登录：ansible 输出里会打印登录链接，用 `meirongdev@` 在浏览器批准（15 分钟内），节点直接是无 tag 的用户设备 |
 
 ```bash
-cd tailscale/terraform
-just apply   # 生成新密钥，已在线的节点不受影响
-
-# 只有节点被注销时才需要在节点上重跑。配方自己从 tailscale/terraform 取 key，经环境变量交给 role，
-# 节点上只落进 /run 下的临时文件（`tailscale up --auth-key=file:…`），任何一层的 argv 里都没有 key
-cd k8s/ansible
-just setup-tailscale          # k8s-node
-just setup-tailscale-worker   # worker 用单独一把 key
-
-cd cloud/oracle/ansible
-just setup-tailscale
+cd k8s/ansible && just setup-tailscale          # k8s-node
+cd k8s/ansible && just setup-tailscale-worker   # worker
+cd cloud/oracle/ansible && just setup-tailscale
+cd cloud/vps-1/ansible && just setup-tailscale
 ```
+
+入网后核对 `tailscale status --json` 里 `Self.Tags` 为空，并确认 key 过期已关闭（见上文）。
 
 ## Troubleshooting
 
@@ -409,8 +422,8 @@ just setup-tailscale
    just tf import -var="tailscale_oauth_client_id=$TAILSCALE_OAUTH_CLIENT_ID" \
      -var="tailscale_oauth_client_secret=$TAILSCALE_OAUTH_CLIENT_SECRET" tailscale_acl.main acl
    ```
-2. **`tailscale up` 无输出挂住**，`tailscale status` 报 `node nodekey:... already exists`：旧 key
-   还注册在控制面上，新 auth key 盖不掉。清本地状态当新设备注册：
+2. **`tailscale up` 无输出挂住**，`tailscale status` 报 `node nodekey:... already exists`：旧注册
+   还在控制面上，新的入网请求盖不掉。清本地状态当新设备注册（☠️ Tailscale IP 会变）：
    `cd k8s/ansible && just setup-tailscale true`（worker 是 `just setup-tailscale-worker true`；oracle 在
    `cloud/oracle/ansible` 下同样写法），等价于节点上
    `systemctl stop tailscaled && rm -rf /var/lib/tailscale && systemctl start tailscaled` 后重跑 `tailscale up`。

@@ -143,13 +143,18 @@ variable "oracle_pg_vault_bootstrap_password" {
 
 locals {
   oracle_pg_roles = {
-    "miniflux"      = "miniflux"
-    "backup-oracle" = "backup_reader" # NOLOGIN，pg_read_all_data + miniflux 库 CONNECT
+    "miniflux" = "miniflux"
+    # ☠️ 这里的 key 是 **Vault database 挂载里的角色名（database/roles/<key>）**，homelab 与 oracle 共用同一个挂载：
+    #    与 homelab 侧同名会静默覆盖对方的角色（2026-12-20 实测：oracle 的 `litellm` 把 homelab 同名角色的 db_name 改成了 oracle 的库）。
+    #    所以与 homelab 重名的租户必须加 -oracle 后缀（同 backup-oracle / backup-homelab）；值才是 PG 里的属主组名。
+    "litellm-oracle" = "litellm"       # 2026-12-20 从 homelab 迁入；属主组由 databases/litellm-tenant.yaml 声明
+    "backup-oracle"  = "backup_reader" # NOLOGIN，pg_read_all_data + miniflux / litellm 库 CONNECT
   }
 
   # key = jwt-oracle 下的 role 名（db-<key>）；policy 名加 oracle 前缀，避免与 homelab 的同名消费方撞名。
   oracle_db_consumers = {
     "miniflux" = { namespace = "rss-system", db_role = "miniflux" }
+    "litellm"  = { namespace = "litellm", db_role = "litellm-oracle" }
     "backup"   = { namespace = "backup", db_role = "backup-oracle" }
   }
 }

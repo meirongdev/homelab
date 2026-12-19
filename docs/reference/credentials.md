@@ -1,6 +1,6 @@
 # 凭据地图 — 每把钥匙在哪、谁能拿、怎么拿
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-20
 > Status: 生效事实
 >
 > 回答三件事：做某件事要哪把凭据、它的真相源在哪、**你这个执行端能不能拿**。凭据的值永远不进 git。
@@ -62,7 +62,7 @@ Tailscale 那枚按 [12-04 方案](../plans/2026-12-04-dynamic-platform-credenti
 | 凭据 | 用在 | 存放 | 丢了怎么重建 |
 |---|---|---|---|
 | Cloudflare API token（Zone 级，两个 root 共用一枚） | `cloudflare/terraform`、`cloud/oracle/cloudflare` | 两个目录的 `.env`（`CLOUDFLARE_API_TOKEN`）与 `terraform.tfvars` | 控制台建 token，权限见 [cloudflare/terraform/README.md](../../cloudflare/terraform/README.md#api-token-permissions)。要判断某项权限在不在，只能行为探测：拿写动词打一个不存在的资源，404 是有，403 是没有 |
-| Tailscale OAuth client | `tailscale/terraform`（ACL、DNS、预授权 key） | `tailscale/terraform/.env` | 控制台 Settings → OAuth clients：给 policy file、DNS、auth keys 写权限，auth keys 的 tag 选 `tag:homelab`、`tag:oracle` |
+| Tailscale OAuth client | `tailscale/terraform`（ACL、DNS、预授权 key） | `tailscale/terraform/.env` | 控制台 Settings → OAuth clients：只需 policy file、DNS 写权限（入网 key 已不由 Terraform 托管，auth keys 权限与 tag 不再需要） |
 | Proxmox pve 的 `root@pam` 口令 | `proxmox/terraform` | `proxmox/terraform/terraform.tfvars` | 就是 pve 的 root 口令；改用 API token 的三步写在 `proxmox/terraform/provider.tf` 文件头（ROADMAP #16 ①） |
 | Proxmox 106 的 API token | `proxmox/terraform-storage` | `proxmox/terraform-storage/terraform.tfvars` | 值查不回，只能新建，命令在同目录的 `terraform.tfvars.example` |
 | OCI API 签名私钥 | `cloud/oracle/terraform` | `~/.oci/` 下的私钥 + tfvars 的 `fingerprint` | OCI 控制台 → Profile → API Keys 新增；改用会话 token 的打算见 12-04 方案阶段 G |

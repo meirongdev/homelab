@@ -7,7 +7,7 @@ data:
   backup.sh: |
     #!/bin/sh
     # oracle-k3s nightly backup → restic 仓库 (106 ZFS, sftp over Tailscale)
-    # PG=逐库 pg_dump(apps-pg/miniflux + zitadel-pg/zitadel)；sqlite=local-path hostPath 原样拷贝。
+    # PG=逐库 pg_dump(apps-pg/miniflux + apps-pg/litellm + zitadel-pg/zitadel)；sqlite=local-path hostPath 原样拷贝。
     # 2026-08-14: karakeep-data/meilisearch-data 随 karakeep 退役移除白名单（Deployment
     # 与 PVC 均已删除，用户确认无需备份）。
     # calibre 书库(2026-08-02 从 homelab 迁入，~23G)以目录整体纳入 restic
@@ -52,6 +52,16 @@ data:
     pg_dump -h apps-pg-rw.databases.svc -p 5432 -U "$PGUSER" -d miniflux --no-owner --no-privileges -f /work/miniflux.sql
     unset PGUSER PGPASSWORD
     echo "[backup]   miniflux.sql = $(wc -c < /work/miniflux.sql) bytes"
+    # LiteLLM（2026-12-20 从 homelab 迁入）：全部 virtual key 与模型白名单只存在这个库里，Git 里没有。
+    # ☠️ backup_reader 要先有这个库的 CONNECT（databases/litellm-tenant.yaml 头注释里那条一次性 SQL），否则这一行
+    #    会 `permission denied for database` 让整条夜备失败（set -eu）——这是想要的：宁可响，不要静默漏备。
+    echo "[backup] litellm pg_dump (apps-pg)..."
+    PGUSER="$(cat /creds-pg/username)"
+    PGPASSWORD="$(cat /creds-pg/password)"
+    export PGUSER PGPASSWORD
+    pg_dump -h apps-pg-rw.databases.svc -p 5432 -U "$PGUSER" -d litellm --no-owner --no-privileges -f /work/litellm.sql
+    unset PGUSER PGPASSWORD
+    echo "[backup]   litellm.sql = $(wc -c < /work/litellm.sql) bytes"
     # ZITADEL PG（CNPG 集群 zitadel-pg，2026-07-18 起；旧 bitnami zitadel-db 已退役）
     echo "[backup] zitadel pg_dump..."
     PGPASSWORD="$(cat /creds/ZITADEL_PG_PASSWORD)" pg_dump \

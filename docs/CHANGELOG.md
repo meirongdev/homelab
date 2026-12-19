@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -262,6 +262,11 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-19 | **codex 默认改为直连 DGX，不经网关**（用户要求）：经网关的大请求间歇 400 `incomplete request body`，查明是 homelab 到 DGX 走 Tailscale 中继、上传慢，TensorFold 读请求体又有时限。直连少了最慢一跳但不是根治；`-p studio` 照旧经网关 ([上游](reference/litellm-upstreams.md)) |
 | 2026-12-19 | **Tailscale ACL 收紧（ROADMAP #25）**：服务器之间从 `*:*` 改为按实测流量逐条放行，运维终端（M5、手机）全通，agent 主机（M2 / Studio）只给两个集群的 6443；策略里带 policy tests，`just validate` 上线前在 Tailscale 侧跑。上线后正反向端口检查、ClusterMesh、cilium-health、远程写、抓取与告警全部正常 ([规则表](reference/tailscale-network.md#tailscale-tags-and-acl)) |
 | 2026-12-19 | **pve 拦掉 NAT 后的 VM 访问 106 的 NFS**（ROADMAP #28 第一步）：k8s-node 经 pve NAT 出去也是 `.4`，106 分不出它和 pve；k8s-node 不挂 NFS，在 pve 的 FORWARD 上丢 `10.10.10.0/24 → 106:2049`。同时试过把 `/storage` 导出收到 `.4`，worker 的媒体卷当场 ESTALE，约 90 秒后回滚（[storage.md](reference/storage.md)） |
+| 2026-12-20 | **Tailscale 节点全部去 tag**：worker、storage、node0 用 `--force-reauth` 转成用户设备（IP 不变、全程在线），现在看得见共享进来的 DGX。入网 key 不再由 Terraform 托管（OAuth client 签不出无 tag 的 key），role 改为已入网不要 key、未入网交互登录 ([tailscale-network.md](reference/tailscale-network.md)) |
+| 2026-12-20 | **vps-1 上主机防火墙与 fail2ban**：ufw 入站默认拒绝，只放 22/tcp、41641/udp 与 `tailscale0`；fail2ban 的 sshd jail 封 1 小时、重复违规加倍，tailnet 地址段永不封。公网侧实测只通 22、手动触发封禁走通 ([security.md](reference/security.md)) |
+| 2026-12-20 | **vps-1 纳入补丁与验收的 IaC**：`os-patch`（装 107 个包、内核 15→48、重启后自动验收）、`auto-upgrades`（只装 -security）、`verify`（随时可跑的只读验收）、`host-hygiene`（去掉镜像残留的 eth1 声明）；k3s 三台与两台宿主无待装包 / 仅同系列例行补丁 ([os-patching.md](runbooks/os-patching.md)) |
+| 2026-12-20 | **vps-1 接入 Prometheus**：自带 node_exporter 只监听 Tailscale 地址（`just vps-ansible node-exporter`），ACL 加 grant J，独立 job `node-exporter-vps-1`，磁盘告警并入 `MetalNodeFilesystem*` 并补单测；实测无 CPU steal ([observability-multicluster.md](reference/observability-multicluster.md)) |
+| 2026-12-20 | **LiteLLM 迁到 oracle（node0）并直升 v1.114.2**：用户允许停机，老实例停用、库原样保留作回退；homelab 的 `litellm` Service / NodePort 31400 由 nginx TCP 转发接到 node0；SpendLogs 不迁、新库留 14 天 ([计划](plans/2026-12-20-litellm-to-oracle.md))
 
 ### 审计与清理（历史）
 

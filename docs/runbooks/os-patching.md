@@ -1,6 +1,6 @@
 # 系统例行补丁（五台 Linux）
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-20
 > Status: SOP：2026-12-13 首次按本文执行（见 §6）。流程全在剧本里，本文只讲顺序、停机面和剧本管不到的事。
 > 触发条件：`apt list --upgradable` 有积压（尤其宿主，它们没有任何自动升级）；或节点欠重启
 > （`/var/run/reboot-required` 在，运行的内核比已装的旧）。
@@ -16,6 +16,7 @@
 |------|-----------|-------------|
 | `pve` / `storage-106`（Debian 13 + PVE） | 只有本文这条路 | 全部：Debian 更新、PVE 小版本、同系列新内核 |
 | `k8s-node` / `k8s-worker-106` / `oracle-k3s`（Ubuntu 26.04） | unattended-upgrades，**只装 `-security`** | `-updates`（systemd、apparmor、netplan…）、第三方源（tailscale），以及重启换上已装好的新内核 |
+| `vps-1`（Ubuntu 26.04，公网 VPS，不属于任何集群，不在宿主监控里） | `just vps-ansible auto-upgrades` 装 unattended-upgrades（**只装 `-security`**，不自动重启） | 同上一行：`-updates`、第三方源与重启 |
 
 装好的新内核要重启才生效，没有任何自动机制替你重启。
 
@@ -28,6 +29,7 @@
 | `just ansible os-patch [check\|apply\|apply-no-reboot]` | `k8s/ansible/playbooks/os-patch.yaml` | `k8s-worker-106` 先，`k8s-node` 后 |
 | `just proxmox-ansible install-updates [check\|apply\|apply-no-reboot]` | `proxmox/ansible/playbooks/install-updates.yaml` | `pve` 先，`storage-106` 后 |
 | `just oracle-ansible os-patch [check\|apply\|apply-no-reboot]` | `cloud/oracle/ansible/playbooks/os-patch.yaml` | `oracle-k3s` |
+| `just vps-ansible os-patch [check\|apply\|apply-no-reboot]` | `cloud/vps-1/ansible/playbooks/os-patch.yaml` | `vps-1`（与上面同构但没有 k8s 部分，不复用共享任务；重启后跑 `just vps-ansible verify`） |
 
 闸门、停客户机的顺序、重启后验收哪几项，写在各剧本的文件头里（唯一真相源），这里不重复。两条 Ubuntu 剧本共用
 `k8s/ansible/tasks/os-patch.yaml`，三条剧本重启后的 k8s 验收共用 `k8s/ansible/tasks/node-postboot-checks.yaml`。

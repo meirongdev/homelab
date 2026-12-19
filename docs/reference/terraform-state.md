@@ -1,6 +1,6 @@
 # Terraform state — R2 远程后端
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-20
 > Status: 生效事实（2026-11-09 起全部 root 的 state 在 R2）
 >
 > 全部 terraform root 的 state 放在 Cloudflare R2 的私有桶 `homelab-tfstate`，S3 backend +
@@ -19,7 +19,7 @@
 
 ☠️ **别和 home-stack 共用 `terraform-backend` 桶。** R2 token 的权限最细只到桶、到不了前缀，
 而 home-stack 是公开仓库，它的 CI secret 里有一枚对 `terraform-backend` 的读写 token。homelab
-的 state 含明文密钥（两台 VM 的 cloud-init 用户密码、Tailscale 预授权 key、Aiven 服务的连接信息与密码），放进那个桶
+的 state 含明文密钥（两台 VM 的 cloud-init 用户密码、Aiven 服务的连接信息与密码），放进那个桶
 就等于交给了那枚 token。归属表 → [decisions/home-stack-repo-boundary.md](../decisions/home-stack-repo-boundary.md)。
 
 ## 怎么用

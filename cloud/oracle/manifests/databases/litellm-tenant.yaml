@@ -1,0 +1,41 @@
+# LiteLLM 租户（2026-12-20，从 homelab 的 apps-pg 迁入）。
+#
+# ⚠️ Database / DatabaseRole 必须与 Cluster 同在 `databases` ns（`spec.cluster` 没有 namespace 字段，见 apps-pg-cluster.yaml 头注释）。
+#
+# 角色形态与 homelab 一致：`litellm` 是属主组（NOLOGIN），Vault 动态凭据发的 `v-litellm-…` 用户 `IN ROLE litellm`，
+# 登录即 `SET role = litellm`，所以 prisma 迁移建出来的表归 litellm。
+#
+# ☠️ 下面两个 CR 之外还有一步 CR 表达不了、必须由超管做一次的 SQL（PG16+ 的 CREATEROLE 只能给自己有 ADMIN OPTION 的角色加成员，
+#    docs/decisions/vault-dynamic-db-credentials.md）。口径同 homelab 的 apps-pg.yaml initdb：
+#      kubectl --context oracle-k3s -n databases exec apps-pg-1 -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -c \
+#        "GRANT litellm TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE; \
+#         REVOKE CONNECT ON DATABASE litellm FROM PUBLIC; \
+#         GRANT CONNECT ON DATABASE litellm TO backup_reader;"
+#    漏了不会在这里报错：症状是 ESO 的 VaultDynamicSecret 领不到凭据（Vault 报 permission denied to grant role "litellm"）。
+#    另外 backup_reader 的 CONNECT 漏了，夜备会静默跳过这个库以外的一切都正常 —— 备份脚本里已加 litellm 的 pg_dump，见 backup/overlays/oracle。
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: apps-pg-litellm
+  namespace: databases
+spec:
+  cluster:
+    name: apps-pg
+  name: litellm
+  ensure: present
+  login: false
+  databaseRoleReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: apps-pg-litellm
+  namespace: databases
+spec:
+  cluster:
+    name: apps-pg
+  name: litellm
+  owner: litellm
+  ensure: present
+  # 删 CR 不删库：这个库里是全部 virtual key 与白名单（Git 里没有，见 docs/reference/litellm-gateway.md 坑 A）。
+  databaseReclaimPolicy: retain

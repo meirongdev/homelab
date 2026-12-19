@@ -1,0 +1,121 @@
+---
+# vps-1 的主机指标：Ubuntu 自带的 prometheus-node-exporter，**只监听 Tailscale 地址**，
+# homelab 的 Prometheus 经 tailnet 抓（k8s/helm/values/kube-prometheus-stack.yaml 的 job node-exporter-vps-1；
+# ACL 里 grant J 放行 k8s-node / worker → vps-1:9100）。
+#
+# 为什么用 apt 包而不是上游二进制（proxmox 的剧本是后者）：这台走 unattended-upgrades / os-patch，
+# 包装进去的东西会跟着补丁走，不用再记着去升一个钉死的版本号。
+# ⚠️ 不装 Recommends：它会拖进 prometheus-node-exporter-collectors → smartmontools / ipmitool / openipmi / perl 等三十来个包，
+#    2G 内存的小机不需要（KVM 客户机没有 SMART / IPMI 可读）。
+#
+# 监听地址不用 `:9100`：ufw 已经把公网入站默认拒绝，但「绑在 Tailscale 地址上」是第二道，防火墙哪天被改错也不会把指标露出去。
+# 代价是开机时 tailscaled 还没给出地址就会绑定失败，所以 drop-in 里 After=tailscaled、Restart=always，并且不限重启次数。
+- name: node_exporter on vps-1
+  hosts: vps
+  gather_facts: false
+  vars:
+    node_exporter_port: 9100
+    node_exporter_listen: "{{ ansible_host }}:{{ node_exporter_port }}"
+    # 只看关键服务的 unit 状态（node_systemd_unit_state）。ssh 在 Ubuntu 26.04 上是 socket 激活，两个都列
+    node_exporter_units: "(ssh|tailscaled|fail2ban|ufw|networking|prometheus-node-exporter).(service|socket)"
+  tasks:
+    - name: Install prometheus-node-exporter (no recommends)
+      ansible.builtin.apt:
+        name: prometheus-node-exporter
+        state: present
+        install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Arguments (listen on the Tailscale address only)
+      ansible.builtin.copy:
+        dest: /etc/default/prometheus-node-exporter
+        content: |
+          # Managed by homelab cloud/vps-1/ansible/playbooks/node-exporter.yaml — do not edit by hand.
+          ARGS="--web.listen-address={{ node_exporter_listen }} --collector.systemd --collector.systemd.unit-include={{ node_exporter_units }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart node_exporter
+
+    - name: Drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/prometheus-node-exporter.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Start after tailscaled, retry until the address exists
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/prometheus-node-exporter.service.d/10-tailscale.conf
+        content: |
+          # Managed by homelab cloud/vps-1/ansible/playbooks/node-exporter.yaml — do not edit by hand.
+          [Unit]
+          After=tailscaled.service
+          Wants=tailscaled.service
+          StartLimitIntervalSec=0
+
+          [Service]
+          Restart=always
+          RestartSec=5
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart node_exporter
+
+    - name: Enable and start
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Apply a restart now if the arguments or the drop-in changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: Scrape it the way Prometheus will (over the Tailscale address)
+      ansible.builtin.uri:
+        url: "http://{{ node_exporter_listen }}/metrics"
+        return_content: true
+      register: node_exporter_scrape
+      retries: 6
+      delay: 3
+      until: node_exporter_scrape.status | default(0) == 200
+      changed_when: false
+      check_mode: false
+
+    - name: Which addresses is :{{ node_exporter_port }} bound to?
+      ansible.builtin.command: ss -H -ltn "sport = :{{ node_exporter_port }}"
+      register: node_exporter_bound
+      changed_when: false
+      check_mode: false
+
+    # 不要求「全部 collector 成功」：没有对应硬件 / 内核模块的（bonding、infiniband、nvme、zfs、nfs、conntrack 等）
+    # 一律报 node_scrape_collector_success 0，2026-12-20 在这台上实测有 10 个，都是正常态。要求的是我们会用到的那几个。
+    - name: It is up, the collectors we rely on succeed, and nothing else listens on the port
+      vars:
+        _ok: >-
+          {{ node_exporter_scrape.content.splitlines()
+             | select('match', '^node_scrape_collector_success\{')
+             | select('search', ' 1$')
+             | map('regex_replace', '^.*collector="([^"]+)".*$', '\1') | list }}
+        _need: [cpu, meminfo, filesystem, diskstats, netdev, loadavg, vmstat, stat, pressure, systemd]
+        _missing: "{{ _need | difference(_ok) }}"
+      ansible.builtin.assert:
+        that:
+          - _missing | length == 0
+          - "'node_systemd_unit_state' in node_exporter_scrape.content"
+          - node_exporter_bound.stdout_lines | length == 1
+          - (node_exporter_bound.stdout_lines | first) is search(node_exporter_listen | regex_escape)
+        fail_msg: >-
+          node_exporter 验收没过。没成功的必需 collector：{{ _missing }}；{{ node_exporter_port }} 的监听：{{ node_exporter_bound.stdout_lines }}
+          （应当只有 {{ node_exporter_listen }} 这一个）
+        success_msg: "node_exporter 只监听 {{ node_exporter_listen }}，必需的 collector 都成功"
+
+  handlers:
+    - name: Restart node_exporter
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter
+        state: restarted
+        daemon_reload: true

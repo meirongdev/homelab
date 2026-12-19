@@ -1,0 +1,22 @@
+# SearXNG 的影子 Service（ClusterMesh 全局 Service，2026-12-20）。
+#
+# SearXNG 本体在 homelab（k8s/helm/manifests/personal-services/searxng.yaml，仅集群内、无认证）。LiteLLM 迁到 oracle 后，
+# 它的搜索工具（litellm.yaml 的 search_tools，api_base 仍写 searxng.personal-services.svc:8080）要靠这个同名同 ns 的 Service
+# 经 ClusterMesh 负载到 homelab 的 endpoint。这里**没有 selector**：本集群没有 SearXNG pod，只给名字与 ClusterIP。
+# ⚠️ 两侧都要带 global 注解；只写一侧时解析得到但没有后端，症状是搜索工具超时而不是 DNS 失败。
+# ⚠️ 依赖 ClusterMesh：mesh 断了只影响搜索工具（POST /v1/search/searxng-search），不影响推理。
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+  namespace: personal-services
+  annotations:
+    service.cilium.io/global: "true"
+    service.cilium.io/shared: "false"
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8080
+      targetPort: 8080

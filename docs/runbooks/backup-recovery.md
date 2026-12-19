@@ -1,6 +1,6 @@
 # Backup & Recovery Runbook
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-20
 > 设计: [../reference/storage.md](../reference/storage.md) · [../decisions/restic-serverless-backup.md](../decisions/restic-serverless-backup.md)
 >
 > **触发条件**：备份/恢复运维（含月度恢复演练）、或数据丢失/损坏后需要从 restic 恢复。
@@ -22,7 +22,7 @@
   |---|---|---|---|---|
   | `restic-backup` | homelab 控制面（钉 `node-role.kubernetes.io/control-plane`） | 03:00 | `homelab` | Vault raft snapshot · sqlite（open-notebook / jobs-sg）· SurrealDB 逻辑导出 · 逐库 `pg_dump`（共享实例 `apps-pg` 的 `litellm` 与 `multica` 两个库，2026-08-25 起同一实例）· multica 上传件 |
   | `restic-backup-worker` | homelab worker `k8s-worker-106`（钉 hostname） | 02:00 | `homelab-worker` | 整个 `/localpath` 目录扫（当前是 jellyfin-config / navidrome-data）；**只 forget 不 prune** |
-  | `restic-backup` | oracle-k3s | 03:30 | `oracle-k3s` | 逐库 `pg_dump`（`apps-pg`/miniflux → `miniflux.sql`，`zitadel-pg`/zitadel → `zitadel.sql`）+ sqlite + 书库整目录 |
+  | `restic-backup` | oracle-k3s | 03:30 | `oracle-k3s` | 逐库 `pg_dump`（`apps-pg`/miniflux → `miniflux.sql`，`apps-pg`/litellm → `litellm.sql`，`zitadel-pg`/zitadel → `zitadel.sql`）+ sqlite + 书库整目录 |
 
   worker 那份是 2026-08-16 补的：控制面那份读的是**它自己那台**的 hostPath，worker 上的
   PVC 对它完全不可见。清单分别在 `backup/overlays/homelab`（前两个，ArgoCD `backup` App）
@@ -48,7 +48,7 @@
 > 出现在 node-exporter 里、配额就是它的 size，`MetalNodeFilesystemLow/Critical` 才有分母。
 > 去掉配额等于那两条告警对这个仓库永远不会响。
 
-**接入**（106 已在 tailnet：`storage` / `100.110.27.111` / `tag:homelab`）:
+**接入**（106 已在 tailnet：`storage` / `100.110.27.111`）:
 - homelab CronJob → `sftp:restic@192.168.50.106:/repo`（LAN）
 - oracle-k3s CronJob → `sftp:restic@100.110.27.111:/repo`（Tailscale）
 - `restic` 是只许 sftp 的非 root 用户，chroot 到 `/srv/restic`，`/repo` 是 `/storage/restic` 的 bind mount

@@ -21,6 +21,19 @@ path "secret/data/homelab/external-dns" {
 path "secret/data/homelab/open-notebook" {
   capabilities = ["read"]
 }
+# LiteLLM（2026-12-20 迁入 oracle）：master key 必须与老实例一致，所以读原路径而不是复制一份。
+path "secret/data/homelab/litellm" {
+  capabilities = ["read"]
+}
+path "secret/data/homelab/litellm-openrouter" {
+  capabilities = ["read"]
+}
+path "secret/data/homelab/mlx-serve" {
+  capabilities = ["read"]
+}
+path "secret/data/homelab/ltx-serve" {
+  capabilities = ["read"]
+}
 path "secret/data/homelab/restic" {
   capabilities = ["read"]
 }

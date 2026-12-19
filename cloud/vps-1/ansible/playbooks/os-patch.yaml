@@ -1,0 +1,103 @@
+---
+# vps-1（Ubuntu 26.04，公网 VPS，不属于任何集群）的系统补丁。流程与 k3s 节点的 k8s/ansible/tasks/os-patch.yaml 同构，
+# 但没有 k8s 的部分（drain、bootID、就绪验收），所以不复用那份：它是两个集群的生产节点共用的，不该为一台 VPS 加条件分支。
+#
+# 用法（cloud/vps-1/ansible/ 下，或根目录 just vps-ansible os-patch …）：
+#   just os-patch                   # 只预检：列出要装什么、欠不欠重启，不改机器
+#   just os-patch apply             # 装；需要时重启 → 验收
+#   just os-patch apply-no-reboot   # 只装
+#
+# 入参（-e）：os_patch_apply（默认 false = 只预检）· os_patch_reboot（默认 true）。
+# vps-1 上没有业务，重启只断 tailnet 与公网 sshd 一两分钟；ufw / fail2ban / tailscaled 都是开机自启，重启后的验收会逐项核。
+#
+# 为什么不全交给 unattended-upgrades（`just auto-upgrades` 装）：它只装 -security，-updates 与第三方源（tailscale）会越积越多，
+# 它装好的新内核也要有人重启才换得上。
+- name: Patch vps-1
+  hosts: vps
+  vars:
+    os_patch_apply: false
+    os_patch_reboot: true
+  tasks:
+    - name: Refresh apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        lock_timeout: 600   # unattended-upgrades 可能正拿着 dpkg 锁
+
+    - name: List upgradable packages
+      ansible.builtin.command: apt list --upgradable
+      register: os_patch_upgradable
+      changed_when: false
+
+    - name: Is a reboot already owed (kernel / libc installed but not running)?
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: os_patch_owed
+
+    - name: Plan
+      vars:
+        _lines: "{{ os_patch_upgradable.stdout_lines | select('search', 'upgradable from') | list }}"
+      ansible.builtin.debug:
+        msg:
+          - "running kernel: {{ ansible_facts.kernel }}"
+          - "reboot owed: {{ os_patch_owed.stat.exists }}"
+          - "upgradable: {{ _lines | length }} (from -security: {{ _lines | select('search', '-security') | list | length }})"
+
+    - name: Stop here unless apply=true
+      ansible.builtin.meta: end_host
+      when: not (os_patch_apply | bool)
+
+    # NEEDRESTART_SUSPEND：needrestart 不在 apt 钩子里重启服务（重启 networkd 会清掉非 tailscaled 管理的 ip rule，
+    # records/2026-08-12）。反正紧接着要整机重启，这一段的服务重启纯属多余的风险。
+    - name: Install upgrades (dist-upgrade, keep local config files, no autoremove)
+      ansible.builtin.apt:
+        upgrade: dist
+        autoremove: false   # 留着上一个内核，GRUB 里还能回退
+        dpkg_options: force-confdef,force-confold
+        lock_timeout: 600
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+        NEEDRESTART_SUSPEND: "1"
+      # async：升级 tailscale 会重启 tailscaled，而 ssh 正走 tailnet；同步执行时连接一断，dpkg 会被半路杀掉
+      async: 3600
+      poll: 10
+
+    - name: Drop downloaded package files
+      ansible.builtin.apt:
+        clean: true
+
+    - name: Newest installed kernel (GRUB boots the highest version by default)
+      ansible.builtin.shell: |
+        set -o pipefail
+        find /boot -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -1
+      args:
+        executable: /bin/bash
+      register: os_patch_newest_kernel
+      changed_when: false
+
+    - name: Recheck the reboot flag after upgrading
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: os_patch_flag
+
+    - name: Decide whether to reboot
+      ansible.builtin.set_fact:
+        os_patch_need_reboot: "{{ os_patch_flag.stat.exists or os_patch_newest_kernel.stdout != ansible_facts.kernel }}"
+
+    - name: Reboot owed but reboot=false — a later manual reboot applies it
+      ansible.builtin.debug:
+        msg: "reboot pending ({{ ansible_facts.kernel }} → {{ os_patch_newest_kernel.stdout }})"
+      when: os_patch_need_reboot and not (os_patch_reboot | bool)
+
+    - name: Reboot
+      ansible.builtin.reboot:
+        msg: "os-patch: reboot to {{ os_patch_newest_kernel.stdout }}"
+        reboot_timeout: 900
+        post_reboot_delay: 20
+      when: os_patch_need_reboot and (os_patch_reboot | bool)
+      register: os_patch_reboot_result
+
+    # —— 验收：只在真的重启过之后做（同一份检查也可以随时 `just verify`）——
+    - name: Post-reboot health checks
+      ansible.builtin.import_tasks: ../tasks/verify.yaml
+      when: os_patch_reboot_result is changed

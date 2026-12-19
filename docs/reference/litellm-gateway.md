@@ -1,10 +1,13 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
 > [decisions/litellm-llm-gateway.md](../decisions/litellm-llm-gateway.md)（决策与实测数据）。
+
+> 🚧 **迁移中**：网关正在从 homelab 蓝绿迁到 oracle（node0），切换前下表与全文仍以 homelab 老实例为准；切换顺序、验收与回退见
+> [plans/2026-12-20-litellm-to-oracle.md](../plans/2026-12-20-litellm-to-oracle.md)。
 
 ## 速览
 

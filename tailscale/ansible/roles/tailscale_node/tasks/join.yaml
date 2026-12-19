@@ -1,0 +1,111 @@
+---
+# 入网。三种情况，按节点当前状态自动选：
+#   A. 已入网（Running / Stopped …）：只带同一组参数重跑 `tailscale up`，把 prefs 收敛回仓库里的值，**不要 key**。
+#      所以 just setup-tailscale 在现网上重跑不依赖任何凭据。
+#   B. 未入网、环境变量 TS_AUTHKEY 非空：用该 key 入网（无人值守；key 由用户在控制台自己生成，仓库不再托管）。
+#   C. 未入网、没有 key：交互登录。`tailscale up` 打印一个登录链接，这里把它显示出来，等用户用 meirongdev@ 在
+#      浏览器批准；批准后节点直接是用户设备（没有 tag）。
+# ☠️ OAuth client 签不出无 tag 的 key（400 `tailnet-owned auth key must have tags set`），所以仓库不再用 Terraform
+#    托管入网 key：那样入网的节点是 tagged，看不见共享进来的 DGX，还得再交互登录一次才能转成用户设备。
+
+- name: Read tailscaled state
+  ansible.builtin.command: tailscale status --json
+  register: tailscale_status_raw
+  changed_when: false
+  failed_when: false  # 没登录时 status 可能非零退出，下面按 stdout 是否是 JSON 判断
+
+- name: Work out whether this node still has to log in
+  ansible.builtin.set_fact:
+    tailscale_needs_login: >-
+      {{ (tailscale_status_raw.stdout | from_json).BackendState | default('NoState') in ['NoState', 'NeedsLogin']
+         if tailscale_status_raw.stdout is match('(?s)^\s*\{') else true }}
+
+- name: Compose tailscale up arguments
+  ansible.builtin.set_fact:
+    tailscale_up_args: >-
+      --advertise-routes={{ tailscale_advertise_routes }}
+      {{ '--accept-routes' if tailscale_accept_routes | bool else '' }}
+      {{ tailscale_up_extra_args }}
+      {{ ('--hostname=' ~ tailscale_hostname) if tailscale_hostname else '' }}
+
+# A
+- name: tailscale up (already joined, converge flags only)
+  ansible.builtin.command: tailscale up {{ tailscale_up_args }}
+  when: not (tailscale_needs_login | bool)
+  changed_when: true
+
+# B ☠️ key 不进 argv：节点上的 Tetragon 把进程 argv 送进 Loki。key 写进 /run 下只有 root 能读的临时文件，
+# `tailscale up --auth-key=file:<路径>` 只看得到路径，用完即删（tmpfs，重启也不留）。
+- name: Join with an auth key
+  when: (tailscale_needs_login | bool) and (tailscale_authkey | length > 0)
+  block:
+    - name: Stage the auth key in a root-only file
+      ansible.builtin.copy:
+        dest: "{{ tailscale_authkey_file }}"
+        content: "{{ tailscale_authkey }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: tailscale up (auth key)
+      ansible.builtin.command: tailscale up {{ tailscale_up_args }} --auth-key=file:{{ tailscale_authkey_file }}
+      changed_when: true
+  always:
+    - name: Remove the staged auth key
+      ansible.builtin.file:
+        path: "{{ tailscale_authkey_file }}"
+        state: absent
+
+# C 登录链接不是密钥（15 分钟内、需要用户本人在浏览器批准才生效），可以出现在 ansible 输出里。
+- name: Join by interactive login
+  when: (tailscale_needs_login | bool) and (tailscale_authkey | length == 0)
+  block:
+    - name: Clear any stale login log
+      ansible.builtin.file:
+        path: "{{ tailscale_login_log }}"
+        state: absent
+
+    - name: Start tailscale up in the background (waits for approval)
+      ansible.builtin.shell: >-
+        exec tailscale up --timeout {{ tailscale_login_timeout }} {{ tailscale_up_args }}
+        > {{ tailscale_login_log }} 2>&1
+      async: "{{ (tailscale_login_timeout | regex_replace('m$', '') | int) * 60 + 60 }}"
+      poll: 0
+      register: tailscale_login_job
+      changed_when: true
+
+    - name: Wait for the login URL
+      ansible.builtin.wait_for:
+        path: "{{ tailscale_login_log }}"
+        search_regex: '(https://login\.tailscale\.com/\S+)'
+        timeout: 60
+      register: tailscale_login_url
+
+    - name: Ask the user to approve this node
+      ansible.builtin.debug:
+        msg: >-
+          请在浏览器打开并用 meirongdev@ 批准（{{ tailscale_login_timeout }} 内有效）：
+          {{ tailscale_login_url.match_groups[0] }}
+
+    - name: Wait for the approval
+      ansible.builtin.async_status:
+        jid: "{{ tailscale_login_job.ansible_job_id }}"
+      register: tailscale_login_result
+      until: tailscale_login_result.finished
+      retries: "{{ (tailscale_login_timeout | regex_replace('m$', '') | int) * 6 + 6 }}"
+      delay: 10
+  rescue:
+    - name: Read tailscale's own output
+      ansible.builtin.command: cat {{ tailscale_login_log }}
+      register: tailscale_login_output
+      changed_when: false
+      failed_when: false
+    - name: Stop here
+      ansible.builtin.fail:
+        msg: "交互登录没有完成。tailscale 的输出：{{ tailscale_login_output.stdout | default('（无）') }}"
+  always:
+    - name: Remove the login log
+      ansible.builtin.file:
+        path: "{{ tailscale_login_log }}"
+        state: absent

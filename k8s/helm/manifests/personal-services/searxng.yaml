@@ -144,6 +144,12 @@ metadata:
   namespace: personal-services
   labels:
     app: searxng
+  annotations:
+    # ClusterMesh 全局 Service（2026-12-20）：LiteLLM 迁到 oracle 后，它的搜索工具要从那边调到这里。
+    # oracle 侧有同名同 ns 的无后端影子 Service（cloud/oracle/manifests/personal-services/searxng-global.yaml）。
+    # 没有 SearXNG 自己的入站策略，所以不需要在这边加放行；它仍然只在两个集群内部可达，不上公网。
+    service.cilium.io/global: "true"
+    service.cilium.io/shared: "true"
 spec:
   type: ClusterIP
   selector:

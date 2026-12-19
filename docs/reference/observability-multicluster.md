@@ -1,6 +1,6 @@
 # Multi-Cluster Observability Architecture
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-20
 > Status: 生效事实
 >
 > 遥测的**采集与汇聚侧**：三条管线怎么跨集群流动、应用怎么接日志/追踪、坏了怎么查。
@@ -253,6 +253,7 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 | `node-exporter-dgx-spark` | `100.97.87.120:9100` / `100.67.164.92:9100` | `cluster=dgx-spark` |
 | `node-exporter-macbook` | `100.89.15.120:9100` | `cluster=macbook` / `nodename=macbook-pro`；`metric_relabel_configs` 把 `omlx_*` 改名 `omlx_alltime_*` |
 | `node-exporter-mac-studio` | `100.98.220.75:9100` | `cluster=mac-studio` / `nodename=mac-studio`；YAML 锚点共用同一条改名规则 |
+| `node-exporter-vps-1` | `100.127.205.116:9100`，30s | `cluster=vps-1` / `nodename=vps-1`；`node_uname_info` 自带的系统主机名被改名为 `exported_nodename`。只并进 `MetalNodeFilesystemLow/Critical` 两条规则，其余靠 `TargetDown` 兜底 |
 | `macmon` | 两台 Mac 的 `:9090` | 同上；`metric_relabel_configs` 丢掉坏读数（见下） |
 | `omlx-status` / `omlx-models` | 每台 Mac 的 `:8000` 一个 target，relabel 进 `?target=`，实际抓 `json-exporter.monitoring.svc:7979/probe` | 同上，`instance` = Mac 的 URL |
 | `smartctl-storage-106` / `smartctl-proxmox-pve` / `smartctl-dgx-spark` | `:9633`，120s | `nodename` 与 node-exporter job 对齐 |
@@ -266,8 +267,14 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 
 ### 外部主机（非 K8s，metrics-only）
 
+- **vps-1**（公网 VPS）：Ubuntu 自带的 `prometheus-node-exporter`，**只监听 Tailscale 地址**，部署与验收见
+  [cloud/vps-1/README.md](../../cloud/vps-1/README.md)（`just vps-ansible node-exporter`）。ACL 放行 k8s-node / worker → `:9100`
+  （[tailscale-network.md](tailscale-network.md) 的 grant 表）。判断「这台机是不是被超卖」看 `node_cpu_seconds_total{mode="steal"}`
+  与 `node_pressure_cpu_waiting_seconds_total`：两者长期为 0 就是没抢。⚠️ 补丁重启后 node_exporter 要等 tailscaled 给出地址才绑得上
+  （unit 里 `Restart=always`），`just vps-ansible verify` 会核它能抓。
+
 - **dgx-spark**（2× GB10）：node_exporter 在 `nv-dgx-spark` 仓库用 `make node-exporter-deploy` 部署（docker
-  `--net=host --pid=host`）。看板「DGX Spark / Node Exporter」。Tailnet ACL 已放行 `tag:homelab → *:*`。
+  `--net=host --pid=host`）。看板「DGX Spark / Node Exporter」。DGX 是共享进来的节点，不归本仓 Tailnet ACL 管（策略在对方 tailnet）。
 - **macbook**（Apple Silicon 笔记本）：node_exporter 是预编译 `darwin-arm64` 二进制 `~/.local/bin/node_exporter`
   （不是 Homebrew：那台 Mac 出不了 GitHub，tarball 是 `scp` 进去的），LaunchAgent `com.prometheus.node_exporter.plist`
   拉起（`:9100`，无 sudo）。SSH `ssh -i ~/.ssh/vgio matthew@100.89.15.120`。⚠️ 它无头常开（`pmset disablesleep`），

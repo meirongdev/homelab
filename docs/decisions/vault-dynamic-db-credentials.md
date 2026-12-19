@@ -97,5 +97,9 @@ oracle 上的 `vault` 角色**不能**交给 CNPG managed roles 的 `passwordSec
   最坏断开 5 天（7 天 TTL − 48h 刷新），miniflux 与 oracle 夜备手里的凭据就过期。
 - 租户上线流程变了：属主组 + Vault role/policy + 生成器 + CNP + 备份授权，取代「建 LOGIN 角色 + KV 口令」。
   [shared-postgres-platform](shared-postgres-platform.md) 的流程描述要随实施更新。
+- ☠️ **两个集群共用同一个 Vault `database` 挂载，role 名是全局唯一的**：`database/roles/<名>` 写同名会**静默覆盖**对方的角色
+  （2026-12-20 实测：oracle 新建 `litellm` 把 homelab 同名 role 的 `db_name` 改成了 oracle 的库，只差一次 ESO 刷新就会让 homelab 的 LiteLLM 领到连不上的凭据）。
+  与对方重名的租户，oracle 侧的 role 名一律加 `-oracle` 后缀（`backup-oracle`、`litellm-oracle`），jwt role / policy 另有各自前缀，不受影响。
+  Terraform 看不出这种撞名（两边各是一个资源，路径相同）：加 oracle 租户前先 `vault list database/roles` 看有没有同名。
 - 每个应用同时会有约 TTL ÷ 刷新间隔 ≈ 4 个临时用户，`pg_roles` 里看到一批 `v-` 前缀的角色属于正常。
 - 切换完成、属主组改成 NOLOGIN 之前，旧的静态口令一直有效。

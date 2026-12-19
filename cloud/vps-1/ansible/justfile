@@ -1,0 +1,58 @@
+ping:
+    ansible vps -m ping
+
+# addr：tailnet 连不上时临时给公网 IP，只在命令行，不落盘
+# 已入网重跑只收敛参数、不要 key；未入网时 role 打印登录链接，用 meirongdev@ 批准。vps-1 要保持无 tag（见
+# docs/reference/tailscale-network.md）；☠️ reregister=true 会换 Tailscale IP，而 IP 写在 ACL 和 inventory 里。
+setup-tailscale addr="" reregister="false":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    extra=()
+    [ -n "{{ addr }}" ] && extra=(-e "ansible_host={{ addr }}")
+    ansible-playbook playbooks/setup-tailscale.yaml \
+      -e "tailscale_force_reregister={{ reregister }}" ${extra[@]+"${extra[@]}"}
+
+# sshd 只认 key，root 不许用密码
+sshd-harden addr="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    extra=()
+    [ -n "{{ addr }}" ] && extra=(-e "ansible_host={{ addr }}")
+    ansible-playbook playbooks/sshd-harden.yaml ${extra[@]+"${extra[@]}"}
+
+# 主机防火墙（ufw：入站默认拒绝，只放 22/tcp、41641/udp 与 tailscale0）+ fail2ban（sshd jail）
+firewall addr="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    extra=()
+    [ -n "{{ addr }}" ] && extra=(-e "ansible_host={{ addr }}")
+    ansible-playbook playbooks/host-firewall.yaml ${extra[@]+"${extra[@]}"}
+
+# 系统补丁（-security 与 -updates、第三方源）。mode：check（默认，只预检）· apply（装，需要时重启 → 验收）· apply-no-reboot（只装）。
+# vps-1 上没有业务，重启只断 tailnet 与公网 sshd 一两分钟。
+os-patch mode="check":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ mode }}" in
+      check) apply=false reboot=true ;;
+      apply) apply=true reboot=true ;;
+      apply-no-reboot) apply=true reboot=false ;;
+      *) echo "mode 只能是 check / apply / apply-no-reboot，收到：{{ mode }}" >&2; exit 2 ;;
+    esac
+    ansible-playbook playbooks/os-patch.yaml -e "os_patch_apply=$apply" -e "os_patch_reboot=$reboot"
+
+# 自动安全更新（unattended-upgrades：只装 -security，不自动重启）
+auto-upgrades:
+    ansible-playbook playbooks/unattended-upgrades.yaml
+
+# 健康验收（只读）：内核是已装最高版本、tailscaled / ufw / fail2ban 正常、无失败 unit、apt 源干净。os-patch 重启后跑的是同一份
+verify:
+    ansible-playbook playbooks/verify.yaml
+
+# 服务商镜像的残留（eth1 声明让 networking.service 每次开机失败）。幂等
+host-hygiene:
+    ansible-playbook playbooks/host-hygiene.yaml
+
+# 主机指标：prometheus-node-exporter 只监听 Tailscale 地址，供 homelab 的 Prometheus 抓（job node-exporter-vps-1）。幂等
+node-exporter:
+    ansible-playbook playbooks/node-exporter.yaml

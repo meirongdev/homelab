@@ -6,7 +6,7 @@
 > 消费方已重启（Deployment）且 `pg_stat_activity` 里只剩新用户的会话。
 > **回滚**：无需回滚：吊销只作废凭据，数据不受影响。若新凭据迟迟领不到，按文末「领不到新凭据」排查。
 >
-> Last updated: 2026-12-02
+> Last updated: 2026-12-20
 > Status: 生效 SOP（2026-12-02 用 blogstats 完整演练过一次：吊销 → force-sync → 新用户 → 作业成功）
 
 应用的库凭据都是 Vault 动态凭据（[ADR](../decisions/vault-dynamic-db-credentials.md)）：泄漏后不需要生成口令、
@@ -34,6 +34,7 @@ CronJob 不重启，下一次运行就用新凭据。**从吊销到消费方重�
 | `litellm` | `k3s-homelab` | `litellm` | `litellm-db-secret` | LiteLLM |
 | `backup-homelab` | `k3s-homelab` | `backup` | `backup-pg` | homelab 夜备（CronJob） |
 | `miniflux` | `oracle-k3s` | `rss-system` | `miniflux-db-secret` | miniflux |
+| `litellm-oracle` | `oracle-k3s` | `litellm` | `litellm-db-secret` | LiteLLM（迁入 oracle 后；Vault role 名带 `-oracle`，与 homelab 的 `litellm` 区分） |
 | `backup-oracle` | `oracle-k3s` | `backup` | `backup-pg` | oracle 夜备（CronJob） |
 
 ## 验收

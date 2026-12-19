@@ -37,3 +37,4 @@ spec:
             - 100.97.87.120/32   # DGX S1 缓冲入口 :8001（litellm.yaml 的模型后端）
             - 100.89.15.120/32   # M2 OMLX :8000 + mlx-serve :11234 + ltx-serve :11235（litellm.yaml 的模型后端）
             - 100.98.220.75/32   # Mac Studio OMLX :8000（litellm.yaml 的模型后端）
+            - 100.107.166.37/32  # node0（oracle）NodePort :31400：网关迁到 oracle 后，litellm-forwarder 把流量转到那里

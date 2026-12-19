@@ -1,0 +1,33 @@
+# vps-1 — 公网 VPS
+
+不属于任何集群的公网 VPS（Ubuntu 26.04），只经 tailnet 管理，在 tailnet 里是**无 tag 的用户设备**、不通告任何路由。
+公网 IP 不进仓库（`scripts/check-public-ips.py`）：tailnet 连不上时用配方的 `addr` 参数临时给，只在命令行、不落盘。
+
+## 操作
+
+```bash
+cd cloud/vps-1/ansible
+just ping
+just setup-tailscale   # 已入网：只收敛参数；未入网：打印登录链接，用 meirongdev@ 批准
+just sshd-harden       # sshd 只认 key，root 不许用密码
+just firewall          # ufw（入站默认拒绝，只放 22/tcp、41641/udp 与 tailscale0）+ fail2ban 的 sshd jail
+just auto-upgrades     # unattended-upgrades：只装 -security，不自动重启
+just os-patch          # 系统补丁预检；apply 装并按需重启 → 验收（流程见 docs/runbooks/os-patching.md）
+just verify            # 只读健康验收：内核是已装最高版本、tailscaled / ufw / fail2ban 正常、无失败 unit、node_exporter 可抓
+just node-exporter     # 主机指标：只监听 Tailscale 地址:9100，homelab 的 Prometheus 抓（job node-exporter-vps-1）
+just host-hygiene      # 服务商镜像的残留（eth1 声明让 networking.service 每次开机失败）
+```
+
+根目录等价写法：`just vps-ansible <配方>`。升级一律走这些配方，不要在节点上手敲 `apt`。
+
+⚠️ fail2ban 的封禁动作必须显式写 `iptables-multiport`：Ubuntu 26.04 的默认是 nftables，而这台没有 `nft` 命令，
+jail 照常启动、`fail2ban-client status` 全绿，第一次真封人才报错。改动后用
+`fail2ban-client set sshd banip 203.0.113.9`（文档保留地址）手动封一次再 `unbanip`，别只看 status。
+
+⚠️ `just setup-tailscale true`（reregister）会清掉节点状态当新设备注册，Tailscale IP 随之改变，而它写在
+`tailscale/terraform/main.tf` 的 ACL 与 `ansible/inventory/hosts.yaml` 里。
+
+## 真相源
+
+- Tailscale 入网、ACL 与无 tag 的取舍：[docs/reference/tailscale-network.md](../../docs/reference/tailscale-network.md)
+- sshd 加固：[docs/reference/security.md](../../docs/reference/security.md)「主机 SSH 与防火墙」

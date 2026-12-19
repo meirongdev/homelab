@@ -751,12 +751,14 @@ spec:
     #    - macbook **没有** node_memory_MemAvailable_bytes（darwin 无此指标）
     #    - pve 的 ZFS ARC 实测约等于 0（arc_size≈0），低 MemAvailable 是**虚拟机占用**，
     #      不是可回收缓存；106 反过来，ARC 3.8G 必须加回来才是真可用量
+    # vps-1（job node-exporter-vps-1，2026-12-20 起）只并进下面两条文件系统规则：百分比阈值对它通用，
+    # 且 /boot 是单独的小分区、装内核，写满会让内核更新失败。内存 / CPU 没有为它另设规则（2G 内存、无业务，先看数据）。
     - name: metal-nodes-resources
       rules:
         - alert: MetalNodeFilesystemLow
           expr: |
-            100 * node_filesystem_avail_bytes{job="node-exporter-metal-nodes", fstype=~"ext4|xfs|zfs|btrfs"}
-              / node_filesystem_size_bytes{job="node-exporter-metal-nodes", fstype=~"ext4|xfs|zfs|btrfs"} < 15
+            100 * node_filesystem_avail_bytes{job=~"node-exporter-metal-nodes|node-exporter-vps-1", fstype=~"ext4|xfs|zfs|btrfs"}
+              / node_filesystem_size_bytes{job=~"node-exporter-metal-nodes|node-exporter-vps-1", fstype=~"ext4|xfs|zfs|btrfs"} < 15
           for: 30m
           labels:
             severity: warning
@@ -764,7 +766,9 @@ spec:
           annotations:
             summary: "{{ $labels.nodename }} 的 {{ $labels.mountpoint }} 剩余空间 < 15%"
             description: |
-              裸机主机文件系统吃紧（当前 {{ $value | printf "%.1f" }}% 可用）。
+              主机文件系统吃紧（当前 {{ $value | printf "%.1f" }}% 可用）。
+              vps-1 看 /boot（内核包堆积）与 /var/log：`ssh root@100.127.205.116 'df -h / /boot; journalctl --disk-usage'`，
+              补丁与旧内核走 `just vps-ansible os-patch`，不要在节点上手敲 apt。
               注意 106 的 /storage/restic 是 restic 仓库——填满会让**双集群夜备同时失败**。
               Check: `ssh root@192.168.50.106 'zfs list -o name,used,avail'`（pve 换 192.168.50.4 + `df -h`）。
               基线：pve / = 79% 可用、106 /storage = 92%（2026-08-02 实测）；
@@ -775,8 +779,8 @@ spec:
 
         - alert: MetalNodeFilesystemCritical
           expr: |
-            100 * node_filesystem_avail_bytes{job="node-exporter-metal-nodes", fstype=~"ext4|xfs|zfs|btrfs"}
-              / node_filesystem_size_bytes{job="node-exporter-metal-nodes", fstype=~"ext4|xfs|zfs|btrfs"} < 8
+            100 * node_filesystem_avail_bytes{job=~"node-exporter-metal-nodes|node-exporter-vps-1", fstype=~"ext4|xfs|zfs|btrfs"}
+              / node_filesystem_size_bytes{job=~"node-exporter-metal-nodes|node-exporter-vps-1", fstype=~"ext4|xfs|zfs|btrfs"} < 8
           for: 15m
           labels:
             severity: critical

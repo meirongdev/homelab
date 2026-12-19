@@ -82,6 +82,28 @@ TARGETS = [
         "stamp": ("k8s/helm/manifests/litellm/litellm.yaml",
                   "checksum/upstream-compat-py"),
     },
+    # ── LiteLLM 迁入 oracle（2026-12-20）：三个 hook 各有**两份内嵌副本**（homelab 老实例 + oracle 新实例）──
+    # 同一个 `src`、两条登记：每条各自校验/重写自己那份 ConfigMap，所以蓝绿期间两边不会漂移。
+    # ⚠️ 老实例退役时：删掉上面三条 homelab 登记，并把 `src` 三个 .py 用 `git mv` 挪到 cloud/oracle/manifests/litellm/，
+    #    再改下面三条的 `src` 与两侧 ConfigMap 头注释里的「源:」路径（否则检查器会报找不到源文件，而不是静默）。
+    {
+        "src": "k8s/helm/manifests/litellm/codex_compat.py",
+        "cm": "cloud/oracle/manifests/litellm/litellm-codex-compat-cm.yaml",
+        "key": "codex_compat.py",
+        "stamp": ("cloud/oracle/manifests/litellm/litellm.yaml", "checksum/codex-compat-py"),
+    },
+    {
+        "src": "k8s/helm/manifests/litellm/client_ip.py",
+        "cm": "cloud/oracle/manifests/litellm/litellm-client-ip-cm.yaml",
+        "key": "client_ip.py",
+        "stamp": ("cloud/oracle/manifests/litellm/litellm.yaml", "checksum/client-ip-py"),
+    },
+    {
+        "src": "k8s/helm/manifests/litellm/upstream_compat.py",
+        "cm": "cloud/oracle/manifests/litellm/litellm-upstream-compat-cm.yaml",
+        "key": "upstream_compat.py",
+        "stamp": ("cloud/oracle/manifests/litellm/litellm.yaml", "checksum/upstream-compat-py"),
+    },
     # ── KRR 内存构成附表 ──────────────────────────────────────────────────────
     # ☠️ 下面两条是**同一个 `src` 的两份内嵌副本**（homelab 与 oracle 各一份）。
     # 这是本列表里第一次出现一对多，登记两条就够了：每条各自校验/重写自己那份 ConfigMap，
@@ -141,6 +163,13 @@ STAMP_ONLY = [
         # 2026-08-25 实际踩过：ConfigMap 同步成功、ArgoCD Synced/Healthy、pod Running，
         # 而网关按旧路由表继续跑，必须手动 rollout restart 才生效。
         "why": "LiteLLM 路由表",
+    },
+    {
+        "cm": "cloud/oracle/manifests/litellm/litellm.yaml",
+        "key": "config.yaml",
+        "stamp": ("cloud/oracle/manifests/litellm/litellm.yaml", "checksum/config"),
+        # 为什么需要：同 homelab 那条 —— subPath 挂载 + 进程只在启动时读配置，改了路由表不重启就是静默跑旧表。
+        "why": "LiteLLM 路由表（oracle）",
     },
     {
         "cm": "cloud/oracle/manifests/homepage/homepage.yaml",

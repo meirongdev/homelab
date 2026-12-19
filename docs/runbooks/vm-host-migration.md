@@ -1,6 +1,6 @@
 # Homelab VM 跨宿主机迁移
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-20
 > Status: SOP（方案归档；待按需执行）
 >
 > **触发条件**：需要将 homelab 的控制面 VM（`k8s-node`）或 worker VM（`k8s-worker-106` / PVE VM 名 `k3s-exp`）迁移到其他物理宿主机，或通过新增节点渐进迁走负载。
@@ -14,14 +14,14 @@
 | 节点 | VMID / PVE 名 | 当前宿主 | 规格与磁盘 | 网络与关键依赖 |
 |---|---|---|---|---|
 | `k8s-node`（控制面） | `100` / `k8s-node` | `pve`（`192.168.50.4`，5600H 笔记本） | 10c / 13312MiB / 120G `local-lvm`（13 个 `local-path` PVC） | 挂在 `pve` 的 NAT 子网 `10.10.10.10/24`，TS `100.94.186.7`（用户设备、无 tag）；承载 k3s server、Vault、Prometheus/Grafana、`cloudflared` |
-| `k8s-worker-106`（worker） | `200` / `k3s-exp` | `storage-106`（`192.168.50.106`，NAS） | 2c / 4096MiB / 30G `local-lvm`（4 个 `local-path` PVC） | 直挂 LAN `192.168.50.107/24`，TS `100.74.162.97`（`tag:homelab`）；十余个服务与扫描 Job 硬钉该节点名，且 `106:/storage/music` 仅对 `.107` 开放 `rw` |
+| `k8s-worker-106`（worker） | `200` / `k3s-exp` | `storage-106`（`192.168.50.106`，NAS） | 2c / 4096MiB / 30G `local-lvm`（4 个 `local-path` PVC） | 直挂 LAN `192.168.50.107/24`，TS `100.74.162.97`；十余个服务与扫描 Job 硬钉该节点名，且 `106:/storage/music` 仅对 `.107` 开放 `rw` |
 
 动手前必须确认的 4 条硬约束：
 
 1. **目标机必须是 `x86_64`**：homelab 负载包含大量仅支持 `linux/amd64` 的镜像（[tech-stack.md](../reference/tech-stack.md)），不能直接平移到 Apple Silicon Mac 等 ARM64 机器。
 2. **保住 `k8s-node` 的 Tailscale IP（`100.94.186.7`）与「无 tag」身份**：
    - oracle-k3s 侧 19 个 ArgoCD Application、ESO 访问 Vault（`:31952`）、OTel remote-write & KRR（`:31090`）、Loki Alertmanager（`:31093`）、`calibre-metadata-llm`（`:31400`）与 ClusterMesh（`:32379`）全硬编码了 `100.94.186.7`。
-   - 共享进来的两台 DGX Spark 只对**个人用户设备**（无 tag）可见，对 `tagged` 设备完全不可见（[tailscale-network.md](../reference/tailscale-network.md)）。若为 `k8s-node` 重注册 Tailscale，**不要**使用带 `tag:homelab` 的预授权 key。
+   - 共享进来的两台 DGX Spark 只对**个人用户设备**（无 tag）可见，对 `tagged` 设备完全不可见（[tailscale-network.md](../reference/tailscale-network.md)）。若为 `k8s-node` 重注册 Tailscale，**不要**导出带 tag 的 `TS_AUTHKEY`（直接走交互登录即可，见 [tailscale-network.md](../reference/tailscale-network.md)）。
 3. **`k8s-node` 的 `10.10.10.0/24` NAT 子网去留**：搬离旧 `pve` 时，需先决定是在新宿主复刻 `10.10.10.1/24` NAT（改动最小），还是借机将其直接迁入 LAN `192.168.50.0/24`（即落实 [ROADMAP #17](../ROADMAP.md#开放项)）。
 4. **`k8s-worker-106` 离开 `storage-106` 后的 NFS 源 IP 陷阱**：家用路由器（`192.168.50.1`）会把经它转发的局域网连接 MASQUERADE 成 `.1`（[storage.md](../reference/storage.md)）。目前 worker 挂在 `106` 本机网桥不经过路由器；搬到新物理机后，若新宿主与 `106` 不在同一台二层交换机上、`music-bot` 写 `106:/storage/music` 会因源 IP 变成 `.1` 而失去 `rw` 权限。
 
@@ -153,7 +153,7 @@ qm start <vmid>
    - 在旧 `k8s-node` 下线前，先把 R2 break-glass 环境变量导出到当前 shell（[homelab-rebuild.md](homelab-rebuild.md) / [terraform-state.md](../reference/terraform-state.md)）。
    - 在 `storage-106` 核对当日 `restic` 快照完整，并用 `restic ls` 确认仅打 warn 不中断夜备的 `multica.dump`、`multica-backend-uploads`、`open-notebook.surql`、`openmaic-data` 与 Garage 快照均在库内（[backup-recovery.md](backup-recovery.md)）。
 2. **新机安装底座**（按 [homelab-rebuild.md](homelab-rebuild.md) 流程，其中 Tailscale 入网要特别留意 tag 问题）：
-   - ⚠️ 为避免失去对 DGX Spark 的可见性，`k8s-node` 的 Tailscale **不能带 `tag:homelab`**（若改用个人账号登录入网，需到 Tailscale 控制台关闭 key 180 天过期）。如果拿到了新的 Tailscale IP，必须全局搜索替换仓库里的 `100.94.186.7` 并推送至 `oracle-k3s` 侧 ArgoCD 生效。
+   - ⚠️ 为避免失去对 DGX Spark 的可见性，`k8s-node` 的 Tailscale **不能带 tag**：`just setup-tailscale` 会打印登录链接，用 `meirongdev@` 批准即得到无 tag 的用户设备，批准后到 Tailscale 控制台确认 key 过期已关闭（默认 180 天）。如果拿到了新的 Tailscale IP，必须全局搜索替换仓库里的 `100.94.186.7` 并推送至 `oracle-k3s` 侧 ArgoCD 生效。
    - 执行装机与核心组件部署（ArgoCD 控制面常驻 `oracle-k3s`，无需在 homelab 重装 ArgoCD）：
 
      ```bash

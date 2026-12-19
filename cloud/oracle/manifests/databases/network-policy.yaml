@@ -15,7 +15,7 @@ metadata:
   name: apps-pg-ingress
   namespace: databases
 spec:
-  description: apps-pg 只接受 miniflux、备份和 CNPG operator
+  description: apps-pg 只接受 miniflux、litellm、备份和 CNPG operator
   log:
     value: apps-pg-ingress
   endpointSelector:
@@ -26,6 +26,9 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: rss-system
             app: miniflux
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: litellm
+            app: litellm
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: backup
             app: restic-backup      # 每晚 03:30 的 pg_dump

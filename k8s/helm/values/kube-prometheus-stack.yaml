@@ -512,7 +512,8 @@ prometheus:
       # DGX Spark cluster (2× GB10) — host metrics via node_exporter (docker, :9100),
       # scraped over Tailscale. node_exporter deployed from the nv-dgx-spark repo:
       #   make node-exporter-deploy  (playbooks/node-exporter-deploy.yml)
-      # Tailnet ACL already allows tag:homelab → *:* so the Prometheus pod can reach 100.x.
+      # The DGX is a node shared into our tailnet, so tailscale/terraform's ACL does not govern it;
+      # the pod reaches 100.x through its node's tailscale0 (SNAT).
       # additionalScrapeConfigs are injected verbatim (scrapeClasses don't relabel them),
       # so cluster/nodename are set explicitly here per target.
       - job_name: 'node-exporter-dgx-spark'
@@ -641,6 +642,23 @@ prometheus:
               cluster: mac-studio
               nodename: mac-studio
         metric_relabel_configs: *omlx_alltime_rename
+
+      # vps-1（公网 VPS，不属于任何集群，2026-12-20 入列）：Ubuntu 自带的 prometheus-node-exporter，
+      # 只监听 Tailscale 地址（部署 `just vps-ansible node-exporter`），ACL 的 grant J 放行 k8s-node / worker → :9100。
+      # 单独一个 job：它不是裸机宿主（别混进 node-exporter-metal-nodes 的按实例规则），也不是 Mac。
+      # 30s 而非 15s：这条抓取走公网链路（WireGuard 直连，打洞不通时走 DERP 中继），不值得更密；
+      # 所有 rate() 窗口都是 5m，30s 足够。TargetDown 按 job 兜底；磁盘告警在 prometheus-rules.yaml 的
+      # metal-nodes-resources 组里把本 job 并进了 MetalNodeFilesystemLow/Critical。
+      # ⚠️ 序列里 node_uname_info 自带 nodename（系统主机名，与这里的 vps-1 不同），抓取时会被改名为 exported_nodename，
+      #   其余所有序列的 nodename 以这里为准。
+      - job_name: 'node-exporter-vps-1'
+        scrape_interval: 30s
+        static_configs:
+          - targets:
+              - 100.127.205.116:9100   # vps-1 (Tailscale)
+            labels:
+              cluster: vps-1
+              nodename: vps-1
 
       # Mac 的功耗 / 温度 / 风扇：macmon serve（:9090，部署 macbook/ansible `just macmon`）。
       # Darwin 版 node_exporter 没有任何温度/功耗指标，这是唯一来源。形态同 omlx-*：
