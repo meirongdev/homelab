@@ -49,7 +49,7 @@ console-screen-check:
 power-tune-pve1:
     ansible-playbook playbooks/power-tune-pve1.yaml
 
-# pve-1 宿主网络：/etc/hosts 节点名解析到真实地址 + USB 上行网卡晚到/重新枚举后自动挂回 vmbr0 + 卡死看门狗
+# pve-1 宿主网络：/etc/hosts 节点名解析到真实地址 + USB 上行网卡晚到/重新枚举后自动挂回 vmbr0 + 卡死看门狗 + NAT 后的 VM 不许碰 106 的 NFS
 pve-network:
     ansible-playbook playbooks/pve-network.yaml
 
@@ -78,6 +78,11 @@ node-exporter:
 # 仅更新 storage 节点（106）的 exporter（含 vzdump 采集器那一 play）
 node-exporter-storage:
     ansible-playbook playbooks/node-exporter-deploy.yaml --limit storage
+
+# 106 的 NFS 导出：只跑 nfs 标签（/etc/exports + exportfs -ra + sharenfs 强制 off），不碰 zpool / 用户 / ARC。
+# 先 `just storage-nfs --check --diff` 看差异（仓库根是 `just proxmox-ansible storage-nfs`）。改 /storage 那一行前先读 storage-playbook.yaml 里的注释。
+storage-nfs *args:
+    ansible-playbook storage-playbook.yaml --tags nfs {{args}}
 
 # 106 的 ZFS ARC 上限（现 1G，值在 storage-playbook.yaml 的 zfs_arc_max；给同机那台 VM 让内存；只跑 arc 标签，不碰 NFS/ZFS 其它任务）
 # 那台 VM 现在是 homelab 的 worker k8s-worker-106，让出的内存等于给 prod 用。

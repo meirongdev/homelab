@@ -31,7 +31,7 @@
 | 23 | **Vault 去 root 与动态凭据收尾** | 12-02 已上线，两项到期可收尾：① 属主组改 NOLOGIN + 清旧 ExternalSecret/KV 静态口令；② break-glass 演练后吊销 root token 删 `vault-token`（[方案](plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)） |
 | 24 | **Cilium 网络策略翻 enforce** | homelab 12-19 已翻并验收（10 条 CNP 拦截中）；剩 oracle：12 条 CNP 仍全局 audit（期间 readlist/argocd 策略也只记录），homelab 稳定一周后按方案 §7.4 翻（[方案](plans/2026-11-10-cilium-network-policy.md)） |
 | 26 | **平台凭据动态化** | 阶段 A–C（106 sftp-only / 快照 SA / ArgoCD 24h token）12-04 已切，待跨过期边界复验；剩 D 夜备 SSH 证书、E k3s 引导 token、G 零散项（F 转 #29；[方案](plans/2026-12-04-dynamic-platform-credentials.md)） |
-| 28 | **收窄 106 `/storage` NFS 导出** | 现对 `192.168.50.0/24` 读写导出且 `no_root_squash`；候选先收到 pve `.4` + 路由器 `.1` 挡住 `.107` worker，根治需 pve 与 106 直连同交换机（[security.md](reference/security.md)） |
+| 28 | **收窄 106 `/storage` NFS 导出** | 目标只给 pve `.4`（同为 `.4` 的 k8s-node 12-19 已在 pve 上拦）。☠️ 直接改会让 worker 已挂的媒体卷全部 ESTALE（12-19 实测）；要先停掉 worker 上 4 个媒体 pod、确认卷全卸载，再改导出、起 pod（[storage.md](reference/storage.md)） |
 | 29 | **K3s 身份与权限收尾** | OIDC/审计/静态加密/agent 只读身份 12-08 已上线。剩：main 禁 force push、审计告警调噪声、M5 切 kubelogin 删 admin 证书、agent 改走 GitHub App+PR（[方案](plans/2026-12-07-k8s-identity-and-access.md)） |
 | 30 | **音乐入库与离线播放** | 本机 `sync-music.sh`、worker `/storage/music` rw 导出、P0 及集群内 `music-bot`（已钉 digest 并启 `replicas: 1`）均已上线；剩 P3 手机离线缓存飞行模式验收（[方案](plans/2026-12-17-music-ingest-and-offline-playback.md)） |
 | 31 | **宿主层安全监控补全** | 等外部条件：① Ubuntu 26.04 宿主 Trivy OS 扫描待上游修内存问题后开 `host_trivy_enabled`；② CIS 工具 USG 待 Ubuntu Pro 与 26.04 基准发布（[ADR](decisions/host-security-monitoring.md)） |

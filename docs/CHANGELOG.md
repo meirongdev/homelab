@@ -261,6 +261,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-19 | **homelab 网络策略翻 enforce**（用户拍板）：10 条 CNP 从只记录改为拦截，翻前最近 10 天零 audit 判决。被拒出口 ICMP 立即失败；域名、ExternalSecret、App 同步、手动夜备（vault 快照与各库 dump）全过。oracle 仍 audit ([方案](plans/2026-11-10-cilium-network-policy.md)) |
 | 2026-12-19 | **codex 默认改为直连 DGX，不经网关**（用户要求）：经网关的大请求间歇 400 `incomplete request body`，查明是 homelab 到 DGX 走 Tailscale 中继、上传慢，TensorFold 读请求体又有时限。直连少了最慢一跳但不是根治；`-p studio` 照旧经网关 ([上游](reference/litellm-upstreams.md)) |
 | 2026-12-19 | **Tailscale ACL 收紧（ROADMAP #25）**：服务器之间从 `*:*` 改为按实测流量逐条放行，运维终端（M5、手机）全通，agent 主机（M2 / Studio）只给两个集群的 6443；策略里带 policy tests，`just validate` 上线前在 Tailscale 侧跑。上线后正反向端口检查、ClusterMesh、cilium-health、远程写、抓取与告警全部正常 ([规则表](reference/tailscale-network.md#tailscale-tags-and-acl)) |
+| 2026-12-19 | **pve 拦掉 NAT 后的 VM 访问 106 的 NFS**（ROADMAP #28 第一步）：k8s-node 经 pve NAT 出去也是 `.4`，106 分不出它和 pve；k8s-node 不挂 NFS，在 pve 的 FORWARD 上丢 `10.10.10.0/24 → 106:2049`。同时试过把 `/storage` 导出收到 `.4`，worker 的媒体卷当场 ESTALE，约 90 秒后回滚（[storage.md](reference/storage.md)） |
 
 ### 审计与清理（历史）
 

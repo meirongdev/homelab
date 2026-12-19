@@ -16,9 +16,15 @@
       # flag demands — otherwise fresh mounts fail with "Operation not permitted".
       # See docs/runbooks + git log 2026-07-06.
       # 2026-12-04 删掉了 M2（100.89.15.120）那一行：06-13 初版加的，之后从没人挂过。
-      # ⚠️ 别只认 pve 的 .4：家里路由器的出站伪装没限定出口，经它转发的局域网连接源地址都会变成 192.168.50.1。
-      #    2026-12-04 在路由器上手工补了 RETURN 规则，之后 pve 显示为 .4，但路由器重启就丢（不归仓库管）。
-      #    见 docs/reference/storage.md 的 NFS 导出条目。
+      # /storage 读写且不 squash root，唯一按这个路径挂载的是 pve 的 backups 存储（vzdump 周备）。目标是只给 pve 的 .4
+      # （ROADMAP #28；.4 背后 pve NAT 出来的 k8s-node 已由 pve-network.yaml 第 4 条挡掉）。
+      # ☠️ 不能直接把这一行改成 .4：2026-12-19 20:51 试过，worker 上 6 个媒体卷当场全部 `Stale file handle`，约 90s 后
+      #    把 /24 加回才恢复。worker 挂的是下面的子目录导出，但它们和 /storage 同属 mrstorage 一个文件系统，NFSv4 在同一
+      #    文件系统里逐级 LOOKUP 不会切到子目录的导出，已挂载的卷句柄挂在 /storage 名下；新挂载才会落到子目录导出。
+      #    所以收窄要和 worker 上全部媒体 pod 的重新挂载一起做（ROADMAP #28 写了步骤）。
+      # ☠️ 收窄时也别加 192.168.50.1：家里路由器重启会丢掉 2026-12-04 手工补的 RETURN 规则，经它转发的局域网连接（pve、
+      #    Wi-Fi 上的 Mac）源地址又会变成 .1；写进 .1 等于对这些设备全开 root 读写。路由器重启后 pve 的 backups 挂不上，
+      #    周备失败由 VzdumpBackupOverdue 报出来，补回 RETURN 规则即恢复。见 docs/reference/storage.md 的 NFS 导出条目。
       - path: /storage
         clients:
           - "192.168.50.0/24(rw,insecure,sync,no_subtree_check,no_root_squash)"

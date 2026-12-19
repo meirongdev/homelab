@@ -26,8 +26,15 @@
 #    20s 后仍不通再 deauthorize/authorize(逻辑拔插、重新枚举,由第 2 条挂回网桥)。
 #    两次动作至少隔 10 分钟,不重启宿主。只有网关不通而内核没报错(路由器重启、网线拔了)不动网卡。
 #    动作写进 node_exporter 的 textfile(pve_uplink_watchdog_*),告警 PveUplinkWatchdogReset。
+#
+# 4. NAT 后面的 VM 不许碰 106 的 NFS(2026-12-19)
+#    106 的 /storage 是读写且不 squash root 的导出,只给 pve 的 192.168.50.4(storage-playbook.yaml)。
+#    但 10.10.10.0/24(k8s-node)出去时被 vmbr0 上的 MASQUERADE 改成同一个 .4,106 分不出来,只能在 pve 上拦。
+#    k8s-node 用不到 NFS:挂媒体卷的 pod 全用 nodeSelector 钉在 worker,worker 直连 106 的网桥、不经 pve。
+#    拦 2049 就够:NFSv3 的读写也走 2049,mountd 只发根句柄。只拦 FORWARD,pve 自己的挂载走 OUTPUT,不受影响。
+#    由 pve-vm-nfs-block.service 落 iptables(-C 判重,重跑不追加),不进 /etc/network/interfaces,理由同第 2 条的 ☠️。
 
-- name: pve-1 host network (/etc/hosts node IP + USB uplink auto re-attach + watchdog)
+- name: pve-1 host network (/etc/hosts node IP + USB uplink auto re-attach + watchdog + VM→106 NFS block)
   hosts: pve-1
   gather_facts: false
   vars:
@@ -231,6 +238,36 @@
         daemon_reload: "{{ watchdog_units.changed }}"
       when: not (ansible_check_mode and watchdog_units.changed)
 
+    # ── 4. NAT 后面的 VM 不许碰 106 的 NFS ──
+    - name: Install the VM→106 NFS block unit
+      copy:
+        dest: /etc/systemd/system/pve-vm-nfs-block.service
+        mode: "0644"
+        content: |
+          # proxmox/ansible/playbooks/pve-network.yaml 管理,别手改。为什么见该 playbook 头部第 4 条。
+          [Unit]
+          Description=Block VMs behind pve NAT (10.10.10.0/24) from 106's NFS
+          After=network-pre.target
+          Before=network.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/bin/sh -c 'for p in tcp udp; do iptables -C FORWARD -s 10.10.10.0/24 -d 192.168.50.106 -p $$p --dport 2049 -j DROP 2>/dev/null || iptables -I FORWARD 1 -s 10.10.10.0/24 -d 192.168.50.106 -p $$p --dport 2049 -j DROP; done'
+          ExecStop=/bin/sh -c 'for p in tcp udp; do while iptables -D FORWARD -s 10.10.10.0/24 -d 192.168.50.106 -p $$p --dport 2049 -j DROP 2>/dev/null; do :; done; done'
+
+          [Install]
+          WantedBy=multi-user.target
+      register: nfs_block_unit
+
+    - name: Enable and start the VM→106 NFS block
+      systemd:
+        name: pve-vm-nfs-block.service
+        enabled: true
+        state: "{{ 'restarted' if nfs_block_unit.changed else 'started' }}"
+        daemon_reload: "{{ nfs_block_unit.changed }}"
+      when: not (ansible_check_mode and nfs_block_unit.changed)
+
     # ── 验证 ──
     - name: Verify
       shell: |
@@ -242,6 +279,7 @@
         ls /etc/systemd/system/sys-subsystem-net-devices-$IF.device.wants/
         echo "watchdog timer: $(systemctl is-enabled pve-uplink-watchdog@$IF.timer) / $(systemctl is-active pve-uplink-watchdog@$IF.timer)"
         grep -h '^pve_uplink_watchdog_gateway_up' /var/lib/node_exporter/textfile/pve_uplink_watchdog.prom 2>/dev/null || echo "metrics: not written yet (first run is 2 min after boot / 30s after start)"
+        echo "vm→106 nfs block: $(systemctl is-active pve-vm-nfs-block.service), rules=$(iptables -S FORWARD | grep -c -- '-d 192.168.50.106/32 .*--dport 2049 -j DROP')"
       register: verify
       changed_when: false
 

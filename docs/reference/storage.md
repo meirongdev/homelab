@@ -1,6 +1,6 @@
 # Storage & Backup — 存储与备份
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 > Status: 生效事实
 >
 > 双集群存储布局（可写状态卷全 `local-path` + 媒体静态 NFS）、NFS 退役的确切范围、
@@ -53,7 +53,14 @@
   核对用 `exportfs -s`，那里不该出现 `*`。
   ⚠️ 106 看到的局域网源地址不一定真实：家里路由器（`192.168.50.1`）的出站伪装规则 `-s 192.168.50.0/24 -j MASQUERADE`
   没限定出口，经它转发的局域网连接（pve 插在路由器的另一个口上，Wi-Fi 设备也一样）都被改成 `.1`。2026-12-04 在路由器上手工插了
-  `-s 192.168.50.0/24 -d 192.168.50.0/24 -j RETURN`，之后 pve 显示为 `.4`。这条规则不归仓库管，路由器重启就没了，所以导出规则别只认 `.4`。
+  `-s 192.168.50.0/24 -d 192.168.50.0/24 -j RETURN`，之后 pve 显示为 `.4`。这条规则不归仓库管，路由器重启就没了。
+  `.4` 背后还有 pve NAT 出来的 k8s-node（`10.10.10.0/24` 经 vmbr0 的 MASQUERADE 也变成 `.4`）。k8s-node 不挂 NFS
+  （挂媒体卷的 pod 全用 nodeSelector 钉在 worker），所以 2026-12-19 起 pve 在 FORWARD 上丢弃 `10.10.10.0/24 → 106:2049`
+  （`proxmox/ansible/playbooks/pve-network.yaml` 第 4 条，`pve-vm-nfs-block.service`）；pve 自己的挂载走 OUTPUT，不受影响。
+  ☠️ **改 `/storage` 这一行的客户端会弄坏 worker 已挂载的媒体卷**：2026-12-19 把它从 `/24` 收到 `.4`，worker 上 6 个媒体卷
+  当场全部 `Stale file handle`，约 90 秒后加回 `/24` 才恢复。子目录导出与 `/storage` 同属 `mrstorage` 一个文件系统，
+  已挂载卷的句柄挂在 `/storage` 名下，新挂载才会落到子目录导出。所以这一行只能和 worker 上全部媒体 pod 的重新挂载一起改
+  （ROADMAP #28）。改导出用 `just proxmox-ansible storage-nfs`（只跑 nfs 标签，先加 `--check --diff`）。
   worker VM（`.107`）挂在 106 自己的网桥上，不经路由器，一直是真实地址。核对：106 上 `tcpdump -nn -c1 -i vmbr0 'tcp dst port 9'`，
   同时在 pve 上 `timeout 3 bash -c 'echo > /dev/tcp/192.168.50.106/9'`，源地址是 `.1` 就说明规则没了。
   路由器的 SSH 平时关着（2026-12-04 起）。要重加规则：在路由器网页的访问控制页临时勾上 SSH 的 LAN，登进去执行
