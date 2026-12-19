@@ -7,12 +7,13 @@
 #
 # ☠️ 下面两个 CR 之外还有一步 CR 表达不了、必须由超管做一次的 SQL（PG16+ 的 CREATEROLE 只能给自己有 ADMIN OPTION 的角色加成员，
 #    docs/decisions/vault-dynamic-db-credentials.md）。口径同 homelab 的 apps-pg.yaml initdb：
-#      kubectl --context oracle-k3s -n databases exec apps-pg-1 -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -c \
-#        "GRANT litellm TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE; \
-#         REVOKE CONNECT ON DATABASE litellm FROM PUBLIC; \
-#         GRANT CONNECT ON DATABASE litellm TO backup_reader;"
-#    漏了不会在这里报错：症状是 ESO 的 VaultDynamicSecret 领不到凭据（Vault 报 permission denied to grant role "litellm"）。
-#    另外 backup_reader 的 CONNECT 漏了，夜备会静默跳过这个库以外的一切都正常 —— 备份脚本里已加 litellm 的 pg_dump，见 backup/overlays/oracle。
+#      kubectl --context oracle-k3s -n databases exec apps-pg-1 -c postgres -- psql -U postgres -d litellm -v ON_ERROR_STOP=1 \
+#        -c "GRANT litellm TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;" \
+#        -c "GRANT CONNECT ON DATABASE litellm TO backup_reader;"
+#    第一句漏了不会在这里报错：症状是 ESO 的 VaultDynamicSecret 领不到凭据（Vault 报 permission denied to grant role "litellm"）。
+#    第二句与 miniflux 库的 ACL 对齐。⚠️ 租户隔离的 ADR 做法（shared-postgres-platform）还要 `REVOKE CONNECT ON DATABASE <库> FROM PUBLIC`，
+#    oracle 上 miniflux 与本库目前都没做（PUBLIC 仍能连、但没有任何表权限）；要收紧就两个库一起收，别只收一个。
+#    夜备脚本里已有 litellm 的 pg_dump（backup/overlays/oracle）；库没建出来时那一行会让当晚夜备失败（set -eu，故意的）。
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:

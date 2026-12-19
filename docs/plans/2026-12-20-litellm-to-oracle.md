@@ -38,12 +38,12 @@
 | 2a | `just vault login` → 应用 Vault TF（`oracle_pg_roles` / `oracle_db_consumers` / eso-oracle 策略）。⚠️ Vault role 名是 `litellm-oracle`，不能叫 `litellm`（与 homelab 共用挂载，同名会覆盖对方） | 用户 + 我 | ✅ |
 | 2b | 应用 ACL（只加授权，不收紧任何现有的）；node0 到 m2 / studio 的端口已实测通、`:22` 仍不通 | 我 | ✅ |
 | 2c | 提交并推送 → ArgoCD 建库租户、建 `oracle-litellm` | 用户批准 | ☐ |
-| 2d | 一次性超管 SQL（`GRANT litellm TO vault …` 与给 `backup_reader` 的 CONNECT，见 `litellm-tenant.yaml` 头注释） | 我 | ☐ |
+| 2d | 一次性超管 SQL（`GRANT litellm TO vault …` 与给 `backup_reader` 的显式 CONNECT，见 `litellm-tenant.yaml` 头注释） | 我 | ☐ |
 | 3 | 复制除 SpendLogs 外的全部表到 oracle 库 → 新实例起来 → 用测试 key 验收（§5） | 我 | ☐ |
 | 4 | 一次推送：老实例停用 + 转发上线 + oracle 新实例建出 → 复制数据 → GRANT → 新实例起来 → 验收 | 我 | ☐ |
 | 5 | 观察至少一个完整夜备周期，再退役老实例与老库（§7） | 我 | ☐ |
 
-⚠️ **2c 与 2d 要在同一个夜备窗口（03:30）之前做完**：夜备脚本已加 `pg_dump -d litellm`，库或 CONNECT 授权没到位时那一晚的备份会在这一行失败
+⚠️ **库租户要在夜备窗口（03:30）之前建出来**：夜备脚本已加 `pg_dump -d litellm`，库不存在时那一晚的备份会在这一行失败
 （`set -eu` 故意如此，宁可响也不静默漏备）。推送时间选在能当天跟着做完 2d 的时候。
 
 ## 4. 入口：先转发，域名后迁

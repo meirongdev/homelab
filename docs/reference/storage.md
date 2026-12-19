@@ -128,7 +128,7 @@ CI 的 H4（`scripts/check-manifests.py`，见 [manifest-safety-checks.md](manif
 
 | 数据 | 来源 | 备份归属靠什么 |
 |---|---|---|
-| `apps-pg-1` · `zitadel-pg-1` | CNPG operator 按 `Cluster` CR 生成 | `backup/overlays/oracle/backup-script.yaml` 的逐库 `pg_dump`，加租户必须手工加一行。miniflux 与 litellm 两段用 Vault 动态凭据（`backup_reader` 属主组，`backup-pg` ExternalSecret；新租户还要给 `backup_reader` 补该库的 CONNECT，否则当晚夜备在这一行失败）；zitadel 那段仍用静态口令 |
+| `apps-pg-1` · `zitadel-pg-1` | CNPG operator 按 `Cluster` CR 生成 | `backup/overlays/oracle/backup-script.yaml` 的逐库 `pg_dump`，加租户必须手工加一行。miniflux 与 litellm 两段用 Vault 动态凭据（`backup_reader` 属主组，`backup-pg` ExternalSecret；新租户给 `backup_reader` 显式补该库的 CONNECT，与 miniflux 对齐；库没建出来时当晚夜备会在这一行失败）；zitadel 那段仍用静态口令 |
 | `multica-backend-uploads` | 上游 OCI chart `multica` 生成 | `backup/overlays/homelab/backup-script.yaml` 整目录纳入；失败只 warn 不中断夜备，要定期核 `restic ls` 里真有它 |
 | `openmaic-data` | 清单里的 PVC（走 `BACKUP_EXEMPT`） | OpenMAIC 的上传素材原件，`backup/overlays/homelab/backup-script.yaml` 第 3 步 `OPENMAIC_DATA_DIR` 整目录纳入；失败只 warn 不中断夜备。课程在 `openmaic` 库（2f3) `pg_dump`），媒体在 Garage（2g）） |
 | homelab `apps-pg` 的 `litellm`/`multica`/`nakama`/`blogstats`/`exam`/`openmaic` 六个库 | 清单里的 `apps-pg-data-local`（走 `BACKUP_EXEMPT`） | 同一脚本 2c)–2f3) 逐库 `pg_dump`，加库必须手工加一行（并给 `backup_reader` 授 CONNECT）。凭据是一个 Vault 动态用户（`backup_reader` 属主组，`/creds-pg`）。`nakama`、`blogstats`、`exam` 没有 PVC，那几行是唯一备份（`exam` 的试卷图片在 Garage，归 2g)）；`blogstats` 丢了不能重算（上游 Cloudflare 按 path 只留 8 天） |

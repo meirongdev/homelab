@@ -319,6 +319,11 @@ metadata:
     app: litellm
 spec:
   replicas: 1
+  # ☠️ 必须 Recreate：oracle 是单节点、内存 requests 账面很满，RollingUpdate 要同时存在两份 pod，装不下，调度器会**抢占**别的低优先级 pod
+  # （2026-12-20 实测：miniflux、trends、tetragon、trivy-operator 被驱逐，calibre-web 等一批 Pending）。
+  # 代价：Reloader 每 48h 在数据库凭据刷新时重启一次网关，会有一两分钟的停机（启动含 prisma 迁移检查）。
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: litellm
@@ -415,9 +420,12 @@ spec:
             # 就在用），只是让调度器不再自欺。k8s-node requests 60%→67%，余量充足。
             # ⚠️ 别顺手照 KRR 把 limit 从 2Gi 降到 1425Mi：WS 峰已 1305Mi，只剩 9% 余量，
             #    而下面那条 1Gi OOM 的教训正是首启 migration 尖峰顶爆的。
-            # ⚠️ oracle 内存 requests 已到 ~82%，这个值装下之后只剩约 0.2GiB 余量（2026-12-20 实测）。
-            #    之后在 oracle 上再加任何东西都要先腾；别把 request 往下调来凑空间（见上面 1.2G 的实测，调小只是自欺）。
-            requests: { cpu: 200m, memory: 1400Mi }
+            # ⚠️ oracle（2026-12-20，用户决定缩小）：requests 1400Mi → 1024Mi。上面 1.2G 是 homelab 上 1.108 的实测；
+            #    v1.114.2 在 oracle 上实测工作集约 850Mi（anon 约 800Mi），1024Mi 仍高于它。1400Mi 把 oracle 的内存 requests 顶到 98%，
+            #    calibre-web（264Mi）因此调度不上、书库停摆，所以必须收。
+            # ⚠️ 这是账面，不是省出真内存：节点实际 available 只有 2–3GiB。再往 oracle 加负载先看 `free -m` 的 available；
+            #    跑几天后按实测峰值再收一次 request。
+            requests: { cpu: 200m, memory: 1024Mi }
             # ⚠️ limit 1Gi 实测 OOMKilled（Python proxy 首启 Prisma migration + 依赖载入峰值高，
             #    2026-08-16 在 worker-106 上 exit 137）。抬到 2Gi 给 migration/burst 余量；
             #    控制面有 ~6GB available，2Gi limit 占得起。
