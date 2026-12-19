@@ -95,6 +95,7 @@ herdr --machine studio workspace close <workspace_id>
 ```
 
 - ☠️ `herdr --machine` 不自动拉起远端 server；远端 server 必须由 `herdr remote-client-bridge </dev/null` 自行 detach 启动（`detached_server_daemon: true`），LaunchAgent 不可直接跑 `herdr server`。停服后用 `launchctl kickstart gui/$(id -u)/com.meirongdev.herdr-server` 拉起；`herdr update` 后同样需停服重启并重跑 `just macbook herdr`。
+- ☠️ codex 的 hook 要先信任才会执行：新装 integration 或 `herdr update` 改了 hook 之后，在那台机器上开一次 `codex` 选「Trust all and continue」，否则派过去的 codex 停在「Hooks need review」，herdr 也收不到它的状态（2026-12-19 M2 / Studio 都卡在这里）。
 - `--cwd` 写远端绝对路径（Studio `/Users/matstudio`、M2 `/Users/matthew`）；两台远程机的 claude 登的是个人 Pro 账号（非 M5 Team 账号）；Air 靠电池会睡眠、无 homelab 凭据，仅派非 homelab 任务。
 
 ## 6. 无头 macOS 系统更新与 GUI 手动基线

@@ -21,6 +21,9 @@
 # 派过去的任务以那台机主的身份跑，只能用它自己的网关 key（Qwen Code）和机主自己登录的 agy。
 # 它靠电池、会睡眠，合盖 / 睡着时 saved machine 是 unreachable，跑到一半的任务也会跟着挂起。
 #
+# ☠️ codex 的 hook 要先被信任才会跑（config.toml 的 [hooks.state] 记着哈希，无法在这里预置）：新装或 hook
+#    内容一变，codex 启动先停在「Hooks need review」，herdr 派过去的 codex 就卡在这一屏，状态上报也不跑。
+#    装完 / `herdr update` 后在那台机器上开一次 codex，选「Trust all and continue」（2026-12-19 两台都是这样卡着的）。
 # herdr 本体用官方安装器装在 ~/.local/bin（只在缺失时装；升级用 `herdr update`，不归这里）。
 # 升级后 server 仍是旧版本，要等没 agent 在跑时 `herdr server stop` 再 kickstart 才换新。
 # NO sudo。幂等。
