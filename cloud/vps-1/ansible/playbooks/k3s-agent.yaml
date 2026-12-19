@@ -1,0 +1,151 @@
+---
+# 把 vps-1 以 **agent** 身份加入 oracle-k3s（2026-12-20，用户决定）。
+#
+# ⚠️ 先读：这台是 2 vCPU / 2GB 的公网 VPS（amd64；oracle 的 node0 是 arm64、2 OCPU / 12GB）。它是个**小的 edge 节点**，不是第二台 node0：
+#   · 到 node0 直连 ~100ms，所以**数据库型服务（miniflux、litellm → apps-pg 在 node0）绝不能调度过来**，每次查询多 100ms。
+#   · 容忍一切污点的 DaemonSet（cilium、cilium-envoy、tetragon）会自动上来，合计占掉约 0.5GB；其余容忍一切的
+#     （node-exporter、node-mem-profile、otel-collector）已在 cloud/oracle/manifests/monitoring/ 里用 nodeAffinity 排除了 edge 节点。
+#     ☠️ **这些 Git 改动必须先推送再跑本剧本**：节点一注册，没排除的 DaemonSet 立刻涌上来，2GB 的机器可能被打到 OOM。
+#   · 节点带 `meirong.dev/edge=true:NoSchedule` 污点：业务 pod 默认不会来，要来的必须显式写 toleration + nodeSelector。
+#   · 它够不到 homelab（ACL 刻意只放 homelab → vps-1 的 Cilium 最小集合，没放 vps-1 → homelab）：别把要访问 homelab 的负载放这里。
+#
+# 为什么不是第二台 A1：ap-osaka-1 的 A1 长期没容量（见 cloud/oracle/terraform/variables.tf），vps-1 是现成的 2 个 vCPU。
+#
+# 与 homelab worker（k8s/ansible/playbooks/setup-k3s-worker.yaml）不同、抄错会静默失效的几处：
+#  ① 网络：vps-1 不在任何 LAN 里，**节点 IP 就是它的 Tailscale 地址**（--node-ip），k3s agent 走 node0 的 Tailscale 地址连 API；
+#     而 oracle 的 Cilium 写死 `k8sServiceHost: 10.0.0.26`（node0 的 VCN 地址），只能经 node0 通告的 /32 子网路由到达，
+#     所以本机必须 `--accept-routes`（下面第一步）。ACL 见 tailscale/terraform/main.tf 的 grant L / M / N。
+#  ② token：不进命令行参数（Tetragon 会把 argv 送进 Loki）。justfile 的 `k3s-agent` 把 token 写进一个 0600 临时文件，
+#     这里用 `-e @文件` 读入，再写到节点的 /etc/rancher/k3s/agent-token（0600）；config.yaml 里只引用文件路径。
+#  ③ 版本：必须与 oracle 服务端一致（kubelet 不允许新于 apiserver）。取值由 scripts/check-version-pairs.py 的 V2 组强制；
+#     升级顺序见 docs/runbooks/k3s-cluster-upgrade.md：先 oracle server，再本机。
+#  ④ 预留：2GB 内存，system-reserved 不能照抄 node0 的 2560Mi（那等于整台机器）。
+- name: Join vps-1 to oracle-k3s as an edge agent
+  hosts: vps
+  become: true
+  vars:
+    # ⚠️ 描述现网、不是目标版本；与 cloud/oracle/ansible/playbooks/setup-k3s.yaml 一致（V2 强制）。
+    k3s_version: v1.36.6+k3s1
+    # node0 的 Tailscale 地址（同 oracle 的 tls-san 里那条）。
+    k3s_server_url: "https://100.107.166.37:6443"
+    k3s_node_ip: "{{ ansible_host }}"
+    # 到 oracle 的 Cilium 写死的 API 地址（node0 的 VCN 地址），用来确认子网路由真的通了。
+    oracle_cilium_api_host: "10.0.0.26"
+  tasks:
+    - name: Require the join token (passed as a file by `just k3s-agent`, never on the command line)
+      ansible.builtin.assert:
+        that:
+          - k3s_token is defined
+          - k3s_token | length > 20
+        fail_msg: "缺 k3s_token —— 用 `just vps-ansible k3s-agent`，别直接调 ansible-playbook"
+        quiet: true
+      no_log: true
+
+    # ── ① 网络前置 ──────────────────────────────────────────────────────────
+    # setup-tailscale.yaml 对 vps-1 默认不收子网路由；已注册的设备改不了 `tailscale up` 参数，用 `tailscale set` 幂等开启。
+    - name: Read current Tailscale prefs
+      ansible.builtin.command: tailscale debug prefs
+      register: ts_prefs
+      changed_when: false
+    - name: Accept subnet routes (needed to reach oracle's 10.0.0.26)
+      ansible.builtin.command: tailscale set --accept-routes=true --accept-dns=false
+      when: '"\"RouteAll\": true" not in ts_prefs.stdout'
+      changed_when: true
+    - name: Verify the oracle API is reachable on its Tailscale address
+      ansible.builtin.wait_for:
+        host: 100.107.166.37
+        port: 6443
+        timeout: 30
+    - name: Verify oracle's VCN API address is reachable through the advertised subnet route
+      ansible.builtin.wait_for:
+        host: "{{ oracle_cilium_api_host }}"
+        port: 6443
+        timeout: 60
+
+    # ── 内核前置 ────────────────────────────────────────────────────────────
+    # ip_forward：这台此前是 0（普通 VPS）。Cilium / kubelet 都要它。值与 worker 剧本的 inotify 取值一致。
+    - name: Kernel tuning for k3s (ip_forward + inotify)
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/30-k3s-edge.conf
+        mode: "0644"
+        content: |
+          # ansible 管理（cloud/vps-1/ansible/playbooks/k3s-agent.yaml），别在节点上手改。
+          net.ipv4.ip_forward = 1
+          fs.inotify.max_user_instances = 8192
+          fs.inotify.max_user_watches = 524288
+          fs.inotify.max_queued_events = 32768
+      register: sysctl_file
+    - name: Apply sysctl
+      ansible.builtin.command: sysctl --system
+      when: sysctl_file.changed
+      changed_when: true
+
+    # ── k3s agent ───────────────────────────────────────────────────────────
+    - name: Create /etc/rancher/k3s
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: "0755"
+    - name: Write the join token (0600; k3s reads it via token-file)
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/agent-token
+        content: "{{ k3s_token }}\n"
+        mode: "0600"
+      no_log: true
+    - name: Write k3s agent config
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml
+        mode: "0600"
+        content: |
+          # ansible 管理（cloud/vps-1/ansible/playbooks/k3s-agent.yaml）。
+          server: {{ k3s_server_url }}
+          token-file: /etc/rancher/k3s/agent-token
+          node-name: vps-1
+          # 节点 IP = Tailscale 地址：Cilium 的 VXLAN 外层、kubelet、cilium-health 都用它（ACL 的 grant L / M / N 对的就是它）。
+          node-ip: {{ k3s_node_ip }}
+          # edge 节点：DaemonSet 用这个标签排除自己（见 cloud/oracle/manifests/monitoring/*.yaml 的 nodeAffinity）；
+          # 污点让业务 pod 默认不来。容忍一切的 DaemonSet 拦不住，所以标签那一层不能省。
+          node-label:
+            - "meirong.dev/node-class=edge"
+          node-taint:
+            - "meirong.dev/edge=true:NoSchedule"
+          # 2GB 机器：node0 的 system-reserved=2560Mi 是 12GB 机器按 k3s-server 的 2G 配的，这里是 agent（k3s-agent ~150Mi +
+          # containerd ~100Mi + tailscaled / sshd / fail2ban / node_exporter），留 500Mi。eviction-hard 200Mi：2GB 上默认 100Mi 太晚。
+          kubelet-arg:
+            - "system-reserved=cpu=100m,memory=500Mi"
+            - "eviction-hard=memory.available<200Mi,nodefs.available<10%"
+      register: k3s_agent_config
+    - name: Check if K3s is already installed
+      ansible.builtin.stat:
+        path: /usr/local/bin/k3s
+      register: k3s_binary
+    # 首装专用。升级不走这里，见 docs/runbooks/k3s-cluster-upgrade.md。
+    # K3S_URL 让安装脚本装成 k3s-agent 服务；token 不经环境变量，由 config.yaml 的 token-file 提供。
+    - name: Install K3s agent
+      ansible.builtin.shell: |
+        curl -sfL https://get.k3s.io | \
+          INSTALL_K3S_VERSION={{ k3s_version }} \
+          K3S_URL={{ k3s_server_url }} \
+          sh -s - agent
+      when: not k3s_binary.stat.exists
+      changed_when: true
+    - name: Warn that config changes need an agent restart
+      ansible.builtin.debug:
+        msg: >-
+          config.yaml 已变更但 k3s-agent 未重启：node-label / node-taint 只在**首次注册**时生效，其余项要重启才生效
+          （`sudo systemctl restart k3s-agent`）。改污点 / 标签请用 kubectl，别指望改这里。
+      when: k3s_agent_config is changed and k3s_binary.stat.exists
+    - name: Ensure k3s-agent is enabled and running
+      ansible.builtin.systemd:
+        name: k3s-agent
+        enabled: true
+        state: started
+
+    # Cilium 的 DaemonSet 要拉镜像、起 agent，几分钟；cilium_host 出现才说明 CNI 在这台起来了。
+    - name: Wait for the Cilium datapath device to appear
+      ansible.builtin.command: ip -br link show cilium_host
+      register: cilium_dev
+      until: cilium_dev.rc == 0
+      retries: 40
+      delay: 10
+      changed_when: false

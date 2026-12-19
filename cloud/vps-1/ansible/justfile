@@ -56,3 +56,21 @@ host-hygiene:
 # 主机指标：prometheus-node-exporter 只监听 Tailscale 地址，供 homelab 的 Prometheus 抓（job node-exporter-vps-1）。幂等
 node-exporter:
     ansible-playbook playbooks/node-exporter.yaml
+
+# 加入 oracle-k3s 当 edge agent（2GB 的小节点，先读 playbooks/k3s-agent.yaml 文件头）。
+# ☠️ 前置：① oracle 的 DaemonSet 排除 edge 节点的 Git 改动**已推送并同步**（否则容忍一切的 DaemonSet 涌上 2GB 的机器）；
+#         ② ACL 的 grant L / M / N 已 apply（`just tailscale-terraform apply`）。
+# token 从 node0 读出后只写进 0600 临时文件，经 `-e @文件` 交给 ansible，脚本退出即删；不进命令行参数。
+k3s-agent:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    vars="$(mktemp)"
+    trap 'rm -f "$vars"' EXIT
+    {
+      printf 'k3s_token: "'
+      ssh -i ~/.ssh/vgio -o BatchMode=yes ubuntu@100.107.166.37 'sudo cat /var/lib/rancher/k3s/server/agent-token' | tr -d '\n'
+      printf '"\n'
+    } > "$vars"
+    [ "$(wc -c < "$vars")" -gt 40 ] || { echo "没读到 token（node0 的 ssh / sudo 失败？）" >&2; exit 1; }
+    ansible-playbook playbooks/k3s-agent.yaml -e "@$vars"

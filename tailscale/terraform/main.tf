@@ -54,28 +54,41 @@ locals {
       { src = ["pve", "storage"], dst = ["node0"], ip = ["tcp:31080"] },
       # J homelab 的 Prometheus → vps-1 的 node_exporter（只监听 Tailscale 地址）
       { src = ["k8s-node", "worker"], dst = ["vps-1"], ip = ["tcp:9100"] },
+      # L vps-1 作为 oracle 的 k3s agent（2026-12-20）→ oracle：API（k3s agent 走 node0 的 Tailscale 地址；Cilium 写死
+      #   k8sServiceHost 为 node0 的 VCN 地址 10.0.0.26，经 node0 通告的 /32 子网路由到达，所以 node0-vcn 也要 6443）、
+      #   cilium-health、VXLAN 外层。方向与 C 相同，只是 vps-1 的节点 IP 就是它的 Tailscale 地址。
+      { src = ["vps-1"], dst = ["node0"], ip = ["tcp:6443", "tcp:4240", "icmp:*"] },
+      { src = ["vps-1"], dst = ["node0-vcn"], ip = ["tcp:6443", "tcp:4240", "udp:8472", "icmp:*"] },
+      # M oracle → vps-1：kubelet（logs / exec / 指标）、cilium-health、VXLAN 外层
+      { src = ["node0", "node0-vcn"], dst = ["vps-1"], ip = ["tcp:10250", "tcp:4240", "udp:8472", "icmp:*"] },
+      # N homelab → vps-1：只有 Cilium 的健康探测与 ClusterMesh 隧道。**刻意不放 vps-1 → homelab**：公网 VPS 不该摸到家里内网，
+      #   代价是 vps-1 上的 pod 够不到 homelab 的 pod / 全局 Service（所以别把要访问 homelab 的负载调度到 edge 节点）。
+      { src = ["k8s-node", "worker", "k8s-node-lan", "worker-lan"], dst = ["vps-1"], ip = ["tcp:4240", "udp:8472", "icmp:*"] },
     ]
     tests = [
       { src = "k8s-node",
         accept = ["node0:32379", "node0:31080", "node0:31317", "node0:31320", "node0:31400", "node0:4240", "node0-vcn:4240",
-        "m2:8000", "m2:11234", "m2:11235", "studio:9100", "studio:11236", "vps-1:9100"],
+        "m2:8000", "m2:11234", "m2:11235", "studio:9100", "studio:11236", "vps-1:9100", "vps-1:4240"],
       deny = ["node0:22", "node0:6443", "storage:22", "m2:22", "pve:8006", "192.168.50.4:8006", "node0:31082", "vps-1:22"] },
-      { src = "worker", accept = ["node0:32379", "node0:31080", "node0:31400", "node0:4240", "node0-vcn:4240", "vps-1:9100"],
+      { src = "worker", accept = ["node0:32379", "node0:31080", "node0:31400", "node0:4240", "node0-vcn:4240", "vps-1:9100", "vps-1:4240"],
       deny = ["k8s-node:22", "storage:22", "studio:22", "vps-1:22"] },
       { src = "node0",
         accept = ["k8s-node:6443", "k8s-node:31090", "k8s-node:31093", "k8s-node:31400", "k8s-node:31952",
           "k8s-node:32379", "storage:22", "k8s-node-lan:4240", "worker-lan:4240",
-        "m2:8000", "m2:11234", "m2:11235", "studio:8000"],
+        "m2:8000", "m2:11234", "m2:11235", "studio:8000", "vps-1:10250", "vps-1:4240"],
         deny = ["k8s-node:22", "k8s-node:10250", "k8s-node:31505", "storage:9100", "m2:22", "m2:9100",
-      "studio:22", "studio:11236", "192.168.50.4:8006", "k8s-node-lan:22", "vps-1:9100"] },
-      { src = "node0", proto = "udp", accept = ["k8s-node-lan:8472"], deny = ["k8s-node-lan:53"] },
+      "studio:22", "studio:11236", "192.168.50.4:8006", "k8s-node-lan:22", "vps-1:9100", "vps-1:22"] },
+      { src = "node0", proto = "udp", accept = ["k8s-node-lan:8472", "vps-1:8472"], deny = ["k8s-node-lan:53", "vps-1:53"] },
       { src = "studio", accept = ["k8s-node:6443", "node0:6443"],
       deny = ["node0:31080", "k8s-node:31952", "k8s-node:22", "node0:22", "storage:22", "pve:8006", "192.168.50.4:8006", "m2:8000"] },
       { src = "m2", accept = ["k8s-node:6443", "node0:6443"], deny = ["node0:31080", "k8s-node:22", "studio:8000"] },
       { src = "pve", accept = ["node0:31080"], deny = ["node0:22", "k8s-node:6443"] },
       { src = "storage", accept = ["node0:31080"], deny = ["node0:22", "k8s-node:22"] },
       { src = "mbpm5", accept = ["k8s-node:22", "node0:22", "storage:22", "studio:22", "m2:22", "vps-1:22", "192.168.50.4:8006", "10.10.10.10:22"] },
-      { src = "vps-1", deny = ["k8s-node:22", "node0:6443", "storage:22", "m2:22", "studio:22", "pve:22", "worker:22", "192.168.50.4:8006"] },
+      { src    = "vps-1",
+        accept = ["node0:6443", "node0:4240", "node0-vcn:6443", "node0-vcn:4240"],
+      deny = ["k8s-node:22", "k8s-node:6443", "k8s-node-lan:4240", "node0:22", "node0:31400", "node0:32379", "storage:22", "m2:22", "studio:22", "pve:22", "worker:22", "192.168.50.4:8006"] },
+      { src = "vps-1", proto = "udp", accept = ["node0-vcn:8472"], deny = ["k8s-node-lan:8472", "node0:8472"] },
     ]
     autoApprovers = {
       # ClusterMesh VXLAN underlay routes (pod-CIDR subnet routes 10.42/10.52 were

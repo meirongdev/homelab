@@ -85,6 +85,15 @@ spec:
       # 控制面有污点时也要跑（node-exporter 同款），否则控制面这台恰恰采不到。
       tolerations:
         - operator: Exists
+      # edge 节点（vps-1，2GB 内存的公网 VPS，2026-12-20 作为 agent 加入）不跑这个 DaemonSet：它是 KRR 内存画像的采样器，edge 节点不参与右尺寸分析。
+      # 标签与污点由 cloud/vps-1/ansible/playbooks/k3s-agent.yaml 在节点注册时写入；DaemonSet 默认容忍一切污点，
+      # 所以**只有 nodeAffinity 拦得住**。新增 DaemonSet 时同样要判断「它该不该上 edge 节点」。
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: meirong.dev/node-class, operator: NotIn, values: ["edge"] }
       containers:
         - name: collector
           # 通用镜像 + ConfigMap 挂脚本（脚本零第三方依赖，只用标准库）。

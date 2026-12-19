@@ -76,6 +76,8 @@ DECLARED_PAIRS = {
             "k8s/ansible/playbooks/setup-k3s.yaml",
             "k8s/ansible/playbooks/setup-k3s-worker.yaml",
             "cloud/oracle/ansible/playbooks/setup-k3s.yaml",
+            # oracle 的 edge agent（2026-12-20）：kubelet 不许新于 apiserver，升级时先 oracle server、再这台
+            "cloud/vps-1/ansible/playbooks/k3s-agent.yaml",
         ],
     },
 }

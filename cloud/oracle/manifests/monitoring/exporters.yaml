@@ -19,6 +19,15 @@ spec:
     spec:
       hostNetwork: true
       hostPID: true
+      # edge 节点（vps-1，2GB 内存的公网 VPS，2026-12-20 作为 agent 加入）不跑这个 DaemonSet：vps-1 自带 node_exporter（监听 :9100、由 Prometheus 的 node-exporter-vps-1 job 抓取），这个 hostNetwork 的会抢同一个端口。
+      # 标签与污点由 cloud/vps-1/ansible/playbooks/k3s-agent.yaml 在节点注册时写入；DaemonSet 默认容忍一切污点，
+      # 所以**只有 nodeAffinity 拦得住**。新增 DaemonSet 时同样要判断「它该不该上 edge 节点」。
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: meirong.dev/node-class, operator: NotIn, values: ["edge"] }
       containers:
         - name: node-exporter
           image: prom/node-exporter:v1.8.2

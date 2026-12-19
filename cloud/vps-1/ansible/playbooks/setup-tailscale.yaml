@@ -4,7 +4,9 @@
   vars:
     tailscale_advertise_routes: ""
     tailscale_ip_forwarding: false
-    tailscale_accept_routes: false
+    # 2026-12-20 起 true：作为 oracle 的 k3s agent 要经 node0 通告的 10.0.0.26/32 到 Cilium 的 API 地址（k3s-agent.yaml）。
+    # 已注册设备上由 k3s-agent.yaml 用 `tailscale set` 开启；这里是重新注册时的默认值。
+    tailscale_accept_routes: true
     tailscale_up_extra_args: "--accept-dns=false"
   pre_tasks:
     # 最小镜像没有 gpg，role 的 apt_repository 要它

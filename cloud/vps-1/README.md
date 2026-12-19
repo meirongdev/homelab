@@ -1,6 +1,7 @@
 # vps-1 — 公网 VPS
 
-不属于任何集群的公网 VPS（Ubuntu 26.04），只经 tailnet 管理，在 tailnet 里是**无 tag 的用户设备**、不通告任何路由。
+公网 VPS（Ubuntu 26.04，2 vCPU / 2GB，amd64），只经 tailnet 管理，在 tailnet 里是**无 tag 的用户设备**、不通告任何路由。
+2026-12-20 起是 **oracle-k3s 的 edge agent**（节点 `vps-1`，带污点，默认不调度业务 pod；约束见 [`playbooks/k3s-agent.yaml`](ansible/playbooks/k3s-agent.yaml) 文件头）。
 公网 IP 不进仓库（`scripts/check-public-ips.py`）：tailnet 连不上时用配方的 `addr` 参数临时给，只在命令行、不落盘。
 
 ## 操作
@@ -15,6 +16,7 @@ just auto-upgrades     # unattended-upgrades：只装 -security，不自动重�
 just os-patch          # 系统补丁预检；apply 装并按需重启 → 验收（流程见 docs/runbooks/os-patching.md）
 just verify            # 只读健康验收：内核是已装最高版本、tailscaled / ufw / fail2ban 正常、无失败 unit、node_exporter 可抓
 just node-exporter     # 主机指标：只监听 Tailscale 地址:9100，homelab 的 Prometheus 抓（job node-exporter-vps-1）
+just k3s-agent         # 加入 oracle-k3s 当 edge agent（先读剧本文件头；前置：DaemonSet 排除 edge 的 Git 改动已同步、ACL grant L/M/N 已 apply）
 just host-hygiene      # 服务商镜像的残留（eth1 声明让 networking.service 每次开机失败）
 ```
 

@@ -4,7 +4,9 @@
 
 ## 1. 集群定位与硬边界
 
-- `oracle-k3s` 是 ARM64 单节点（2 OCPU / 12GB，单向缩容不可逆），承载公网服务、**ArgoCD 控制面**、Loki/Tempo、ZITADEL。
+- `oracle-k3s` 主节点 node0 是 ARM64（2 OCPU / 12GB，单向缩容不可逆），承载公网服务、**ArgoCD 控制面**、Loki/Tempo、ZITADEL。
+  另有 **edge agent `vps-1`**（amd64、2 vCPU / 2GB、带污点，约束见 [k3s-agent.yaml](../vps-1/ansible/playbooks/k3s-agent.yaml) 文件头）：
+  连 apps-pg 与有状态的负载**绝不能放过去**；新增 DaemonSet 必须用 `nodeAffinity`（`meirong.dev/node-class NotIn [edge]`）排除它，污点拦不住。
 - **架构要求**：任何新镜像必须确认支持 `linux/arm64` 并钉**多架构 index digest**；requests 按实测填，非核心挂 `priorityClassName: bulk`。
 - **密钥路径**：Vault 放 `secret/oracle-k3s/<service>`；应用库凭据走 Vault 动态凭据（见 [../../vault/AGENTS.md](../../vault/AGENTS.md)）。
 - **values 树**：全部 oracle Helm values 在 `cloud/oracle/values/`（CI H2 强制），manual-helm 例外为 Cilium（`just oracle deploy-cilium`）与 ESO（`just oracle install-eso`）；ArgoCD 本体由 `k8s/helm/justfile` 的 `deploy-argocd` 管理。

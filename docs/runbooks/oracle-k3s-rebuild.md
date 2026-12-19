@@ -164,6 +164,11 @@ just clustermesh-status
 （source = homelab，destination = oracle；两个端点参数都要给。重建后状态是 disconnected，
 必须重跑。）
 
+## 9b. edge agent `vps-1` 重新加入
+
+重建 node0 后集群换了 CA 和 agent token，vps-1 上原来的 agent 连不上。在 vps-1 上停掉旧的 k3s-agent 并清掉旧状态
+（`sudo /usr/local/bin/k3s-agent-uninstall.sh`），确认 ACL 与 DaemonSet 的 edge 排除仍在，再 `just vps-ansible k3s-agent`。
+
 ## 10. 验证
 
 1. 服务清单对照 [reference/services.md](../reference/services.md)：`kubectl --context <ctx> get httproute -A`。

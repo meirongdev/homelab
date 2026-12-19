@@ -205,6 +205,10 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | k8s-node、worker | m2 | tcp 8000 / 9090 / 9100 / 11234 / 11235 | OMLX、macmon、node_exporter、mlx-serve、ltx-serve |
 | k8s-node、worker | studio | tcp 8000 / 9090 / 9100 / 11236 | OMLX、macmon、node_exporter、mineru |
 | k8s-node、worker | vps-1 | tcp 9100 | node_exporter（Prometheus 抓取） |
+| vps-1 | node0 | tcp 6443 / 4240、icmp | oracle 的 edge agent：API、cilium-health |
+| vps-1 | node0 的 VCN IP `10.0.0.26` | tcp 6443 / 4240、udp 8472、icmp | Cilium 写死的 API 地址（经 node0 通告的 /32 路由）、健康探测、VXLAN 外层 |
+| node0、`10.0.0.26` | vps-1 | tcp 10250 / 4240、udp 8472、icmp | kubelet（logs / exec）、cilium-health、VXLAN 外层 |
+| k8s-node、worker（含两者 LAN IP） | vps-1 | tcp 4240、udp 8472、icmp | 只有 Cilium 的健康探测与 ClusterMesh 隧道；**刻意没有 vps-1 → homelab**（公网 VPS 不碰家里内网） |
 | node0 | m2 | tcp 8000 / 11234 / 11235 | oracle 的 LiteLLM 调 OMLX、mlx-serve、ltx-serve |
 | node0 | studio | tcp 8000 | oracle 的 LiteLLM 调 OMLX |
 | node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31400 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、LiteLLM、Vault、ClusterMesh |

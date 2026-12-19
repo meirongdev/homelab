@@ -1,6 +1,6 @@
 # k3s 集群版本升级（两集群）
 
-> Last updated: 2026-12-08
+> Last updated: 2026-12-20
 > Status: SOP：已按本文完整执行过三次（2026-09 三节点 v1.34.5+k3s1 → v1.35.8+k3s1；2026-11-19 补丁升到
 > v1.35.10+k3s1；2026-11-20 minor 升到 v1.36.6+k3s1，§9 全部通过），顺序均为 oracle → homelab 控制面 → worker。
 > 除 §10 回滚外，每条命令都是实跑验证过的：回滚命令没在线上执行过，2026-11-20 只做了静态核对，
@@ -45,6 +45,8 @@ minor versions when upgrading"。1.34 → 1.36 是**两次**升级，中间必�
 **② 控制面必须先于 worker。** kubelet 不允许新于 apiserver。homelab 是
 `k8s-node`（server）+ `k8s-worker-106`（agent）：顺序永远是 server → agent。
 worker 剧本里 `k3s_version` 的注释写的就是这条。
+**oracle 的 edge agent `vps-1`**（`cloud/vps-1/ansible/playbooks/k3s-agent.yaml`）同理：先升 oracle server，再升它；
+它的 `k3s_version` 与三处 server / worker 剧本由 V2 一起强制。升级步骤同 worker（cordon → 升级 → uncordon，只是它没有业务 pod，通常无需 drain）。
 
 **③ ☠️ 不能降级。** 两集群的数据库都是 SQLite/kine（`/var/lib/rancher/k3s/server/db/state.db`，
 2026-08-30 实测 homelab 142MB / oracle 179MB，同目录的 `etcd/` 里只有一个空的 `name` 文件）。
