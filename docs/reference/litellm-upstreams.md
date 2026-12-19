@@ -57,7 +57,7 @@ DeepSeek-V4.1-Flash-1017 / TensorFold 那三天（11-15 ~ 11-17）的实测表�
 | | |
 |---|---|
 | 别名 → 上游 | `studio/main` → `openai/Qwen__Qwen4-35B-A3B` @ `100.98.220.75:8000/v1`（2026-12-05 起；此前是 `Qwen3.8-27B-MLX-4bit`）。名字不带模型（用户决定）：Studio 换模型只改指向 Studio 的三条 deployment 的 `model:`，白名单、`aliases`、客户端都不动。旧名 `studio/qwen3.8-27b` 是兼容别名，上游一致，spend log 连续两周无调用再删 |
-| 机器 | Mac Studio M5 Max / 128G，OMLX 0.8.6rc2（2026-12-16 核）；内存守卫 `balanced`，进程天花板约 102G |
+| 机器 | Mac Studio M5 Max / 128G，OMLX 0.8.7（2026-12-19 核）；内存守卫 `balanced`，进程天花板约 102G |
 | 模型 | Qwen4-35B-A3B（MoE，VLM，`/v1/models` 报 1M ctx），未量化，目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`（平铺目录，所以 ID 带 `org__`；放在 `<org>/<name>/` 下的 ID 是裸名，换模型前先看 `/v1/models` 原文）。思维链分离到 `reasoning_content`。⚠️ 全量 111G 装不下：OMLX 把 PLE 留在 SSD 上 mmap 读，实占约 68G（日志 `PLE forced to SSD`）。2026-12-16 起 Studio 只剩这一个模型：`Qwen3.8-27B-MLX-4bit`（约 19.5G）当天下线（最后一个固定消费方受限 multica 改走网关 `homelab/studio-first`；权重已删），此前两者同时常驻约 92G、余量只有约 10G |
 | 降级 | 2026-11-15 起是 DGX 首选降级组（现名 `homelab/dgx-first`，12-19 前叫 `qwen3.8-flash-next-tp2`）的第 2 级（[litellm-gateway.md](litellm-gateway.md)「自动降级」）、内部改道组 `homelab/studio-first` 的第 1 级（同篇「按 key 分首选」）。换 Qwen4 前直连实测（2026-12-05，短提示）：`reasoning_effort` none…max 七档和 `bogus` 全 200；对话中间的 system 在 chat 与 `/v1/responses` 都 200；工具调用 `finish_reason=tool_calls`；图片输入 200 |
 | key 白名单 | 有 `studio/main` 的（2026-12-05 起；calibre 同日加；旧名 `studio/qwen3.8-27b` 2026-12-16 从网关、各 key 白名单与 `aliases` 删掉，只剩已过期的 `ext-mint` 和没动的 `ext-team-1` 账户层还写着它）：`LITELLM_VK`（sha256 前缀 2c15baf776…）、三把 magpie、`key_alias=xiaogpt`（只有这一个模型及改道组）、`key_alias=open-notebook`（第二备选）、4 把 `ext-*`、`ext-team-1` 账户层。其余窄 key 刻意没加，谁要用按 [litellm-gateway.md](litellm-gateway.md) 坑 A 单独加 |
@@ -92,7 +92,7 @@ M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studi
 | 调用 | `POST /v1/images/generations`，`model: m2/qwen-image-2.1-turbo`、`prompt`、`size`；`seed` / `steps` 直接写在请求体顶层（OpenAI SDK 里放 `extra_body`），同 seed 出图逐字节相同。只回 `b64_json` |
 | 速度 | 1024² 约 120s（8 步写死在权重里；2026-12-09 在 M2 回环上实测，含冷装载 121s），☠️ 超过 Cloudflare 的 100s，经 `llm.meirong.dev` 必 524。上游串行出图 |
 | 画字 | 能画中文字，但不是逐字准确（12-09 一张黑板图 12 个字错 1 个）|
-| 内存 | Qwen-Image 驻留 15.8G，预检要「模型 + 预热缓冲」约 18.8G。M2 的 27G GPU wired 上限分成 mlx-serve 19G + OMLX 8G 才装得下（12-09 从 17G + 10G 调过来；17G 时日志报 `InsufficientMemory`）。分配写在 `macbook/ansible/playbooks/mlx-serve.yaml` 文件头，OMLX 那半在 M2 的 `~/.omlx/settings.json`，不归本仓库管 |
+| 内存 | Qwen-Image 驻留 15.8G，预检要「模型 + 预热缓冲」约 18.8G。M2 的 27G GPU wired 上限分成 mlx-serve 19G + OMLX 8G 才装得下（12-09 从 17G + 10G 调过来；17G 时日志报 `InsufficientMemory`）。⚠️ 但预检的「可用」按整机算（总内存 − wired − 压缩区 − 系统预留），不看这份分配：M2 的 OMLX 不设闲置卸载，装着几个向量 / 语音模型时可用就跌破 18.8G，出图直接 503 `Not enough free memory`，重启 OMLX 清空后恢复（2026-12-19 核，26.12.2 与 26.12.6 的预检代码相同）。分配写在 `macbook/ansible/playbooks/mlx-serve.yaml` 文件头，OMLX 那半在 M2 的 `~/.omlx/settings.json`，不归本仓库管 |
 | 谁能调 | 只有三台 Mac 共用的 `LITELLM_VK`（白名单显式加的，坑 A）。外发 key 不给：内容风险，且排队会超 Cloudflare 的 100s |
 | 网络 | mlx-serve 只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11234` 转发进来（mlx-learning 的 `make mlxserve-tailnet` 建，Tailscale 自己持久化），局域网用不了 |
 | 鉴权 | 自托管上游里唯一要真 key 的。Vault `secret/homelab/mlx-serve` → `api_key`，M2 上写进 `~/.mlx-serve/api-key`，网关经 ESO（`litellm-mlx-serve-secret`）拿同一把 |

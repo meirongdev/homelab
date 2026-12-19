@@ -255,6 +255,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-17 | **Telegram 报的 OOM 是 Trivy 扫描**：12-14 jellyfin 换镜像后首扫在 512Mi 被杀（Job 失败即删，`ContainerOOMKilled` 看不到），冷扫实测 629Mi，扫描 limit 改 1Gi；trivy-server 扫大镜像时顶到 88%，limit 改 768Mi。12-17 那次是宿主 Trivy 实验，已不在 k8s 节点上跑（[trivy-cve-ops ⑦](reference/trivy-cve-ops.md)） |
 | 2026-12-19 | **DGX 换成 DeepSeek-V4.1-Flash-1214，网关跟进**：三条 DGX deployment 改指新模型，名字一个不改（用户：已有 `dgx/main` 就不改名），key 白名单与客户端都不动。新栈七档档位与中间的 system 都收，`upstream_compat` 声明撤掉 ([上游](reference/litellm-upstreams.md)) |
 | 2026-12-19 | **网关删掉 `qwen3.8-flash-next-tp2`，外发首选改叫 `homelab/dgx-first`**（用户决定，不留兼容）：对客户端的名字从此全部不带模型。外发 key 与 openmaic 白名单换新名，内部 key 的 `aliases` 去掉旧名，健康检查组跟着换。外部用户指南同步 ([ADR](decisions/litellm-llm-gateway.md)) |
+| 2026-12-19 | **两台 OMLX 0.8.6rc2 → 0.8.7，M2 mlx-serve → 26.12.6**：M2 向量 / TTS→ASR 闭环与 512² 出图实测正常；Studio 的 DFlash2 照常挂上，写代码单请求约 225 tok/s。macmon 要重新放行防火墙（需 sudo），暂不升。M2 出图预检按整机可用内存算，OMLX 装着模型时会 503 ([上游](reference/litellm-upstreams.md)) |
 | 2026-12-19 | **`just macbook brew-upgrade`：三台并行升级 Homebrew，无人值守不卡住**：要密码的 cask 当场失败、下载卡住自动重连、每台限时 1 小时；omlx / macmon / mlx-serve 与 omlx 的 python 临时 pin 住（升了会让防火墙放行失效），升完去 codex / agy 隔离标记 ([mac-fleet](reference/mac-fleet.md)) |
 | 2026-12-19 | **三台 codex 默认改走网关的 `dgx/main`、推理档位 `max`**（用户要求，此前默认 ChatGPT）：档位实测会原样发到上游（「档位是空操作」的旧结论作废）。另下发模型清单，消掉「Model metadata not found」；Qwen Code 不动 ([mac-fleet](reference/mac-fleet.md)) |
 
