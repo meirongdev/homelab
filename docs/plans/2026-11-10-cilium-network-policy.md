@@ -20,6 +20,8 @@
 >       §11 的 4 条按默认处理：tailnet 例外照表开，2b 和阶段 4 不做。
 >       ⏳ 2026-12-02 核对：两集群仍是全局 audit，已过最早翻 enforce 日，等拍板；近 7 天的判决都已解释（§7.3）。
 >       ⏳ 2026-12-09：exam-website → apps-pg 漏进入口白名单（12-07 上线起告警反复响），已补并核实；homelab 的 72h 零判决从同步后重新计时（§7.3）。
+>       ✅ 2026-12-19 homelab 翻 enforce（`a47838e4`，helm rev 30 → connect-clustermesh → 滚 agent；两个 agent `PolicyAuditMode: Disabled`，
+>          ClusterMesh 两侧 `retrieved=true`，oracle agent 未被滚动、仍是 audit）。§7.4 正反向检查全过，结果见 §7.4 末。oracle 最早 12-26 翻。
 > 关联: [security.md §8 / §11-2](../reference/security.md) · [security-hardening 末节](../runbooks/security-hardening.md) ·
 >       [tailscale-network.md](../reference/tailscale-network.md) · [networking-ingress.md](../reference/networking-ingress.md)
 
@@ -471,6 +473,7 @@ oracle 那条跨集群连接（13:50）建在规则之后，没有 audit。
 `apps-pg-ingress`（它的清单头注只核了本 ns 的出口护栏，漏了 apps-pg 这侧的入口白名单）。连接池不断新建连接，每次都记 audit，
 告警一天响很多次。12-09 补规则（11:23 同步），72h 零判决从这时重新计时。之后一个多小时它没开新连接，
 13:17 的第一次新连接计入 `forwarded`（`match=l3-l4`），audit 计数不变，两集群同步后都没有新的 audit。
+2026-12-19 翻 enforce 前核对：最近 72h 与 240h 都是零 audit 判决；`hubble_policy_verdicts_total` 同期 `forwarded` 正常增长，空结果不是指标断了。
 
 **oracle soak 记录**：2026-11-11 00:14（UTC+8）12 条 CNP 同步完成（6 个 App 在 `67471ea` 上 Synced / Healthy，全部 `Valid=True`，
 目标 ns 的 21 个 endpoint 都处于 audit），soak 从这时算起，**最早 2026-11-19 可翻，且排在 homelab 翻 enforce 之后**。
@@ -501,6 +504,15 @@ Grafana 能查 Loki 和 Tempo；ArgoCD 两侧的 App 全部 Synced。
 `curl -m5 http://192.168.50.4:8006` 立即报错；oracle 的 `rss-system` 里 `curl -m5 http://loki-gateway.monitoring` 立即报错。
 
 之后观察 7 天，`CiliumPolicyDrops` 只应因反向检查响过。
+
+**homelab 2026-12-19 结果**：
+- 正向：homelab 全部对外域名 2xx/3xx；两集群 ExternalSecret 全部 `Ready=True`；ArgoCD 全部 App Synced / Healthy；Prometheus 无 down target；
+  手动跑 `restic-backup`：vault 快照与 apps-pg 各库 dump 都成功、restic 快照已存（vault-ingress 与 apps-pg-ingress 两条入口白名单都走到了）。
+  Grafana → Loki / Tempo 没单独测：monitoring 不在任何策略里，且 Loki / Tempo 在仍是 audit 的 oracle。
+- 反向：⚠️ `jobs-sg` 的镜像没有 shell，`kubectl exec` 起不来；改从 litellm（同样被 `guard-private-egress` 选中、带 python）测：
+  去 `192.168.50.4:8006` 立即 `No route to host`（ICMP 拒绝生效），去 Studio OMLX 的 tailnet 例外照常连通。
+  这一次丢包在 Loki（`just helm netpol-verdicts`）里带着命中的策略名，并触发了一次 `CiliumPolicyDrops`（新序列由告警的 `unless … offset` 分支接住）。
+- 遗留：§7.3 记的「翻 enforce 后第一次计划内重启，核 kube-system 的 `reserved:init` 流量有没有拖慢 coredns 启动」还没机会验。
 
 ### 7.5 回滚
 

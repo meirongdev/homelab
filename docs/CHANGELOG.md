@@ -258,6 +258,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-19 | **两台 OMLX 0.8.6rc2 → 0.8.7，M2 mlx-serve → 26.12.6**：M2 向量 / TTS→ASR 闭环与 512² 出图实测正常；Studio 的 DFlash2 照常挂上，写代码单请求约 225 tok/s。macmon 要重新放行防火墙（需 sudo），暂不升。M2 出图预检按整机可用内存算，OMLX 装着模型时会 503 ([上游](reference/litellm-upstreams.md)) |
 | 2026-12-19 | **`just macbook brew-upgrade`：三台并行升级 Homebrew，无人值守不卡住**：要密码的 cask 当场失败、下载卡住自动重连、每台限时 1 小时；omlx / macmon / mlx-serve 与 omlx 的 python 临时 pin 住（升了会让防火墙放行失效），升完去 codex / agy 隔离标记 ([mac-fleet](reference/mac-fleet.md)) |
 | 2026-12-19 | **三台 codex 默认改走网关的 `dgx/main`、推理档位 `max`**（用户要求，此前默认 ChatGPT）：档位实测会原样发到上游（「档位是空操作」的旧结论作废）。另下发模型清单，消掉「Model metadata not found」；Qwen Code 不动 ([mac-fleet](reference/mac-fleet.md)) |
+| 2026-12-19 | **homelab 网络策略翻 enforce**（用户拍板）：10 条 CNP 从只记录改为拦截，翻前最近 10 天零 audit 判决。被拒出口 ICMP 立即失败；域名、ExternalSecret、App 同步、手动夜备（vault 快照与各库 dump）全过。oracle 仍 audit ([方案](plans/2026-11-10-cilium-network-policy.md)) |
 
 ### 审计与清理（历史）
 

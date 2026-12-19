@@ -16,7 +16,7 @@ plan 文件，不再归档。旧方案在 git 历史里：
 | 2026-12-04 | [平台凭据动态化：夜备 SSH / Vault token、ArgoCD 纳管 token 及其余长期凭据](2026-12-04-dynamic-platform-credentials.md) | 🚧 阶段 A–C 12-04 已切换（106 收口、快照 token、ArgoCD token），12-05 跨过期边界复验；D–G 待做；ROADMAP #26 |
 | 2026-12-02 | [Vault 人员 OIDC 接入与应用数据库动态凭据](2026-12-02-vault-oidc-and-dynamic-db-creds.md) | 🚧 阶段 0–1 ✅（audit 已开、人员 OIDC 已验收）；ESO 已改 SA 认证（12-09 后吊销 root）；两边动态凭据已上线，12-04 后收尾 NOLOGIN；ROADMAP #23 |
 | 2026-11-11 | [Tailscale ACL 收紧：服务器节点从 `*:*` 收到按需端口](2026-11-11-tailscale-acl-tightening.md) | 📐 设计（7 条 grant + policy tests；k8s-node 不能打 tag，按 IP 点名） |
-| 2026-11-10 | [Cilium 网络策略：双集群定向收口](2026-11-10-cilium-network-policy.md) | 🚧 两集群仍在 audit，已过最早翻 enforce 日（11-18 / 11-19），等拍板（ROADMAP #24） |
+| 2026-11-10 | [Cilium 网络策略：双集群定向收口](2026-11-10-cilium-network-policy.md) | 🚧 homelab 12-19 已翻 enforce 并验收；oracle 仍在 audit，最早 12-26 翻（ROADMAP #24） |
 | 2026-09-26 | [对标 Mafyuh/iac 的 GitOps 与 CI 增强评估](2026-09-26-gitops-ci-enhancements.md) | 📐 待拍板（manual-helm 只对账 App / system-upgrade-controller / PR 渲染 diff；ROADMAP #19） |
 | 2026-09-09 | [Proxmox 宿主层收尾（体检遗留六项）](2026-09-09-proxmox-host-cleanup.md) | 📐 待拍板（API token / TFA / sanoid+vzdump / pve-baseline / bpg provider / governor；ROADMAP #16） |
 | 2026-09-03 | [DGX 换模型提速：事故式切换 → 改一个值 + 跑两条命令](2026-09-03-dgx-model-swap-optimizations.md) | 📐 设计（未实施；[换栈 SOP §8](../runbooks/dgx-model-swap-homelab-followup.md) 的展开） |
