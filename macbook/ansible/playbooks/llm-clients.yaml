@@ -4,9 +4,11 @@
 #
 # 落地什么（逻辑全在 files/llm-clients/llm_clients.py，改模型清单改那里）：
 #   Qwen Code  ~/.qwen/settings.json：三个网关模型（默认 = 自动降级别名），key 走 envKey LITELLM_VK
-#   codex      默认仍是 ChatGPT 登录；自建模型用 `codex -p litellm|studio|dgx`，三个 profile 都经网关
-#              （dgx = dgx/main，推理档位 max）
-#   清理       退役的 profile（直连上游的 fndgx / m2 / local，指名 M2 的 mac）及其 catalog、cwd 已不存在的 MCP、
+#   codex      默认（不带 -p）经网关打 dgx/main、推理档位 max；`codex -p litellm|studio` 打 studio/main。
+#              另写模型清单 ~/.codex/homelab-models.json（消掉「Model metadata … not found」），系统提示取自
+#              files/llm-clients/codex-fallback-instructions.txt，先拷进 ~/.codex
+#   scope      -e llm_clients_scope=codex（`just llm-clients base codex`）只改 codex，Qwen Code 原样不动
+#   清理       退役的 profile（直连上游的 dgx / fndgx / m2 / local，指名 M2 的 mac）及其 catalog、cwd 已不存在的 MCP、
 #              配置文件里的占位 key 与明文 key 副本。备份在 ~/.codex/backup-llm-clients-<时间>/ 与
 #              ~/.qwen/backup-llm-clients-<时间>/
 #
@@ -24,10 +26,29 @@
     homebrew_prefix: /opt/homebrew
     path_env: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     probe_prompt: 只回复 OK 两个字母，不要调用任何工具
+    llm_clients_scope: all   # all | codex
   tasks:
+    - name: Check the scope
+      ansible.builtin.assert:
+        that: llm_clients_scope in ['all', 'codex']
+        fail_msg: "llm_clients_scope 只能是 all 或 codex，收到 {{ llm_clients_scope }}"
+
+    - name: Ensure ~/.codex exists
+      ansible.builtin.file:
+        path: ~/.codex
+        state: directory
+        mode: "0700"
+
+    # ansible.builtin.script 只拷脚本本身，codex 模型清单要的系统提示得先放到 ~/.codex
+    - name: Stage the codex fallback instructions for the model catalog
+      ansible.builtin.copy:
+        src: ../files/llm-clients/codex-fallback-instructions.txt
+        dest: ~/.codex/codex-fallback-instructions.txt
+        mode: "0644"
+
     - name: Apply the unified Qwen Code + codex config
       ansible.builtin.script:
-        cmd: ../files/llm-clients/llm_clients.py
+        cmd: ../files/llm-clients/llm_clients.py{{ ' --codex-only' if llm_clients_scope == 'codex' else '' }}
         executable: "{{ homebrew_prefix }}/bin/python3"   # 要 tomllib（≥3.11）；系统的 /usr/bin/python3 是 3.9
       register: applied
       changed_when: (applied.stdout_lines | last | from_json).changed
@@ -37,8 +58,10 @@
         msg: "{{ (applied.stdout_lines | last | from_json).actions }}"
       when: (applied.stdout_lines | last | from_json).changed
 
-    # 验收：两个客户端各经网关答一句。走的是默认的自动降级别名，所以 DGX 宕机时也该过（由 Studio / M2 作答）。
+    # 验收：两个客户端各经网关答一句。qwen 走默认的自动降级别名，DGX 宕机时也该过（由 Studio 作答）；
+    # codex 默认是 dgx/main，不降级，DGX 宕机时这一步会失败，等 DGX 回来重跑即可。
     - name: Qwen Code answers through the gateway
+      when: llm_clients_scope == 'all'
       ansible.builtin.shell: |
         set -eo pipefail
         . "$HOME/.secrets.sh"
@@ -53,12 +76,12 @@
       failed_when: "'OK' not in qwen_probe.stdout"
       timeout: 300
 
-    - name: codex answers through the gateway (-p litellm)
+    - name: codex answers through the gateway (default = dgx/main)
       ansible.builtin.shell: |
         set -eo pipefail
         . "$HOME/.secrets.sh"
         cd "$(mktemp -d)"
-        codex exec -p litellm --skip-git-repo-check '{{ probe_prompt }}' 2>/dev/null | tail -n 1
+        codex exec --skip-git-repo-check '{{ probe_prompt }}' 2>/dev/null | tail -n 1
       args:
         executable: /bin/bash
       environment:

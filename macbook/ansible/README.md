@@ -22,7 +22,7 @@ just ping                           # 连通性检查
 just packages [host]                # brew 软件：base / ops / workstation / family（幂等）
 just mise [host]                    # 语言运行时（mise，三台）
 just ai-clis [host]                 # AI CLI（agy / claude / codex / qwen）
-just llm-clients [host]             # Qwen Code + codex 统一接入 LiteLLM 网关
+just llm-clients [host] [scope]     # Qwen Code + codex 统一接入 LiteLLM 网关（scope=codex 只改 codex）
 just magpie [host]                  # Magpie + homelab 网关 provider（key 取自 Vault）
 just omlx [host]                    # OMLX 本体 + settings.json 关键四键（key 取自 Vault）
 just mlx-serve [host]               # M2 文生图/音乐 mlx-serve（key 取自 Vault）

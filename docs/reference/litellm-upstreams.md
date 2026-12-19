@@ -205,7 +205,7 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
 - ✅ codex 把 profile 的 `model_reasoning_effort` 原样发成 `reasoning: {"effort": …, "summary": "auto"}`，对网关上不认识的
   模型也发（2026-12-19 三台实测：M5 0.174 经本地代理看到请求正文，Studio / M2 0.172 发非法档位被 DGX 400 打回）。
   11-26 时 codex 还不发：45 天 spend log 里 11 次 Responses 请求无一带档位。所以 `llm_clients.py` 里每个 profile 的档位
-  真会到上游：`-p dgx` 发 `max`（用户定），`-p litellm|studio` 发 `high`。
+  真会到上游：codex 默认（`dgx/main`）发 `max`（用户定），`-p litellm|studio` 发 `high`。
 
 ## 上游是思维链模型：小 `max_tokens` 会把思维链漏进 `content`
 

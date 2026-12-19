@@ -34,14 +34,15 @@ ai-clis target="all":
 # 三台 Mac 的 Qwen Code + codex 统一走 LiteLLM 网关；清掉直连上游的旧配置（先备份），最后两个客户端各经网关答一句验收。
 # 家人的 Air（family 组）要显式传主机名：它用自己的 key，从 Vault secret/homelab/llm-clients（字段名 = 主机名）
 # 现取，整份 JSON 经环境变量 LLM_CLIENTS_KEYS 传给 playbook，不上命令行、不落盘。base 那三台用不到它。
+# scope=codex 只改 codex、Qwen Code 原样不动（`just llm-clients base codex`）。
 # 统一 Qwen Code / codex 的模型配置（无需 sudo，幂等）
-llm-clients target="base":
+llm-clients target="base" scope="all":
     #!/usr/bin/env bash
     set -euo pipefail
     export VAULT_ADDR="${VAULT_ADDR:-https://vault.meirong.dev}"
     LLM_CLIENTS_KEYS="$(vault kv get -format=json secret/homelab/llm-clients 2>/dev/null | jq -c '.data.data // empty' || true)"
     export LLM_CLIENTS_KEYS
-    ansible-playbook playbooks/llm-clients.yaml --limit '{{target}}'
+    ansible-playbook playbooks/llm-clients.yaml --limit '{{target}}' -e llm_clients_scope='{{scope}}'
 
 # 每台的 LiteLLM 虚拟 key 从 Vault 现取（secret/homelab/magpie，字段名 = inventory 主机名），
 # 整份 JSON 经环境变量 MAGPIE_LITELLM_KEYS 传给 playbook：不上命令行、不落盘、不进 git。
