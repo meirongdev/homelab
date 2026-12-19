@@ -7,6 +7,7 @@ import logging
 import os
 import queue
 import secrets
+import shutil
 import signal
 import sys
 import threading
@@ -418,6 +419,10 @@ class MusicBot:
             self.subsonic.configured,
             self.llm.configured,
         )
+        if shutil.which("deno") is None:
+            # Without a JS runtime yt-dlp silently falls back to the one client that needs none, and
+            # downloads start failing with intermittent HTTP 403s.
+            LOGGER.warning("deno not found on PATH: yt-dlp cannot solve YouTube JS challenges, expect HTTP 403s")
 
         while not self._stop_event.is_set():
             try:
@@ -825,6 +830,8 @@ class MusicBot:
         try:
             item = self.media.download_track(url, video_id_hint=video_id_hint)
         except Exception as exc:
+            # Log before replying: the chat reply is otherwise the only record of why a download failed.
+            LOGGER.warning("Track download failed video=%s: %s: %s", video_id_hint or "-", type(exc).__name__, str(exc)[:300])
             self._reply_or_edit(chat_id, status_id, f"❌ 下载/整理失败：<code>{html.escape(str(exc)[:300])}</code>")
             return
 
@@ -853,6 +860,7 @@ class MusicBot:
                 album_title_hint=title_hint,
             )
         except Exception as exc:
+            LOGGER.warning("Album download failed title=%r: %s: %s", title_hint, type(exc).__name__, str(exc)[:300])
             self._reply_or_edit(chat_id, status_id, f"❌ 专辑下载失败：<code>{html.escape(str(exc)[:300])}</code>")
             return
 

@@ -2,4 +2,4 @@ beets>=2.15.0,<3
 mediafile>=0.17.0
 mutagen>=1.47.0
 requests>=2.32.0
-yt-dlp[default,curl-cffi]>=2026.11.0
+yt-dlp[default,curl-cffi,deno]>=2026.12.12

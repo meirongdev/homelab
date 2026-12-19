@@ -31,9 +31,33 @@ _NOISE_PATTERNS = (
 )
 _UNSAFE_PATH_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
+# yt-dlp download attempts per track. A googlevideo 403 ("unable to download video data") is usually a
+# stale or rejected media URL; re-running yt-dlp re-extracts a fresh URL, so one retry clears most of them.
+# The URL is bound to the extracting IP: retry from the same egress, never hand it to another host.
+_DOWNLOAD_ATTEMPTS = 2
+_ERROR_SUMMARY_LIMIT = 300
+
 
 class MediaError(RuntimeError):
     """Raised when search, download, audio verification, or atomic write fails."""
+
+
+def ytdlp_error_summary(output: str, *, limit: int = _ERROR_SUMMARY_LIMIT) -> str:
+    """Return yt-dlp's ERROR lines (else the output tail) for logs and chat replies.
+
+    The head of stderr is often progress or warning noise; the actionable line is the trailing ERROR.
+    """
+    text = (output or "").strip()
+    if not text:
+        return "yt-dlp failed"
+    errors = [line.strip() for line in text.splitlines() if line.strip().startswith("ERROR:")]
+    summary = " | ".join(errors) if errors else text[-limit:]
+    return summary[:limit]
+
+
+def is_retryable_download_error(output: str) -> bool:
+    """True for googlevideo HTTP 403s, which a fresh yt-dlp extraction usually clears."""
+    return "HTTP Error 403" in (output or "")
 
 
 @dataclass(frozen=True)
@@ -378,6 +402,35 @@ class MediaPipeline:
             args.extend(["--cookies", str(self.cookies_file)])
         return args
 
+    def _run_download(self, cmd: list[str], *, env: dict[str, str], dl_dir: Path, partial_glob: str, video_ref: str) -> None:
+        """Run one yt-dlp download, re-running once on HTTP 403; raise MediaError with the ERROR summary.
+
+        Partial files matching partial_glob are removed before the retry: the fresh extraction may pick
+        a different format, and resuming its .part from another format would corrupt the audio.
+        """
+        for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300, check=False)
+            if proc.returncode == 0:
+                if attempt > 1:
+                    LOGGER.info("yt-dlp download succeeded on retry video=%s attempt=%d/%d", video_ref, attempt, _DOWNLOAD_ATTEMPTS)
+                return
+            output = proc.stderr or proc.stdout or ""
+            summary = ytdlp_error_summary(output)
+            retry = attempt < _DOWNLOAD_ATTEMPTS and is_retryable_download_error(output)
+            LOGGER.warning(
+                "yt-dlp download failed video=%s attempt=%d/%d%s: %s",
+                video_ref,
+                attempt,
+                _DOWNLOAD_ATTEMPTS,
+                " (retrying)" if retry else "",
+                summary,
+            )
+            if not retry:
+                raise MediaError(summary)
+            for partial in dl_dir.glob(partial_glob):
+                if partial.is_file():
+                    partial.unlink(missing_ok=True)
+
     def _run_json_cmd(self, cmd: list[str], *, env: dict[str, str], timeout: float = 60.0) -> dict[str, Any]:
         proc = subprocess.run(
             cmd,
@@ -612,9 +665,8 @@ class MediaPipeline:
                 "%(id)s.%(ext)s",
                 url,
             ]
-            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300, check=False)
-            if proc.returncode != 0:
-                raise MediaError((proc.stderr or proc.stdout or "yt-dlp failed")[:300])
+            # dl_dir is private to this job, so every file in it belongs to this track.
+            self._run_download(cmd, env=env, dl_dir=dl_dir, partial_glob="*", video_ref=video_id_hint or "-")
 
             audio_files = [p for p in dl_dir.iterdir() if p.is_file() and p.suffix.lower() in _AUDIO_EXTS]
             if not audio_files:
@@ -734,9 +786,16 @@ class MediaPipeline:
                     out_tpl,
                     cand.url,
                 ]
-                proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300, check=False)
-                if proc.returncode != 0:
-                    LOGGER.warning("Track %s skipped during album download: %s", cand.video_id, proc.stderr[:180])
+                try:
+                    self._run_download(
+                        cmd,
+                        env=env,
+                        dl_dir=dl_dir,
+                        partial_glob=f"{track_idx:02d}_{cand.video_id}.*",
+                        video_ref=cand.video_id,
+                    )
+                except MediaError as exc:
+                    LOGGER.warning("Track %s skipped during album download: %s", cand.video_id, exc)
                     continue
                 audio_path = next((p for p in dl_dir.glob(f"{track_idx:02d}_{cand.video_id}.*") if p.suffix.lower() in _AUDIO_EXTS), None)
                 if not audio_path:

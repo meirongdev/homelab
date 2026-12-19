@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import subprocess
+
 import requests
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -28,11 +30,15 @@ from music_bot.media import (  # noqa: E402
     Candidate,
     ImportedTrack,
     LibraryIndex,
+    MediaError,
+    MediaPipeline,
     atomic_copy_to_library,
     build_beets_config,
     clean_youtube_metadata,
     detect_youtube_url,
+    is_retryable_download_error,
     parse_yt_search_payload,
+    ytdlp_error_summary,
 )
 from music_bot.subsonic import SubsonicClient  # noqa: E402
 
@@ -191,6 +197,86 @@ class MediaHelpersTests(unittest.TestCase):
         self.assertIsInstance(cfg["fetchart"]["sources"], list)
         self.assertEqual(cfg["import"]["quiet_fallback"], "asis")
         self.assertEqual(cfg["library"], "/data/beets-library.db")
+
+
+_HTTP_403_STDERR = (
+    "[download]   0.2% of 4.35MiB at 2.54MiB/s ETA 00:01\n"
+    "ERROR: unable to download video data: HTTP Error 403: Forbidden\n"
+)
+
+
+def _completed(returncode: int, stderr: str = "") -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(args=["yt-dlp"], returncode=returncode, stdout="", stderr=stderr)
+
+
+class DownloadRetryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory()
+        root = Path(self._td.name)
+        self.dl_dir = root / "dl"
+        self.dl_dir.mkdir()
+        self.pipeline = MediaPipeline(music_dir=root / "music", data_dir=root / "data", work_dir=root / "work")
+
+    def tearDown(self) -> None:
+        self._td.cleanup()
+
+    def _download(self) -> None:
+        self.pipeline._run_download(
+            ["yt-dlp", "url"], env={}, dl_dir=self.dl_dir, partial_glob="01_vid.*", video_ref="vid"
+        )
+
+    def test_error_summary_prefers_error_lines_over_stderr_head(self) -> None:
+        self.assertEqual(
+            ytdlp_error_summary(_HTTP_403_STDERR),
+            "ERROR: unable to download video data: HTTP Error 403: Forbidden",
+        )
+        self.assertEqual(ytdlp_error_summary("x" * 400 + "tail"), ("x" * 400 + "tail")[-300:])
+        self.assertEqual(ytdlp_error_summary(""), "yt-dlp failed")
+        self.assertTrue(is_retryable_download_error(_HTTP_403_STDERR))
+        self.assertFalse(is_retryable_download_error("ERROR: [youtube] vid: Video unavailable"))
+
+    def test_403_is_retried_once_after_removing_partial_files(self) -> None:
+        part = self.dl_dir / "01_vid.m4a.part"
+        other = self.dl_dir / "02_other.m4a"
+        other.write_bytes(b"keep")
+        part_existed_at_call: list[bool] = []
+
+        def fake_run(*_args, **_kwargs):
+            part_existed_at_call.append(part.exists())
+            if len(part_existed_at_call) == 1:
+                part.write_bytes(b"partial")  # first attempt dies mid-download, leaving a .part
+                return _completed(1, _HTTP_403_STDERR)
+            return _completed(0)
+
+        with patch("music_bot.media.subprocess.run", side_effect=fake_run) as run, self.assertLogs(
+            "music_bot.media", level="INFO"
+        ) as logs:
+            self._download()
+
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(part_existed_at_call, [False, False])  # partial removed before the retry ran
+        self.assertTrue(other.exists())  # other tracks' files in the shared album dir survive
+        self.assertTrue(any("attempt=1/2 (retrying)" in line for line in logs.output))
+        self.assertTrue(any("succeeded on retry" in line for line in logs.output))
+
+    def test_non_403_failure_is_not_retried(self) -> None:
+        with patch(
+            "music_bot.media.subprocess.run", return_value=_completed(1, "ERROR: [youtube] vid: Video unavailable\n")
+        ) as run, self.assertLogs("music_bot.media", level="WARNING"):
+            with self.assertRaises(MediaError) as ctx:
+                self._download()
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(str(ctx.exception), "ERROR: [youtube] vid: Video unavailable")
+
+    def test_403_twice_raises_with_error_summary(self) -> None:
+        with patch("music_bot.media.subprocess.run", return_value=_completed(1, _HTTP_403_STDERR)) as run, self.assertLogs(
+            "music_bot.media", level="WARNING"
+        ) as logs:
+            with self.assertRaises(MediaError) as ctx:
+                self._download()
+        self.assertEqual(run.call_count, 2)
+        self.assertIn("HTTP Error 403", str(ctx.exception))
+        self.assertTrue(any("attempt=2/2:" in line for line in logs.output))
 
 
 class BotSecurityTests(unittest.TestCase):

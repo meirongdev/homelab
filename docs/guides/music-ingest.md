@@ -42,6 +42,7 @@ Serving 与离线端
   - 直接贴 YouTube / YouTube Music 链接下载（含 `list=` 时可选单曲或整张歌单，单次歌单上限 25 首）；
   - 搜索走并发 worker 池（`SEARCH_WORKERS`，默认 2），不与下载队列互相阻塞：先回一条进度回执，完成后推送结果（新请求发新消息，回调切换原地编辑）并清理回执；
   - 交互命令：`/search <词>`（含 Topic 纯音频切换）、`/album <词>`、`/lib <词>`（查 Navidrome `search3`）、`/scan`、`/status`。
+- **下载报 `HTTP Error 403: Forbidden`**：yt-dlp 解析出的音频流地址绑定发起解析的出口 IP；没有 JS 运行时的话只剩一个免 JS 的 YouTube 客户端可用，地址容易被拒。镜像经 yt-dlp 官方的 `deno` extra 带上 Deno（Debian 的 Node 20 低于 yt-dlp 要求的 22，装了也被判 unsupported，启动日志缺 Deno 会告警）；遇 403 整条命令自动重跑一次（重新解析拿新地址，先删半截 `.part`）。仍失败时查 Loki `{k8s_deployment_name="music-bot"} |= "download failed"`。☠️ 不要把解析和下载拆到不同出口（oracle / 家里），换 IP 取同一个地址必然 403。
 - **首次启用步骤（3 步）**：
   1. 向 `@BotFather` 创建 bot，并在 Vault 写入凭据（`litellm_api_key` 可先留空，Bot 会自动降级纯规则搜索）：
      ```bash
