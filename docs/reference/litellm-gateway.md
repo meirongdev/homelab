@@ -1,6 +1,6 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
@@ -31,9 +31,9 @@
 
 | 别名 | 上游 | 降级 |
 |---|---|---|
-| `qwen3.8-flash-next-tp2` | **外发 key 的首选**（2026-12-05 起是 DGX 首选的唯一名字）。两级：DGX（实际跑 Qwen3.8-Flash-Next，见 [litellm-upstreams.md](litellm-upstreams.md)）→ Studio（Qwen4-35B-A3B），由网关按健康状况决定谁作答，DGX 宕机、恢复都不用改配置。名字与 DGX 的 served name 相同，DGX 再换模型时会名不副实。homelab 内部的 key 请求它会被改道到 `homelab/studio-first` | 自动，见「自动降级」|
+| `qwen3.8-flash-next-tp2` | **外发 key 的首选**（2026-12-05 起是 DGX 首选的唯一名字）。两级：DGX（2026-12-19 起实际跑 DeepSeek-V4.1-Flash-1214，见 [litellm-upstreams.md](litellm-upstreams.md)）→ Studio（Qwen4-35B-A3B），由网关按健康状况决定谁作答，DGX 宕机、恢复都不用改配置。名字是上一个 DGX 栈（Qwen，11-17 → 12-19）的 served name，现已名不副实；12-19 换栈时没改名，DGX 换模型只改 deployment、白名单与客户端都不动。homelab 内部的 key 请求它会被改道到 `homelab/studio-first` | 自动，见「自动降级」|
 | `homelab/studio-first` | homelab 内部的首选（2026-11-15 建；12-05 前叫 `homelab/qwen3.8-27b`）。两级，顺序与上一行相反：Studio（Qwen4-35B-A3B）→ DGX。**只进带 key 级 `aliases` 的内部 key 的白名单**（1.108 起白名单按改道后的组名查，不进就 403），外发 key 不进，指名调它是 403 | 自动，见「按 key 分首选」|
-| `dgx/main` | DGX（2026-12-05 起，名字不带模型，DGX 换模型只改 deployment）| 刻意不降级：给「就要打 DGX」的消费方，静默换成别的模型反而有害（DGX 不通时如实报连接错误）|
+| `dgx/main` | DGX（2026-12-05 起，名字不带模型，DGX 换模型只改 deployment；12-19 起是 DeepSeek-V4.1-Flash-1214）| 刻意不降级：给「就要打 DGX」的消费方，静默换成别的模型反而有害（DGX 不通时如实报连接错误）|
 | `studio/main` | Mac Studio 的 OMLX，当前是 Qwen4-35B-A3B（见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）。名字不带模型（2026-12-05 起）：Studio 换模型只改 deployment，白名单、aliases、客户端都不动 | 外发 key：无（同一份权重是裸别名的第 2 级）。内部 key：被改道到 `homelab/studio-first`，多了 DGX 兜底 |
 | OMLX 模型 ID 原文 ×4：`mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（embedding）、`mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（TTS 备选）、`mlx-community__Ming-3.0-tts-0.5B-8bit`（TTS 默认，2026-12-08 接入）、`mlx-community__Qwen3-ASR-1.7B-8bit`（ASR）| M2 的 OMLX | 给 open-notebook：它的模型按名字绑在凭据上、改名要删了重建，所以网关按原名建别名（2026-11-11）。M2 上 2026-12-07 起只有这几个，没有对话模型 |
 | `m2/qwen-image-2.1-turbo` | 文生图（`/v1/images/generations`，2026-12-09 起，网关唯一的出图别名）：M2 上的 mlx-serve，自托管上游里唯一要真 key 的；能画中文字（不是逐字准确）。☠️ 1024² 约 120s，经 Cloudflare 必 524，走 tailnet NodePort；它驻留的 900s 里出片必失败。只进三台 Mac 共用的 `LITELLM_VK` 的白名单。用法、鉴权与没接的模型见 [litellm-upstreams.md](litellm-upstreams.md)「M2 文生图」 | 无（只有一个上游）|

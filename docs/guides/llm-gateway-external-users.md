@@ -1,6 +1,6 @@
 # LLM API 使用说明（给拿到 key 的外部使用者）
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-19
 >
 > 这份文档是公开的，**不含任何密钥**。你的 API key 会单独私下发给你。
 > 文档中的所有示例、配置与错误码均在公网端点经过实测验证。
@@ -65,15 +65,18 @@ curl -s https://llm.meirong.dev/v1/models \
 
 网关当前提供两套自托管主力模型，特性与硬件算力不同，应根据使用场景合理指定：
 
+> ℹ️ **2026-12-19：DGX 换成了 DeepSeek-V4.1-Flash-1214，模型名不变**，继续填 **`qwen3.8-flash-next-tp2`**，客户端不用改。
+> 这个名字是历史原因留下的（上一个 DGX 模型），现在背后是 DeepSeek；以后 DGX 换模型它也不再改名。
+>
 > ⚠️ **2026-12-05：`DeepSeek-V4.1-Flash-1017` 已停用**（带 `custom_dgx/` 前缀的那个同理），调用会报错。请改用
-> **`qwen3.8-flash-next-tp2`**：DGX 首选、自动降级，DGX 上实际跑的就是 Qwen3.8-Flash-Next。
+> **`qwen3.8-flash-next-tp2`**：DGX 首选、自动降级。
 >
 > ⚠️ **2026-12-05 改名**：Mac Studio 的模型名从 `studio/qwen3.8-27b` 改为 **`studio/main`**，以后 Studio 换模型这个名字不再变。旧名 2026-12-16 起已删除，再用会报模型不可用，请改用新名。想知道某次请求实际是哪个模型，看响应头 `x-litellm-model-name`；想知道一个名字背后是什么模型，用自己的 key 调 `GET /v1/model/info`，看 `litellm_params.model`。
 
 | 模型名（调用时填写的 ID） | 物理承载硬件 | 吞吐速度 (tok/s) | 上下文窗口 | 适用场景与推荐 |
 |---|---|---|---|---|
-| **`qwen3.8-flash-next-tp2`**（默认推荐）| DGX 双机 TP=2；DGX 不可用时自动降到 Mac Studio、再到 M2 | **~60–66**（单流） | 262k | **日常写代码、Agent 多轮工具调用、日常快速问答**。首字约 0.4–0.7 秒，推荐作为首选模型。 |
-| **`studio/main`** | Mac Studio M5 Max (128G 统一内存)；当前是 Qwen4-35B-A3B | **~80**（短提示） | 262k | **复杂架构设计、深度逻辑推理、长文本深度归纳、图片/视觉多模态输入**。参数规模更大，逻辑更强。 |
+| **`qwen3.8-flash-next-tp2`**（默认推荐）| DGX 双机 TP=2，当前是 DeepSeek-V4.1-Flash-1214；DGX 不可用时自动降到 Mac Studio | **~58**（单流） | 1M（降到 Mac Studio 时 262k） | **日常写代码、Agent 多轮工具调用、日常快速问答、图片输入**。推荐作为首选模型。 |
+| **`studio/main`** | Mac Studio M5 Max (128G 统一内存)；当前是 Qwen4-35B-A3B | **~80**（短提示） | 262k | **复杂架构设计、长文本深度归纳、图片/视觉多模态输入**。只有 Mac Studio 一台，不自动降级。 |
 
 ---
 
@@ -157,12 +160,12 @@ qwen --openai-base-url "https://llm.meirong.dev/v1" \
     "openai": [
       {
         "id": "qwen3.8-flash-next-tp2",
-        "name": "Qwen 3.8 Flash Next (DGX TP2)",
+        "name": "DGX 主力（自动降级到 Mac Studio）",
         "baseUrl": "https://llm.meirong.dev/v1"
       },
       {
         "id": "studio/main",
-        "name": "Qwen 3.8 27B (Mac Studio)",
+        "name": "Mac Studio",
         "baseUrl": "https://llm.meirong.dev/v1"
       }
     ]
@@ -352,7 +355,7 @@ print(resp.choices[0].message.content)
 ### 4.5 生成速度基准参考
 
 在开启流式输出的前提下，自托管节点实测基准速度如下：
-- **`qwen3.8-flash-next-tp2`**：单流约 60–66 tok/s，首字延迟（TTFT）约 0.4–0.7 秒（2026-12-05 关思考实测，DGX 作答）。
+- **`qwen3.8-flash-next-tp2`**：单流约 58 tok/s（2026-12-19 换成 DeepSeek-V4.1-Flash-1214 后关思考实测，DGX 作答，不含网络开销）。
 - **`studio/main`**：短提示约 80 tok/s；长提示词预处理约 3300 tok/s（4.7 万 token 约 14 秒，2026-12-05 实测）。
 
 ---

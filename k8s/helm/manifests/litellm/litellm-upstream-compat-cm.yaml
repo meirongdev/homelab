@@ -35,7 +35,8 @@ data:
     DGX 所在的组都配了降级，所以这两种 400 **不会报错**：请求被悄悄转给下一级，调用方只觉得慢，
     只有响应头 `x-litellm-model-api-base` 换了上游。2026-11-13 查外发 key 时发现 3 把 key 的主力请求
     全落在 M2 上，DGX 空着。（11-15 ~ 11-17 的 DeepSeek / TensorFold 栈两种都接受，那三天声明撤掉过；
-    11-17 换回 Qwen 后 11-18 加回。）
+    11-17 换回 Qwen 后 11-18 加回；2026-12-19 换成 DeepSeek-V4.1-Flash-1214 后两种又都接受，再次撤掉，
+    本层对 DGX 暂时是空操作，留着给下一个会拒这两种请求的栈。）
 
     ## 改写规则（声明在 config.yaml 的 model_info，换栈时跟模型条目一起改）
 
@@ -45,7 +46,7 @@ data:
           Anthropic 格式（/v1/messages）并进顶层 `system`；Responses 格式（/v1/responses）把 `input` 里
           role=system 的项并进 `instructions`。`developer` 不动：DGX 收（2026-11-26 直连实测，开头、中间都 200）。
 
-      upstream_reasoning_efforts: [none, low, medium, xhigh]      ← 现值，11-18 对 Qwen v5.4 实测
+      upstream_reasoning_efforts: [none, low, medium, xhigh]      ← Qwen v5.4（11-18 → 12-19）用过的值；12-19 起不声明
           请求的档位不在集合里时，换成集合中**不低于**它的最小档；没有更高的就取最高档。
           high→xhigh、minimal→low；集合里没有 none 的栈上 none→low。不认识的值不猜，原样交给上游报错。
           覆盖 chat 的 `reasoning_effort` 和 responses 的 `reasoning.effort`。chat 里

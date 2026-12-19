@@ -1,12 +1,12 @@
 # LiteLLM 网关的上游与兼容层
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-19
 > Status: 生效事实
 > Scope: 网关背后各上游的生效事实（DGX 主力栈、Mac Studio、思维链模型的共性陷阱、OpenRouter 免费档），
 > 以及两个兼容 hook（坑 D `codex_compat`、坑 E `upstream_compat`）。2026-11-25 从
 > [litellm-gateway.md](litellm-gateway.md) 拆出；网关本身的配置生效路径、key 白名单（坑 A–C）、路由与消费方仍在那篇。
 
-## DGX 主力栈：Qwen3.8-Flash-Next（vLLM 双机 TP=2，2026-11-17 起）
+## DGX 主力栈：DeepSeek-V4.1-Flash-1214（TensorFold Zig 双机 TP=2，2026-12-19 起）
 
 上游 `~/projects/meirongdev/nv-dgx-spark` 单方面换栈，本仓库只跟着改引用；本节是本仓库关于该上游的唯一真相源
 （换栈理由与压测在上游仓库）。☠️ 再换模型或回滚，照
@@ -15,31 +15,38 @@
 [plans/2026-09-03-dgx-model-swap-optimizations.md](../plans/2026-09-03-dgx-model-swap-optimizations.md) 📐 未实施，门禁还不存在。
 
 **对客户端的名字**（2026-12-05 起）：`dgx/main` 只打 DGX、不降级（名字不带模型，DGX 换模型只改 deployment）；
-`qwen3.8-flash-next-tp2` 是 DGX → Studio 两级（12-07 前还有第 3 级 M2）。2026-11-15 上游换成 DeepSeek-V4.1-Flash-1017（TensorFold）时网关跟着
+`qwen3.8-flash-next-tp2` 是 DGX → Studio 两级（12-07 前还有第 3 级 M2）。2026-12-19 换栈时两个名字都没动（用户：已经有 `dgx/main`
+就不改名），只改了三条 DGX deployment 的 `model:`；`qwen3.8-flash-next-tp2` 从此名不副实，它是 11-17 → 12-19 那个 Qwen 栈的
+served name。2026-11-15 上游换成 DeepSeek-V4.1-Flash-1017（TensorFold）时网关跟着
 建了 `DeepSeek-V4.1-Flash-1017` 与 `custom_dgx/DeepSeek-V4.1-Flash-1017`；11-17 13:43 上游换回 Qwen3.8-Flash-Next 后这两个
 名字名不副实了半个月，12-05 用户决定直接删掉、不留兼容，消费方改用 `dgx/main` / `studio/main`。
-判断 DGX 现在跑什么只看 `/v1/models`：2026-11-25 本机那份上游 checkout 的 `stacks/PRIMARY` 仍写 `dsv41`，与现网不符。
+判断 DGX 现在跑什么只看 `/v1/models`：上游 checkout 的 `stacks/PRIMARY` 与现网对不上过（2026-11-25 仍写 `dsv41`）；
+12-19 两者一致（`dsv411214`）。
 
 | | |
 |---|---|
-| 模型 / 引擎 | Qwen3.8-Flash-Next（hibrid48 权重，myllmbox cluster kit v5.4），vLLM，双机 TP=2 |
-| served name | `qwen3.8-flash-next-tp2`。vLLM 对别的名字一律 404 |
-| 端点 | `100.97.87.120:8000/v1`（head 在 S1）|
-| `max_model_len` | 409600（2026-11-25 `/v1/models` 实测）|
-| `reasoning_effort` | 只收 `none` / `low` / `medium` / `xhigh`（11-18 实测），`none` 真能关思考。400 的报错原文只列 xhigh / medium / low，别据此删掉 none（11-26 复测 chat 与 Responses 都是 0 推理 token）。集合外的档位由网关的 `upstream_compat` 改写（坑 E）|
-| 中间的 system 消息 | 400（11-18 实测），由 `upstream_compat` 并进开头（坑 E）|
-| 关思考 | `chat_template_kwargs {"enable_thinking": false}`（Qwen 栈 2026-10-04 实测；v5.4 只测过 `reasoning_effort: none`）。☠️ 旧键 `{"thinking": false}` 在 Qwen 栈上是静默空操作 |
-| 并发 | 本栈的 `max-num-seqs` 未核（上一个 vLLM 栈是 64）。jobs-sg 的 `LLM_CONCURRENCY` 11-15 为 TensorFold 的 `max_batch_size: 4` 从 8 降到 4，换回 vLLM 后没调回（[ROADMAP](../ROADMAP.md) 第 9 条）|
-| 指标与告警 | `vllm:*`。DGX 三条告警（Stuck / Restarted / RequestsQueued）是 `tensorfold:*` 与 `vllm:*` 两族的并集，哪族在就用哪族；`dgx-vllm-dashboard` 仍按 `tensorfold:*` 画，vLLM 期间面板为空 |
+| 模型 / 引擎 | DeepSeek-V4.1-Flash-1214（EXL3 2.92bpw 权重，MiaAI-Lab v1.4.5 配方），TensorFold Zig（`tensorfold:server_info` 报 1.4.2），双机 TP=2，DSpark 草稿做投机解码 |
+| served name | `DeepSeek-V4.1-Flash-1214`（上游栈 id `dsv411214`）。☠️ TensorFold 什么 model 名都收（`whatever` 也 200），「请求成功」证明不了别名指对了，判据只有 `/v1/models` |
+| 端点 | `100.97.87.120:8000/v1`（head 在 S1，与上一个栈同端点）|
+| `max_model_len` | 1048576（2026-12-19 `/v1/models` 实测）|
+| `reasoning_effort` | 七档全收：`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`（12-19 逐档实测 200，`bogus` 的 400 原文也列这七档）。`none` 真能关思考（推理 0 字）。所以三条 DGX deployment 不再声明 `upstream_reasoning_efforts`（坑 E）|
+| 中间的 system 消息 | 收（12-19 实测：chat 与 `/v1/responses` 都 200），不再声明 `upstream_system_first` |
+| 关思考 | `chat_template_kwargs {"enable_thinking": false}`、`{"thinking": false}`、`reasoning_effort: none` 三种都生效（12-19 实测：推理 0 字、2 个 completion token）。默认开思考，思维链在 `reasoning_content`；`usage.completion_tokens_details.reasoning_tokens` 有值 |
+| 看图 / 工具调用 | 都行（12-19 直连实测：左蓝右黄的 PNG 答对；带 `tools` 回 `finish_reason=tool_calls`）|
+| 速度 | 单流 decode 约 58 tok/s（800 token 三次 13.7–14.0s，草稿接受率约 0.6），短提示首字约 0.15s（直连，不含网关）|
+| 并发 | `tensorfold:lanes` = 4，第 5 路起在引擎里排队。jobs-sg 的 `LLM_CONCURRENCY` 是 4，正好占满（[ROADMAP](../ROADMAP.md) 第 9 条那个「换回 vLLM 后要不要调回 8」的问题随之消失）|
+| 冷启动 | 上游 `STACK_LOAD_TIME`：首次 567.8s（含写 prepared 缓存），之后预计 1–2 分钟 |
+| 指标与告警 | `tensorfold:*`（与 11-15 那版同前缀）。⚠️ Zig 版**不导出** `tensorfold:pair_stalled` / `pair_broken` / `pair_busy_ms` / `pair_stall_ms` / `pair_failed` / `service_refused`（12-19 抓 `/metrics` 实测），`DgxSparkInferenceStuck` 的 rank 对分支和面板上对应几格因此恒空；其余告警用到的指标都在 |
 | 起停 / 换栈 / 回滚 | 只用上游的 `make restart` / `make switch TO=<stack-id>`（`make stack-check` 列出可选）。集群内消费方（jobs-sg、open-notebook、oracle calibre）都经网关：别名名字不变时只改网关的上游；别名改名时消费方与 [litellm-gateway.md](litellm-gateway.md) **坑 A 的 key 白名单**一起改 |
 
-DeepSeek-V4.1 / TensorFold 那三天（11-15 ~ 11-17）的实测表（模型名写错照常 200、`max_batch_size: 4`、七档全收等）
-对现网不适用，只留在 git 历史：`git show 0fc3f02:docs/reference/litellm-gateway.md`。换回那个栈时照 runbook 重测，别照抄。
+上一个栈 Qwen3.8-Flash-Next（vLLM，11-17 → 12-19；档位只收四档、中间的 system 400、`max_model_len` 409600）与更早的
+DeepSeek-V4.1-Flash-1017 / TensorFold 那三天（11-15 ~ 11-17）的实测表对现网不适用，只留在 git 历史
+（`git log -p -- docs/reference/litellm-upstreams.md`、`git show 0fc3f02:docs/reference/litellm-gateway.md`）。换回哪个栈都照 runbook 重测，别照抄。
 
 - ✅ 经网关能传推理档位：chat 的 `reasoning_effort` 一直可以；`/v1/responses` 的 `reasoning.effort` 与 `/v1/messages` 的
   `thinking` 要靠 `model_info` 的 `supports_reasoning`（2026-11-26 起，见「推理档位经网关」）。想看 DGX 对档位的 400 原文（换栈后核档位集合就靠它），
   对 `dgx/main` 传一个**不认识的值**，比如 `"bogus"`：声明了档位集合的栈上，`high` 这类已知档位会先被
-  `upstream_compat` 改写（坑 E）。
+  `upstream_compat` 改写（坑 E；12-19 起 DGX 没有声明，传什么就原样到 DGX）。
 - ☠️ **裸别名上，参数错误会被降级悄悄吞掉**：DGX 回 400 → 第 2 级 Studio 接受这个参数 → 200，只有响应头
   `x-litellm-model-api-base` 看得出换了上游。Studio 的 OMLX 从不因档位报错（连 `bogus` 都 200，见「Mac Studio 上游」），
   所以**任何**档位错误都会被吞。
@@ -164,7 +171,7 @@ curl -s "http://100.94.186.7:31400/v1/videos/$ID/content" \
 | 别名 | 上游 | 结果 |
 |---|---|---|
 | `studio/main` | Studio Qwen4-35B-A3B | ✅ 答对 |
-| `dgx/main` | DGX Qwen3.8-Flash-Next | ✅ 答对 |
+| `dgx/main` | DGX DeepSeek-V4.1-Flash-1214（2026-12-19 直连复测） | ✅ 答对 |
 
 - 两个降级组里的上游都认图（M2 2026-12-07 起没有对话模型，不在组里）。
 - 客户端要自己声明模型能看图。Qwen Code 不声明就按模型名猜，而它先去掉最后一个 `/` 及之前的部分，
@@ -244,8 +251,9 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
   `upstream_system_first` 把中间的 system 并进开头（chat 并进 `messages[0]`、Anthropic 并进 `system`、Responses 并进
   `instructions`，后者 11-26 加），`upstream_reasoning_efforts` 把集合外的档位换成不低于它的最小档。
   规则、作用域与失败模式在它的文件头。☠️ **换栈时这两条声明要跟着重核**（档位集合每个栈都变过），runbook 已列为必改项。
-  声明写在**三条**指向 DGX 的 deployment 上（`dgx/main`、`qwen3.8-flash-next-tp2` 组的 order 1、内部改道组
-  `homelab/studio-first` 的 order 2；12-05 前还有两条 DeepSeek），档位集合 `none` / `low` / `medium` / `xhigh`。2026-11-25 起 hook 挂在
+  ✅ **2026-12-19 起三条 DGX deployment 都不带声明**：DeepSeek-V4.1-Flash-1214 两种请求都收（见上方 DGX 一节），hook 对 DGX
+  暂时是空操作。Qwen 栈那一个月（11-18 → 12-19）声明写在**三条**指向 DGX 的 deployment 上（`dgx/main`、`qwen3.8-flash-next-tp2`
+  组的 order 1、内部改道组 `homelab/studio-first` 的 order 2），档位集合 `none` / `low` / `medium` / `xhigh`；再换上会拒的栈时三条一起加回。2026-11-25 起 hook 挂在
   `async_pre_call_deployment_hook`，**按 deployment 改写**：只改发往带声明那条的请求，同组的 Studio 收到原样请求，
   组内降级每一跳重新判断。此前挂在 pre_call_hook 上按组取声明，而 key 级 `aliases` 先于它套用，内部改道组只能在
   「DGX 那条不加声明，降到 DGX 时 400」与「加了，连发给 Studio 的请求一起改写」之间二选一。新旧行为都用线上同 digest
