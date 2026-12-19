@@ -1,6 +1,6 @@
 # 宿主层安全监控：补丁状态 · auditd · Lynis · Trivy rootfs
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 > Status: 生效事实
 > Scope: 五台 Linux 宿主（两台 PVE + 三台 k8s 节点）的补丁状态、关键文件审计、加固基线与 OS 包 CVE 指标，
 > 以及它们的告警与运维入口。为什么这么选见 [decisions/host-security-monitoring.md](../decisions/host-security-monitoring.md)；
@@ -89,7 +89,8 @@ push 之后才生效。
 
 ### 日志进 Loki
 
-- 流：`{service_name="host-audit", service_instance_id="<宿主>"}`，`service_instance_id` 取值 `pve` / `storage` / `k8s-node` / `k8s-worker-106` / `node0`。
+- 流：`{service_name="host-audit", service_instance_id="<宿主>"}`，`service_instance_id` 取值 `pve` / `storage` / `k8s-node` / `k8s-worker-106` / `oracle-k3s`。
+  k8s 节点取的是 K8s 节点名（OTel 的 `K8S_NODE_NAME`），PVE 取主机名；oracle 节点的主机名是 node0，但流里是 `oracle-k3s`。
 - k8s 节点：两集群 OTel DaemonSet 的 `filelog/host-audit` 以只读 hostPath 读 `/var/log/audit/audit.log*`
   （`k8s/helm/values/opentelemetry-collector.yaml`、`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`）。
 - PVE：`otelcol-host-audit.service`（otelcol-k8s 二进制，`adm` 组身份，`MemoryMax=128M`、`CPUQuota=20%`），配置

@@ -421,7 +421,9 @@ data:
         rules:
           # 宿主 auditd 日志（2026-12-17）：五台 Linux 宿主，规则在 security/host/templates/zz-homelab.rules.j2，
           # 采集见 k8s/helm/values/opentelemetry-collector.yaml 的 filelog/host-audit。按 service_instance_id 分主机：
-          #   k8s 节点是节点名（k8s-node / k8s-worker-106 / node0），两台 PVE 是主机名（pve / storage）。
+          #   k8s 节点是 K8s 节点名（k8s-node / k8s-worker-106 / oracle-k3s），两台 PVE 是主机名（pve / storage）。
+          #   ⚠️ oracle 的主机名是 node0、节点名是 oracle-k3s，流里是后者（OTel 取 K8S_NODE_NAME）；
+          #   2026-12-17 首版写成 node0，HostAuditLogMissing 对一条从未存在的流误报了一天多。
           # 宿主层的另一半（补丁 / CVE / 加固）在 Prometheus：k8s/helm/manifests/monitoring/alerts/host-security-alerts.yaml。
           #
           # 管道断了（auditd 停了、collector 没挂上 /var/log/audit、PVE 上的转发进程挂了）时下面那条会静默不响。
@@ -438,7 +440,7 @@ data:
               or
               absent_over_time({service_name="host-audit", service_instance_id="k8s-worker-106"} |= "text=host-audit-heartbeat" [2h])
               or
-              absent_over_time({service_name="host-audit", service_instance_id="node0"} |= "text=host-audit-heartbeat" [2h])
+              absent_over_time({service_name="host-audit", service_instance_id="oracle-k3s"} |= "text=host-audit-heartbeat" [2h])
             for: 10m
             labels:
               severity: warning
