@@ -58,12 +58,14 @@ def qwen_gen(modalities: dict | None) -> dict:
 # 2026-12-19 用户定：先是默认改走网关的 dgx/main（max 档；此前默认是 11-15 定的 ChatGPT 登录），同日又改成直连。
 # 为什么直连：homelab → DGX 那一跳没有 Tailscale 直连、走 DERP 中继，上传很慢；DGX 的 TensorFold 读请求体有时限，
 # codex 长会话的大请求经网关传不完，间歇 400 `incomplete request body`。M5 → DGX 同样走中继，但少了最慢的那一跳，
-# 余量大了些，不是根治（根治在 DGX 那侧：打通直连或放宽读体时限）。实测与判别方法见 docs/reference/litellm-upstreams.md。
+# 余量大了些，不是根治。同日 DGX 那侧上了 nginx 缓冲入口 :8001（先收完请求体再转给引擎），这里改打 :8001，
+# 读体时限不再触发；直连仍保留（用户定的），实测与判别方法见 docs/reference/litellm-upstreams.md。
 # 直连的代价：不进网关的 spend log、不受 key 白名单与限流管、DGX 宕机不降级。
 # 档位原样发成 Responses 的 reasoning.effort：非法值被 DGX 400 打回（12-19 实测）。
 # DGX 不看请求里的 model（任何名字都由当前模型作答，12-19 实测），所以 slug 沿用 dgx/main，DGX 换模型这里不用改；
 # 只有 DGX 主节点换地址才改 DGX_DIRECT（真相源：k8s/helm/manifests/litellm/litellm.yaml 里 dgx/main 的 api_base）。
-DGX_DIRECT = "http://100.97.87.120:8000/v1"
+# 换栈时引擎端口变了也不用改：:8001 由 DGX 那边的 `make ingress-install` 跟上。
+DGX_DIRECT = "http://100.97.87.120:8001/v1"
 CODEX_PROVIDERS = {  # provider 名 → (显示名, base_url, env_key；None = 不发 Authorization，DGX 不鉴权)
     "litellm": ("LiteLLM (llm.meirong.dev)", GATEWAY, KEY_ENV),
     "dgx": ("DGX 直连（不经网关）", DGX_DIRECT, None),

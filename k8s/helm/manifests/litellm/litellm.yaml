@@ -36,7 +36,8 @@ data:
       #    见 docs/reference/litellm-upstreams.md「推理档位经网关」。
       # ── DGX（主）──
       # 现状（2026-12-19 起）：DGX 后端是 DeepSeek-V4.1-Flash-1214（EXL3 2.92bpw，TensorFold Zig）双机 TP=2，
-      #   端点 100.97.87.120:8000，served name `DeepSeek-V4.1-Flash-1214`（上游栈 id dsv411214）。TensorFold 什么 model 名都收，
+      #   引擎在 100.97.87.120:8000，网关打的是 S1 上的 nginx 缓冲入口 :8001（2026-12-19 起，见下面「端口」那条），
+      #   served name `DeepSeek-V4.1-Flash-1214`（上游栈 id dsv411214）。TensorFold 什么 model 名都收，
       #   「请求成功」证明不了名字对，判据只有 /v1/models。此前 11-18 → 12-19 是 Qwen3.8-Flash-Next（vLLM），
       #   11-15 → 11-17 是 DeepSeek-V4.1-Flash-1017（TensorFold）。
       # 上下文（用户定的口径，2026-12-19）：DGX 512k、Studio 1M。DGX 引擎自报 1M，但 KV 池共 2M token、4 路并发，每路只摊到
@@ -51,9 +52,11 @@ data:
       #   ☠️ DeepSeek-V4.1-Flash-1017 与 custom_dgx/DeepSeek-V4.1-Flash-1017 同日删掉，不留兼容（用户决定：DGX 11-17 起
       #   跑的就是 Qwen，名字早已名不副实）。再有人请求它们就是 400 / 403，别为此加回来。
       # 现行栈参数见 docs/reference/litellm-upstreams.md「DGX 主力栈」（历次换栈在 git 历史）。
-      # ☠️ 换栈时端口可能跟着变（:8000 / :8888 都被不同的栈用过，旧端口会直接不监听），
-      #    只改模型名不改 api_base = 把消费方指向空端口。端口也区分不了后端，改之前先
-      #    `curl -s http://100.97.87.120:<port>/v1/models` 看 served name 再动手。
+      # ☠️ 端口：三条 DGX deployment 一律打 :8001，别改回引擎端口。:8001 是 S1 上的 nginx，先收完整个请求体再经 loopback
+      #    转给引擎。直打引擎时，TensorFold 读请求体限时 30 s + 体积 ÷ 64 KiB/s，经 DERP 中继的慢上传读不完就回 400
+      #    `incomplete request body`（docs/reference/litellm-upstreams.md「传输」行）。换栈时引擎端口可能变
+      #    （:8000 / :8888 都用过），由 DGX 那边重跑 `make ingress-install` 跟上，这里不动；改之前仍先
+      #    `curl -s http://100.97.87.120:8001/v1/models` 看 served name。
       # upstream_compat 的两条 model_info 声明（upstream_reasoning_efforts / upstream_system_first）**现在三条 DGX deployment
       # 都不带**：DeepSeek-V4.1-Flash-1214 两种都收（2026-12-19 直连实测）—— reasoning_effort 七档
       # none / minimal / low / medium / high / xhigh / max 全 200（bogus 的 400 原文也列这七档），none 真能关思考（推理 0 字）；
@@ -71,7 +74,7 @@ data:
       - model_name: dgx/main
         litellm_params:
           model: openai/DeepSeek-V4.1-Flash-1214
-          api_base: http://100.97.87.120:8000/v1
+          api_base: http://100.97.87.120:8001/v1
           api_key: dummy
         model_info:
           max_input_tokens: 524288
@@ -98,7 +101,7 @@ data:
       #    （漏了 = 不再探活，整机离线时退回每请求 406s）。
       # ⚠️ 别用 YAML 锚点去重：PyYAML 的别名是同一个 dict 对象，LiteLLM 会往 model_info 里写各自的 id。
       - model_name: homelab/dgx-first
-        litellm_params: {model: openai/DeepSeek-V4.1-Flash-1214, api_base: "http://100.97.87.120:8000/v1", api_key: dummy, order: 1}
+        litellm_params: {model: openai/DeepSeek-V4.1-Flash-1214, api_base: "http://100.97.87.120:8001/v1", api_key: dummy, order: 1}
         model_info: {health_check_timeout: 30, health_check_max_tokens: 16, max_input_tokens: 524288, supports_reasoning: true}
       - model_name: homelab/dgx-first
         litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 2}
@@ -119,7 +122,7 @@ data:
         litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 1}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
       - model_name: homelab/studio-first
-        litellm_params: {model: openai/DeepSeek-V4.1-Flash-1214, api_base: "http://100.97.87.120:8000/v1", api_key: dummy, order: 2}
+        litellm_params: {model: openai/DeepSeek-V4.1-Flash-1214, api_base: "http://100.97.87.120:8001/v1", api_key: dummy, order: 2}
         model_info: {health_check_timeout: 30, health_check_max_tokens: 16, max_input_tokens: 524288, supports_reasoning: true}
       # ── open-notebook 专用：别名 = OMLX 的模型 ID 原文（2026-11-11）──
       # 推理请求统一走网关后，open-notebook 两个凭据的 base_url 指向这里。它的模型按名字绑在凭据上，
@@ -311,7 +314,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 M2 的别名后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "19a486d95791499a"
+        checksum/config: "40a7bdc42756a115"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"

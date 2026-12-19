@@ -27,8 +27,8 @@
 |---|---|
 | 模型 / 引擎 | DeepSeek-V4.1-Flash-1214（EXL3 2.92bpw 权重，MiaAI-Lab v1.4.5 配方），TensorFold Zig（`tensorfold:server_info` 报 1.4.2），双机 TP=2，DSpark 草稿做投机解码 |
 | served name | `DeepSeek-V4.1-Flash-1214`（上游栈 id `dsv411214`）。☠️ TensorFold 什么 model 名都收（`whatever` 也 200），「请求成功」证明不了别名指对了，判据只有 `/v1/models` |
-| 端点 | `100.97.87.120:8000/v1`（head 在 S1，与上一个栈同端点）|
-| 传输 | ☠️ homelab 与 M5 到两台 DGX 都**没有 Tailscale 直连**，走 DERP 中继（`tailscale ping` 显示 `via DERP(…)`），上传很慢；TensorFold 读请求体又有时限，大请求传不完就回 400 `incomplete request body`（12-19 实测：MiB 级请求经网关间歇失败，几百 KiB 稳定通过）。小请求的消费方（jobs-sg 等）不受影响；codex 长会话受影响，默认因此改为直连（[mac-fleet.md](mac-fleet.md)），只少了最慢的一跳、不是根治。判别：发大 `input` + `reasoning.effort: "bogus"`，回「reasoning_effort must be …」= 读完了，回 `incomplete request body` = 没读完，不占 GPU。根治在 DGX 侧（打通直连或放宽读体时限）|
+| 端点 | 消费方一律打 `100.97.87.120:8001/v1`：S1 上的 nginx 缓冲入口，先收完请求体再经 loopback 转给引擎 `:8000`（引擎端口随栈变，入口由 nv-dgx-spark 仓库的 `make ingress-install` 跟上）。网关三条 DGX deployment 与 codex 的 `DGX_DIRECT` 都已改打 `:8001`（2026-12-19）|
+| 传输 | ☠️ homelab 与 M5 到两台 DGX 都**没有 Tailscale 直连**，走 DERP 中继（`tailscale ping` 显示 `via DERP(…)`），上传慢且波动大（同一天测到 8–120 KB/s）。S1 是硬 NAT，两个公网出口 IP、没有 IPv6，打不通。TensorFold 读请求体限时 **30 s + 体积 ÷ 64 KiB/s**（写死，无旗标），直打引擎 `:8000` 时传不完就回 400 `incomplete request body`，codex 长会话（每轮重发整段历史，数百 KiB 起）最容易撞上。`:8001` 只限两次读之间停顿 ≤ 300 s、不限总时长，所以改打 `:8001` 就不再撞读体时限，但慢上传仍让每轮多等。判别：发大 `input` + `reasoning.effort: "bogus"`，回「reasoning_effort must be …」= 读完了，回 `incomplete request body` = 没读完，不占 GPU |
 | 上下文 | **按 512k 用**（用户口径）。引擎 `/v1/models` 自报 `max_model_len` 1048576，但 KV 池共 2M token、4 路并发，每路只摊到 512K（上游 recipe 的 `POOL_TOKENS`）；网关三条 DGX deployment 声明 `max_input_tokens: 524288` 盖掉自报值（2026-12-19）|
 | `reasoning_effort` | 七档全收：`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`（12-19 逐档实测 200，`bogus` 的 400 原文也列这七档）。`none` 真能关思考（推理 0 字）。所以三条 DGX deployment 不再声明 `upstream_reasoning_efforts`（坑 E）|
 | 中间的 system 消息 | 收（12-19 实测：chat 与 `/v1/responses` 都 200），不再声明 `upstream_system_first` |

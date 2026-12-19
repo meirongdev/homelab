@@ -264,7 +264,9 @@ Open Notebook 的接线只能在应用里看（值存的是模型 id，不是名
 
 ## 6. 消费方与收尾清理
 
-- **codex 默认直连 DGX**（2026-12-19 起）：地址在 `macbook/ansible/files/llm-clients/llm_clients.py` 的 `DGX_DIRECT`。
+- **codex 默认直连 DGX**（2026-12-19 起）：地址在 `macbook/ansible/files/llm-clients/llm_clients.py` 的 `DGX_DIRECT`，
+  打的是 S1 的缓冲入口 `:8001`（网关的 DGX `api_base` 同样）。换栈只变引擎端口时 homelab 这边都不用改，由 DGX 那边重跑
+  `make ingress-install`；换栈后先 `curl -s http://100.97.87.120:8001/v1/models` 确认入口已指到新栈。
   DGX 不看请求里的 model 名，**换模型不用动**；head 换地址或端口时改它，再 `cd macbook/ansible && just llm-clients base codex`。
 - **本机 dotfiles**（不在本仓库）：`~/Library/Application Support/k8sgpt/k8sgpt.yaml`。DGX profile 与 Qwen 启动默认由
   nv-dgx-spark 仓库的 `scripts/qwen-model-switch.sh` 管。
