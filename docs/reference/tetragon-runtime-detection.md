@@ -1,6 +1,6 @@
 # 运行时检测：两集群统一 Tetragon
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-19
 > Status: 生效事实
 > Scope: 纵深防御第 10 层（运行时检测）的部署、策略、告警、已知坑与验证方法。
 > 2026-11-25 从 [security.md](security.md) §8.5 拆出；逐层状态总表仍在 security.md（R6）。
@@ -71,4 +71,4 @@ Tetragon**，oracle 原来的 Falco + Falcosidekick 同日退役（取舍与 Fal
 ## argv 里的密钥
 
 - ☠️ **进程事件带完整 argv，命令行里的密钥会进 Loki**（2026-11-24 起两集群都是）。密钥改用 env，或 curl 的 `--variable %VAR` + `--expand-*`（curl ≥ 8.3，命令行只剩 `{{VAR}}`）。exit 事件也带 argv，Tetragon 重启时还会给存量进程补发 exec 事件（`flags=procFS`），所以长期运行的进程同样会漏。
-- `redactionFilters` 兜底 7 条（两集群共用）：bot token / `-u` 口令 / Bearer / URL 里的 `user:pass@` / `-token`、`--token` 的参数值 / `…Token:` 请求头的值 / `vault operator unseal|rekey|generate-root` 的位置参数（unseal key）。兜底不是正解：带空格且加引号的口令只能打掉一半。泄露经过与未轮换项见 [records/2026-10-24](../records/2026-10-24-intrusion-sweep-argv-secrets-in-loki.md)。
+- `redactionFilters` 兜底 7 条（两集群共用）：bot token / `-u` 口令 / Bearer / URL 里的 `user:pass@` / `-token`、`--token` 的参数值 / `…Token:` 请求头的值 / `vault operator unseal|rekey|generate-root` 的位置参数（unseal key）。兜底不是正解：带空格且加引号的口令只能打掉一半。泄露经过见 [records/2026-10-24](../records/2026-10-24-intrusion-sweep-argv-secrets-in-loki.md)。

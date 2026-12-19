@@ -43,7 +43,7 @@
 - ⚠️ **认证质量因应用而异，且没有统一视图**。原生 OIDC 的应用（Grafana、ArgoCD 等）
   在 ZITADEL 后面；不支持的应用要么挂 oauth2-proxy，要么就只有自带的口令。
   这不是理论问题，当前有两个实例：
-  - ☠️ **Nakama 管理台裸挂公网**，只有 Nakama 自带的用户名口令
+  - **Nakama 管理台**用 Nakama 自带的用户名口令
     （[security.md §11](../reference/security.md)）。
   - ☠️ **Timeslot 的管理口令是上游公开 chart 的默认值**（2026-09-02 发现）。
   换成 C 这两个都不会发生 —— 这是为「不 lock-in」付的真实代价，不是纸面取舍。

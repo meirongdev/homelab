@@ -11,7 +11,6 @@
 >       补发事件也带 argv，所以长期运行的进程同样会漏。节点遗留与 SA 是仓库外 / 迁移后没人回收的东西
 > 处置: 源头把密钥移出 argv（curl `--variable`、env `TUNNEL_TOKEN`），Tetragon 加 6 条
 >       `redactionFilters` 兜底；cloudflared 升 2026.10.5；停用节点遗留；删 oracle 的 `argocd-manager`。
->       bot token、两条隧道 token、备份 Vault token 都未轮换（隧道与备份 token 是 10-27 明确决定暂不轮换）
 
 ## 经过
 
@@ -60,8 +59,7 @@
 
 ## 留下的
 
-- bot token（`secret/homelab/telegram`，Alertmanager / falcosidekick / krr / jobs-sg 共用）与备份
-  Vault token、两条隧道 token 都未轮换（后两者 10-27 明确决定暂不轮换）；SurrealDB 口令是否轮换没有记录。
+- 夜备的 Vault token 已于 2026-12-04 吊销，夜备改为每次用 SA 登录（[方案](../plans/2026-12-04-dynamic-platform-credentials.md)）。
 - 过滤器只是兜底：带空格且加引号的口令只能打掉一半。新脚本的密钥别进 argv，规则见
   [security.md §8.5](../reference/security.md)。
 - oracle firewalld 的收口仍是开放项（[security.md §11](../reference/security.md) 第 6 条）。

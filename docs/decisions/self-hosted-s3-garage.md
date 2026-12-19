@@ -86,9 +86,8 @@ UI 用单独发的、限 scope、带过期的 token，不用 `admin_token`。不
 - **单点**：`k8s-node` 宕机或重装期间 S3 不可用；Garage 是 `bulk` 优先级，内存吃紧时先被驱逐。
 - **屋内灾难全损**：restic 仓库在 106，与 Garage 同屋。离站备份（ROADMAP #1）落地前，这一点和其它数据一样。
 - **小对象内联在元数据库里**（本地实测），所以元数据快照不只是索引，丢了它连小文件本体都没了。
-- **管理面只靠 token 挡**：`garage` ns 没有网络策略（全局也还在 audit，ROADMAP #24），集群内任何 Pod 都连得上
-  `garage.garage.svc:3903`。全权的 `admin_token` 同时存在 `garage` 和 `backup` 两个 ns 的 Secret 里。夜备其实只需要
-  `CreateMetadataSnapshot`，换成限 scope 的附加 token 能收窄权限，但还没做：附加 token 只存在 Garage 元数据里，要另外写回
+- **管理面收窄（待办）**：给 `garage` ns 加入口白名单，`:3903` 只放 `backup/restic-backup`（拍元数据快照）；
+  夜备只需要 `CreateMetadataSnapshot`，可换成限 scope 的附加 token。难点：附加 token 只存在 Garage 元数据里，要另外写回
   Vault 才能经 ESO 下发。
 - **实测过的东西**（2026-12-07，本地容器、线上同一镜像 digest）：配置可解析；uid 1000 + 只读根文件系统 +
   丢光 capability 能跑；`CreateMetadataSnapshot` 同步返回；快照布局是 `snapshots/<时间戳>/db.sqlite`

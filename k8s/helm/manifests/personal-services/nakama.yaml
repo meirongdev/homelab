@@ -4,12 +4,11 @@
 #       https://nakama-console.meirong.dev（内嵌管理控制台 7351）
 # 路由: manifests/gateway/route-nakama.yaml · route-nakama-console.yaml
 #
-# ☠️ **控制台是公网可达的管理面，且只有 Nakama 自带的用户名/口令，没有接 ZITADEL OIDC。**
-#    它能看/删账号、改任意存储数据、调用任意 RPC。所以：
+# ☠️ **控制台用 Nakama 自带的用户名/口令，没有接 ZITADEL OIDC**（2026-08-25 决定接受）。所以：
 #      · 口令是 32 字节随机值（Vault secret/homelab/nakama → console_password），不是默认的 `password`
 #      · 另外 5 个带不安全默认值的 key 也全部换掉了（见下面 ExternalSecret 的注释）
 #    要再收紧的话方向是给 console 那条 HTTPRoute 前面加 oauth2-proxy 或 Cloudflare Access，
-#    而不是靠改口令。这是**有意接受**的残余风险（2026-08-25 决定）。
+#    而不是靠改口令。
 #
 # ☠️ **游戏逻辑不在本仓库**：服务端 Lua 模块由 `~/projects/meirongdev/godot-games`
 #    构建成 OCI 镜像发布，本文件用 initContainer 拷进 `/nakama/data/modules`。

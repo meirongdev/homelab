@@ -72,9 +72,8 @@ resource "oci_core_security_list" "main" {
   # 保留 22/tcp：tailnet 整个挂掉时唯一的进入手段（密钥认证，无口令登录）。
   # 想连它也关掉的话，破窗改用 OCI 控制台的 Instance Console Connection（串口）。
   #
-  # ⚠️ OS 层的 firewalld `public` zone 仍开着一大堆 k8s 端口
-  #    （10250/2380/4240/32379/16443/25000/19001/… 多数是早期 CNI/microk8s 试验的残留）。
-  #    它们目前只靠这份 Security List 挡在云边界——**这一层薄，别再往下面这个列表里加口子**。
+  # ⚠️ OS 层 firewalld 的规则还待收口（docs/reference/security.md §11 第 6 条）。在那之前这份 Security List
+  #    只按现有几条维护，**加入站规则前先过 ADR**。
 
   # Tailscale WireGuard (UDP 41641). Without this node0 never receives NAT-traversal
   # packets, so every tailnet path to it rides a DERP relay (observed 2026-07-07:

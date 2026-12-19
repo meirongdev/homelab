@@ -1,6 +1,6 @@
 # oracle-k3s 缩容到 2 OCPU / 12GB
 
-> Last updated: 2026-11-09
+> Last updated: 2026-12-19
 > Status: 生效事实 + 切换 SOP
 > 触发条件：需要改 `VM.Standard.A1.Flex` 的 shape（vendor 回收额度、腾额度开第二台、
 > 或事后要涨回去）。任何改 `ocpus` / `memory_gb` 的动作都走本文。
@@ -156,8 +156,8 @@ amtool silence add cluster=oracle-k3s --duration=90m \
 ```bash
 ssh -i ~/.ssh/vgio ubuntu@100.107.166.37 'sudo systemctl stop k3s && sync'
 # 再从 OCI Console / CLI 停实例（flex shape 变更要求实例 STOPPED）
-oci compute instance action --action SOFTSTOP \
-  --instance-id ocid1.instance.oc1.ap-osaka-1.anvwsljr7xo3pvycpglssemim2rrmsv66l4hn7joc54ioyp7jtcafeobgeja
+INSTANCE_OCID=$(cd cloud/oracle/terraform && just tf output -raw instance_ocid)
+oci compute instance action --action SOFTSTOP --instance-id "$INSTANCE_OCID"
 ```
 
 ### 5. apply

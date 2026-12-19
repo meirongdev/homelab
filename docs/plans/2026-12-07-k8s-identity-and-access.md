@@ -236,7 +236,7 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
 - oracle `write-kubeconfig-mode` 改回 `600`（先查清当初为什么设 644，有没有非 root 进程读它）。
 - **收窄读 Secret 的组件**：
   - Grafana：dashboard sidecar 只看 ConfigMap、只看 `monitoring` ns；datasource sidecar 只看 `monitoring`，chart 随之改用 ns 级 Role。
-    ✅ 2026-12-07 已上线（`grafana.rbac.namespaced`、dashboards `searchNamespace: monitoring` + `resource: configmap`），实测 44 个面板 ConfigMap、1 个数据源 ConfigMap + 1 个数据源 Secret 全在 `monitoring`；上线后 44 个面板文件、2 个数据源均加载，`auth can-i`：全集群 / `databases` / `backup` 的 Secret 均 no。残余：Role 仍含 `monitoring` 的 Secret 读权限（chart 模板写死，datasource sidecar 也确实要读那个带动态凭据的 Secret），Grafana 失陷仍能读到 `monitoring` 里的 Alertmanager 通知凭据等。进一步收：把数据源 Secret 挪到专用 ns，或改成 env 注入 + reloader 重启 Grafana。
+    ✅ 2026-12-07 已上线（`grafana.rbac.namespaced`、dashboards `searchNamespace: monitoring` + `resource: configmap`），实测 44 个面板 ConfigMap、1 个数据源 ConfigMap + 1 个数据源 Secret 全在 `monitoring`；上线后 44 个面板文件、2 个数据源均加载，`auth can-i`：全集群 / `databases` / `backup` 的 Secret 均 no。残余：Role 仍含 `monitoring` 的 Secret 读权限（chart 模板写死，datasource sidecar 也确实要读那个带动态凭据的 Secret），继续收窄见下一条。进一步收：把数据源 Secret 挪到专用 ns，或改成 env 注入 + reloader 重启 Grafana。
   - ESO：`serviceaccounts/token` 的 `create` 加 `resourceNames`，只留 `VaultDynamicSecret` 实际引用的那几个 SA
     （chart 不支持就关掉 chart 自带的这条规则，自己补一个按 ns 的 Role）。
     ✅ 2026-12-07 两集群已 helm upgrade：chart 有开关 `rbac.serviceAccountTokenCreate`，两边 values 已关；被引用的 11 个 SA（homelab 8、oracle 4，`backup/vault-db-backup` 两边各一）各在自己的清单里带 `eso-token-<sa>` Role，check-manifests H6 守对应。顺序：Role 先经 GitOps 同步，再 helm upgrade ESO。

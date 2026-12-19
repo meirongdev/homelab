@@ -1,6 +1,6 @@
 # Services — 服务清单
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-19
 > Status: 生效事实
 >
 > **这张表是服务清单的唯一真相源**：`docs/README.md`、`docs/ARCHITECTURE.md` 与各 runbook
@@ -28,7 +28,7 @@
 | Open Notebook (AI 研读) | homelab | `personal-services` | `notebook.meirong.dev` | 模型走 DGX + Mac OMLX（[open-notebook.md](open-notebook.md)） |
 | Multica (AI 编码 agent 协作台) | homelab | `personal-services` | `multica.meirong.dev` | ☠️ **服务是两半的**，daemon 在 MacBook 上；另有 `/` 重定向坑，见备忘 |
 | LiteLLM (LLM 网关) | homelab | `litellm` | `llm.meirong.dev` | inference API + 自带认证 admin UI `/ui`；DGX 主 + Mac Studio 兜底。运维事实与坑见 [litellm-gateway.md](litellm-gateway.md) |
-| Nakama (游戏后端) | homelab | `personal-services` | `nakama.meirong.dev` + `nakama-console.meirong.dev` | ☠️ 控制台裸挂公网、只有自带口令，见备忘 |
+| Nakama (游戏后端) | homelab | `personal-services` | `nakama.meirong.dev` + `nakama-console.meirong.dev` | 控制台用 Nakama 自带口令（不在 ZITADEL 后），见备忘 |
 | 家庭游戏大厅 (Godot Web) | homelab | `personal-services` | `game.meirong.dev` | ☠️ 这个域名下**还挂着 Nakama 的 API**，路由少两条游戏就打不开，见备忘 |
 | exam-website (KET 练习题) | homelab | `personal-services` | `exam.meirong.dev` | 应用自带登录（单管理员 + 学生账号）。题库在 apps-pg 的 `exam` 库（Vault 动态凭据），试卷图片和听力音频在 Garage `exam-assets`（音频在站外合成好再存进去，站点没有上传入口），都在夜备里。☠️ 版权素材：别给 `/api/assets/*` 加 Cloudflare 缓存规则。改了 schema 要先在库上跑迁移再升镜像（Pod 不建表），步骤在应用仓库 `meirongdev/exam-website` 的 `deploy/README.md` |
 | OpenMAIC (多智能体互动课堂) | homelab | `personal-services` | `learn.meirong.dev` | 门禁只有 `ACCESS_CODE`（没接 SSO），单用户模式：过了访问码的人共用一个课程库。课程在 apps-pg 的 `openmaic` 库（Vault 动态凭据），生成的媒体在 Garage `openmaic-assets`，上传素材原件在 PVC `openmaic-data`，都在夜备里。全部模型经 LiteLLM（专用 key `openmaic`），PDF 解析直连 Mac Studio 上的 MinerU 3.4.5（☠️ 不能升 4.x，接口不兼容）。镜像自建（`images/openmaic/`），钉控制面 |
@@ -112,16 +112,15 @@ Studio 上另有一份以专用用户 `multica` 跑的（只读 kubeconfig，接
 chart / feature_flags / 前端 middleware 三处都没有关掉它的开关，只能在 HTTPRoute 层截。
 该 302 由 Envoy 就地应答**不经过 pod**，故 Uptime Kuma 探的是 `/api/config`。
 
-### Nakama — 管理台裸挂公网
+### Nakama — 游戏后端与管理台
 
 客户端 API 走 7350（HTTP+WebSocket），内嵌管理控制台走 7351，7349 的 gRPC API 没暴露。
 **无 PVC**，状态全在共享 Postgres `apps-pg` 的 `nakama` 租户。
 ⚠️ `nakama.meirong.dev` 用浏览器打开是**空白页**（`GET /` 返回 200 + `content-length: 0`），
 它是 API 不是网页；给人看的入口是 `game.meirong.dev`。
 
-☠️ **控制台是公网可达的管理面且只有自带口令、没接 ZITADEL**：能删账号/改数据/跑任意 RPC，
-风险靠 32 字节随机口令压住，有意接受（要收紧就在那条 HTTPRoute 前加 oauth2-proxy）。
-已记入 [security.md 已知缺口](security.md)。
+控制台用 Nakama 自带的口令、没接 ZITADEL（2026-08-25 决定接受），口令是 Vault 里的 32 字节随机值；
+要收紧就在那条 HTTPRoute 前加 oauth2-proxy。见 [security.md §11](security.md) 第 7 条。
 
 **游戏逻辑（服务端 Lua）来自另一个仓库** `meirongdev/godot-games`，由 initContainer 从 OCI
 镜像拷进 `/nakama/data/modules`，发版 = 换 tag。`runtime.lua_{min,max}_count` 按上游契约设成 1/4，
