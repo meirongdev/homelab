@@ -114,6 +114,8 @@ spec:
               value: "8080"
             - name: SEARCH_LIMIT
               value: "5"
+            - name: SEARCH_WORKERS
+              value: "2"
             - name: MAX_ALBUM_TRACKS
               value: "25"
             - name: NAVIDROME_URL

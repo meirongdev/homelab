@@ -44,6 +44,7 @@ class Config:
     health_port: int
     search_limit: int
     max_album_tracks: int
+    search_workers: int
     youtube_cookies_file: Path | None
     poll_timeout_sec: int
 
@@ -75,6 +76,7 @@ class Config:
             health_port=int(src.get("HEALTH_PORT", "8080")),
             search_limit=max(1, min(8, int(src.get("SEARCH_LIMIT", "5")))),
             max_album_tracks=max(1, min(50, int(src.get("MAX_ALBUM_TRACKS", "25")))),
+            search_workers=max(1, min(8, int(src.get("SEARCH_WORKERS", "2")))),
             youtube_cookies_file=Path(cookies_raw) if cookies_raw else None,
             poll_timeout_sec=max(5, min(60, int(src.get("POLL_TIMEOUT_SEC", "25")))),
         )

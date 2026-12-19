@@ -1,6 +1,6 @@
 # 音乐入库、YouTube 对话下载与离线播放指南
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 >
 > 完整流程覆盖三段：① 两条入库通道（集群内 Telegram `music-bot` 与本机 `sync-music.sh`）从 YouTube 查找/下载原生 M4A；② `ffmpeg`/`flac` 校验 → `beets` 打标签 → 写入 `106:/storage/music` → 触发 Navidrome 扫库；③ iOS / Android 离线缓存客户端设置。
 > 服务清单见 [services.md](../reference/services.md)，存储与 `k8s-worker-106` 写权限边界见 [multimedia-repository-nfs-readonly.md](../decisions/multimedia-repository-nfs-readonly.md)。
@@ -40,6 +40,7 @@ Serving 与离线端
 - **使用方式**：
   - 直接发文字（如 `帮我下载周杰伦的晴天`、`搜 BigBang MADE 专辑`）或 **Telegram 语音**（经 LiteLLM `mlx-community__Qwen3-ASR-1.7B-8bit` 转写）；
   - 直接贴 YouTube / YouTube Music 链接下载（含 `list=` 时可选单曲或整张歌单，单次歌单上限 25 首）；
+  - 搜索走并发 worker 池（`SEARCH_WORKERS`，默认 2），不与下载队列互相阻塞：先回一条进度回执，完成后推送结果（新请求发新消息，回调切换原地编辑）并清理回执；
   - 交互命令：`/search <词>`（含 Topic 纯音频切换）、`/album <词>`、`/lib <词>`（查 Navidrome `search3`）、`/scan`、`/status`。
 - **首次启用步骤（3 步）**：
   1. 向 `@BotFather` 创建 bot，并在 Vault 写入凭据（`litellm_api_key` 可先留空，Bot 会自动降级纯规则搜索）：

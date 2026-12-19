@@ -70,32 +70,97 @@ class SessionStore:
 class TelegramClient:
     """Minimal Telegram Bot API HTTP wrapper that never exposes bot tokens in errors."""
 
-    def __init__(self, token: str, api_base: str = "https://api.telegram.org", timeout: float = 35.0) -> None:
+    def __init__(
+        self,
+        token: str,
+        api_base: str = "https://api.telegram.org",
+        timeout: float = 35.0,
+        session: requests.Session | None = None,
+    ) -> None:
         self._token = token
         self._api_base = api_base.rstrip("/")
         self._timeout = timeout
-        self._session = requests.Session()
+        self._session = session or requests.Session()
 
     def _method_url(self, method: str) -> str:
         return f"{self._api_base}/bot{self._token}/{method}"
 
-    def _call(self, method: str, payload: dict[str, Any] | None = None, *, timeout: float | None = None) -> Any:
-        try:
-            resp = self._session.post(
-                self._method_url(method),
-                json=payload or {},
-                timeout=timeout or self._timeout,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-        except requests.RequestException as exc:
-            raise RuntimeError(f"Telegram {method} HTTP error: {type(exc).__name__}") from exc
-        except ValueError as exc:
-            raise RuntimeError(f"Telegram {method} returned invalid JSON") from exc
+    def _call(
+        self,
+        method: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+        retries: int = 2,
+    ) -> Any:
+        """POST a Bot API method, retrying transient network / rate-limit failures."""
+        url = self._method_url(method)
+        attempts = max(1, retries + 1)
+        for attempt in range(attempts):
+            try:
+                resp = self._session.post(
+                    url,
+                    json=payload or {},
+                    timeout=timeout or self._timeout,
+                )
+            except requests.RequestException as exc:
+                if attempt < attempts - 1:
+                    delay = min(2.0 ** attempt, 8.0)
+                    LOGGER.warning(
+                        "Telegram %s transient error (%s), retry %d/%d in %.0fs",
+                        method,
+                        type(exc).__name__,
+                        attempt + 1,
+                        attempts - 1,
+                        delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise RuntimeError(f"Telegram {method} HTTP error: {type(exc).__name__}") from exc
 
-        if not data.get("ok"):
-            raise RuntimeError(f"Telegram {method} failed: {data.get('description', 'unknown error')}")
-        return data.get("result")
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                if resp.status_code >= 500 and attempt < attempts - 1:
+                    delay = min(2.0 ** attempt, 8.0)
+                    LOGGER.warning(
+                        "Telegram %s returned HTTP %s with invalid JSON, retry %d/%d in %.0fs",
+                        method,
+                        resp.status_code,
+                        attempt + 1,
+                        attempts - 1,
+                        delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise RuntimeError(f"Telegram {method} returned invalid JSON") from exc
+
+            if not isinstance(data, dict):
+                raise RuntimeError(f"Telegram {method} returned unexpected JSON")
+
+            if data.get("ok"):
+                return data.get("result")
+
+            err_code = int(data.get("error_code") or resp.status_code or 0)
+            description = str(data.get("description", "unknown error"))
+            if (err_code == 429 or err_code >= 500) and attempt < attempts - 1:
+                retry_after = (data.get("parameters") or {}).get("retry_after")
+                delay = float(retry_after) if isinstance(retry_after, (int, float)) else min(2.0 ** attempt, 8.0)
+                delay = max(0.0, min(delay, 30.0))
+                LOGGER.warning(
+                    "Telegram %s error %d (%s), retry %d/%d in %.0fs",
+                    method,
+                    err_code,
+                    description,
+                    attempt + 1,
+                    attempts - 1,
+                    delay,
+                )
+                time.sleep(delay)
+                continue
+            raise RuntimeError(f"Telegram {method} failed: {description}")
+
+        raise RuntimeError(f"Telegram {method} failed after {attempts} attempts")
 
     def get_updates(self, *, offset: int | None, poll_timeout_sec: int) -> list[dict[str, Any]]:
         payload: dict[str, Any] = {
@@ -104,7 +169,7 @@ class TelegramClient:
         }
         if offset is not None:
             payload["offset"] = offset
-        result = self._call("getUpdates", payload, timeout=float(poll_timeout_sec + 10))
+        result = self._call("getUpdates", payload, timeout=float(poll_timeout_sec + 10), retries=0)
         return list(result or [])
 
     def send_message(
@@ -114,6 +179,7 @@ class TelegramClient:
         *,
         reply_markup: dict[str, Any] | None = None,
         parse_mode: str = "HTML",
+        retries: int = 2,
     ) -> int | None:
         payload: dict[str, Any] = {
             "chat_id": chat_id,
@@ -123,7 +189,7 @@ class TelegramClient:
         }
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
-        res = self._call("sendMessage", payload)
+        res = self._call("sendMessage", payload, retries=retries)
         if isinstance(res, dict):
             return res.get("message_id")
         return None
@@ -136,6 +202,7 @@ class TelegramClient:
         *,
         reply_markup: dict[str, Any] | None = None,
         parse_mode: str = "HTML",
+        retries: int = 2,
     ) -> None:
         payload: dict[str, Any] = {
             "chat_id": chat_id,
@@ -146,13 +213,16 @@ class TelegramClient:
         }
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
-        self._call("editMessageText", payload)
+        self._call("editMessageText", payload, retries=retries)
 
-    def answer_callback(self, callback_id: str, text: str = "") -> None:
+    def answer_callback(self, callback_id: str, text: str = "", *, retries: int = 2) -> None:
         payload: dict[str, Any] = {"callback_query_id": callback_id}
         if text:
             payload["text"] = text[:190]
-        self._call("answerCallbackQuery", payload)
+        self._call("answerCallbackQuery", payload, retries=retries)
+
+    def delete_message(self, chat_id: int, message_id: int, *, retries: int = 0) -> None:
+        self._call("deleteMessage", {"chat_id": chat_id, "message_id": message_id}, retries=retries)
 
     def download_file(self, file_id: str, *, max_bytes: int = 20 * 1024 * 1024) -> bytes:
         meta = self._call("getFile", {"file_id": file_id})
@@ -275,7 +345,7 @@ def build_album_keyboard(session: SearchSession) -> dict[str, Any]:
 
 
 class MusicBot:
-    """Coordinator tying Telegram updates, serialized download queue, LiteLLM, MediaPipeline, and Subsonic."""
+    """Coordinator tying Telegram updates, async search pool, serialized download queue, LiteLLM, MediaPipeline, and Subsonic."""
 
     def __init__(
         self,
@@ -310,9 +380,11 @@ class MusicBot:
         )
         self.sessions = SessionStore()
         self._jobs: queue.Queue[Callable[[], None] | None] = queue.Queue()
+        self._search_jobs: queue.Queue[Callable[[], None] | None] = queue.Queue()
         self._stop_event = threading.Event()
         self._ready = False
         self._worker_thread: threading.Thread | None = None
+        self._search_threads: list[threading.Thread] = []
         self._offset_path = config.data_dir / "telegram_offset.txt"
 
     @property
@@ -336,8 +408,7 @@ class MusicBot:
 
     def start(self) -> None:
         self.tg.set_my_commands()
-        self._worker_thread = threading.Thread(target=self._worker_loop, name="music-worker", daemon=True)
-        self._worker_thread.start()
+        self.start_workers()
         self._ready = True
         offset = self._load_offset()
 
@@ -361,28 +432,105 @@ class MusicBot:
                 if not self._stop_event.is_set():
                     time.sleep(3.0)
 
+    def start_workers(self) -> None:
+        """Start the serialized control worker and the concurrent search pool."""
+        if self._worker_thread is not None and self._worker_thread.is_alive():
+            return
+        self._worker_thread = threading.Thread(
+            target=self._worker_loop,
+            args=(self._jobs, "worker"),
+            name="music-worker",
+            daemon=True,
+        )
+        self._worker_thread.start()
+        self._search_threads = [
+            threading.Thread(
+                target=self._worker_loop,
+                args=(self._search_jobs, "search"),
+                name=f"music-search-{idx + 1}",
+                daemon=True,
+            )
+            for idx in range(self.config.search_workers)
+        ]
+        for thread in self._search_threads:
+            thread.start()
+
     def stop(self) -> None:
         self._ready = False
         self._stop_event.set()
         self._jobs.put(None)
+        for _ in self._search_threads:
+            self._search_jobs.put(None)
         if self._worker_thread and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=5.0)
+        for thread in self._search_threads:
+            thread.join(timeout=1.0)
 
-    def _worker_loop(self) -> None:
+    def _worker_loop(self, jobs: queue.Queue[Callable[[], None] | None], label: str) -> None:
         while True:
-            task = self._jobs.get()
+            task = jobs.get()
             if task is None:
-                self._jobs.task_done()
+                jobs.task_done()
                 return
             try:
                 task()
             except Exception as exc:  # keep worker thread alive across transient job failures
-                LOGGER.exception("Background worker job failed: %s", exc)
+                LOGGER.exception("Background %s job failed: %s", label, exc)
             finally:
-                self._jobs.task_done()
+                jobs.task_done()
 
     def enqueue(self, fn: Callable[[], None]) -> None:
+        """Queue a serialized job (downloads, scans) on the single worker thread."""
         self._jobs.put(fn)
+
+    def enqueue_search(self, fn: Callable[[], None]) -> None:
+        """Queue an I/O-bound search job on the concurrent search pool."""
+        self._search_jobs.put(fn)
+
+    def _send_ack(self, chat_id: int, text: str) -> int | None:
+        """Send a best-effort progress message; failures must not abort the search."""
+        try:
+            return self.tg.send_message(chat_id, text, retries=0)
+        except Exception as exc:
+            LOGGER.warning("Failed to send progress ack: %s", exc)
+            return None
+
+    def _delete_message_quietly(self, chat_id: int, message_id: int) -> None:
+        try:
+            self.tg.delete_message(chat_id, message_id)
+        except Exception as exc:
+            LOGGER.warning("Failed to delete progress ack: %s", exc)
+
+    def _edit_message_quietly(self, chat_id: int, message_id: int, text: str) -> None:
+        try:
+            self.tg.edit_message(chat_id, message_id, text, retries=0)
+        except Exception as exc:
+            LOGGER.warning("Failed to update status message: %s", exc)
+
+    def _answer_callback_quietly(self, callback_id: str, text: str = "") -> None:
+        try:
+            self.tg.answer_callback(callback_id, text, retries=0)
+        except Exception as exc:
+            LOGGER.warning("Failed to answer callback query: %s", exc)
+
+    def _enqueue_search_with_ack(self, chat_id: int, ack_text: str, task: Callable[[], None]) -> None:
+        """Run a search asynchronously, push its results, then remove the ack message."""
+
+        def run() -> None:
+            status_id = self._send_ack(chat_id, ack_text)
+            try:
+                task()
+            except Exception as exc:
+                LOGGER.exception("Background search job failed: %s", exc)
+                try:
+                    self._reply_or_edit(chat_id, status_id, f"❌ 搜索失败：<code>{html.escape(str(exc)[:300])}</code>")
+                except Exception:
+                    LOGGER.warning("Failed to report search failure to chat_id=%s", chat_id)
+                return
+            if status_id is not None:
+                self._delete_message_quietly(chat_id, status_id)
+
+        self.enqueue_search(run)
 
     def handle_update(self, update: dict[str, Any]) -> None:
         """Authorize update sender fail-closed and dispatch message or callback query."""
@@ -409,8 +557,7 @@ class MusicBot:
         voice = msg.get("voice") or msg.get("audio")
         if voice:
             file_id = str(voice["file_id"])
-            status_id = self.tg.send_message(chat_id, "🎤 正在下载语音并转写识别…")
-            self.enqueue(lambda: self._run_voice_job(chat_id, status_id, file_id))
+            self.enqueue_search(lambda fid=file_id: self._run_voice_job(chat_id, fid))
             return
 
         text = str(msg.get("text") or msg.get("caption") or "").strip()
@@ -431,21 +578,33 @@ class MusicBot:
             if not q:
                 self.tg.send_message(chat_id, "用法：<code>/lib 关键词</code>")
                 return
-            self.enqueue(lambda: self._run_library_search(chat_id, [q]))
+            self._enqueue_search_with_ack(
+                chat_id,
+                f"🔎 正在查询曲库：<code>{html.escape(q)}</code>…",
+                lambda query=q: self._run_library_search(chat_id, [query]),
+            )
             return
         if text.startswith("/search"):
             q = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
             if not q:
                 self.tg.send_message(chat_id, "用法：<code>/search 歌手 歌名</code>")
                 return
-            self.enqueue(lambda: self._run_track_search(chat_id, q, topic_only=False))
+            self._enqueue_search_with_ack(
+                chat_id,
+                f"🔎 正在搜索：<code>{html.escape(q)}</code>…",
+                lambda query=q: self._run_track_search(chat_id, query, topic_only=False),
+            )
             return
         if text.startswith("/album"):
             q = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
             if not q:
                 self.tg.send_message(chat_id, "用法：<code>/album 歌手 专辑名</code>")
                 return
-            self.enqueue(lambda: self._run_album_search(chat_id, q))
+            self._enqueue_search_with_ack(
+                chat_id,
+                f"💿 正在搜索专辑/歌单：<code>{html.escape(q)}</code>…",
+                lambda query=q: self._run_album_search(chat_id, query),
+            )
             return
 
         url_target = detect_youtube_url(text)
@@ -470,12 +629,16 @@ class MusicBot:
                     reply_markup={"inline_keyboard": [buttons]},
                 )
                 return
-            status_id = self.tg.send_message(chat_id, "⏳ 已入队，准备下载这首单曲…")
+            status_id = self._send_ack(chat_id, "⏳ 已入队，准备下载这首单曲…")
             self.enqueue(lambda: self._run_download_track(chat_id, status_id, url_target.url, url_target.video_id))
             return
 
         # Natural language text request.
-        self.enqueue(lambda: self._run_natural_text(chat_id, text))
+        self._enqueue_search_with_ack(
+            chat_id,
+            "🔎 正在解析并搜索…",
+            lambda: self._run_natural_text(chat_id, text),
+        )
 
     def _handle_callback(self, cb: dict[str, Any]) -> None:
         callback_id = str(cb["id"])
@@ -490,36 +653,48 @@ class MusicBot:
         session = self.sessions.get(sid) if sid else None
 
         if session is None:
-            self.tg.answer_callback(callback_id, "候选已过期，请重新搜索")
+            self._answer_callback_quietly(callback_id, "候选已过期，请重新搜索")
             return
 
         if op == "cx":
             self.sessions.pop(sid)
-            self.tg.answer_callback(callback_id, "已取消")
+            self._answer_callback_quietly(callback_id, "已取消")
             if message_id:
-                self.tg.edit_message(chat_id, message_id, "已取消本次操作。")
+                self._edit_message_quietly(chat_id, message_id, "已取消本次操作。")
             return
 
         if op == "tp":
-            self.tg.answer_callback(callback_id, "切换搜索模式…")
+            self._answer_callback_quietly(callback_id, "切换搜索模式…")
             new_topic = not session.topic_only
             if message_id:
-                self.tg.edit_message(chat_id, message_id, "🔎 正在切换为 Topic 纯音频搜索…")
-            self.enqueue(lambda: self._run_track_search(chat_id, session.query, topic_only=new_topic, edit_message_id=message_id))
+                self._edit_message_quietly(chat_id, message_id, "🔎 正在切换为 Topic 纯音频搜索…")
+            self.enqueue_search(
+                lambda query=session.query, topic=new_topic, msg_id=message_id: self._run_track_search(
+                    chat_id, query, topic_only=topic, edit_message_id=msg_id
+                )
+            )
             return
 
         if op == "al":
-            self.tg.answer_callback(callback_id, "改搜专辑/歌单…")
+            self._answer_callback_quietly(callback_id, "改搜专辑/歌单…")
             if message_id:
-                self.tg.edit_message(chat_id, message_id, "💿 正在改搜专辑/歌单…")
-            self.enqueue(lambda: self._run_album_search(chat_id, session.query, edit_message_id=message_id))
+                self._edit_message_quietly(chat_id, message_id, "💿 正在改搜专辑/歌单…")
+            self.enqueue_search(
+                lambda query=session.query, msg_id=message_id: self._run_album_search(
+                    chat_id, query, edit_message_id=msg_id
+                )
+            )
             return
 
         if op == "tr":
-            self.tg.answer_callback(callback_id, "改搜单曲…")
+            self._answer_callback_quietly(callback_id, "改搜单曲…")
             if message_id:
-                self.tg.edit_message(chat_id, message_id, "🔎 正在改搜单曲…")
-            self.enqueue(lambda: self._run_track_search(chat_id, session.query, topic_only=False, edit_message_id=message_id))
+                self._edit_message_quietly(chat_id, message_id, "🔎 正在改搜单曲…")
+            self.enqueue_search(
+                lambda query=session.query, msg_id=message_id: self._run_track_search(
+                    chat_id, query, topic_only=False, edit_message_id=msg_id
+                )
+            )
             return
 
         if op in ("dl", "da") and len(parts) == 3:
@@ -527,12 +702,12 @@ class MusicBot:
                 idx = int(parts[2])
                 cand = session.candidates[idx]
             except (ValueError, IndexError):
-                self.tg.answer_callback(callback_id, "无效选项")
+                self._answer_callback_quietly(callback_id, "无效选项")
                 return
-            self.tg.answer_callback(callback_id, f"开始处理: {cand.title[:30]}")
+            self._answer_callback_quietly(callback_id, f"开始处理: {cand.title[:30]}")
             if op == "dl":
                 if message_id:
-                    self.tg.edit_message(
+                    self._edit_message_quietly(
                         chat_id,
                         message_id,
                         f"⏳ 已选定：<b>{html.escape(cand.title)}</b>\n正在下载 M4A、校验音质并整理入库…",
@@ -540,7 +715,7 @@ class MusicBot:
                 self.enqueue(lambda: self._run_download_track(chat_id, message_id, cand.url, cand.video_id))
             else:
                 if message_id:
-                    self.tg.edit_message(
+                    self._edit_message_quietly(
                         chat_id,
                         message_id,
                         f"⏳ 已选定专辑/歌单：<b>{html.escape(cand.title)}</b>\n正在逐首下载 M4A 并用 beets 整理（最多 {self.config.max_album_tracks} 首）…",
@@ -548,9 +723,10 @@ class MusicBot:
                 self.enqueue(lambda: self._run_download_album(chat_id, message_id, cand.url, cand.title))
             return
 
-        self.tg.answer_callback(callback_id, "未知操作")
+        self._answer_callback_quietly(callback_id, "未知操作")
 
-    def _run_voice_job(self, chat_id: int, status_id: int | None, file_id: str) -> None:
+    def _run_voice_job(self, chat_id: int, file_id: str) -> None:
+        status_id = self._send_ack(chat_id, "🎤 正在下载语音并转写识别…")
         try:
             audio_bytes = self.tg.download_file(file_id)
             transcript = self.llm.transcribe_voice(audio_bytes, filename="voice.ogg")
@@ -558,7 +734,10 @@ class MusicBot:
             self._reply_or_edit(chat_id, status_id, f"❌ 语音转写失败：{html.escape(str(exc))}")
             return
 
-        self._reply_or_edit(chat_id, status_id, f"🎤 语音识别：<b>{html.escape(transcript)}</b>\n正在查找…")
+        try:
+            self._reply_or_edit(chat_id, status_id, f"🎤 语音识别：<b>{html.escape(transcript)}</b>")
+        except Exception as exc:
+            LOGGER.warning("Failed to update voice transcript message: %s", exc)
         self._run_natural_text(chat_id, transcript)
 
     def _run_natural_text(self, chat_id: int, text: str) -> None:
@@ -587,8 +766,10 @@ class MusicBot:
         try:
             candidates = self.media.search_tracks(query, limit=self.config.search_limit, topic_only=topic_only)
         except MediaError as exc:
+            LOGGER.warning("Track search failed query=%r: %s", query, exc)
             self._reply_or_edit(chat_id, edit_message_id, f"❌ 搜索失败：<code>{html.escape(str(exc))}</code>")
             return
+        LOGGER.info("Track search query=%r topic_only=%s -> %d candidates", query, topic_only, len(candidates))
         if not candidates:
             self._reply_or_edit(chat_id, edit_message_id, f"未在 YouTube 找到相关单曲：<code>{html.escape(query)}</code>")
             return
@@ -618,8 +799,10 @@ class MusicBot:
         try:
             candidates = self.media.search_albums(query, limit=self.config.search_limit)
         except MediaError as exc:
+            LOGGER.warning("Album search failed query=%r: %s", query, exc)
             self._reply_or_edit(chat_id, edit_message_id, f"❌ 专辑搜索失败：<code>{html.escape(str(exc))}</code>")
             return
+        LOGGER.info("Album search query=%r -> %d candidates", query, len(candidates))
         if not candidates:
             self._reply_or_edit(chat_id, edit_message_id, f"未在 YouTube 找到相关专辑/歌单：<code>{html.escape(query)}</code>")
             return
@@ -699,10 +882,12 @@ class MusicBot:
             try:
                 res = self.subsonic.search3(q)
             except SubsonicError as exc:
+                LOGGER.warning("Library search failed query=%r: %s", q, exc)
                 lines.append(f"❌ 查询 <code>{html.escape(q)}</code> 失败：{html.escape(str(exc))}")
                 continue
             songs = res.get("song") or []
             albums = res.get("album") or []
+            LOGGER.info("Library search query=%r -> %d songs, %d albums", q, len(songs), len(albums))
             lines.append(f"🔍 <b>曲库检索</b>: <code>{html.escape(q)}</code>")
             if not songs and not albums:
                 lines.append("  （Navidrome 暂未收录）")

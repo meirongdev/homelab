@@ -4,15 +4,24 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+
+import requests
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from music_bot.bot import MusicBot, SearchSession, build_album_keyboard, build_track_keyboard  # noqa: E402
+from music_bot.bot import (  # noqa: E402
+    MusicBot,
+    SearchSession,
+    TelegramClient,
+    build_album_keyboard,
+    build_track_keyboard,
+)
 from music_bot.config import Config, parse_allowed_user_ids  # noqa: E402
 from music_bot.llm import LiteLLMClient, fallback_parse_request  # noqa: E402
 from music_bot.media import (  # noqa: E402
@@ -217,6 +226,166 @@ class BotSecurityTests(unittest.TestCase):
         for row in build_album_keyboard(sess)["inline_keyboard"]:
             for btn in row:
                 self.assertLessEqual(len(btn["callback_data"].encode("utf-8")), 64)
+
+
+class TelegramClientTests(unittest.TestCase):
+    def _ok_response(self, message_id: int) -> MagicMock:
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"ok": True, "result": {"message_id": message_id}}
+        return resp
+
+    @patch("music_bot.bot.time.sleep", return_value=None)
+    def test_transient_timeout_is_retried(self, sleep: MagicMock) -> None:
+        session = MagicMock()
+        session.post.side_effect = [requests.ReadTimeout("timed out"), self._ok_response(7)]
+        client = TelegramClient("dummy-token", session=session)
+
+        self.assertEqual(client.send_message(123, "hello"), 7)
+        self.assertEqual(session.post.call_count, 2)
+        sleep.assert_called_once_with(1.0)
+
+    @patch("music_bot.bot.time.sleep", return_value=None)
+    def test_rate_limit_honors_retry_after(self, sleep: MagicMock) -> None:
+        limited = MagicMock()
+        limited.status_code = 429
+        limited.json.return_value = {
+            "ok": False,
+            "error_code": 429,
+            "description": "Too Many Requests",
+            "parameters": {"retry_after": 3},
+        }
+        session = MagicMock()
+        session.post.side_effect = [limited, self._ok_response(9)]
+        client = TelegramClient("dummy-token", session=session)
+
+        self.assertEqual(client.send_message(123, "hello"), 9)
+        sleep.assert_called_once_with(3.0)
+
+    @patch("music_bot.bot.time.sleep", return_value=None)
+    def test_bad_request_is_not_retried(self, sleep: MagicMock) -> None:
+        bad = MagicMock()
+        bad.status_code = 400
+        bad.json.return_value = {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}
+        session = MagicMock()
+        session.post.return_value = bad
+        client = TelegramClient("dummy-token", session=session)
+
+        with self.assertRaises(RuntimeError):
+            client.send_message(123, "hello")
+        self.assertEqual(session.post.call_count, 1)
+        sleep.assert_not_called()
+
+    @patch("music_bot.bot.time.sleep", return_value=None)
+    def test_get_updates_does_not_retry_inside_client(self, sleep: MagicMock) -> None:
+        session = MagicMock()
+        session.post.side_effect = requests.ReadTimeout("timed out")
+        client = TelegramClient("dummy-token", session=session)
+
+        with self.assertRaises(RuntimeError):
+            client.get_updates(offset=None, poll_timeout_sec=25)
+        self.assertEqual(session.post.call_count, 1)
+        sleep.assert_not_called()
+
+
+class AsyncSearchTests(unittest.TestCase):
+    def _make_bot(self, root: str) -> MusicBot:
+        cfg = Config.from_env(
+            {
+                "TELEGRAM_BOT_TOKEN": "token",
+                "TELEGRAM_ALLOWED_USER_IDS": "777",
+                "MUSIC_DIR": str(Path(root) / "music"),
+                "DATA_DIR": str(Path(root) / "data"),
+                "WORK_DIR": str(Path(root) / "work"),
+                "SEARCH_WORKERS": "1",
+            }
+        )
+        return MusicBot(cfg, telegram=MagicMock(), llm=MagicMock(), media=MagicMock(), subsonic=MagicMock())
+
+    def test_search_runs_while_download_worker_is_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bot = self._make_bot(td)
+            download_started = threading.Event()
+            release_download = threading.Event()
+            search_done = threading.Event()
+            bot.start_workers()
+            try:
+                bot.enqueue(lambda: (download_started.set(), release_download.wait(2.0)))
+                self.assertTrue(download_started.wait(1.0))
+                bot.enqueue_search(search_done.set)
+                self.assertTrue(search_done.wait(1.0), "search pool must not wait for the download queue")
+            finally:
+                release_download.set()
+                bot.stop()
+
+    def test_search_command_acks_then_pushes_results(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bot = self._make_bot(td)
+            bot.media.search_tracks.return_value = [
+                Candidate(
+                    video_id="vid1",
+                    title="晴天",
+                    channel="周杰伦 - Topic",
+                    url="https://www.youtube.com/watch?v=vid1",
+                    duration_sec=269,
+                    kind="track",
+                )
+            ]
+            bot.tg.send_message.side_effect = [101, 202]
+            done = threading.Event()
+            bot.tg.delete_message.side_effect = lambda *args, **kwargs: done.set()
+            bot.start_workers()
+            try:
+                bot.handle_update(
+                    {
+                        "update_id": 1,
+                        "message": {"chat": {"id": 777}, "from": {"id": 777}, "text": "/search 周杰伦 晴天"},
+                    }
+                )
+                self.assertTrue(done.wait(2.0), "results should be pushed and the ack removed")
+                bot.media.search_tracks.assert_called_once_with("周杰伦 晴天", limit=5, topic_only=False)
+                self.assertEqual(bot.tg.send_message.call_count, 2)
+                ack_call = bot.tg.send_message.call_args_list[0]
+                self.assertIn("正在搜索", ack_call.args[1])
+                result_call = bot.tg.send_message.call_args_list[1]
+                self.assertIn("晴天", result_call.args[1])
+                self.assertIn("reply_markup", result_call.kwargs)
+                bot.tg.delete_message.assert_called_once_with(777, 101)
+            finally:
+                bot.stop()
+
+    def test_search_still_pushes_result_when_ack_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bot = self._make_bot(td)
+            bot.media.search_tracks.return_value = [
+                Candidate(video_id="vid1", title="晴天", channel="Artist", url="https://youtu.be/vid1")
+            ]
+            calls: list[tuple[tuple, dict]] = []
+            done = threading.Event()
+
+            def fake_send(*args, **kwargs):
+                calls.append((args, kwargs))
+                if len(calls) == 1:
+                    raise RuntimeError("Telegram sendMessage HTTP error: ReadTimeout")
+                done.set()
+                return 202
+
+            bot.tg.send_message.side_effect = fake_send
+            bot.start_workers()
+            try:
+                bot.handle_update(
+                    {
+                        "update_id": 1,
+                        "message": {"chat": {"id": 777}, "from": {"id": 777}, "text": "/search 周杰伦 晴天"},
+                    }
+                )
+                self.assertTrue(done.wait(2.0), "result should still be pushed when the ack fails")
+                self.assertEqual(len(calls), 2)
+                self.assertIn("正在搜索", calls[0][0][1])
+                self.assertIn("晴天", calls[1][0][1])
+                bot.tg.delete_message.assert_not_called()
+            finally:
+                bot.stop()
 
 
 if __name__ == "__main__":
