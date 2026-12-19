@@ -52,7 +52,7 @@ cgroup:
 #    operator。改完必须 `kubectl -n kube-system rollout restart ds/cilium`，再逐个 agent 跑
 #    `cilium-dbg config | grep PolicyAuditMode` 核实（exec ds/cilium 只会落到其中一个 pod）。
 policyDenyResponse: icmp   # 出口被策略拒绝时回 ICMP 不可达：应用立即报错，不再静默超时
-policyAuditMode: true      # audit 窗口：全集群策略只记录不拦截。soak 通过后改 false，即翻 enforce
+policyAuditMode: false     # 2026-12-19 翻 enforce（soak 自 11-10 起，最近 10 天零 audit 判决）。止血先用 just helm netpol-brake（秒级、不经 helm）
 
 # Gateway API. enableAppProtocol=true 让 Cilium 尊重 Service appProtocol
 # (kubernetes.io/h2c -> 显式 h2c upstream cluster)，任何 gRPC/h2c 后端过网关都需要。
