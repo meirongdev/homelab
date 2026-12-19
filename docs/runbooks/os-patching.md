@@ -16,7 +16,7 @@
 |------|-----------|-------------|
 | `pve` / `storage-106`（Debian 13 + PVE） | 只有本文这条路 | 全部：Debian 更新、PVE 小版本、同系列新内核 |
 | `k8s-node` / `k8s-worker-106` / `oracle-k3s`（Ubuntu 26.04） | unattended-upgrades，**只装 `-security`** | `-updates`（systemd、apparmor、netplan…）、第三方源（tailscale），以及重启换上已装好的新内核 |
-| `vps-1`（Ubuntu 26.04，公网 VPS，不属于任何集群，不在宿主监控里） | `just vps-ansible auto-upgrades` 装 unattended-upgrades（**只装 `-security`**，不自动重启） | 同上一行：`-updates`、第三方源与重启 |
+| `vps-1`（Ubuntu 26.04，公网 VPS，oracle-k3s 的 edge agent：无业务 pod、重启无需 drain；主机指标走独立 job `node-exporter-vps-1`） | `just vps-ansible auto-upgrades` 装 unattended-upgrades（**只装 `-security`**，不自动重启） | 同上一行：`-updates`、第三方源与重启 |
 
 装好的新内核要重启才生效，没有任何自动机制替你重启。
 

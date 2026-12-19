@@ -5,6 +5,8 @@
 #   · 到 node0 直连 ~100ms，所以**数据库型服务（miniflux、litellm → apps-pg 在 node0）绝不能调度过来**，每次查询多 100ms。
 #   · 容忍一切污点的 DaemonSet（cilium、cilium-envoy、tetragon）会自动上来，合计占掉约 0.5GB；其余容忍一切的
 #     （node-exporter、node-mem-profile、otel-collector）已在 cloud/oracle/manifests/monitoring/ 里用 nodeAffinity 排除了 edge 节点。
+#   · trivy-operator 会给每个节点建一个钉死主机名的 node-collector Job，不容忍污点就永远 Pending（加节点当天出现过），
+#     已在 cloud/oracle/values/trivy-operator.yaml 用 `nodeCollector.excludeNodes` 排除 edge 节点。
 #     ☠️ **这些 Git 改动必须先推送再跑本剧本**：节点一注册，没排除的 DaemonSet 立刻涌上来，2GB 的机器可能被打到 OOM。
 #   · 节点带 `meirong.dev/edge=true:NoSchedule` 污点：业务 pod 默认不会来，要来的必须显式写 toleration + nodeSelector。
 #   · 它够不到 homelab（ACL 刻意只放 homelab → vps-1 的 Cilium 最小集合，没放 vps-1 → homelab）：别把要访问 homelab 的负载放这里。

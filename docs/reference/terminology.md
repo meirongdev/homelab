@@ -1,6 +1,6 @@
 # Terminology — 术语与命名正典
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-20
 > Status: 生效事实
 >
 > **全仓库技术用语的唯一真相源。** 写文档、注释、commit message 前对一下这里。
@@ -62,9 +62,10 @@
 
 ## ☠️ 二号陷阱："单节点"现在必须指明是哪个集群
 
-**homelab 自 2026-08-13 起是双节点**（控制面 + worker），**oracle-k3s 仍是单节点**。裸写"单节点"有歧义：
+**homelab 自 2026-08-13 起是双节点**（控制面 + worker）；**oracle-k3s 自 2026-12-20 起是 1 个 server（node0）+ 1 个 edge agent（vps-1，带污点、只跑系统 pod）**，
+能承载业务的仍只有 node0。裸写"单节点"有歧义：
 
-- 讲 oracle → "oracle-k3s 单节点" ✅
+- 讲 oracle 的承载 / 容量 / 控制面 → "oracle node0"（或"oracle 控制面"）✅；不要再写"oracle-k3s 单节点"，它现在还有 edge agent
 - 讲 homelab 现状 → **不要**写"homelab 单节点"，写"homelab 控制面"或"双节点"
 - 讲历史成因（如 values 注释里的 "单节点无需反亲和"）→ 保留，新写的要加时间限定
 - `plans/` 与 `decisions/` 是冻结快照（R1），里面的"单节点"不改也不算错

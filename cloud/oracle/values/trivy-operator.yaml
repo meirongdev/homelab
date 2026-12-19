@@ -40,6 +40,13 @@ fullnameOverride: trivy-operator
 targetNamespaces: ""
 excludeNamespaces: "kube-system,kube-public,kube-node-lease,trivy-system"
 
+# edge 节点（vps-1，2GB 的公网 VPS，2026-12-20 作为 agent 加入）不跑节点扫描：operator 会给**每个节点**建一个用
+# `kubernetes.io/hostname` 钉死的 node-collector Job，而 edge 节点带污点 `meirong.dev/edge`，Job 不容忍就永远 Pending
+# （加节点当天就出现过一个）。标签由 cloud/vps-1/ansible/playbooks/k3s-agent.yaml 在节点注册时写入。
+# 代价：这台节点没有节点级配置扫描；镜像漏洞 / 配置审计扫描不受影响（那些 Job 不钉节点，会落在 node0）。
+nodeCollector:
+  excludeNodes: "meirong.dev/node-class=edge"
+
 operator:
   # 见文件头 §2：oracle 并发给 2 + 缓解滞留 Job 占槽
   scanJobsConcurrentLimit: 2

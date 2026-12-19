@@ -1,6 +1,6 @@
 # Cloud — 云厂商基础设施
 
-含 **Oracle Cloud** 的 oracle-k3s 单节点集群（Ampere A1 / ARM64），以及不属于任何集群的公网 VPS（[vps-1](vps-1/README.md)）。oracle-k3s 不再只是
+含 **Oracle Cloud** 的 oracle-k3s 集群（承载节点 node0 是 Ampere A1 / ARM64），以及作为 edge agent 加入 oracle-k3s 的公网 VPS（[vps-1](vps-1/README.md)）。oracle-k3s 不再只是
 「轻量采集端」：2026-08-02 起承载 **ArgoCD 控制面 + Loki/Tempo + ZITADEL**，外加全部
 无状态个人服务。
 

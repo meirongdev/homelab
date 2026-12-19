@@ -266,7 +266,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-20 | **vps-1 上主机防火墙与 fail2ban**：ufw 入站默认拒绝，只放 22/tcp、41641/udp 与 `tailscale0`；fail2ban 的 sshd jail 封 1 小时、重复违规加倍，tailnet 地址段永不封。公网侧实测只通 22、手动触发封禁走通 ([security.md](reference/security.md)) |
 | 2026-12-20 | **vps-1 纳入补丁与验收的 IaC**：`os-patch`（装 107 个包、内核 15→48、重启后自动验收）、`auto-upgrades`（只装 -security）、`verify`（随时可跑的只读验收）、`host-hygiene`（去掉镜像残留的 eth1 声明）；k3s 三台与两台宿主无待装包 / 仅同系列例行补丁 ([os-patching.md](runbooks/os-patching.md)) |
 | 2026-12-20 | **vps-1 接入 Prometheus**：自带 node_exporter 只监听 Tailscale 地址（`just vps-ansible node-exporter`），ACL 加 grant J，独立 job `node-exporter-vps-1`，磁盘告警并入 `MetalNodeFilesystem*` 并补单测；实测无 CPU steal ([observability-multicluster.md](reference/observability-multicluster.md)) |
-| 2026-12-20 | **vps-1 作为 edge agent 加入 oracle-k3s**：2GB 小节点，带污点与 `node-class=edge` 标签，容忍一切的 DaemonSet（node-exporter / node-mem-profile / otel-collector）用 nodeAffinity 排除；ACL 加 grant L/M/N，剧本 `just vps-ansible k3s-agent` ([剧本](../cloud/vps-1/ansible/playbooks/k3s-agent.yaml)) |
+| 2026-12-20 | **vps-1 作为 edge agent 加入 oracle-k3s**：2GB 小节点，带污点与 `node-class=edge` 标签，3 个容忍一切的 DaemonSet 用 nodeAffinity、trivy 节点扫描用 excludeNodes 排除；ACL 加 grant L/M/N，剧本 `just vps-ansible k3s-agent` ([剧本](../cloud/vps-1/ansible/playbooks/k3s-agent.yaml)) |
 | 2026-12-20 | **LiteLLM 迁到 oracle（node0）并直升 v1.114.2**：用户允许停机，老实例停用、库原样保留作回退；homelab 的 `litellm` Service / NodePort 31400 由 nginx TCP 转发接到 node0；SpendLogs 不迁、新库留 14 天 ([计划](plans/2026-12-20-litellm-to-oracle.md))
 
 ### 审计与清理（历史）

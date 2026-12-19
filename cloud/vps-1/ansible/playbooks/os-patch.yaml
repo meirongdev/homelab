@@ -1,6 +1,7 @@
 ---
-# vps-1（Ubuntu 26.04，公网 VPS，不属于任何集群）的系统补丁。流程与 k3s 节点的 k8s/ansible/tasks/os-patch.yaml 同构，
+# vps-1（Ubuntu 26.04，公网 VPS，oracle-k3s 的 edge agent）的系统补丁。流程与 k3s 节点的 k8s/ansible/tasks/os-patch.yaml 同构，
 # 但没有 k8s 的部分（drain、bootID、就绪验收），所以不复用那份：它是两个集群的生产节点共用的，不该为一台 VPS 加条件分支。
+# 作为 k3s agent 它带污点、只跑 DaemonSet，重启时节点短暂 NotReady、pod 自行重建，所以不 drain；若以后调度了业务 pod 上来，先改这里。
 #
 # 用法（cloud/vps-1/ansible/ 下，或根目录 just vps-ansible os-patch …）：
 #   just os-patch                   # 只预检：列出要装什么、欠不欠重启，不改机器
