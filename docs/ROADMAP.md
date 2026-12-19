@@ -43,6 +43,7 @@
 - **ClusterMesh 缺自愈**：监测与告警已闭环，2026-12-02 起承载唯一 global Service `apps-pg-vault`（断开 24h 会响 `ExternalSecretNotReadyLong`，距凭据过期还有 ~4 天，故自愈仍不划算）。重建跑 `just helm connect-clustermesh <homelab-ts>:32379 <oracle-ts>:32379`（[tailscale-network.md](reference/tailscale-network.md)）。
 - **DGX 换模型提速未自动化**：仍需人工跨多处清单与 Postgres 虚拟 key 同步，四项减负方案（字面值门禁 / 契约回归 / key 卫生 / served name 与指标族消失哨兵）见 [plans/2026-09-03-dgx-model-swap-optimizations.md](plans/2026-09-03-dgx-model-swap-optimizations.md)，换栈 SOP 见 [runbooks/dgx-model-swap-homelab-followup.md](runbooks/dgx-model-swap-homelab-followup.md)。
 - **DGX 新主力栈未跑独立质量闸门**：NVFP4 仅过速度与契约闸门、未独立跑 aider-polyglot，且为 uncensored 微调；回滚须四处清单 + 虚拟 key 白名单同步回退（[litellm-gateway.md](reference/litellm-gateway.md) 坑 A）。
+- **homelab / M5 到 DGX 没有 Tailscale 直连**：走 DERP 中继、上传慢，DGX 读请求体又有时限，大请求会 400（codex 默认已改直连减轻）。根治在 DGX 侧：打通直连（DGX 在另一个 tailnet，要对方配合）或放宽读体时限（[上游](reference/litellm-upstreams.md)）。
 - **trivy-operator 的报告 TTL 只清 `VulnerabilityReport`**：0 副本 ReplicaSet 上的 ConfigAudit / ExposedSecret 报告永不自动衰减，触发告警后需删旧 rs；成因未查，判据与处置见 [trivy-cve-ops.md](reference/trivy-cve-ops.md)。
 
 ---

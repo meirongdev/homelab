@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""三台 Mac 的 Qwen Code 与 codex 客户端配置统一：自建模型一律经 LiteLLM 网关。
+"""三台 Mac 的 Qwen Code 与 codex 客户端配置统一：自建模型经 LiteLLM 网关，唯一例外是 codex 的默认（直连 DGX）。
 
 由 playbooks/llm-clients.yaml 用 ansible.builtin.script 在每台上执行（解释器是 Homebrew 的
 python3，要 tomllib，≥3.11）。也能在本机直接跑：python3 llm_clients.py [--dry-run]
@@ -54,16 +54,27 @@ QWEN_GEN = {"contextWindowSize": CTX, "timeout": 300000, "maxRetries": 3}
 def qwen_gen(modalities: dict | None) -> dict:
     return {**QWEN_GEN, "modalities": dict(modalities)} if modalities else dict(QWEN_GEN)
 
-# codex：默认（不带 -p）经网关打 dgx/main、推理档位 max（2026-12-19 用户定：DeepSeek 要 max 档；此前默认是
-# 2026-11-15 定的 ChatGPT 登录）。-p litellm|studio 打 studio/main。档位原样发成 Responses 的 reasoning.effort：
-# codex 0.172 / 0.174 对清单外的模型也发，非法值被 DGX 400 打回（12-19 实测；11-26 时 codex 还不发）。
-CODEX_DEFAULT = ("dgx/main", "max")
-CODEX_PROFILES = {  # profile 名 → (网关别名, reasoning_effort)
-    "litellm": ("studio/main", "high"),   # 与 studio 相同；名字留着，免得改肌肉记忆
-    "studio": ("studio/main", "high"),
+# codex：默认（不带 -p）**直连 DGX**、推理档位 max；-p litellm|studio 经网关打 studio/main。
+# 2026-12-19 用户定：先是默认改走网关的 dgx/main（max 档；此前默认是 11-15 定的 ChatGPT 登录），同日又改成直连。
+# 为什么直连：homelab → DGX 那一跳没有 Tailscale 直连、走 DERP 中继，上传很慢；DGX 的 TensorFold 读请求体有时限，
+# codex 长会话的大请求经网关传不完，间歇 400 `incomplete request body`。M5 → DGX 同样走中继，但少了最慢的那一跳，
+# 余量大了些，不是根治（根治在 DGX 那侧：打通直连或放宽读体时限）。实测与判别方法见 docs/reference/litellm-upstreams.md。
+# 直连的代价：不进网关的 spend log、不受 key 白名单与限流管、DGX 宕机不降级。
+# 档位原样发成 Responses 的 reasoning.effort：非法值被 DGX 400 打回（12-19 实测）。
+# DGX 不看请求里的 model（任何名字都由当前模型作答，12-19 实测），所以 slug 沿用 dgx/main，DGX 换模型这里不用改；
+# 只有 DGX 主节点换地址才改 DGX_DIRECT（真相源：k8s/helm/manifests/litellm/litellm.yaml 里 dgx/main 的 api_base）。
+DGX_DIRECT = "http://100.97.87.120:8000/v1"
+CODEX_PROVIDERS = {  # provider 名 → (显示名, base_url, env_key；None = 不发 Authorization，DGX 不鉴权)
+    "litellm": ("LiteLLM (llm.meirong.dev)", GATEWAY, KEY_ENV),
+    "dgx": ("DGX 直连（不经网关）", DGX_DIRECT, None),
 }
-# 退役的 profile：DGX 直连、DGX 单机实验端点、M2 直连、本机 OMLX，以及经网关指名 M2 的 mac（2026-12-07，
-# M2 不再有对话模型）。信任记录并进 litellm。
+CODEX_DEFAULT = ("dgx/main", "max", "dgx")
+CODEX_PROFILES = {  # profile 名 → (模型, reasoning_effort, provider)
+    "litellm": ("studio/main", "high", "litellm"),   # 与 studio 相同；名字留着，免得改肌肉记忆
+    "studio": ("studio/main", "high", "litellm"),
+}
+# 退役的 profile：DGX 直连（12-07 退役；12-19 起直连 DGX 是默认，不再单开 profile）、DGX 单机实验端点、M2 直连、
+# 本机 OMLX，以及经网关指名 M2 的 mac（2026-12-07，M2 不再有对话模型）。信任记录并进 litellm。
 CODEX_RETIRED_PROFILES = ["dgx", "fndgx", "m2", "local", "mac"]
 
 # codex 的模型清单（model_catalog_json）。没有清单时 codex 对网关别名报「Model metadata for … not found」，
@@ -79,11 +90,11 @@ CODEX_CATALOG = "homelab-models.json"
 CODEX_INSTRUCTIONS = "codex-fallback-instructions.txt"
 EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]  # DGX（12-19）与 Studio（12-05）七档都收
 CODEX_MODELS = {  # slug → (说明, 上下文, 自动压缩阈值；None = codex 默认的上下文 90%)
-    "dgx/main": ("DGX 当前主力（网关，只打 DGX、不降级）", 524288, None),  # 网关按 512k 声明（12-19）
+    "dgx/main": ("DGX 当前主力（直连，不经网关、不降级）", 524288, None),  # 与网关的声明一致：512k（12-19）
     "studio/main": ("Mac Studio 当前主力（网关：Studio → DGX 自动降级）", CTX, 200000),  # 沿用改前的 profile 值
 }
-# ChatGPT 的 apps/connectors 工具名带 . 和 /，开着它经网关打 DGX 整轮 400（12-19 实测），三个文件都关。
-APPS_OFF = "apps = false  # llm-clients：apps 的工具名网关上游不收（400）"
+# ChatGPT 的 apps/connectors 工具名带 . 和 /，开着它打 DGX 整轮 400（12-19 实测），三个文件都关。
+APPS_OFF = "apps = false  # llm-clients：apps 的工具名自建上游不收（400）"
 
 BEGIN = "# >>> homelab llm-clients >>>"
 END = "# <<< homelab llm-clients <<<"
@@ -204,20 +215,21 @@ CODEX_TOP_KEYS = {"model", "model_provider", "model_reasoning_effort", "model_ca
                   "model_context_window", "model_auto_compact_token_limit"}
 
 
-def codex_block(model: str, effort: str, features: bool) -> str:
+def codex_block(model: str, effort: str, provider: str, features: bool) -> str:
     """基础配置与各 profile 共用的托管区。上下文、压缩阈值交给模型清单，这里不写。"""
+    name, base_url, env_key = CODEX_PROVIDERS[provider]
     lines = [
         BEGIN, NOTE,
         f'model = "{model}"',
-        'model_provider = "litellm"',
+        f'model_provider = "{provider}"',
         f'model_reasoning_effort = "{effort}"',
         f'model_catalog_json = "{HOME / ".codex" / CODEX_CATALOG}"',
         'web_search = "disabled"',  # OpenAI 托管的工具，自建上游不认
         "",
-        "[model_providers.litellm]",
-        'name = "LiteLLM (llm.meirong.dev)"',
-        f'base_url = "{GATEWAY}"',
-        f'env_key = "{KEY_ENV}"',
+        f"[model_providers.{provider}]",
+        f'name = "{name}"',
+        f'base_url = "{base_url}"',
+        *([f'env_key = "{env_key}"'] if env_key else []),
         'wire_api = "responses"',
     ]
     if features:
@@ -231,7 +243,7 @@ def codex_catalog(root: Path) -> None:
     if not src.exists():
         sys.exit(f"缺 {CODEX_INSTRUCTIONS}：本机跑放在脚本旁边，经 playbook 跑由它先拷进 ~/.codex")
     instructions = src.read_text()
-    efforts = {CODEX_DEFAULT[0]: CODEX_DEFAULT[1], **dict(CODEX_PROFILES.values())}
+    efforts = {CODEX_DEFAULT[0]: CODEX_DEFAULT[1], **{m: e for m, e, _ in CODEX_PROFILES.values()}}
     models = []
     for priority, (slug, (desc, ctx, compact)) in enumerate(CODEX_MODELS.items(), 1):
         m = {
@@ -276,7 +288,7 @@ def codex() -> None:
     # 2) 模型清单先落地，配置文件才指向它（清单缺失时 codex 起不来）
     codex_catalog(root)
 
-    # 3) 基础配置：默认模型（经网关的 dgx/main）进托管区；清掉坏掉的 MCP
+    # 3) 基础配置：默认模型（直连 DGX 的 dgx/main）进托管区；清掉坏掉的 MCP
     base = root / "config.toml"
     text = strip_managed(base.read_text()) if base.exists() else ""
     data = tomllib.loads(text) if text else {}
@@ -287,7 +299,7 @@ def codex() -> None:
                 if l.strip() and not l.lstrip().startswith("#") and l.split("=")[0].strip() not in CODEX_TOP_KEYS]
     keep = []
     for tname, lines in tables:
-        if under(tname, "model_providers.litellm"):
+        if any(under(tname, f"model_providers.{p}") for p in CODEX_PROVIDERS):  # 托管区会重新写
             continue
         if any(under(tname.replace('"', ""), f"mcp_servers.{n}") for n in dead_mcp):
             continue
@@ -309,7 +321,7 @@ def codex() -> None:
     write(base, text, root)
 
     # 4) 网关 profile：托管区 + 保留 codex 写的表（项目信任、tui、hooks.state）
-    for name, (model, effort) in CODEX_PROFILES.items():
+    for name, (model, effort, provider) in CODEX_PROFILES.items():
         p = root / f"{name}.config.toml"
         text = strip_managed(p.read_text()) if p.exists() else ""
         _, tables = split(text)  # 顶层行全部由托管区接管
@@ -317,7 +329,7 @@ def codex() -> None:
         if name == "litellm":
             have = {t for t, _ in keep}
             keep += [(t, l) for t, l in migrated.items() if t not in have]
-        write(p, assemble(codex_block(model, effort, features=True), join(keep)), root)
+        write(p, assemble(codex_block(model, effort, provider, features=True), join(keep)), root)
 
     # 5) 退役直连 profile 与它们的 catalog（都先备份）
     for name in CODEX_RETIRED_PROFILES:

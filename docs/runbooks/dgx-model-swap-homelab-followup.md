@@ -63,7 +63,7 @@ d=json.load(sys.stdin)["data"]
 |---|---|---|
 | served name | 上面那条 `/v1/models` | 网关两个别名 + 三处清单的字面值 |
 | `max_model_len` | 同上 `max_model_len` | Open Notebook 的 `large_context_model` 与三个播客 profile（按旧 ctx 做的规划会静默超窗） |
-| **端点端口** | 上游 `stacks/$(cat stacks/PRIMARY)/stack.env` 的 `STACK_PORT` | 网关 `api_base` + 两处直连清单 + Prometheus scrape target（§2/§4）|
+| **端点端口** | 上游 `stacks/$(cat stacks/PRIMARY)/stack.env` 的 `STACK_PORT` | 网关 `api_base` + 两处直连清单 + Prometheus scrape target（§2/§4）+ codex 默认的直连地址（§6）|
 | **指标前缀** | `curl -s :$PORT/metrics \| head -1` —— `vllm:` 还是 `sglang:` | 四条告警的表达式 + 整个 dashboard（§4）。☠️ 写错 = 表达式恒空 = 永不触发，且不报错 |
 | 并发上限 | `curl -s :$PORT/server_info` 读 `max_running_requests` / `max_total_num_tokens`（SGLang）；vLLM 读 `/metrics` 的 `cache_config_info` | `DgxSparkRequestsQueued` 的阈值（§4） |
 | 冷启动时长 | 上游 `stack.env` 的 `STACK_LOAD_TIME` | `DgxSparkInferenceDown` 的 `for`（§4） |
@@ -264,8 +264,9 @@ Open Notebook 的接线只能在应用里看（值存的是模型 id，不是名
 
 ## 6. 消费方与收尾清理
 
-- **本机 dotfiles**（不在本仓库）：`~/.codex/litellm.config.toml`、
-  `~/Library/Application Support/k8sgpt/k8sgpt.yaml`。DGX profile 与 Qwen 启动默认由
+- **codex 默认直连 DGX**（2026-12-19 起）：地址在 `macbook/ansible/files/llm-clients/llm_clients.py` 的 `DGX_DIRECT`。
+  DGX 不看请求里的 model 名，**换模型不用动**；head 换地址或端口时改它，再 `cd macbook/ansible && just llm-clients base codex`。
+- **本机 dotfiles**（不在本仓库）：`~/Library/Application Support/k8sgpt/k8sgpt.yaml`。DGX profile 与 Qwen 启动默认由
   nv-dgx-spark 仓库的 `scripts/qwen-model-switch.sh` 管。
   ☠️ **改端点时先看主机名再看端口**：Mac 本地 omlx 一直是 `100.89.15.120:8000`，而 DGX
   的端口随栈变（`:8000` → 2026-09-19 起 `:8888`）。上游 `docs/runbooks/stack-switch.md`（§2.2）与 `docs/reference/gotchas.md`（#9）记着

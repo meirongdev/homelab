@@ -28,6 +28,7 @@
 | 模型 / 引擎 | DeepSeek-V4.1-Flash-1214（EXL3 2.92bpw 权重，MiaAI-Lab v1.4.5 配方），TensorFold Zig（`tensorfold:server_info` 报 1.4.2），双机 TP=2，DSpark 草稿做投机解码 |
 | served name | `DeepSeek-V4.1-Flash-1214`（上游栈 id `dsv411214`）。☠️ TensorFold 什么 model 名都收（`whatever` 也 200），「请求成功」证明不了别名指对了，判据只有 `/v1/models` |
 | 端点 | `100.97.87.120:8000/v1`（head 在 S1，与上一个栈同端点）|
+| 传输 | ☠️ homelab 与 M5 到两台 DGX 都**没有 Tailscale 直连**，走 DERP 中继（`tailscale ping` 显示 `via DERP(…)`），上传很慢；TensorFold 读请求体又有时限，大请求传不完就回 400 `incomplete request body`（12-19 实测：MiB 级请求经网关间歇失败，几百 KiB 稳定通过）。小请求的消费方（jobs-sg 等）不受影响；codex 长会话受影响，默认因此改为直连（[mac-fleet.md](mac-fleet.md)），只少了最慢的一跳、不是根治。判别：发大 `input` + `reasoning.effort: "bogus"`，回「reasoning_effort must be …」= 读完了，回 `incomplete request body` = 没读完，不占 GPU。根治在 DGX 侧（打通直连或放宽读体时限）|
 | 上下文 | **按 512k 用**（用户口径）。引擎 `/v1/models` 自报 `max_model_len` 1048576，但 KV 池共 2M token、4 路并发，每路只摊到 512K（上游 recipe 的 `POOL_TOKENS`）；网关三条 DGX deployment 声明 `max_input_tokens: 524288` 盖掉自报值（2026-12-19）|
 | `reasoning_effort` | 七档全收：`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`（12-19 逐档实测 200，`bogus` 的 400 原文也列这七档）。`none` 真能关思考（推理 0 字）。所以三条 DGX deployment 不再声明 `upstream_reasoning_efforts`（坑 E）|
 | 中间的 system 消息 | 收（12-19 实测：chat 与 `/v1/responses` 都 200），不再声明 `upstream_system_first` |
@@ -37,7 +38,7 @@
 | 并发 | `tensorfold:lanes` = 4，第 5 路起在引擎里排队。jobs-sg 的 `LLM_CONCURRENCY` 是 4，正好占满（[ROADMAP](../ROADMAP.md) 第 9 条那个「换回 vLLM 后要不要调回 8」的问题随之消失）|
 | 冷启动 | 上游 `STACK_LOAD_TIME`：首次 567.8s（含写 prepared 缓存），之后预计 1–2 分钟 |
 | 指标与告警 | `tensorfold:*`（与 11-15 那版同前缀）。⚠️ Zig 版**不导出** `tensorfold:pair_stalled` / `pair_broken` / `pair_busy_ms` / `pair_stall_ms` / `pair_failed` / `service_refused`（12-19 抓 `/metrics` 实测），`DgxSparkInferenceStuck` 的 rank 对分支和面板上对应几格因此恒空；其余告警用到的指标都在 |
-| 起停 / 换栈 / 回滚 | 只用上游的 `make restart` / `make switch TO=<stack-id>`（`make stack-check` 列出可选）。集群内消费方（jobs-sg、open-notebook、oracle calibre）都经网关：别名名字不变时只改网关的上游；别名改名时消费方与 [litellm-gateway.md](litellm-gateway.md) **坑 A 的 key 白名单**一起改 |
+| 起停 / 换栈 / 回滚 | 只用上游的 `make restart` / `make switch TO=<stack-id>`（`make stack-check` 列出可选）。集群内消费方（jobs-sg、open-notebook、oracle calibre）都经网关：别名名字不变时只改网关的上游；集群外唯一的直连方是三台 codex 的默认（`llm_clients.py` 的 `DGX_DIRECT`），换模型不用动、换端点要改；别名改名时消费方与 [litellm-gateway.md](litellm-gateway.md) **坑 A 的 key 白名单**一起改 |
 
 上一个栈 Qwen3.8-Flash-Next（vLLM，11-17 → 12-19；档位只收四档、中间的 system 400、`max_model_len` 409600）与更早的
 DeepSeek-V4.1-Flash-1017 / TensorFold 那三天（11-15 ~ 11-17）的实测表对现网不适用，只留在 git 历史
@@ -205,7 +206,7 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
 - ✅ codex 把 profile 的 `model_reasoning_effort` 原样发成 `reasoning: {"effort": …, "summary": "auto"}`，对网关上不认识的
   模型也发（2026-12-19 三台实测：M5 0.174 经本地代理看到请求正文，Studio / M2 0.172 发非法档位被 DGX 400 打回）。
   11-26 时 codex 还不发：45 天 spend log 里 11 次 Responses 请求无一带档位。所以 `llm_clients.py` 里每个 profile 的档位
-  真会到上游：codex 默认（`dgx/main`）发 `max`（用户定），`-p litellm|studio` 发 `high`。
+  真会到上游：codex 默认（直连 DGX，slug `dgx/main`）发 `max`（用户定），`-p litellm|studio` 经网关发 `high`。
 
 ## 上游是思维链模型：小 `max_tokens` 会把思维链漏进 `content`
 

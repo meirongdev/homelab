@@ -1,10 +1,11 @@
 ---
-# 三台 Mac（base 组：M5 + M2 + Studio）的 Qwen Code 与 codex 客户端配置，统一走 LiteLLM 网关。
+# 三台 Mac（base 组：M5 + M2 + Studio）的 Qwen Code 与 codex 客户端配置：走 LiteLLM 网关，唯一例外是 codex 的默认（直连 DGX）。
 # 入口：just llm-clients [host]。无需 sudo，幂等：没变化的机器报 ok，有变化的先备份再写。
 #
 # 落地什么（逻辑全在 files/llm-clients/llm_clients.py，改模型清单改那里）：
 #   Qwen Code  ~/.qwen/settings.json：三个网关模型（默认 = 自动降级别名），key 走 envKey LITELLM_VK
-#   codex      默认（不带 -p）经网关打 dgx/main、推理档位 max；`codex -p litellm|studio` 打 studio/main。
+#   codex      默认（不带 -p）直连 DGX（不经网关，2026-12-19 起；原因见 llm_clients.py）、推理档位 max；
+#              `codex -p litellm|studio` 经网关打 studio/main。
 #              另写模型清单 ~/.codex/homelab-models.json（消掉「Model metadata … not found」），系统提示取自
 #              files/llm-clients/codex-fallback-instructions.txt，先拷进 ~/.codex
 #   scope      -e llm_clients_scope=codex（`just llm-clients base codex`）只改 codex，Qwen Code 原样不动
@@ -58,8 +59,8 @@
         msg: "{{ (applied.stdout_lines | last | from_json).actions }}"
       when: (applied.stdout_lines | last | from_json).changed
 
-    # 验收：两个客户端各经网关答一句。qwen 走默认的自动降级别名，DGX 宕机时也该过（由 Studio 作答）；
-    # codex 默认是 dgx/main，不降级，DGX 宕机时这一步会失败，等 DGX 回来重跑即可。
+    # 验收：两个客户端各答一句。qwen 经网关走默认的自动降级别名，DGX 宕机时也该过（由 Studio 作答）；
+    # codex 默认直连 DGX，不降级，DGX 宕机时这一步会失败，等 DGX 回来重跑即可。
     - name: Qwen Code answers through the gateway
       when: llm_clients_scope == 'all'
       ansible.builtin.shell: |
@@ -76,7 +77,7 @@
       failed_when: "'OK' not in qwen_probe.stdout"
       timeout: 300
 
-    - name: codex answers through the gateway (default = dgx/main)
+    - name: codex answers (default = DGX direct)
       ansible.builtin.shell: |
         set -eo pipefail
         . "$HOME/.secrets.sh"
