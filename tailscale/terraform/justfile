@@ -4,18 +4,39 @@ set dotenv-load := true
 # docs/reference/terraform-state.md）。裸敲 terraform 会因缺凭据失败。
 terraform := source_directory() / "../../scripts/tf-r2.sh"
 
+# OAuth 凭据经环境变量（TF_VAR_*）交给 terraform，不用 -var：命令行参数在进程列表里可见（CLAUDE.md 密钥红线）。
+export TF_VAR_tailscale_oauth_client_id := env("TAILSCALE_OAUTH_CLIENT_ID", "")
+export TF_VAR_tailscale_oauth_client_secret := env("TAILSCALE_OAUTH_CLIENT_SECRET", "")
+
 init:
     {{terraform}} init
 
 plan:
-    {{terraform}} plan \
-        -var="tailscale_oauth_client_id=$TAILSCALE_OAUTH_CLIENT_ID" \
-        -var="tailscale_oauth_client_secret=$TAILSCALE_OAUTH_CLIENT_SECRET"
+    {{terraform}} plan
+
+# 改 ACL 后先跑：把 plan 里即将生效的策略送进 Tailscale 的校验接口，跑策略自带的 tests。只校验、不生效。
+validate:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    {{terraform}} plan -input=false -no-color -out="$tmp/p" >/dev/null
+    {{terraform}} show -json "$tmp/p" \
+      | jq -er '.resource_changes[] | select(.address == "tailscale_acl.main") | .change.after.acl' > "$tmp/policy.json"
+    TS_TOKEN="$(curl -fsS --variable %TAILSCALE_OAUTH_CLIENT_ID --variable %TAILSCALE_OAUTH_CLIENT_SECRET \
+      --expand-data 'client_id={{{{TAILSCALE_OAUTH_CLIENT_ID:url}}&client_secret={{{{TAILSCALE_OAUTH_CLIENT_SECRET:url}}' \
+      https://api.tailscale.com/api/v2/oauth/token | jq -er .access_token)"
+    export TS_TOKEN
+    curl -sS --variable %TS_TOKEN --expand-header 'Authorization: Bearer {{{{TS_TOKEN}}' \
+      -H 'Content-Type: application/json' --data-binary @"$tmp/policy.json" \
+      https://api.tailscale.com/api/v2/tailnet/-/acl/validate > "$tmp/r.json"
+    if jq -e '((.message // "") == "") and ((.data // []) | length == 0)' "$tmp/r.json" >/dev/null; then
+      echo "✅ 策略合法、tests 全过（未生效）"
+    else
+      jq . "$tmp/r.json"; echo "❌ 校验未通过"; exit 1
+    fi
 
 apply:
-    {{terraform}} apply -auto-approve \
-        -var="tailscale_oauth_client_id=$TAILSCALE_OAUTH_CLIENT_ID" \
-        -var="tailscale_oauth_client_secret=$TAILSCALE_OAUTH_CLIENT_SECRET"
+    {{terraform}} apply -auto-approve
 
 # 获取 homelab 节点的 pre-auth key（用于 Ansible setup-tailscale）
 homelab-authkey:

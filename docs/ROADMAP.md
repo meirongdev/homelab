@@ -30,7 +30,6 @@
 | 21 | **Trivy 自动化收尾** | 告警触发 agent 已接通；剩项目 skill `/trivy-triage` 待确认（原 Renovate 两项随 11-25 撤销；[决策](decisions/trivy-cve-automation.md)） |
 | 23 | **Vault 去 root 与动态凭据收尾** | 12-02 已上线，两项到期可收尾：① 属主组改 NOLOGIN + 清旧 ExternalSecret/KV 静态口令；② break-glass 演练后吊销 root token 删 `vault-token`（[方案](plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)） |
 | 24 | **Cilium 网络策略翻 enforce** | homelab 12-19 已翻并验收（10 条 CNP 拦截中）；剩 oracle：12 条 CNP 仍全局 audit（期间 readlist/argocd 策略也只记录），homelab 稳定一周后按方案 §7.4 翻（[方案](plans/2026-11-10-cilium-network-policy.md)） |
-| 25 | **Tailscale ACL 收紧** | 从服务器 `*:*` 收到 7 条 grant + policy tests（`k8s-node` 按 IP 点名），与 #24 互补；12-09 复查建议提前做（[方案](plans/2026-11-11-tailscale-acl-tightening.md)） |
 | 26 | **平台凭据动态化** | 阶段 A–C（106 sftp-only / 快照 SA / ArgoCD 24h token）12-04 已切，待跨过期边界复验；剩 D 夜备 SSH 证书、E k3s 引导 token、G 零散项（F 转 #29；[方案](plans/2026-12-04-dynamic-platform-credentials.md)） |
 | 28 | **收窄 106 `/storage` NFS 导出** | 现对 `192.168.50.0/24` 读写导出且 `no_root_squash`；候选先收到 pve `.4` + 路由器 `.1` 挡住 `.107` worker，根治需 pve 与 106 直连同交换机（[security.md](reference/security.md)） |
 | 29 | **K3s 身份与权限收尾** | OIDC/审计/静态加密/agent 只读身份 12-08 已上线。剩：main 禁 force push、审计告警调噪声、M5 切 kubelogin 删 admin 证书、agent 改走 GitHub App+PR（[方案](plans/2026-12-07-k8s-identity-and-access.md)） |

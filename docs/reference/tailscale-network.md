@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-19
 > Status: 生效事实
 
 ## 速览
@@ -189,8 +189,38 @@ flush 全部 iptables 表，连 Cilium 的 masquerade 链一起清，pod 出站�
 | meirongdev@gmail.com | pve | 10.10.10.0/24, 192.168.50.0/24（控制台手工批准） |
 
 ⚠️ `k8s-node` 某次重注册时没带 `tag:homelab`，是用户设备，按 tag 的 autoApprovers 匹配不到它，所以 ACL
-在 node0 那条路由的 autoApprovers 里保留了用户账号。ACL（`tailscale/terraform/main.tf`）：成员与两个 tag
-都能访问 `*:*`。
+在 node0 那条路由的 autoApprovers 里保留了用户账号。
+
+### ACL：服务器之间只开实测用到的端口（2026-12-19 起）
+
+真相源是 `tailscale/terraform/main.tf` 的 `local.acl_policy`（`hosts` + `grants` + `tests`）。此前是一条
+`autogroup:member + tag:homelab + tag:oracle → *:*`。
+
+| 源 | 目的 | 端口 | 用途 |
+|---|---|---|---|
+| 运维终端 `mbpm5`、`phone` | 全部（含 pve 通告的两段 LAN） | 全部 | ssh、kubectl、pve UI、terraform / ansible |
+| agent 主机 `m2`、`studio` | k8s-node、node0 | tcp 6443 | OIDC 只读 kubectl |
+| k8s-node、worker | node0 | tcp 32379 / 31080 / 31317 / 31320 / 4240、icmp | ClusterMesh、Loki、Tempo 写入与查询、健康探测 |
+| k8s-node、worker（含两者 LAN IP） | node0 的 VCN IP `10.0.0.26` | tcp 4240、udp 8472、icmp | cilium-health、VXLAN 外层 |
+| k8s-node、worker | m2 | tcp 8000 / 9090 / 9100 / 11234 / 11235 | OMLX、macmon、node_exporter、mlx-serve、ltx-serve |
+| k8s-node、worker | studio | tcp 8000 / 9090 / 9100 / 11236 | OMLX、macmon、node_exporter、mineru |
+| `tag:oracle` | k8s-node | tcp 6443 / 31090 / 31093 / 31400 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、LiteLLM、Vault、ClusterMesh |
+| `tag:oracle`、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 同上第 4 行的反方向 |
+| `tag:oracle` | storage | tcp 22 | oracle 夜备 restic sftp |
+| pve、storage | node0 | tcp 31080 | 宿主审计日志（`otelcol-host-audit`）→ Loki |
+
+- ☠️ **只有 allow、没有 deny**：任何一条 src 覆盖某台服务器的宽规则都会让它收不紧，所以服务器一律按 IP 点名，
+  不用 `autogroup:member`（k8s-node、pve 是用户设备，又不能打 tag，见上一条）。
+- ☠️ **加跨节点 / 跨集群的 tailnet 端口要同时加 grant 和 test**，否则上线即超时。流程：
+  `cd tailscale/terraform && just validate`（把 plan 里即将生效的策略送 Tailscale 校验接口跑 tests，不生效）→
+  `just plan`（应只有 `tailscale_acl.main` 原地更新）→ `just apply`。新的个人设备要加进运维终端那条，否则什么都连不上；
+  家人的 Air 是日用机，有意不在任何 grant 里。
+- **不归 ACL 管的**：走 LAN 的流量（Prometheus 抓 pve / 106 的 `:9100`、homelab 备份写 106、worker ↔ k8s-node）；
+  DGX（共享进来，只能应答不能主动连我们，我们连它受它主人的策略约束）。
+- **验收判别**：在源主机上 `timeout 4 bash -c "</dev/tcp/<ip>/<port>"`。被 ACL 拦是**超时**；立即 `Connection refused`
+  说明包到了、只是没人监听（例如 node0 的 `:4240` 只监听 `10.0.0.26`，打它的 Tailscale IP 必然 refused）。
+  macOS 上用 `nc -z -G 3 <ip> <port>`。
+- **回滚**：管理控制台 Access controls 贴回旧策略（半分钟，事后从 git 再 apply 一次消除漂移），或 `git revert` + `just apply`。
 
 ☠️ **worker 是 tagged 设备，看不见共享进来的 DGX**（下节同一个机制，`tailscale status` 里 0 台 Spark；k8s-node
 是用户设备，看得见）。worker 没有 taint，普通负载会被调度上去，所以连 DGX 的负载必须留在 k8s-node：LiteLLM

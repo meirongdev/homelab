@@ -1,6 +1,6 @@
 # Runbook — 新增一个服务
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-19
 >
 > **触发条件**：要往 homelab 或 oracle-k3s 部署一个新的自研 / 自托管服务（会带一个新子域名）。
 > **成功判定**：五条同时成立——① `rollout status` 完成且 pod `Running`；② 该 HTTPRoute 的
@@ -42,6 +42,9 @@
   ⚠️ 公网服务**不要**挂 `bulk`（被先驱逐的不是该有优先级的东西）。
 - ☠️ oracle 是 **arm64**：先确认镜像有 `linux/arm64`。按 digest pin 时钉**多架构 manifest-list
   digest**，不是单架构 digest——钉错的表现是调度上去才 `Exec format error`。
+- ☠️ **要经 tailnet 跨节点 / 跨集群访问**（对端集群的 NodePort、Mac 上的服务、任何 `100.x` 地址）：
+  先在 `tailscale/terraform/main.tf` 加 grant 和 test，`just validate` 过了再 `just apply`，否则连接直接超时。
+  规则表见 [tailscale-network.md](../reference/tailscale-network.md#tailscale-tags-and-acl)。
 
 两集群的文件规矩不同，先对一眼：
 

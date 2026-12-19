@@ -34,7 +34,7 @@
 | 6 | 供应链/CVE | Trivy Operator（运行中镜像）；镜像与 digest 更新手动（Renovate 2026-11-25 撤销） | ✅ 生产 | 两集群各自的 `values/trivy-operator.yaml` | 双 |
 | 7 | CIS 合规 | kube-bench（周巡检，钉 control-plane；worker node 级未覆盖，有意接受） | ✅ 生产 | `manifests/kube-bench/kube-bench.yaml` | homelab |
 | 8 | 节点加固 + 宿主监控 | k3s `protect-kernel-defaults` + sysctl；五台宿主的补丁状态 / auditd / Lynis / Trivy rootfs（[host-security-monitoring.md](host-security-monitoring.md)） | ✅ 生效（k3s 两节点都在配置之后重启过，2026-10-28 核；宿主监控 2026-12-17 起） | `k8s/ansible/playbooks/setup-k3s.yaml`、`security/host/` | 双 + 两台 PVE |
-| 9 | 网络 | Cilium NetworkPolicy + Hubble 可见性 | 🟡 homelab 定向拦截（2026-12-19）；oracle 仅可见性 | Cilium（默认拒绝刻意延后） | 双 |
+| 9 | 网络 | Cilium NetworkPolicy + Hubble 可见性；节点层 Tailscale ACL | 🟡 homelab 定向拦截（2026-12-19）；oracle 仅可见性；ACL 按需端口（2026-12-19） | Cilium（默认拒绝刻意延后）· `tailscale/terraform/main.tf` | 双 |
 | 10 | 运行时检测 | Tetragon（两集群统一，2026-11-24 起；Falco 退役） | ✅ 已实现 | `security/tetragon/`（共用策略 + values）、各集群 `values/tetragon.yaml` | 双 |
 | 11 | 备份/恢复 | restic（106 ZFS 加密仓库）| 🟡 Phase1（每夜备份 + 恢复演练通过；**离站副本待做**）| `runbooks/backup-recovery.md` | 双 |
 | 12 | 安全可观测 | Alertmanager → Telegram（运行时检测经 Loki ruler 进同一个 Alertmanager） | ✅ 生产 | `kube-prometheus-stack.yaml`, 各 `*-alerts.yaml`, `loki-rules.yaml` | 双 |
@@ -156,6 +156,9 @@
 
 - **数据面**：双集群 Cilium（eBPF + VXLAN），具备 `CiliumNetworkPolicy` L3/L4/L7 能力；ClusterMesh 经 Tailscale 互联。
 - **当前态：默认放行 + Hubble 可见性**（relay 开，`hubble observe` 回答「谁在跟谁通信」，是日后默认拒绝的前置）。默认拒绝刻意延后（§11）；argocd chart 自带 4 条 NetworkPolicy 提供部分隔离。
+- **节点层：Tailscale ACL 按需端口**（2026-12-19）：服务器之间从 `*:*` 收到逐条 grant，运维终端全通，agent 主机只给两个集群的 6443。
+  CNP 管被策略选中的 pod；ACL 管节点本身、hostNetwork 进程与没进护栏的 ns，两层互补。ACL 只认节点，同一节点上的 pod 共享该节点的授权。
+  规则表与加端口的流程见 [tailscale-network.md](tailscale-network.md#tailscale-tags-and-acl)。
 - **定向收口的 CNP**（2026-11-10 上线）：homelab 10 条、oracle 12 条（私网出口护栏、Vault / Postgres 等入口白名单、抓取类出口白名单）。
   **homelab 2026-12-19 起拦截**（`policy-audit-mode: false`）：被拒的出口回 ICMP 不可达、立即失败；丢包进 `CiliumPolicyDrops` 告警与 Loki，`just helm netpol-verdicts` 看明细，
   止血用 `just helm netpol-brake k3s-homelab`（秒级切回只记录，agent 重启后失效）。

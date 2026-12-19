@@ -10,7 +10,7 @@
 > 分 P0–P4 五段，P0 当天能做完，P2（人员 OIDC）先在 kind 演练。
 > 关联: [identity.md](../reference/identity.md) · [security.md](../reference/security.md) ·
 > [Vault 人员访问 ADR](../decisions/vault-human-access-oidc.md)（同一套 ZITADEL 接法的先例） ·
-> [Tailscale ACL 收紧](2026-11-11-tailscale-acl-tightening.md) · [admission-control.md](../reference/admission-control.md)
+> [Tailscale ACL](../reference/tailscale-network.md#tailscale-tags-and-acl) · [admission-control.md](../reference/admission-control.md)
 
 ---
 
@@ -27,7 +27,7 @@
   （能经 Kubernetes secrets 引擎签出 homelab 的 cluster-admin token）、节点 SSH。这几条通道上都有长期有效的高权限凭据，P0 先收。
 - **准入**：只有 PSA，Kyverno 只在 homelab，没有任何一条策略管 RBAC、SA token 或提权。
 - **审计与数据保护**：apiserver 审计日志没开；Secret 没有静态加密。
-- **网络**：6443 只在 tailnet 内可达，但 Tailscale ACL 还没收紧（[2026-11-11 plan](2026-11-11-tailscale-acl-tightening.md)），
+- **网络**：6443 只在 tailnet 内可达，但 Tailscale ACL 当时还没收紧（2026-12-19 已收紧，见 §3.8），
   所以安全实际上全压在凭据这一层。
 
 ---
@@ -248,9 +248,9 @@ break-glass：SSH 节点 + `sudo k3s kubectl`；离线保存的 system:admin 证
 
 ### 3.8 网络
 
-执行既有的 [Tailscale ACL 收紧 plan](2026-11-11-tailscale-acl-tightening.md)，并在其中补一条：6443 只对 M5、两台 agent 主机
-和需要它的节点（oracle ArgoCD → homelab、ClusterMesh 相关）开放。不是本人日常用的成员设备改挂单独的
-Tailscale 用户或 tag，只放行它实际要用的服务。Cilium 那边，pod → apiserver 用 `toEntities: kube-apiserver` 收口，等 #24 翻 enforce 一起做。
+✅ 2026-12-19 Tailscale ACL 已收紧（[规则表](../reference/tailscale-network.md#tailscale-tags-and-acl)）：k8s-node 的 6443 只对运维终端（M5、手机）、
+两台 agent 主机和 oracle 开放，node0 的 6443 只对运维终端与 agent 主机；agent 主机只有 6443。不是本人日常用的成员设备
+（家人的 Air）不在任何 grant 里。Cilium 那边，pod → apiserver 用 `toEntities: kube-apiserver` 收口，等 #24 翻 enforce 一起做。
 
 ### 3.9 break-glass
 
