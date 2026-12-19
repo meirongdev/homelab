@@ -111,13 +111,13 @@ data:
     # 全部模型走集群内的 LiteLLM（一把 key，白名单只含下面这些别名），不直连任何 Mac / DGX。
     # 例外是 MinerU：网关代理不了它的接口，直连 Studio（见文件头与 openmaic-egress）。
     providers:
-      # 对话。qwen3.8-flash-next-tp2 在网关里是 DGX → Studio 两级自动降级；这把 key 不带 key 级 aliases，
-      # 所以是 DGX 首选（生成课程是长输出，DGX 快）。两级都实测过 tool calling（含流式），agent / classroom 要它。
+      # 对话。homelab/dgx-first 在网关里是 DGX → Studio 两级自动降级（DGX 首选：生成课程是长输出，DGX 快）；
+      # 2026-12-19 前叫 qwen3.8-flash-next-tp2，网关同日删掉旧名。两级都实测过 tool calling（含流式），agent / classroom 要它。
       gateway:
         preset: openai-compatible
         baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
         apiKey: ${LITELLM_API_KEY}
-        models: [qwen3.8-flash-next-tp2]
+        models: [homelab/dgx-first]
       # TTS：M2 上 OMLX 的 Qwen3-TTS CustomVoice，默认 serena（2026-12-13 用户试听后定）。
       # 先用的是 Ming-3.0（open-notebook 的默认）：首门课实测它在句中乱停顿，14 段旁白 50 处停顿而句中标点只有
       # 44 个，且逗号处也停 0.65–0.75s；同 4 句对比 serena 只停 6 处、基本落在句号冒号上。代价是慢：一句 ~4s
@@ -164,14 +164,14 @@ data:
         preset: mineru
         baseUrl: http://100.98.220.75:11236
     slots:
-      llm: gateway:qwen3.8-flash-next-tp2
+      llm: gateway:homelab/dgx-first
       # 内容生成（幻灯片 / 测验 / 互动 / PBL）关思考。2026-12-13 首门课：开着思考时一个场景的内容输出
       # 13.7k–45.9k token（DGX 约 70 tok/s），v1.6.1 写死的 300s 单步上限必超，重试 6 次后整门课暂停；
       # 而且 OpenMAIC 放弃后 DGX 仍把那次生成跑完（实测 630s），白占推理。
       # 对不在目录里的模型，enabled: false 会让 OpenMAIC 发 chat_template_kwargs.enable_thinking=false，
       # 经网关原样到 DGX / Studio，实测推理 token 64 → 0。不写 thinking 则什么都不发（模型默认思考）。
       course.content:
-        model: gateway:qwen3.8-flash-next-tp2
+        model: gateway:homelab/dgx-first
         thinking: { enabled: false }
       tts: gateway-tts:mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
       asr: gateway-asr:mlx-community__Qwen3-ASR-1.7B-8bit
@@ -224,7 +224,7 @@ spec:
         app: openmaic
       annotations:
         # 改上面的 openmaic-config 时加 1（openmaic.yml 只在启动时读）。
-        openmaic.meirong.dev/config-rev: "3"
+        openmaic.meirong.dev/config-rev: "4"
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false

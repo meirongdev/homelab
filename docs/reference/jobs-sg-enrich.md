@@ -1,6 +1,6 @@
 # jobs-sg — LLM 富化（enrich）
 
-> Last updated: 2026-12-05
+> Last updated: 2026-12-19
 > Status: 生效事实
 > Scope: `enrich` 阶段经 LiteLLM 网关调 DGX 的接线与取舍、耗时与超时、提速与封顶旋钮、归档读取。
 > 2026-11-25 从 [jobs-sg.md](jobs-sg.md) 拆出；部署形态、备份、告警等仍在那篇。DGX 栈本身的事实在
@@ -15,7 +15,7 @@ Vault `secret/homelab/jobs-sg` 的 `llm_api_key` → ExternalSecret `jobs-sg-llm
 DGX 栈本身（模型、端口、引擎、档位）的唯一真相源是 [litellm-upstreams.md](litellm-upstreams.md) 的「DGX 主力栈」；
 换栈照 [runbooks/dgx-model-swap-homelab-followup.md](../runbooks/dgx-model-swap-homelab-followup.md) 走。
 
-- ☠️ **用 `dgx/main`，不用 `qwen3.8-flash-next-tp2`**：后者配了兜底，DGX 出错时网关静默换成 Studio
+- ☠️ **用 `dgx/main`，不用 `homelab/dgx-first`**：后者配了兜底，DGX 出错时网关静默换成 Studio
   作答；而模型名同时是 enrich 缓存键和 `job_tech` 的出处，别的模型的结果会挂着 DGX 的名字进缓存。
   前缀这条没有兜底，DGX 不通就如实报错，岗位留在积压里第二天再试。
 - ☠️ 换别名要同时改 key 的白名单（[litellm-gateway.md](litellm-gateway.md) 坑 A），这把 key 只认这一个别名。
@@ -108,7 +108,7 @@ kubectl --context k3s-homelab -n jobs-sg apply -f <一次性 Job yaml>
 - 档位集合以 [litellm-upstreams.md](litellm-upstreams.md) 的 DGX 一节为准（11-18 实测 `none` / `low` / `medium` / `xhigh`）。默认档是 `xhigh`，
   封顶键不能省。⚠️ 直连时集合外的档位整轮 400 全挂；经 `dgx/main` 时网关的 `upstream_compat` 会把它换成
   不低于它的最小档（坑 E），不报错。档位集合每次换栈都变过，换栈后先核。
-- 经 LiteLLM 网关也能传，但裸别名上传错档位会被兜底吞掉、换模型回 200（见
+- 经 LiteLLM 网关也能传，但两级组上传错档位会被兜底吞掉、换模型回 200（见
   [litellm-upstreams.md](litellm-upstreams.md) 的 DGX 一节）。本作业用的是不带兜底的 `dgx/main`，不受影响。
 - 封顶只能封推理。调大 `LLM_TIMEOUT` 没用（生成长度没有实际上界，只受 `max_model_len` 约束）；
   `LLM_MAX_TOKENS` 更糟，模型先把推理写满、`content` 返回 null，慢成功变硬失败，清单刻意不设。

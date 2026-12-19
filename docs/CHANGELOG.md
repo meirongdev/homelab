@@ -254,6 +254,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-17 | **告警单测里的 `0x200` 不再被读成 512**：promtool 的序列记法在 PyYAML 里是十六进制整数，`test-alert-rules.py` 读进再写回时整条序列塌成一个样本，测试照过、测的却不是写的那条。改用只认十进制整数的 loader，现有 43 组用例在正确的序列上仍全部通过 |
 | 2026-12-17 | **Telegram 报的 OOM 是 Trivy 扫描**：12-14 jellyfin 换镜像后首扫在 512Mi 被杀（Job 失败即删，`ContainerOOMKilled` 看不到），冷扫实测 629Mi，扫描 limit 改 1Gi；trivy-server 扫大镜像时顶到 88%，limit 改 768Mi。12-17 那次是宿主 Trivy 实验，已不在 k8s 节点上跑（[trivy-cve-ops ⑦](reference/trivy-cve-ops.md)） |
 | 2026-12-19 | **DGX 换成 DeepSeek-V4.1-Flash-1214，网关跟进**：三条 DGX deployment 改指新模型，名字一个不改（用户：已有 `dgx/main` 就不改名），key 白名单与客户端都不动。新栈七档档位与中间的 system 都收，`upstream_compat` 声明撤掉 ([上游](reference/litellm-upstreams.md)) |
+| 2026-12-19 | **网关删掉 `qwen3.8-flash-next-tp2`，外发首选改叫 `homelab/dgx-first`**（用户决定，不留兼容）：对客户端的名字从此全部不带模型。外发 key 与 openmaic 白名单换新名，内部 key 的 `aliases` 去掉旧名，健康检查组跟着换。外部用户指南同步 ([ADR](decisions/litellm-llm-gateway.md)) |
 
 ### 审计与清理（历史）
 

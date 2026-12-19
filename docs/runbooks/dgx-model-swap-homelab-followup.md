@@ -114,13 +114,13 @@ d=json.load(sys.stdin)["data"]
 
 | # | 文件 | 字段 | 备注 |
 |---|---|---|---|
-| 1 | `k8s/helm/manifests/litellm/litellm.yaml` | **三条**指向 DGX 的 deployment 的 `model: openai/<served name>` 与 `model_info` 声明（含 `supports_reasoning: true`）：`dgx/main`、`qwen3.8-flash-next-tp2` 组的 order 1、内部改道组 `homelab/studio-first` 的 order 2（各组其余几级是 Studio / M2，不动）。`dgx/main` 不带模型名，不改名（2026-12-05 起） | 外发 key 用的三级组名 `qwen3.8-flash-next-tp2` 带模型名：换模型后它要不要改名由用户定，改了就要动外发 key 白名单与 `general_settings.background_health_check_model_groups`（漏改健康检查 = 不再探活，DGX 整机离线时每个请求先挨约 406s，[自动降级](../reference/litellm-gateway.md)）；☠️ `upstream_reasoning_efforts` 按 §1 采到的集合改，`upstream_system_first` 看新模板还拒不拒中间的 system（[坑 E](../reference/litellm-upstreams.md)）；☠️ 改完**必须** `cd k8s/helm && just gen-embedded-scripts` |
+| 1 | `k8s/helm/manifests/litellm/litellm.yaml` | **三条**指向 DGX 的 deployment 的 `model: openai/<served name>` 与 `model_info` 声明（含 `supports_reasoning: true`）：`dgx/main`、`homelab/dgx-first` 的 order 1、内部改道组 `homelab/studio-first` 的 order 2（各组其余几级是 Studio，不动）。对客户端的名字全部不带模型（2026-12-19 起），**一个都不改名** | 名字不动，所以外发 key 白名单、`aliases` 与 `general_settings.background_health_check_model_groups` 都不用碰（哪天真要改组名，三处一起改，漏改健康检查 = 不再探活，DGX 整机离线时每个请求先挨约 406s，[自动降级](../reference/litellm-gateway.md)）；☠️ `upstream_reasoning_efforts` 按 §1 采到的集合改，`upstream_system_first` 看新模板还拒不拒中间的 system（[坑 E](../reference/litellm-upstreams.md)）；☠️ 改完**必须** `cd k8s/helm && just gen-embedded-scripts` |
 | 2 | `k8s/helm/manifests/jobs-sg/cronjob-enrich.yaml` | `LLM_MODELS` | `dgx/main`（不带兜底），换模型不用改 |
 | 3 | `k8s/helm/manifests/personal-services/open-notebook-provision.yaml` | `MODELS` + `DEFAULTS` 四个角色 + `EPISODE_PROFILE_LLMS` 三个 profile | 2026-12-05 起是 `studio/main`（key 带 aliases，Studio 首选、DGX 兜底），换 DGX 模型不用改 |
 | 4 | `cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml` | 内嵌脚本的 `LLM_MODEL` 默认值 + CronJob 的 `LLM_MODEL` | 2026-12-05 起是 `studio/main`，换 DGX 模型不用改；护栏要重验（DRY_RUN=1） |
 
-2–4 用的都是不带模型的名字（`dgx/main` / `studio/main`），**换 DGX 模型只改第 1 行**；只有决定给 `qwen3.8-flash-next-tp2`
-改名时才要照坑 A 改外发 key 的白名单（[litellm-gateway.md](../reference/litellm-gateway.md)）。
+2–4 用的都是不带模型的名字（`dgx/main` / `studio/main`），**换 DGX 模型只改第 1 行**，§3 的 key 白名单也不用动；
+只有改别名或组名时才要照坑 A 改白名单（[litellm-gateway.md](../reference/litellm-gateway.md)）。
 ☠️ **端点变了的话（不只是模型名），只有 1 要改**（三条 DGX deployment 的 `api_base`，2026-09-19 那次是
 `http://100.97.87.120:8888/v1`）：2–4 指向网关，网关帮它们挡住了端点变化。
 
@@ -298,7 +298,7 @@ Open Notebook 的接线只能在应用里看（值存的是模型 id，不是名
 | 2026-09-02/03 | DGX 换 Flash-Next，本文全流程 | 8/16 把 key 受影响；两条阈值要重估；`{"thinking":false}` 变静默空操作 |
 | 2026-09-19 | DGX 换 qwen38un（**换引擎 + 换端点 + 变单节点**），本文全流程 | 又是 8/16 把 key。新增的三类工作全部源于"这次换的不只是模型名"：① 端点 `:8000`→`:8888`（三处清单 + scrape target）；② 指标前缀 `vllm:`→`sglang:`（四条告警 + 整张面板，且 3 个指标无等价物）；③ 拓扑变单节点（S2 告警范围、冷启动阈值、Stuck 窗口）。☠️ 两条判据同时失效：`reasoning_tokens` 在 SGLang 恒 null、"请求成功"不再证明模型名对（SGLang 原样回显）|
 | 2026-11-15 | DGX 换 dsv41（DeepSeek-V4.1-Flash-1017，**换引擎 TensorFold + 换名，同端点**），本文全流程 | 13 把里 11 把 key + **账户 `ext-team-1`**（zcode-agent 那把 key 自己 `models=[]`，权限在账户上，只扫 key 会漏）。新引擎和 SGLang 一样**接受任意 model 名**；并发上限 64→4，jobs-sg 并发跟着降；指标前缀换成 `tensorfold:*`。白名单分两步改（先追加新名、部署验证后再删旧名），切换期间零 403 |
-| 2026-12-19 | DGX 换 dsv411214（DeepSeek-V4.1-Flash-1214，TensorFold Zig，同端点 `:8000`），只做了 §1 与 §2 第 1 行 | **名字一个不改**（用户：已有 `dgx/main` 就不改名，`qwen3.8-flash-next-tp2` 留着名不副实），所以 §3 零把 key 要改，这是 12-05 去掉模型名后第一次兑现。新栈七档档位与中间的 system 都收，三条 DGX deployment 的 `upstream_compat` 声明撤掉。☠️ 同是 `tensorfold:*` 前缀，Zig 版却**没有** `pair_*` 与 `service_refused`：前缀相同不等于指标集相同，§4.0 要逐个指标比对 |
+| 2026-12-19 | DGX 换 dsv411214（DeepSeek-V4.1-Flash-1214，TensorFold Zig，同端点 `:8000`），只做了 §1 与 §2 第 1 行 | 换栈本身名字一个不改，§3 零把 key 要改。同日用户决定外发的名字也不带模型：`qwen3.8-flash-next-tp2` 改名 `homelab/dgx-first`、旧名不留兼容，从此网关对客户端没有带模型的名字，下次换栈 §3 必然是 0。新栈七档档位与中间的 system 都收，三条 DGX deployment 的 `upstream_compat` 声明撤掉。☠️ 同是 `tensorfold:*` 前缀，Zig 版却**没有** `pair_*` 与 `service_refused`：前缀相同不等于指标集相同，§4.0 要逐个指标比对 |
 
 下一次想省事的完整方案（含实测成本、优先级、被否决的选项）已展开成
 [plans/2026-09-03-dgx-model-swap-optimizations.md](../plans/2026-09-03-dgx-model-swap-optimizations.md)，
@@ -329,7 +329,7 @@ Open Notebook 的接线只能在应用里看（值存的是模型 id，不是名
 | DGX 两台 GB10（`100.97.87.120` head / `100.67.164.92`，2026-09-20 起常驻 `fndgx` vLLM 栈） | **别人 tailnet 的共享节点**，经 Tailscale node sharing 进来 | served name / **端点** / **引擎** / ctx / 冷启动 / 并发上限 / **拓扑**全部由它单方面决定 | 引擎死 = 响（定向告警）；**换栈 = 哑**（只有第一个 404 或第一张空面板才发现，见 §8 哨兵那条） |
 | `nv-dgx-spark` 仓库 | 本机 `~/projects/meirongdev/nv-dgx-spark` | `stacks/PRIMARY` + `stacks/<id>/stack.env` = **"谁是主力"的唯一事实源**（2026-09-19 起）；memwatch、**权重与镜像保留期 = 我们的回滚窗口** | 那边换栈而我们没跟上，表现是哑的（见上一行）。✅ 好消息：make 动词已收敛成栈无关的 `status/restart/logs/test`，我们的 runbook 指针从此不会因换栈而过期 |
 | M2 上的 OMLX（`100.89.15.120:8000`） | 另一台机器（笔记本） | embedding / TTS / STT 全在这；2026-12-07 起没有对话模型（此前是兜底上游，也有关思考的 `fast` profile） | 哑的 |
-| Mac Studio 上的 OMLX（`100.98.220.75:8000`） | 另一台机器 | DGX 裸别名的兜底上游（2026-11-15 起） | 兜底拿不拿得到是哑的（不受 key 白名单影响，见 [坑 A](../reference/litellm-gateway.md)） |
+| Mac Studio 上的 OMLX（`100.98.220.75:8000`） | 另一台机器 | DGX 首选组 `homelab/dgx-first` 的兜底上游（2026-11-15 起） | 兜底拿不拿得到是哑的（不受 key 白名单影响，见 [坑 A](../reference/litellm-gateway.md)） |
 | OpenRouter | 第三方 SaaS | 第三来源；**目录与限额在对方手里**（以接口的 pricing 为准；NVIDIA 第四来源 2026-10-04 已删） | 免费档 429/503 是响的；目录漂移是哑的 |
 
 ### B. 运行时状态：在本仓库部署、但**不在 git 里**

@@ -74,7 +74,7 @@ data:
         # ☠️ 2026-11-11 起这里的名字是 **LiteLLM 的别名**（经网关），必须同时满足两件事：
         #    在 litellm.yaml 的 model_list 里存在，且在 open-notebook 那把虚拟 key 的白名单里（坑 A）。
         #    写错会当场 400（网关不认），不再像直连 SGLang 时那样静默回显。
-        #    这个名字是裸别名，带兜底（交互场景这正是想要的）；open-notebook 的 key 带 aliases，实际是 Studio 首选、DGX 兜底。
+        #    open-notebook 的 key 带 aliases，studio/main 被改道到 homelab/studio-first：Studio 首选、DGX 兜底（交互场景这正是想要的）。
         # ⚠️ 本 provisioner 只增不删（unmanaged models 只打 note）：改模型名之后**旧条目会
         #    留在 UI 里**，git push 带不走它，得手动删。
         # ☠️ **旧条目的危害在 2026-09-19 换成 SGLang 之后变大了**：vLLM 时代选中死条目会当场

@@ -75,7 +75,7 @@ spec:
                     secretKeyRef:
                       name: jobs-sg-llm
                       key: llm-api-key
-                # 网关别名。用只打 DGX 的 dgx/main，**不用**两级组 qwen3.8-flash-next-tp2：
+                # 网关别名。用只打 DGX 的 dgx/main，**不用**两级组 homelab/dgx-first：
                 # 后者配了兜底，DGX 出错时会静默换成 Studio 的模型作答，而这里的模型名同时是
                 # enrich 缓存键和 job_tech 的出处 —— 别的模型的结果会挂着 DGX 的名字写进缓存。
                 # dgx/main 刻意不配兜底：DGX 不通就如实报错，岗位留在积压里第二天再试。

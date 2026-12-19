@@ -15,9 +15,9 @@
 [plans/2026-09-03-dgx-model-swap-optimizations.md](../plans/2026-09-03-dgx-model-swap-optimizations.md) 📐 未实施，门禁还不存在。
 
 **对客户端的名字**（2026-12-05 起）：`dgx/main` 只打 DGX、不降级（名字不带模型，DGX 换模型只改 deployment）；
-`qwen3.8-flash-next-tp2` 是 DGX → Studio 两级（12-07 前还有第 3 级 M2）。2026-12-19 换栈时两个名字都没动（用户：已经有 `dgx/main`
-就不改名），只改了三条 DGX deployment 的 `model:`；`qwen3.8-flash-next-tp2` 从此名不副实，它是 11-17 → 12-19 那个 Qwen 栈的
-served name。2026-11-15 上游换成 DeepSeek-V4.1-Flash-1017（TensorFold）时网关跟着
+`homelab/dgx-first` 是 DGX → Studio 两级（外发 key 的首选；12-07 前还有第 3 级 M2）。这个组 12-19 前叫 `qwen3.8-flash-next-tp2`
+（11-17 → 12-19 那个 Qwen 栈的 served name）：12-19 换栈先只改了 deployment，同日用户决定外发的名字一律不带模型，旧名删掉、不留兼容。
+从此对客户端的名字全部不带模型，DGX 换模型只改三条 DGX deployment 的 `model:`。2026-11-15 上游换成 DeepSeek-V4.1-Flash-1017（TensorFold）时网关跟着
 建了 `DeepSeek-V4.1-Flash-1017` 与 `custom_dgx/DeepSeek-V4.1-Flash-1017`；11-17 13:43 上游换回 Qwen3.8-Flash-Next 后这两个
 名字名不副实了半个月，12-05 用户决定直接删掉、不留兼容，消费方改用 `dgx/main` / `studio/main`。
 判断 DGX 现在跑什么只看 `/v1/models`：上游 checkout 的 `stacks/PRIMARY` 与现网对不上过（2026-11-25 仍写 `dsv41`）；
@@ -47,7 +47,7 @@ DeepSeek-V4.1-Flash-1017 / TensorFold 那三天（11-15 ~ 11-17）的实测表�
   `thinking` 要靠 `model_info` 的 `supports_reasoning`（2026-11-26 起，见「推理档位经网关」）。想看 DGX 对档位的 400 原文（换栈后核档位集合就靠它），
   对 `dgx/main` 传一个**不认识的值**，比如 `"bogus"`：声明了档位集合的栈上，`high` 这类已知档位会先被
   `upstream_compat` 改写（坑 E；12-19 起 DGX 没有声明，传什么就原样到 DGX）。
-- ☠️ **裸别名上，参数错误会被降级悄悄吞掉**：DGX 回 400 → 第 2 级 Studio 接受这个参数 → 200，只有响应头
+- ☠️ **两级组上，参数错误会被降级悄悄吞掉**：DGX 回 400 → 第 2 级 Studio 接受这个参数 → 200，只有响应头
   `x-litellm-model-api-base` 看得出换了上游。Studio 的 OMLX 从不因档位报错（连 `bogus` 都 200，见「Mac Studio 上游」），
   所以**任何**档位错误都会被吞。
   调参数用 `dgx/main`（只打 DGX、不降级）。机制见 [litellm-gateway.md](litellm-gateway.md)「自动降级」，Qwen 栈上的实例见坑 E。
@@ -59,7 +59,7 @@ DeepSeek-V4.1-Flash-1017 / TensorFold 那三天（11-15 ~ 11-17）的实测表�
 | 别名 → 上游 | `studio/main` → `openai/Qwen__Qwen4-35B-A3B` @ `100.98.220.75:8000/v1`（2026-12-05 起；此前是 `Qwen3.8-27B-MLX-4bit`）。名字不带模型（用户决定）：Studio 换模型只改指向 Studio 的三条 deployment 的 `model:`，白名单、`aliases`、客户端都不动。旧名 `studio/qwen3.8-27b` 是兼容别名，上游一致，spend log 连续两周无调用再删 |
 | 机器 | Mac Studio M5 Max / 128G，OMLX 0.8.6rc2（2026-12-16 核）；内存守卫 `balanced`，进程天花板约 102G |
 | 模型 | Qwen4-35B-A3B（MoE，VLM，`/v1/models` 报 1M ctx），未量化，目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`（平铺目录，所以 ID 带 `org__`；放在 `<org>/<name>/` 下的 ID 是裸名，换模型前先看 `/v1/models` 原文）。思维链分离到 `reasoning_content`。⚠️ 全量 111G 装不下：OMLX 把 PLE 留在 SSD 上 mmap 读，实占约 68G（日志 `PLE forced to SSD`）。2026-12-16 起 Studio 只剩这一个模型：`Qwen3.8-27B-MLX-4bit`（约 19.5G）当天下线（最后一个固定消费方受限 multica 改走网关 `homelab/studio-first`；权重已删），此前两者同时常驻约 92G、余量只有约 10G |
-| 降级 | 2026-11-15 起是 DGX 首选降级组（12-05 起只剩 `qwen3.8-flash-next-tp2`）的第 2 级（[litellm-gateway.md](litellm-gateway.md)「自动降级」）、内部改道组 `homelab/studio-first` 的第 1 级（同篇「按 key 分首选」）。换 Qwen4 前直连实测（2026-12-05，短提示）：`reasoning_effort` none…max 七档和 `bogus` 全 200；对话中间的 system 在 chat 与 `/v1/responses` 都 200；工具调用 `finish_reason=tool_calls`；图片输入 200 |
+| 降级 | 2026-11-15 起是 DGX 首选降级组（现名 `homelab/dgx-first`，12-19 前叫 `qwen3.8-flash-next-tp2`）的第 2 级（[litellm-gateway.md](litellm-gateway.md)「自动降级」）、内部改道组 `homelab/studio-first` 的第 1 级（同篇「按 key 分首选」）。换 Qwen4 前直连实测（2026-12-05，短提示）：`reasoning_effort` none…max 七档和 `bogus` 全 200；对话中间的 system 在 chat 与 `/v1/responses` 都 200；工具调用 `finish_reason=tool_calls`；图片输入 200 |
 | key 白名单 | 有 `studio/main` 的（2026-12-05 起；calibre 同日加；旧名 `studio/qwen3.8-27b` 2026-12-16 从网关、各 key 白名单与 `aliases` 删掉，只剩已过期的 `ext-mint` 和没动的 `ext-team-1` 账户层还写着它）：`LITELLM_VK`（sha256 前缀 2c15baf776…）、三把 magpie、`key_alias=xiaogpt`（只有这一个模型及改道组）、`key_alias=open-notebook`（第二备选）、4 把 `ext-*`、`ext-team-1` 账户层。其余窄 key 刻意没加，谁要用按 [litellm-gateway.md](litellm-gateway.md) 坑 A 单独加 |
 
 主机侧（OMLX 安装、key、模型下载、Qwen4 的 per-model 设置、DFlash2 与实测性能）→ [mac-fleet.md](mac-fleet.md)；指标 →
@@ -270,7 +270,7 @@ select coalesce(nullif(metadata->>'user_api_key_alias', ''), left(api_key, 12)) 
        model_group, split_part(api_base, '/', 3) as served_by, count(*) as n, max(\"startTime\")::timestamp(0) as last
 from \"LiteLLM_SpendLogs\"
 where \"startTime\" > now() - interval '7 days' and status = 'success'
-  and model_group = 'qwen3.8-flash-next-tp2' and api_base not like '%100.97.87.120%'
+  and model_group = 'homelab/dgx-first' and api_base not like '%100.97.87.120%'
 group by 1, 2, 3, 4 order by n desc;"
 ```
 

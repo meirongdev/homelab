@@ -73,6 +73,12 @@
 >   同时都在用时会有一个被换出），合计仍是 27G wired 上限；另外它驻留时出片必失败。白名单同 FLUX，只进 `LITELLM_VK`。
 > 修订: 2026-12-09（二）：`m2/flux.2-klein-4b` 撤出网关（用户决定），出图只留 `m2/qwen-image-2.1-turbo`，`LITELLM_VK` 白名单同步去掉。
 >   代价：不要字的配图也要等约 120s（FLUX 1024² 约 45s），经 Cloudflare 必 524，只能走 tailnet NodePort。
+> 修订: 2026-12-19：外发的名字也不带模型（用户决定）。DGX 当天换成 DeepSeek-V4.1-Flash-1214，外发首选 `qwen3.8-flash-next-tp2`
+>   名不副实；改名 `homelab/dgx-first`（与 `homelab/studio-first` 对称：前者 DGX → Studio，后者 Studio → DGX），旧名删掉、
+>   **不留兼容**（用户明确「完全去掉」）。从此对客户端的名字全部不带模型（`dgx/main`、`studio/main`、两个 `homelab/*-first` 组），
+>   换模型只改 deployment，白名单、`aliases`、客户端都不动。没选：让外发 key 请求 `dgx/main` 再用 key 级 `aliases` 改道到两级组
+>   （名字更短，但每把外发 key 多一份 git 管不到的改道状态，新发 key 漏带就静默没有兜底）。代价：仍在用旧名的外发客户端
+>   在改配置前会报错。
 
 ## Context
 
