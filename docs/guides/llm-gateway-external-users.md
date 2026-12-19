@@ -76,7 +76,7 @@ curl -s https://llm.meirong.dev/v1/models \
 
 | 模型名（调用时填写的 ID） | 物理承载硬件 | 吞吐速度 (tok/s) | 上下文窗口 | 适用场景与推荐 |
 |---|---|---|---|---|
-| **`homelab/dgx-first`**（默认推荐）| DGX 双机 TP=2，当前是 DeepSeek-V4.1-Flash-1214；DGX 不可用时自动降到 Mac Studio | **~58**（单流） | 1M（降到 Mac Studio 时 262k） | **日常写代码、Agent 多轮工具调用、日常快速问答、图片输入**。推荐作为首选模型。 |
+| **`homelab/dgx-first`**（默认推荐）| DGX 双机 TP=2，当前是 DeepSeek-V4.1-Flash-1214；DGX 不可用时自动降到 Mac Studio | **~58**（单流） | 512k（降到 Mac Studio 时 262k） | **日常写代码、Agent 多轮工具调用、日常快速问答、图片输入**。推荐作为首选模型。 |
 | **`studio/main`** | Mac Studio M5 Max (128G 统一内存)；当前是 Qwen4-35B-A3B | **~80**（短提示） | 262k | **复杂架构设计、长文本深度归纳、图片/视觉多模态输入**。只有 Mac Studio 一台，不自动降级。 |
 
 ---

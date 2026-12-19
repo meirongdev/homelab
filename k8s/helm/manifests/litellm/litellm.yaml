@@ -39,6 +39,10 @@ data:
       #   端点 100.97.87.120:8000，served name `DeepSeek-V4.1-Flash-1214`（上游栈 id dsv411214）。TensorFold 什么 model 名都收，
       #   「请求成功」证明不了名字对，判据只有 /v1/models。此前 11-18 → 12-19 是 Qwen3.8-Flash-Next（vLLM），
       #   11-15 → 11-17 是 DeepSeek-V4.1-Flash-1017（TensorFold）。
+      # 上下文（用户定的口径，2026-12-19）：DGX 512k、Studio 1M。DGX 引擎自报 1M，但 KV 池共 2M token、4 路并发，每路只摊到
+      #   512K（上游 recipe 的 POOL_TOKENS 注释），所以三条 DGX deployment 显式声明 max_input_tokens: 524288，盖掉自报值；
+      #   Studio 自报的 1M 与口径一致，不声明。这个字段只决定 /v1/model/info 报什么；没开 router 的 enable_pre_call_checks，
+      #   网关不据此拦超长请求。客户端配的窗口（Mac 上 262144）比两边都小，没动。
       # 对客户端的名字一律不带模型（2026-12-19 起全部做到）：dgx/main = 只打 DGX、不降级；homelab/dgx-first = DGX → Studio 两级
       #   （外发 key 的首选）；studio/main、homelab/studio-first 见下。DGX / Studio 换模型只改 deployment 的 `model:`，
       #   白名单、aliases、客户端都不动。
@@ -70,6 +74,7 @@ data:
           api_base: http://100.97.87.120:8000/v1
           api_key: dummy
         model_info:
+          max_input_tokens: 524288
           supports_reasoning: true
       # ── homelab/dgx-first：DGX → Studio 两级自动降级（外发 key 的首选；组 2026-11-15 建，12-19 前叫 qwen3.8-flash-next-tp2）──
       # 名字不带模型，与 homelab/studio-first（Studio → DGX）对称：DGX 换模型只改下面第 1 条的 `model:`，Studio 换模型只改第 2 条的。
@@ -94,7 +99,7 @@ data:
       # ⚠️ 别用 YAML 锚点去重：PyYAML 的别名是同一个 dict 对象，LiteLLM 会往 model_info 里写各自的 id。
       - model_name: homelab/dgx-first
         litellm_params: {model: openai/DeepSeek-V4.1-Flash-1214, api_base: "http://100.97.87.120:8000/v1", api_key: dummy, order: 1}
-        model_info: {health_check_timeout: 30, health_check_max_tokens: 16, supports_reasoning: true}
+        model_info: {health_check_timeout: 30, health_check_max_tokens: 16, max_input_tokens: 524288, supports_reasoning: true}
       - model_name: homelab/dgx-first
         litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 2}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
@@ -115,7 +120,7 @@ data:
         model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
       - model_name: homelab/studio-first
         litellm_params: {model: openai/DeepSeek-V4.1-Flash-1214, api_base: "http://100.97.87.120:8000/v1", api_key: dummy, order: 2}
-        model_info: {health_check_timeout: 30, health_check_max_tokens: 16, supports_reasoning: true}
+        model_info: {health_check_timeout: 30, health_check_max_tokens: 16, max_input_tokens: 524288, supports_reasoning: true}
       # ── open-notebook 专用：别名 = OMLX 的模型 ID 原文（2026-11-11）──
       # 推理请求统一走网关后，open-notebook 两个凭据的 base_url 指向这里。它的模型按名字绑在凭据上，
       # API 没有 PUT，改名只能在 UI 里删了重建（还要先扫 SurrealDB 有没有引用），所以网关这边按它
@@ -306,7 +311,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 M2 的别名后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "36576303471e37a1"
+        checksum/config: "19a486d95791499a"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"

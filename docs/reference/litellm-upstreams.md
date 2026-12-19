@@ -28,7 +28,7 @@
 | 模型 / 引擎 | DeepSeek-V4.1-Flash-1214（EXL3 2.92bpw 权重，MiaAI-Lab v1.4.5 配方），TensorFold Zig（`tensorfold:server_info` 报 1.4.2），双机 TP=2，DSpark 草稿做投机解码 |
 | served name | `DeepSeek-V4.1-Flash-1214`（上游栈 id `dsv411214`）。☠️ TensorFold 什么 model 名都收（`whatever` 也 200），「请求成功」证明不了别名指对了，判据只有 `/v1/models` |
 | 端点 | `100.97.87.120:8000/v1`（head 在 S1，与上一个栈同端点）|
-| `max_model_len` | 1048576（2026-12-19 `/v1/models` 实测）|
+| 上下文 | **按 512k 用**（用户口径）。引擎 `/v1/models` 自报 `max_model_len` 1048576，但 KV 池共 2M token、4 路并发，每路只摊到 512K（上游 recipe 的 `POOL_TOKENS`）；网关三条 DGX deployment 声明 `max_input_tokens: 524288` 盖掉自报值（2026-12-19）|
 | `reasoning_effort` | 七档全收：`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`（12-19 逐档实测 200，`bogus` 的 400 原文也列这七档）。`none` 真能关思考（推理 0 字）。所以三条 DGX deployment 不再声明 `upstream_reasoning_efforts`（坑 E）|
 | 中间的 system 消息 | 收（12-19 实测：chat 与 `/v1/responses` 都 200），不再声明 `upstream_system_first` |
 | 关思考 | `chat_template_kwargs {"enable_thinking": false}`、`{"thinking": false}`、`reasoning_effort: none` 三种都生效（12-19 实测：推理 0 字、2 个 completion token）。默认开思考，思维链在 `reasoning_content`；`usage.completion_tokens_details.reasoning_tokens` 有值 |
