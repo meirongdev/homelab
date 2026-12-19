@@ -52,15 +52,17 @@ def qwen_gen(modalities: dict | None) -> dict:
 
 # codex：默认仍走 ChatGPT 登录（2026-11-15 用户定），自建模型用 -p <profile>
 CODEX_BASE_KEYS = {"model": '"gpt-6-luna"', "model_reasoning_effort": '"xhigh"'}
-# ⚠️ 下面的 reasoning_effort 对网关上的自托管模型是空操作：codex 不给不认识的模型发 reasoning（2026-11-26 查 spend log，
-#    11 次 Responses 请求无一带档位）。见 docs/reference/litellm-upstreams.md「推理档位经网关」。
+# 下面的 reasoning_effort 会原样发给网关（Responses 的 reasoning.effort）：codex 0.172 / 0.174 对不认识的模型也发，
+# 2026-12-19 实测，非法值被 DGX 400 打回。11-26 时 codex 还不发（当时 spend log 里 11 次请求无一带档位）。
+# 档位集合见 docs/reference/litellm-upstreams.md 的 DGX 一节。
 CODEX_PROFILES = {  # profile 名 → (网关别名, reasoning_effort)
     "litellm": ("studio/main", "high"),   # 与 studio 相同；名字留着，免得改肌肉记忆和 playbook 的验收
     "studio": ("studio/main", "high"),
+    "dgx": ("dgx/main", "max"),           # 只打 DGX、不降级；DeepSeek 要 max 档（用户定，2026-12-19）
 }
-# 退役的 profile：DGX 直连、DGX 单机实验端点、M2 直连、本机 OMLX，以及经网关指名 M2 的 mac（2026-12-07，
-# M2 不再有对话模型）。信任记录并进 litellm。
-CODEX_RETIRED_PROFILES = ["dgx", "fndgx", "m2", "local", "mac"]
+# 退役的 profile：DGX 单机实验端点、M2 直连、本机 OMLX，以及经网关指名 M2 的 mac（2026-12-07，
+# M2 不再有对话模型）。信任记录并进 litellm。dgx 原是直连 DGX（11-15 退役），12-19 起名字复用为上面经网关的 profile。
+CODEX_RETIRED_PROFILES = ["fndgx", "m2", "local", "mac"]
 
 BEGIN = "# >>> homelab llm-clients >>>"
 END = "# <<< homelab llm-clients <<<"
