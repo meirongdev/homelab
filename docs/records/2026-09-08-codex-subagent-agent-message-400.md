@@ -61,4 +61,4 @@ Payload:            ← 就到这里，父 agent 传的 message 没了
 - hook 仍保留：codex 以后改默认、或有人手动开 v2，都不会再撞 400；另三种 type 也不限于多 agent 场景。
 - hook 的首次改写打 WARNING 而不是 INFO：本部署没设 `LITELLM_LOG`，`verbose_proxy_logger` 的生效级别是 WARNING，
   全用 INFO 的话「这层没在干活」和「今天没有多 agent 流量」看起来一模一样。
-- 现行规则与验证命令见 [reference/litellm-gateway.md](../reference/litellm-gateway.md) 坑 D。
+- 现行规则与验证命令见 [reference/litellm-upstreams.md](../reference/litellm-upstreams.md) 坑 D（2026-11-25 从 litellm-gateway.md 拆出）。

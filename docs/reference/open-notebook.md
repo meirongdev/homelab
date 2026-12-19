@@ -1,6 +1,6 @@
 # Open Notebook — AI 研读知识库（架构事实）
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-19
 > Status: 生效事实
 > Scope: Open Notebook（NotebookLM 自托管替代）在 homelab 集群的部署形态、模型接线、
 > 配置真相源地图、备份口径，本文是 source of truth。
@@ -34,8 +34,7 @@ personal-services 的网络策略随之只放行 litellm:4000，不再给 DGX、
 
 | 角色 | 网关别名（= open-notebook 里的模型名） | 网关后面 |
 |---|---|---|
-| 对话/转换/长上下文/工具（默认）、播客台本 | `studio/main`（2026-12-05 起；此前 `DeepSeek-V4.1-Flash-1017`，同日从网关删掉） | key 带 `aliases`：Studio 首选、DGX 兜底；按 262k 用 |
-| 对话备选（非默认，UI 手动切） | `studio/main`（12-05 前叫 `studio/qwen3.8-27b`；按 262k 用） | Mac Studio OMLX；也是上面默认那条的兜底（2026-11-15 起）|
+| 对话/转换/长上下文/工具（默认）、播客台本 | `studio/main`（2026-12-05 起；此前默认位是 `DeepSeek-V4.1-Flash-1017`、备选位是 `studio/qwen3.8-27b`，12-05 合并成这一个对话模型） | key 带 `aliases`：Studio 首选、DGX 兜底；按 262k 用 |
 | Embedding | `mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（2560 维） | M2 OMLX |
 | STT | `mlx-community__Qwen3-ASR-1.7B-8bit` | M2 OMLX |
 | TTS | `mlx-community__Ming-3.0-tts-0.5B-8bit`（36 个具名音色，2026-12-08 起）| M2 OMLX |
@@ -49,7 +48,7 @@ ctx / 冷启动 / 回滚）以 [litellm-upstreams.md](litellm-upstreams.md) 的�
   写错当场 400，不再像直连 SGLang 时那样静默回显。
 - 2026-11-11 删掉了两个经网关后不可用的旧条目：`qwen3.8-27b-sglang`（本来就是死条目）、
   `mlx-community__Qwen3.6-35B-A3B-nvfp4`（原先直连 OMLX 的第二备选；网关刻意不暴露它，M2 装不下两个 35B）。
-  删前按下面第 3 条直扫 SurrealDB 19 张表，外部引用为 0。第二备选改由 `studio/qwen3.8-27b` 接替。
+  删前按下面第 3 条直扫 SurrealDB 19 张表，外部引用为 0。第二备选改由 `studio/qwen3.8-27b` 接替（12-05 改名 `studio/main` 并成默认）。
 - ⚠️ 网关到 M2 用 `api_key: dummy`，能用**只是因为** Mac 上开着 `allow_unauthenticated_inference: true`。
   它一丢，Mac 那四个角色一起失败，见 [omlx-inference-metrics.md 的「鉴权」](omlx-inference-metrics.md#鉴权omlx-07-起)。
 

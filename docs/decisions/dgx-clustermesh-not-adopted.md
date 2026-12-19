@@ -4,7 +4,7 @@
 > 状态: ❌ 否决 ClusterMesh 对接：改用 Service + Endpoints 直连（重评条件见文末）
 > 关联：[reference/tailscale-network.md](../reference/tailscale-network.md)（共享节点 / MTU / 跨集群 underlay 的**唯一真相源**）·
 > [ROADMAP #5 DGX Spark 入编](../ROADMAP.md) · [cluster-placement-for-new-services](cluster-placement-for-new-services.md)
-> 对端仓库：`~/projects/meirongdev/nv-dgx-spark`，其 `docs/k3s-migration-design-cn.md` §6 是本决策的提问方；
+> 对端仓库：`~/projects/meirongdev/nv-dgx-spark`，其 `docs/decisions/k3s-orchestrator-retired.md` §6 是本决策的提问方；
 > **该文档 §6.1 对 homelab 的三条假设已被本文实测推翻**。
 
 ## Context
@@ -107,7 +107,7 @@ DGX → homelab   via DERP(sin)  64ms      direct connection not established
 吞吐（20MB, ssh dd）           2.28 MB/s ≈ 18 Mbit/s
 ```
 
-比 `nv-dgx-spark/docs/china-network-mirrors-cn.md` 记的 0.15 MB/s 好不少，但仍是
+比 `nv-dgx-spark/docs/reference/china-network-mirrors.md` 记的 0.15 MB/s 好不少，但仍是
 **第三方中继在中间的 WAN 级链路**，且两个方向走不同 DERP 节点（hkg / sin），路径非对称。
 5 次 ping 后仍未打洞成功。ClusterMesh 会把 clustermesh-apiserver 的 etcd watch
 **常驻**在这条链路上：那才是真正的风险，而不是数据面慢。

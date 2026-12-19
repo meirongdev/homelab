@@ -1,6 +1,6 @@
 # argocd.meirong.dev -> argocd-server (argocd ns)，oracle-k3s 侧。
 # 2026-08-02 随 ArgoCD 控制面从 homelab 迁入本集群；homelab 侧的同名路由
-# （k8s/helm/manifests/gateway/route-argocd.yaml）在切换完成后删除。
+# （k8s/helm/manifests/gateway/route-argocd.yaml）已于同日切换时删除（ec4db510）。
 #
 # ⚠️ ArgoCD 自己的入口。改这条路由前想清楚：路由坏了就只能用
 # kubectl port-forward 修 ArgoCD（UI 进不去，但 GitOps 同步不受影响）。

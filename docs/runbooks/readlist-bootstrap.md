@@ -1,6 +1,6 @@
 # Runbook — readlist 首次引导 / 灾后重建数据
 
-> Last updated: 2026-09-01
+> Last updated: 2026-12-19
 >
 > **触发条件**：readlist 的 PVC 是空的或被恢复成了空库：首次上线、`readlist-data` 丢失后
 > 重建、或从 restic 恢复出一份不含 run 的库。
@@ -101,7 +101,7 @@ snapshot: run=snap-… works=2046 editions=2054
 | `外部 pubdate 保留`（v0.5.0+） | 引导后首晚 0，ingest 追平后 ≈ 外部覆盖总数（数百） | 从稳定值掉回 0 = snapshot 覆写回归复发，F 维一天内归零（2026-08-08 实测 338→0，v0.5.0 修复） |
 
 ⚠️ 两处**上游文档已过期**，别拿它当期望值：
-`meirongdev/readlist` 的 `docs/data-baseline.md` 说阅读状态只覆盖 23 本、pubdate 污染 477 本。
+`meirongdev/readlist` 的 `docs/spec/data-baseline.md` 说阅读状态只覆盖 23 本、pubdate 污染 477 本。
 实测是 63 行和 37 本：前者是这期间又补录了，后者是 `calibre-metadata` 那几次
 enrich 已经把大部分 pubdate 修好了。以本表为准。
 
@@ -229,6 +229,6 @@ curl -s https://readlist.meirong.dev/metrics | grep last_score_unix   # 非 0，
 ## 相关
 
 - 需求 / 评分标准 / 源码：[meirongdev/readlist](https://github.com/meirongdev/readlist)（那边是唯一真相源）
-- 上游的上线剩余项归档：该仓库 `docs/homelab-deploy.md`
+- 上游的上线剩余项归档：该仓库 `docs/guide/deploy.md`（2026-08 前叫 `docs/homelab-deploy.md`）
 - 备份归属：`readlist-data` 在 [`backup/overlays/oracle/backup-script.yaml`](../../backup/overlays/oracle/backup-script.yaml)
   的 sqlite 白名单里（卷上的 `evidence` 重建要烧 2–3 天配额，不是派生物）

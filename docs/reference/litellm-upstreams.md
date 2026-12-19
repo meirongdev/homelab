@@ -50,7 +50,7 @@ DeepSeek-V4.1-Flash-1017 / TensorFold 那三天（11-15 ~ 11-17）的实测表�
 - ☠️ **裸别名上，参数错误会被降级悄悄吞掉**：DGX 回 400 → 第 2 级 Studio 接受这个参数 → 200，只有响应头
   `x-litellm-model-api-base` 看得出换了上游。Studio 的 OMLX 从不因档位报错（连 `bogus` 都 200，见「Mac Studio 上游」），
   所以**任何**档位错误都会被吞。
-  调参数用带前缀的别名。机制见 [litellm-gateway.md](litellm-gateway.md)「自动降级」，Qwen 栈上的实例见坑 E。
+  调参数用 `dgx/main`（只打 DGX、不降级）。机制见 [litellm-gateway.md](litellm-gateway.md)「自动降级」，Qwen 栈上的实例见坑 E。
 
 ## Mac Studio 上游：`studio/main`
 

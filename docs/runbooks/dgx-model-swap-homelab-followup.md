@@ -268,7 +268,7 @@ Open Notebook 的接线只能在应用里看（值存的是模型 id，不是名
   `~/Library/Application Support/k8sgpt/k8sgpt.yaml`。DGX profile 与 Qwen 启动默认由
   nv-dgx-spark 仓库的 `scripts/qwen-model-switch.sh` 管。
   ☠️ **改端点时先看主机名再看端口**：Mac 本地 omlx 一直是 `100.89.15.120:8000`，而 DGX
-  的端口随栈变（`:8000` → 2026-09-19 起 `:8888`）。上游 `stack-switch-cn.md` §3.1 记着
+  的端口随栈变（`:8000` → 2026-09-19 起 `:8888`）。上游 `docs/runbooks/stack-switch.md`（§2.2）与 `docs/reference/gotchas.md`（#9）记着
   同一次事故：codex 的 `[model_providers.*] base_url` 漏改，于是它指着一个停机的 `:8000`，
   而 `status` 报一切正常。**只改 model 名不改 base_url = 指向空端口。**
 - **Open Notebook 的旧条目不会自动消失**：provisioner 只增不删。删之前先扫引用

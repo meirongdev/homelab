@@ -1017,7 +1017,7 @@ spec:
     #    显示 "ok"。换栈当天 `up{job="vllm-dgx-spark"}==0` 让 DgxSparkVllmDown 误报了一次
     #    critical（那是唯一响过的信号，而它报的原因是错的）。
     # 2. ☠️ **新栈既没有 liveness 探针，也没有 docker `--restart`**（上游刻意如此：
-    #    「两栈手工控制、不设 --restart」，nv-dgx-spark/docs/auto-mitigation-cn.md）。以前"探针会先杀、
+    #    「两栈手工控制、不设 --restart」，nv-dgx-spark/docs/reference/auto-mitigation.md）。以前"探针会先杀、
     #    这条只是兜底"的说法**全部作废** —— 引擎挂了就一直挂着，直到有人动手。
     #    所以 DgxSparkInferenceStuck 的窗口按当年预留的那句话收紧了（见该条注释）。
     # 3. **dgx-spark-2 完全空闲**（tp_size=1，上游连 memwatch 都把 S2 排除在外，理由是
@@ -1218,7 +1218,7 @@ spec:
               ⚠️ 刚重启后别做性能基准（首个请求含 CUDA graph 捕获之类的一次性开销）。
               ⚠️ 若同时看到 DgxSparkInferenceDown 转 resolved，那就是一次正常重启，不用查。
 
-        # ⚠️ 防过载/前兆规则（2026-08-15 落地，规格见 nv-dgx-spark/docs/auto-mitigation-cn.md §3）。
+        # ⚠️ 防过载/前兆规则（2026-08-15 落地，规格见 nv-dgx-spark/docs/reference/auto-mitigation.md §3）。
         # 这是规格 A4/A5 的实现；A1/A2（MemAvailable 百分比阈值）在 08-09 已按实测判定为
         # 误报陷阱而删除（GB10 统一内存里模型常驻把 MemAvailable 长期压低、对"会否 OOM"无预测力，
         # 见本组上方 DgxSparkMemoryPressure 的长注释），已由 PSI stall + OOM-kill 两条替代，
