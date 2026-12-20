@@ -26,7 +26,6 @@
 | 17 | **k8s-node 挪到 LAN 退役 NAT** | 根治 ip rule 5240 与经 pve 转发复杂度的源头（[tailscale-network.md](reference/tailscale-network.md)）；需动 tls-san / `k8sServiceHost` / `K3S_URL` / oracle 路由，停机变更，先立 ADR |
 | 18 | **Aiven 外部库收尾** | 已 import 从未 apply，现已空闲 POWEROFF；需先填 `pg_ip_filter` 再 apply（否则封死访问），并决断 `termination_protection`、CA 校验与备份归属（[aiven/README.md](../aiven/README.md)） |
 | 19 | **对标 Mafyuh/iac 余下三项** | manual-helm 四件套只对账 App / `system-upgrade-controller` / PR 渲染 diff，均改变既有边界，待拍板（[方案](plans/2026-09-26-gitops-ci-enhancements.md)） |
-| 20 | **Ubuntu 26.04 收尾** | 三节点 12-13 已原地升完（[runbook](runbooks/os-release-upgrade.md)）。剩（12-16 起可清）：删回滚快照 `pre-2604-20261213` 与 OCI 启动卷备份，清 worker 6.8 旧内核与 `libpython3.12*` |
 | 21 | **Trivy 自动化收尾** | 告警触发 agent 已接通；剩项目 skill `/trivy-triage` 待确认（原 Renovate 两项随 11-25 撤销；[决策](decisions/trivy-cve-automation.md)） |
 | 23 | **Vault 去 root 与动态凭据收尾** | 12-02 已上线，两项到期可收尾：① 属主组改 NOLOGIN + 清旧 ExternalSecret/KV 静态口令；② break-glass 演练后吊销 root token 删 `vault-token`（[方案](plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)） |
 | 24 | **Cilium 网络策略观察期** | 两集群已翻 enforce（homelab 12-19、oracle 12-20）。剩：观察 7 天、首次计划内重启核 kube-system 的 `reserved:init`、手动触发 `calibre-metadata-*`；oracle 入口白名单：观测链灰度中、对外应用未推（[方案 §7.6](plans/2026-11-10-cilium-network-policy.md)）；完了回写 security.md、删方案、重评[节点间加密](decisions/cilium-wireguard-not-enabled.md) |

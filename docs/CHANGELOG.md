@@ -235,6 +235,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-13 | **OpenMAIC 首门课暴露的三处问题已修**：镜像递归删 *.md 删掉了提示词模板（大纲失败）；内容生成开着思考单场景 13k–46k token、撞 300s 上限，改为 course.content 关思考；TTS 从 Ming 换成 CustomVoice serena（Ming 句中乱停顿） ([服务清单](reference/services.md)) |
 | 2026-12-13 | **oracle 删掉 v2ray 残留**：2023 年整包解压进 `/usr/local/bin` 的 x86-64 发行包（本机 aarch64，从没跑起来过，每次开机报 Exec format error）连同配置与 unit 一起删掉，由 `setup-k3s.yaml` 的 `host-hygiene` 任务管 |
 | 2026-12-13 | **重建路径换成 26.04 镜像**：pve 与 106 的 cloud image 换成 26.04；oracle 按 `ubuntu_version` 自动取 Canonical 最新的 aarch64 镜像，不再手抄 OCID。三个机器资源都忽略镜像变化（不忽略时 plan 实测要整台替换 k8s-node）。runbook 改名为 [homelab-rebuild.md](runbooks/homelab-rebuild.md) |
+| 2026-12-20 | **Ubuntu 26.04 收尾**：新配方 `os-release-cleanup`（先模拟 purge，与点名不一致就拒绝）清了 worker 的 6.8 内核系与 `libpython3.12*`，并修掉升级后三台 `logrotate.service` 天天失败的问题（升级新装的 `cloud-init-base` 与旧 `cloud-init` 各带一份相同配置，同一份日志被定义两次）。两台 VM 的冷快照与 OCI 启动卷备份已删 ([runbook](runbooks/os-release-upgrade.md)) |
 | 2026-12-13 | **oracle 主机收尾**：删掉 2022 年 PiVPN 的残留（脚本、配置、wg-quick 覆盖、`wireguard-tools` 与 `qrencode`）和 08-30 那次升级留下的旧 k3s 二进制；BBR 恢复并进 `setup-k3s.yaml`（2024 年升级时丢了），实测到家里的吞吐不变，瓶颈在路径 |
 | 2026-12-13 | **oracle Loki 加单次查询读取上限 1GB**：12-12 多天 Tetragon 整段扫描把 Loki 打到 OOMKill；现在超限的查询在执行前就被拒，告警规则、面板、按天切的分析都在线下（[查 Loki](reference/observability-multicluster.md#常用命令)） |
 | 2026-12-14 | **Trivy Stale 告警从每天 13 条降到只剩 brotli 一个 ID**：it-tools（源仓库每周重建被 GitHub 以 60 天无提交停掉）与 squoosh 重建、excalidraw 改自建镜像；5 个上游未修且实测不可达的 CVE 进豁免；CVE-2026-111497 等上游重建 ([分诊](runbooks/trivy-cve-alert-triage.md)) |

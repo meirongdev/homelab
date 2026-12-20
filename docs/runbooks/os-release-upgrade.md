@@ -138,4 +138,4 @@ ssh -i ~/.ssh/vgio root@<宿主> 'qm delsnapshot <vmid> <快照名>'
 1. 盘点：worker 还有 6.8 内核系 6 个包与 `libpython3.12*` 3 个；`k8s-node` 只有 26.04 上的上一个内核（要留）；oracle 的 `libpython3.12t64` 被 `linux-tools` 依赖（要留）。
 2. 新写 `os-release-cleanup`，三台上先 `check`；用「清正在跑的内核」「点名不全」两个反例确认它拒绝执行；再 `apply`：worker 清掉 9 个包，三台各删一份重复的 logrotate 配置，`logrotate.service` 实跑成功，failed unit 归零，运行内核不变。
 3. 删两台 VM 的冷快照 `pre-2604-20261213`（`qm delsnapshot`），宿主 thin pool 占用回落；两个集群的节点仍 Ready，`/readyz` ok。
-4. oracle 启动卷备份 `pre-2604-20261213`：从 `boot_volume_backups` 删名字，`just oracle-terraform plan` 再 `apply`（做的时候 Vault token 已过期，等用户 `just vault login` 后做）。
+4. oracle 启动卷备份 `pre-2604-20261213`：从 `boot_volume_backups` 删名字，`just oracle-terraform plan`（只有这 1 个销毁）再 `apply`，之后再 plan 为 `No changes`。

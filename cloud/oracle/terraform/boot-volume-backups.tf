@@ -10,7 +10,7 @@
 variable "boot_volume_backups" {
   description = "Named full backups of the instance boot volume to keep (Always Free: 5 volume backups in total)"
   type        = set(string)
-  default     = ["pre-2604-20261213"]
+  default     = []
 }
 
 resource "oci_core_boot_volume_backup" "manual" {
