@@ -1,6 +1,7 @@
 ---
-# homelab 的共享应用 Postgres —— 一个实例、四个租户（litellm / multica / nakama / blogstats）。
-# 2026-08-25 由 litellm ns 的 litellm-pg + personal-services 的 multica-postgres 合并而来。
+# homelab 的共享应用 Postgres —— 一个实例、多个租户（multica / nakama / blogstats / exam / openmaic）。
+# 2026-08-25 由 litellm ns 的 litellm-pg + personal-services 的 multica-postgres 合并而来；
+# litellm 租户 2026-12-20 随网关迁到 oracle，库与角色已删（oracle 的 apps-pg 里另有一个 litellm 库）。
 #
 # ☠️ **与 oracle 的 `databases/apps-pg` 同名、同角色，但形态完全不同**：
 #    oracle 那个是 CNPG `Cluster`（pod 叫 apps-pg-1、服务叫 apps-pg-rw/-ro/-r，
@@ -76,7 +77,6 @@ data:
     SQL
     }
 
-    create_tenant litellm "${LITELLM_PASSWORD:-}"
     create_tenant multica "${MULTICA_PASSWORD:-}"
     create_tenant nakama "${NAKAMA_PASSWORD:-}"
     # blogstats（2026-09-07）：博客按文章的日访问量长期表。写方是 monitoring ns 的
@@ -119,10 +119,10 @@ data:
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<'SQL'
     CREATE ROLE vault LOGIN CREATEROLE;
     GRANT pg_signal_backend TO vault;
-    GRANT blogstats, blogstats_ro, litellm, multica, nakama, exam, openmaic TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+    GRANT blogstats, blogstats_ro, multica, nakama, exam, openmaic TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
     CREATE ROLE backup_reader NOLOGIN;
     GRANT pg_read_all_data TO backup_reader;
-    GRANT CONNECT ON DATABASE blogstats, litellm, multica, nakama, exam, openmaic TO backup_reader;
+    GRANT CONNECT ON DATABASE blogstats, multica, nakama, exam, openmaic TO backup_reader;
     GRANT backup_reader TO vault WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
     SQL
 ---
@@ -205,6 +205,9 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef: { name: apps-pg-bootstrap, key: POSTGRES_PASSWORD }
+            # ⏳ 已无人引用（initdb 不再建 litellm 租户）。没标 optional，所以不能只删 ExternalSecret 的键：
+            #    下次本来就要重启 apps-pg 时，把这个 env 与 databases/externalsecret.yaml 的 LITELLM_PASSWORD 一起删。
+            #    单为它改会让共享库滚动重启一次（multica / nakama / exam / openmaic 短暂断连）。
             - name: LITELLM_PASSWORD
               valueFrom:
                 secretKeyRef: { name: apps-pg-bootstrap, key: LITELLM_PASSWORD }

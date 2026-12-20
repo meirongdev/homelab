@@ -200,7 +200,7 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 |---|---|---|---|
 | 运维终端 `mbpm5`、`phone` | 全部（含 pve 通告的两段 LAN） | 全部 | ssh、kubectl、pve UI、terraform / ansible |
 | agent 主机 `m2`、`studio` | k8s-node、node0 | tcp 6443 | OIDC 只读 kubectl |
-| k8s-node、worker | node0 | tcp 32379 / 31080 / 31317 / 31320 / 31400 / 4240、icmp | ClusterMesh、Loki、Tempo 写入与查询、LiteLLM（迁入 oracle 后 homelab 的转发 Service 用）、健康探测 |
+| k8s-node、worker | node0 | tcp 32379 / 31080 / 31317 / 31320 / 4240、icmp | ClusterMesh、Loki、Tempo 写入与查询、健康探测（2026-12-20 起不含 31400：LiteLLM 走 ClusterMesh 全局 Service，不再经 NodePort） |
 | k8s-node、worker（含两者 LAN IP） | node0 的 VCN IP `10.0.0.26` | tcp 4240、udp 8472、icmp | cilium-health、VXLAN 外层 |
 | k8s-node、worker | m2 | tcp 8000 / 9090 / 9100 / 11234 / 11235 | OMLX、macmon、node_exporter、mlx-serve、ltx-serve |
 | k8s-node、worker | studio | tcp 8000 / 9090 / 9100 / 11236 | OMLX、macmon、node_exporter、mineru |
@@ -211,7 +211,7 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | k8s-node、worker（含两者 LAN IP） | vps-1 | tcp 4240、udp 8472、icmp | 只有 Cilium 的健康探测与 ClusterMesh 隧道；**刻意没有 vps-1 → homelab**（公网 VPS 不碰家里内网） |
 | node0 | m2 | tcp 8000 / 11234 / 11235 | oracle 的 LiteLLM 调 OMLX、mlx-serve、ltx-serve |
 | node0 | studio | tcp 8000 | oracle 的 LiteLLM 调 OMLX |
-| node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31400 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、LiteLLM、Vault、ClusterMesh |
+| node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、Vault、ClusterMesh（2026-12-20 起不含 31400：homelab 的 LiteLLM NodePort 已删） |
 | node0、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 同上第 4 行的反方向 |
 | node0 | storage | tcp 22 | oracle 夜备 restic sftp |
 | pve、storage | node0 | tcp 31080 | 宿主审计日志（`otelcol-host-audit`）→ Loki |
@@ -230,8 +230,8 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 - **回滚**：管理控制台 Access controls 贴回旧策略（半分钟，事后从 git 再 apply 一次消除漂移），或 `git revert` + `just apply`。
 
 worker 与 node0 在 2026-12-20 去 tag 后，`tailscale status` 里已能看到两台共享进来的 DGX，推理口 `:8000` 与 `:22`
-实测可连（此前它们是 tagged 设备，看不见）。但 LiteLLM 的 `nodeSelector` 钉控制面、jobs-sg 与 open-notebook 靠
-local-path 卷亲和钉在 k8s-node，这些钉子是此前为绕开该限制留下的，**尚未重评**，别因为 worker 现在看得见就直接撤。
+实测可连（此前它们是 tagged 设备，看不见）。但 jobs-sg 与 open-notebook 靠
+local-path 卷亲和钉在 k8s-node，这些钉子是此前为绕开该限制留下的，**尚未重评**，别因为 worker 现在看得见就直接撤（LiteLLM 已在 2026-12-20 迁到 oracle，不再受此限制）。
 
 ### ☠️ Tagged devices cannot reach *shared* nodes
 

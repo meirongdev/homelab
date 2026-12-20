@@ -146,22 +146,9 @@ data:
     PGPASSWORD="$(cat /creds-pg/password 2>/dev/null || true)"
     export PGUSER PGPASSWORD
 
-    # --- 2c) LiteLLM：Postgres 逻辑 dump（pg_dump）---
-    # litellm 的 keys/spend 在 Postgres——数据目录**不能**像 sqlite 那样原样拷贝
-    # （无 WAL 自恢复），必须 pg_dump 一致性 dump（与 ZITADEL/它的 DB 同哲理）。
-    # ⚠️ 2026-08-25 起库在**共享实例** databases/apps-pg 上（原 litellm-pg 已退役）。
-    #    下面 2c/2d 两段现在打的是同一个实例的两个库 —— 这也是"实例里加一个库就必须
-    #    来这里加一行"的地方，H4 查不到"多了个库"（见 decisions/shared-postgres-platform.md）。
-    # backup 容器 alpine:3.22 自带 postgresql-client（pg17），与服务端版本匹配。
-    echo "[backup] pg_dump litellm DB..."
-    if [ -z "$PGPASSWORD" ]; then
-      echo "[warn] /creds-pg absent (ExternalSecret backup/backup-pg not synced?) — litellm NOT in this backup"
-    elif pg_dump -h apps-pg.databases.svc -U "$PGUSER" -d litellm -Fc -f /work/litellm.dump 2>/dev/null; then
-      echo "[backup]   litellm.dump = $(wc -c < /work/litellm.dump) bytes"
-    else
-      echo "[warn] pg_dump litellm failed — litellm NOT in this backup"
-      rm -f /work/litellm.dump
-    fi
+    # --- 2c) 已退役：LiteLLM 2026-12-20 迁到 oracle ---
+    # homelab 的 apps-pg 里不再有 litellm 库；现役的 litellm.sql 由 oracle 夜备打（cloud/oracle 的 backup overlay）。
+    # 编号不重排：文档和 H4 的注释按 2d / 2e … 引用这些段落。
 
     # --- 2d) Multica：Postgres 逻辑 dump（pg_dump）---
     # multica 的 workspace/task/agent 记录在 Postgres——同 litellm，数据目录不能原样拷贝。

@@ -101,7 +101,7 @@ bulk 应用之上、控制面之下。
 | `litellm-pg`（litellm ns） | 手搓 Deployment | `postgres:17-alpine` | rss 12.4Mi / ws 47.1Mi | LiteLLM 的 key/spend |
 | `multica-postgres`（personal-services） | 上游 chart 自带 | `pgvector/pgvector:pg17` | rss 37.6Mi / ws 76.1Mi | Multica |
 
-合并成 `databases/apps-pg` 一个实例，两个租户（`litellm` / `multica`）。
+合并成 `databases/apps-pg` 一个实例，两个租户（`litellm` / `multica`）。（2026-12-20 后续：litellm 租户随网关迁到 oracle，homelab 的库与角色已删。）
 
 ### 为什么不顺手装 CNPG 统一形态
 

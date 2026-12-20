@@ -6,11 +6,11 @@
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
 > [decisions/litellm-llm-gateway.md](../decisions/litellm-llm-gateway.md)（决策与实测数据）。
 
-> 🚧 **已迁到 oracle（node0）；homelab 的老实例与转发器 2026-12-20 已退役，老库待清**：网关本体、公网入口（路由 + DNS）都在 oracle。
-> **集群内的调用都写 `litellm.litellm.svc:4000`**：oracle 内是本地 Service；homelab 里是 **ClusterMesh 全局 Service**（无 selector 的影子，
-> backend 在 oracle）。jobs-sg 的 `enrich` 非流式、单次可超 100s，Cloudflare 有 100s 上限，所以它走这条而不走公网。
+> ✅ **已迁到 oracle（node0），2026-12-20 收尾**：网关本体、公网入口（路由 + DNS）、数据库都在 oracle；homelab 的 `litellm` ns 只剩 Namespace 与一个无 selector 的
+> 全局影子 Service，老实例、nginx 转发器、NodePort、老库与 Vault 里 homelab 的 `litellm` 角色都已退役，没有回退路径（见坑 D）。
+> **集群内的调用都写 `litellm.litellm.svc:4000`**：oracle 内是本地 Service；homelab 里是 **ClusterMesh 全局 Service**（影子，backend 在 oracle）。
+> jobs-sg 的 `enrich` 非流式、单次可超 100s，Cloudflare 有 100s 上限，所以它走这条而不走公网。
 > 公网走 `https://llm.meirong.dev`（Cloudflare → oracle）；tailnet 运维入口是 oracle node0 的 NodePort `100.107.166.37:31400`（不经 Cloudflare，长请求也行）。
-> **下面速览表与本段为准；正文里其余写 homelab 部署的叙述还没统一改写**。切换顺序、验收与回退见 [plans/2026-12-20-litellm-to-oracle.md](../plans/2026-12-20-litellm-to-oracle.md)。
 
 ## 速览
 
@@ -71,7 +71,7 @@ key not allowed to access model. This key can only access models=[...]. Tried to
 
 ```bash
 GW=http://100.107.166.37:31400        # tailnet NodePort，不经 Cloudflare WAF
-MK=$(kubectl --context k3s-homelab -n litellm get secret litellm-secret \
+MK=$(kubectl --context oracle-k3s -n litellm get secret litellm-secret \
       -o jsonpath='{.data.master-key}' | base64 -d)
 
 # 列全量（翻 page=2、3… 直到为空）
@@ -167,7 +167,7 @@ SDK 的 kwarg，从来没生效过，主上游一失败就 500 `LLM Provider NOT
 ```bash
 # 回读：哪些 key 带改道、白名单里有没有改道组（在 Postgres 里，git 看不到）
 # 判据：带 aliases 的每一行 has_group 都是 t，且没有 has_aliases=f、has_group=t 的行（外发 key 不该有这个组）
-kubectl --context k3s-homelab -n databases exec deploy/apps-pg -- psql -U postgres -d litellm -c \
+kubectl --context oracle-k3s -n databases exec apps-pg-1 -c postgres -- psql -U postgres -d litellm -c \
   "select coalesce(key_alias, left(token,10)) k, aliases::text <> '{}' has_aliases, 'homelab/studio-first' = any(models) has_group, aliases
    from \"LiteLLM_VerificationToken\" where aliases::text <> '{}' or 'homelab/studio-first' = any(models) order by 1;"
 
@@ -228,6 +228,30 @@ CI 强制（`scripts/check-embedded-scripts.py` 的 `STAMP_ONLY`），机制见 
 
 ⚠️ **别手改注解**：改完 config 在 `k8s/helm/` 跑 `just gen-embedded-scripts`。注解一旦被摘掉，静默失效原样回来。
 
+## ☠️ 坑 D：跨集群形态（2026-12-20 迁到 oracle 后）
+
+网关在 oracle，消费方大多在 homelab，所以多了一层「跨集群」的约束。方案文件已删，结论都在这里。
+
+- **形态**：oracle 的 `litellm` Service 带 `service.cilium.io/global: "true"` + `shared: "true"`；homelab 的 `litellm` Service 是**无 selector 的影子**，
+  带 `global` + `shared: "false"` + `affinity: "remote"`。homelab 里的工作负载继续写 `litellm.litellm.svc:4000`，Cilium 把它负载到 oracle 的 pod，清单一行不用改。
+  先例：searxng（方向相反）、apps-pg-vault。
+- **为什么集群内不走公网**：Cloudflare 免费档 100s 无响应就回 524，而 enrich 非流式、30 天内最长一次 1267s；默认 UA（`Python-urllib`）还会被 1010 挡。
+- ☠️ **CNP 里 `toEndpoints` 不写集群标签就只匹配本集群**（`policy-default-local-cluster=true`）：对 oracle 的后端不生效，被静默丢包，客户端表现为超时。
+  homelab 里有出口默认拒绝的消费方（`open-notebook-egress`、`openmaic-egress`、`jobs-sg-egress`）都带了 `io.cilium.k8s.policy.cluster: oracle-k3s` 的规则；
+  **新增有出口默认拒绝的消费方要照写**。对端 oracle 的入口白名单同理，要放行带 `io.cilium.k8s.policy.cluster: homelab` 的来源。其余 ns 只有「拒私网段」的 guard，远端 pod 的身份不是 CIDR，不受影响。
+- ☠️ **把「有 selector 的 Service」改成影子时，旧的 `Endpoints` 与 EndpointSlice 不会被清掉**：里面还留着已删后端的 IP，Cilium 当本地 backend 与 oracle 的并存，
+  新连接约一半落进黑洞。同一次操作里要手工清：**先删 `Endpoints/litellm`，再删两个 EndpointSlice**（只删切片会被镜像控制器从 Endpoints 重建回来）。
+  **验收要同一请求连打 8 次**，打一两次会漏掉。
+- ⚠️ **mesh 断了 homelab 的消费方就失去网关**：`affinity: remote` 的本地兜底只在远端一个 backend 都没有时生效，隧道断了 Cilium 仍保留最后一次同步的远端 backend。
+  所以 `clustermesh-alerts.yaml` 里三条「mesh 坏了」的规则是 critical。重建跑 `just helm connect-clustermesh`（[tailscale-network.md](tailscale-network.md)）。
+- **数据库与凭据**：库在 oracle 的 `databases/apps-pg`（CNPG，`databases/litellm-tenant.yaml`）；Vault 的 role 叫 **`litellm-oracle`**——homelab 与 oracle 共用同一个 database 挂载，
+  role 名全局唯一，同名会静默覆盖对方（实测过）。动态凭据 48h 刷新、7d 过期，Secret 带 Reloader 标签，所以**换凭据时网关会重启**。
+  `SpendLogs` 迁移时没带，新库只留 14 天。
+- **备份**：oracle 夜备逐库 `pg_dump` 出 `litellm.sql`（漏了会静默不备份，库租户要在 03:30 夜备前建好）。homelab 夜备里不再有 litellm。
+  **没有回退路径**：homelab 的老库（连同 Vault 角色）2026-12-20 已删，要回去只能从 restic 里 12-20 03:00 之前的快照取 dump 重建，且那批快照会按保留策略滚掉。
+- **算力与内存**：node0 到 DGX / Studio / M2 是 Tailscale 直连（homelab 的 k8s-node 到 DGX 只走 DERP 中继，所以搬过来）。oracle-k3s 只有 node0 一个节点，requests 余量很薄，
+  之后在 oracle 加任何东西前先看 `free -m` 的 available。
+
 ## 上游与兼容层（在 litellm-upstreams.md）
 
 网关背后各上游的事实拆在 [litellm-upstreams.md](litellm-upstreams.md)：「DGX 主力栈」（☠️ 对外别名与 DGX 实际跑的
@@ -236,7 +260,7 @@ CI 强制（`scripts/check-embedded-scripts.py` 的 `STAMP_ONLY`），机制见 
 
 ## 每把 key 的用量与来源 IP（spend log）
 
-每次调用（含失败）在 `apps-pg` 的 `litellm` 库写一行 `LiteLLM_SpendLogs`：
+每次调用（含失败）在 oracle `apps-pg` 的 `litellm` 库写一行 `LiteLLM_SpendLogs`：
 
 | 列 | 内容 |
 |---|---|
@@ -254,12 +278,12 @@ CI 强制（`scripts/check-embedded-scripts.py` 的 `STAMP_ONLY`），机制见 
   `general_settings.use_x_forwarded_for`、信任边界与防伪造实测都在它的文件头。
 - ☠️ hook 上线（2026-10-03）前的行，公网调用一律是 `10.42.0.152`（k8s-node 的 CiliumInternalIP），补不回来。
 - ⚠️ 被限流拒掉的 `/v1/responses` 请求，IP 是空串（LiteLLM 本身行为，与 hook 无关；chat 被限流的行有 IP）。
-- hook 是否加载：每个 pod 首次改写打一条 WARNING，`kubectl --context k3s-homelab -n litellm logs deploy/litellm | grep client_ip`。
+- hook 是否加载：每个 pod 首次改写打一条 WARNING，`kubectl --context oracle-k3s -n litellm logs deploy/litellm | grep client_ip`。
 
 按 key × IP 看近 7 天用量（本机任意目录；没有别名的 key 显示哈希前 12 位，对照方法见坑 A）：
 
 ```bash
-kubectl --context k3s-homelab -n databases exec deploy/apps-pg -- psql -U postgres -d litellm -c "
+kubectl --context oracle-k3s -n databases exec apps-pg-1 -c postgres -- psql -U postgres -d litellm -c "
 select coalesce(nullif(metadata->>'user_api_key_alias', ''), left(api_key, 12)) as key,
        requester_ip_address as ip,
        count(*) as calls, count(*) filter (where status = 'failure') as failed,

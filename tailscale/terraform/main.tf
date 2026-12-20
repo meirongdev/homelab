@@ -34,7 +34,7 @@ locals {
       # agent 主机 → 两个集群的 API（OIDC 只读身份）。只给 6443，不给 22 与 NodePort。
       { src = ["m2", "studio"], dst = ["k8s-node", "node0"], ip = ["tcp:6443"] },
       # A B homelab → oracle 的 NodePort（ClusterMesh、Loki、Tempo 写入与查询）与 cilium-health
-      { src = ["k8s-node", "worker"], dst = ["node0"], ip = ["tcp:32379", "tcp:31080", "tcp:31317", "tcp:31320", "tcp:31400", "tcp:4240", "icmp:*"] },
+      { src = ["k8s-node", "worker"], dst = ["node0"], ip = ["tcp:32379", "tcp:31080", "tcp:31317", "tcp:31320", "tcp:4240", "icmp:*"] },
       # C homelab → node0 的 VCN IP：健康探测与 VXLAN
       { src = ["k8s-node", "worker", "k8s-node-lan", "worker-lan"], dst = ["node0-vcn"], ip = ["tcp:4240", "udp:8472", "icmp:*"] },
       # D homelab → Mac：OMLX 推理、指标、M2 出图（mlx-serve / ltx-serve）、Studio mineru
@@ -45,7 +45,7 @@ locals {
       { src = ["node0"], dst = ["m2"], ip = ["tcp:8000", "tcp:11234", "tcp:11235"] },
       { src = ["node0"], dst = ["studio"], ip = ["tcp:8000"] },
       # E oracle → homelab 的 API 与 NodePort（ArgoCD、otel 远程写、Alertmanager、LiteLLM、Vault、ClusterMesh）
-      { src = ["node0"], dst = ["k8s-node"], ip = ["tcp:6443", "tcp:31090", "tcp:31093", "tcp:31400", "tcp:31952", "tcp:32379"] },
+      { src = ["node0"], dst = ["k8s-node"], ip = ["tcp:6443", "tcp:31090", "tcp:31093", "tcp:31952", "tcp:32379"] },
       # F oracle → homelab 节点的 LAN IP（经 pve 的路由）
       { src = ["node0", "node0-vcn"], dst = ["k8s-node-lan", "worker-lan"], ip = ["tcp:4240", "udp:8472", "icmp:*"] },
       # G oracle 夜备 → 106 的 restic sftp
@@ -67,16 +67,16 @@ locals {
     ]
     tests = [
       { src = "k8s-node",
-        accept = ["node0:32379", "node0:31080", "node0:31317", "node0:31320", "node0:31400", "node0:4240", "node0-vcn:4240",
+        accept = ["node0:32379", "node0:31080", "node0:31317", "node0:31320", "node0:4240", "node0-vcn:4240",
         "m2:8000", "m2:11234", "m2:11235", "studio:9100", "studio:11236", "vps-1:9100", "vps-1:4240"],
-      deny = ["node0:22", "node0:6443", "storage:22", "m2:22", "pve:8006", "192.168.50.4:8006", "node0:31082", "vps-1:22"] },
-      { src = "worker", accept = ["node0:32379", "node0:31080", "node0:31400", "node0:4240", "node0-vcn:4240", "vps-1:9100", "vps-1:4240"],
-      deny = ["k8s-node:22", "storage:22", "studio:22", "vps-1:22"] },
+      deny = ["node0:22", "node0:6443", "node0:31400", "storage:22", "m2:22", "pve:8006", "192.168.50.4:8006", "node0:31082", "vps-1:22"] },
+      { src = "worker", accept = ["node0:32379", "node0:31080", "node0:4240", "node0-vcn:4240", "vps-1:9100", "vps-1:4240"],
+      deny = ["k8s-node:22", "storage:22", "studio:22", "vps-1:22", "node0:31400"] },
       { src = "node0",
-        accept = ["k8s-node:6443", "k8s-node:31090", "k8s-node:31093", "k8s-node:31400", "k8s-node:31952",
+        accept = ["k8s-node:6443", "k8s-node:31090", "k8s-node:31093", "k8s-node:31952",
           "k8s-node:32379", "storage:22", "k8s-node-lan:4240", "worker-lan:4240",
         "m2:8000", "m2:11234", "m2:11235", "studio:8000", "vps-1:10250", "vps-1:4240"],
-        deny = ["k8s-node:22", "k8s-node:10250", "k8s-node:31505", "storage:9100", "m2:22", "m2:9100",
+        deny = ["k8s-node:22", "k8s-node:10250", "k8s-node:31400", "k8s-node:31505", "storage:9100", "m2:22", "m2:9100",
       "studio:22", "studio:11236", "192.168.50.4:8006", "k8s-node-lan:22", "vps-1:9100", "vps-1:22"] },
       { src = "node0", proto = "udp", accept = ["k8s-node-lan:8472", "vps-1:8472"], deny = ["k8s-node-lan:53", "vps-1:53"] },
       { src = "studio", accept = ["k8s-node:6443", "node0:6443"],

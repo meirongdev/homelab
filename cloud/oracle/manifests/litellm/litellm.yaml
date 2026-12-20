@@ -3,7 +3,7 @@
 # 为什么搬来 oracle：node0 到 DGX / Studio / M2 实测能直连（tailscale ping，2026-12-20），而 homelab 的 k8s-node
 # 到 DGX 只走 DERP 中继（12-19 大请求体上传慢、被 TensorFold 读体时限掐断的根因）。此前把网关钉在 homelab 的
 # 原因是「oracle 是 tagged 设备、看不到共享进来的 DGX」，已于同日随 node0 去 tag 消失。
-# 迁移计划与切换顺序：docs/plans/2026-12-20-litellm-to-oracle.md。
+# 跨集群形态与迁移留下的坑：docs/reference/litellm-gateway.md（坑 D）。
 # ⚠️ 蓝绿期间 homelab 的老实例（k8s/helm/manifests/litellm/）仍在服务，本目录在切换前**没有 HTTPRoute**：
 #    llm.meirong.dev 由哪一侧的路由认领，见计划文档的「域名两步切换」。
 #
@@ -479,14 +479,13 @@ spec:
       targetPort: 4000
       name: http
 ---
-# 跨集群入口 —— 供 **homelab** 的客户端经 Tailscale 直连本网关（2026-12-20 迁入 oracle 后方向与之前相反）。
+# tailnet 运维入口：运维终端（mbpm5 等，ACL 是 `*`）经 Tailscale 直连本网关，不经 Cloudflare（长请求、管理命令走这里）。
 #
-# 谁用：现在只剩 homelab 的转发器（给走 NodePort 31400 的 tailnet 客户端）。homelab 里的工作负载
-# （jobs-sg、open-notebook、xiaogpt、exam-website、music-bot、openmaic）2026-12-20 起走上面那个全局 Service，不再经这里。
-# NodePort 客户端都改完后，本 Service 与 ACL 的 node0 / k8s-node tcp:31400 一起删（计划 §7）。
+# 谁不用：homelab 里的工作负载（jobs-sg、open-notebook、xiaogpt、exam-website、music-bot、openmaic）2026-12-20 起走上面那个全局 Service，
+# 不再经这里；homelab 节点 → node0:31400 的 ACL 已于同日收回（tailscale/terraform/main.tf 的 tests 里有 deny 回归）。
 #
 # 为什么不让它们走公网 `llm.meirong.dev`：Cloudflare 会对非浏览器客户端返回 **`error code: 1010`（403）**，
-# 靠伪装 UA 维生太脆；走 Tailscale 不经 Cloudflare。ACL：k8s-node / worker → node0 tcp:31400（tailscale/terraform/main.tf）。
+# 靠伪装 UA 维生太脆；走 Tailscale 不经 Cloudflare。
 #
 # 范式与 cloud/oracle/manifests/monitoring/monitoring-external.yaml 一致（独立 `-external` Service，不动上面那个 ClusterIP）。
 # ⚠️ NodePort 监听节点所有网卡，不只是 Tailscale —— 敢这么开的前提是 **LiteLLM 强制 virtual key 鉴权**

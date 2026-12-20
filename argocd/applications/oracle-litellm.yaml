@@ -6,7 +6,7 @@
 # （records/2026-08-03-namespace-prune-cascade.md）。
 #
 # 数据库租户（Database / DatabaseRole）在 `databases/litellm-tenant.yaml`，归 oracle-k3s 根树，不在本 App。
-# 迁移计划、切换顺序、回退：docs/plans/2026-12-20-litellm-to-oracle.md。
+# 跨集群形态、迁移留下的坑：docs/reference/litellm-gateway.md（坑 D）。
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

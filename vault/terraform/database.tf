@@ -39,7 +39,6 @@ locals {
   homelab_pg_roles = {
     "blogstats"      = "blogstats"
     "blogstats-ro"   = "blogstats_ro"
-    "litellm"        = "litellm"
     "multica"        = "multica"
     "nakama"         = "nakama"
     "exam"           = "exam"          # exam-website（2026-12-07），从一开始就只有动态凭据，属主组 NOLOGIN
@@ -52,7 +51,6 @@ locals {
   homelab_db_consumers = {
     "blogstats-rollup" = { namespace = "monitoring", db_role = "blogstats" }
     "grafana"          = { namespace = "monitoring", db_role = "blogstats-ro" }
-    "litellm"          = { namespace = "litellm", db_role = "litellm" }
     "multica"          = { namespace = "personal-services", db_role = "multica" }
     "nakama"           = { namespace = "personal-services", db_role = "nakama" }
     "exam"             = { namespace = "personal-services", db_role = "exam" }
@@ -146,6 +144,7 @@ locals {
     "miniflux" = "miniflux"
     # ☠️ 这里的 key 是 **Vault database 挂载里的角色名（database/roles/<key>）**，homelab 与 oracle 共用同一个挂载：
     #    与 homelab 侧同名会静默覆盖对方的角色（2026-12-20 实测：oracle 的 `litellm` 把 homelab 同名角色的 db_name 改成了 oracle 的库）。
+    #    homelab 自己的 `litellm` 角色已于 2026-12-20 退役；`-oracle` 后缀照旧保留，改名要连带改 oracle 侧的 VaultDynamicSecret 与策略。
     #    所以与 homelab 重名的租户必须加 -oracle 后缀（同 backup-oracle / backup-homelab）；值才是 PG 里的属主组名。
     "litellm-oracle" = "litellm"       # 2026-12-20 从 homelab 迁入；属主组由 databases/litellm-tenant.yaml 声明
     "backup-oracle"  = "backup_reader" # NOLOGIN，pg_read_all_data + miniflux / litellm 库 CONNECT

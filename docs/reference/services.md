@@ -153,7 +153,7 @@ NAKAMA_HOST=game.meirong.dev NAKAMA_PORT=443 NAKAMA_TLS=1 \
 
 ### homelab 的 `apps-pg` — 与 oracle 同名但形态不同
 
-由 `litellm-pg` + `multica-postgres` 合并而来，租户清单以
+由 `litellm-pg` + `multica-postgres` 合并而来（litellm 租户 2026-12-20 已随网关迁到 oracle 并删除），租户清单以
 [`apps-pg.yaml`](../../k8s/helm/manifests/databases/apps-pg.yaml) 的 initdb 脚本为准。
 
 ☠️ **与 oracle 那个同名同角色但形态不同**：这边是**裸 Deployment**，加租户 = 改 initdb 脚本
