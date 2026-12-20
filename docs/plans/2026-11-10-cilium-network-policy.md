@@ -24,7 +24,7 @@
 >          ClusterMesh 两侧 `retrieved=true`，oracle agent 未被滚动、仍是 audit）。§7.4 正反向检查全过，结果见 §7.4 末。oracle 最早 12-26 翻。
 >       ✅ 2026-12-20 oracle 翻 enforce（用户拍板，早于原定的 12-26）：`deploy-cilium` → `connect-clustermesh` → agent 两次被滚动，两个 agent（oracle-k3s、vps-1）`PolicyAuditMode: Disabled`，
 >          ClusterMesh 两侧 `1/1 remote clusters ready`。§7.4 正反向检查全过，结果见 §7.4 末。⏳ 剩 7 天观察期与 `reserved:init` 那一项，做完回写 security.md 后删本文件。
->       ✅ 2026-12-20 oracle 入口白名单（§7.6）已写好并用 30 天调用边预检通过；⏳ 推送后按 §7.6 先开 endpoint audit 灰度、零误伤再转 enforce。
+>       ✅ 2026-12-20 oracle 入口白名单（§7.6）已写好并用 30 天调用边预检通过；第一批（观测链 + opencost）已先开 endpoint audit、再推送，灰度中；第二批（对外应用）未推。
 > 关联: [security.md §8 / §11-2](../reference/security.md) · [security-hardening 末节](../runbooks/security-hardening.md) ·
 >       [tailscale-network.md](../reference/tailscale-network.md) · [networking-ingress.md](../reference/networking-ingress.md)
 
@@ -563,6 +563,15 @@ external-secrets、external-dns、trivy-system、cnpg-system、tetragon、reload
 `uptime-kuma-provisioner` 是同 ns 的 Job，`default/` 下一个已不存在的 pod 调过 litellm、30 天里只出现 1 个分片。
 反向对照：故意删掉 loki-gateway 的 tailnet 规则和 litellm 的 `ingress` 规则，被拒边数立刻从 1 变 7，说明预检不是空转。
 脚本是一次性的、不入库；要复核就按本节第 1 条重做。
+
+**第一批灰度进度（2026-12-20，UTC+8）**：6 个 endpoint（loki-gateway、loki、tempo、kube-state-metrics、otel-collector、opencost）先开 audit 并回读为 `Enabled`，
+再推送；ArgoCD 同步后 endpoint 变为 `audit-both`，audit 选项在重新生成后仍在。验收：从 vps-1 本机对这 6 个 pod 的 7 个端口各发一次 TCP 握手，全部成功且恰好产生 7 条 AUDIT
+（含 otel-collector:4318，证明「只留 host」的写法生效）；`loki-gateway → loki` 这条手写规则被真实流量命中 229 次 `forwarded / l3-l4`；
+本机（白名单内的 tailnet 地址）经 NodePort 新建连接，源地址保留为原始 tailnet IP、请求 200、零判决。
+⚠️ **长连接不会被重新评估**：homelab 各机器往 loki-gateway 的推送、Grafana 查询等是早已建立的连接，只会在下一次重连时才真正撞上新规则。回放里 otel 抓 kube-state-metrics / tempo / opencost
+大约每天重连一次，所以观察窗口至少 48h，要覆盖这些重连和夜间任务。
+通过标准：窗口内 `just helm netpol-audit 48h oracle-k3s` 只剩 2026-12-20 13:17 那 7 条验证判决；然后逐个 `netpol-endpoint-audit Disabled` 转 enforce，并用 vps-1 复测。
+⚠️ 灰度期间有 pod 重建就重跑 `Enabled`；`CiliumPolicyAuditVerdicts` 在这期间会响，是预期的。
 
 外部来源一律写 tailnet 的 `/32`，不写 `100.64.0.0/10`：vps-1 自己在 tailnet 里，写整段等于没挡。
 ☠️ **loki-gateway 的 8080 推送与查询共用同一个口**，白名单不区分读写：放行谁推日志，就等于放行谁读。
