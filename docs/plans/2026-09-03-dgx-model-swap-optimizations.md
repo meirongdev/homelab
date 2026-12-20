@@ -18,7 +18,7 @@
 | 成本项 | 数量 | 怎么复核 |
 |---|---|---|
 | git 里的模型名**功能值**（写错就坏） | **16 处 / 5 个文件** | `rg -N -n 'qwen38-flash-next' -g '!docs/**' \| grep -v '#'` |
-| └─ 其中 litellm 网关 | 4（两个别名 × `model_name` + `model:`） | `k8s/helm/manifests/litellm/litellm.yaml` |
+| └─ 其中 litellm 网关 | 4（两个别名 × `model_name` + `model:`） | `cloud/oracle/manifests/litellm/litellm.yaml` |
 | └─ 其中 Open Notebook provisioner | **8**（1 个 MODELS + 4 个 DEFAULTS 角色 + 3 个播客 profile） | `k8s/helm/manifests/personal-services/open-notebook-provision.yaml` |
 | └─ 其中 calibre 元数据 | 2（内嵌脚本的 env 默认值 + CronJob 的 env） | `cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml` |
 | └─ 其中 jobs-sg 富化 | 1（`LLM_MODELS`，直连 DGX） | `k8s/helm/manifests/jobs-sg/cronjob-enrich.yaml` |

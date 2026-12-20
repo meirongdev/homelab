@@ -84,7 +84,7 @@ spec:
                 # DGX 换栈时网关只改 dgx/main 背后的 `model:`，这里与 key 白名单都不动（2026-12-05 起名字不带模型）；
                 #    但若关思考的键名不是 enable_thinking，要改 LLM_THINKING_KWARG（runbooks/dgx-model-swap-homelab-followup.md）。
                 #    验收用上游那条默认跳过、不进 CI 的实测用例，指向网关：
-                #      LLM_LIVE_URL=http://100.94.186.7:31400 LLM_LIVE_MODEL=dgx/main \
+                #      LLM_LIVE_URL=http://100.107.166.37:31400 LLM_LIVE_MODEL=dgx/main \
                 #        LLM_LIVE_KEY=$(vault kv get -field=llm_api_key secret/homelab/jobs-sg) \
                 #        go test ./internal/llm -run Live -v
                 # 2026-12-05 起是 dgx/main（只打 DGX、不降级）；此前 custom_dgx/DeepSeek-V4.1-Flash-1017，同日删。

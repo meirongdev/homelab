@@ -57,49 +57,23 @@ TARGETS = [
         "stamp": ("k8s/helm/manifests/monitoring/cf-analytics-exporter/cf-analytics-exporter.yaml",
                   "checksum/exporter-py"),
     },
+    # ── LiteLLM 的三个 hook（2026-12-20 老实例退役后只剩 oracle 一份内嵌副本）──
+    # 跑在 LiteLLM 官方镜像里（不自建镜像），所以和 cf-analytics-exporter 同一个套路：真源文件 + ConfigMap 内嵌副本。
+    # 真源 .py 就在 cloud/oracle/manifests/litellm/ 下（ArgoCD 的目录源只认 yaml/json，不会同步 .py）。
     {
-        # LiteLLM 的 codex 多 agent 兼容 hook。跑在 LiteLLM 官方镜像里（不自建镜像），
-        # 所以和 cf-analytics-exporter 同一个套路：真源文件 + ConfigMap 内嵌副本。
-        "src": "k8s/helm/manifests/litellm/codex_compat.py",
-        "cm": "k8s/helm/manifests/litellm/litellm-codex-compat-cm.yaml",
-        "key": "codex_compat.py",
-        "stamp": ("k8s/helm/manifests/litellm/litellm.yaml",
-                  "checksum/codex-compat-py"),
-    },
-    {
-        # LiteLLM 的客户端 IP hook（CF-Connecting-IP → spend log 的 requester_ip_address）。同上套路。
-        "src": "k8s/helm/manifests/litellm/client_ip.py",
-        "cm": "k8s/helm/manifests/litellm/litellm-client-ip-cm.yaml",
-        "key": "client_ip.py",
-        "stamp": ("k8s/helm/manifests/litellm/litellm.yaml",
-                  "checksum/client-ip-py"),
-    },
-    {
-        # LiteLLM 的上游兼容改写 hook（DGX 的两种 400 → 兜底静默接走，2026-11-14）。同上套路。
-        "src": "k8s/helm/manifests/litellm/upstream_compat.py",
-        "cm": "k8s/helm/manifests/litellm/litellm-upstream-compat-cm.yaml",
-        "key": "upstream_compat.py",
-        "stamp": ("k8s/helm/manifests/litellm/litellm.yaml",
-                  "checksum/upstream-compat-py"),
-    },
-    # ── LiteLLM 迁入 oracle（2026-12-20）：三个 hook 各有**两份内嵌副本**（homelab 老实例 + oracle 新实例）──
-    # 同一个 `src`、两条登记：每条各自校验/重写自己那份 ConfigMap，所以蓝绿期间两边不会漂移。
-    # ⚠️ 老实例退役时：删掉上面三条 homelab 登记，并把 `src` 三个 .py 用 `git mv` 挪到 cloud/oracle/manifests/litellm/，
-    #    再改下面三条的 `src` 与两侧 ConfigMap 头注释里的「源:」路径（否则检查器会报找不到源文件，而不是静默）。
-    {
-        "src": "k8s/helm/manifests/litellm/codex_compat.py",
+        "src": "cloud/oracle/manifests/litellm/codex_compat.py",
         "cm": "cloud/oracle/manifests/litellm/litellm-codex-compat-cm.yaml",
         "key": "codex_compat.py",
         "stamp": ("cloud/oracle/manifests/litellm/litellm.yaml", "checksum/codex-compat-py"),
     },
     {
-        "src": "k8s/helm/manifests/litellm/client_ip.py",
+        "src": "cloud/oracle/manifests/litellm/client_ip.py",
         "cm": "cloud/oracle/manifests/litellm/litellm-client-ip-cm.yaml",
         "key": "client_ip.py",
         "stamp": ("cloud/oracle/manifests/litellm/litellm.yaml", "checksum/client-ip-py"),
     },
     {
-        "src": "k8s/helm/manifests/litellm/upstream_compat.py",
+        "src": "cloud/oracle/manifests/litellm/upstream_compat.py",
         "cm": "cloud/oracle/manifests/litellm/litellm-upstream-compat-cm.yaml",
         "key": "upstream_compat.py",
         "stamp": ("cloud/oracle/manifests/litellm/litellm.yaml", "checksum/upstream-compat-py"),
@@ -156,19 +130,10 @@ TARGETS = [
 # 只做 (b)：哈希 ConfigMap 里的内嵌块 → 写进 pod 模板注解。无外部源文件、块不必在文件末尾。
 STAMP_ONLY = [
     {
-        "cm": "k8s/helm/manifests/litellm/litellm.yaml",
-        "key": "config.yaml",
-        "stamp": ("k8s/helm/manifests/litellm/litellm.yaml", "checksum/config"),
-        # 为什么需要：这是网关的整张路由表（model_name→上游、api_base、fallbacks）。
-        # 2026-08-25 实际踩过：ConfigMap 同步成功、ArgoCD Synced/Healthy、pod Running，
-        # 而网关按旧路由表继续跑，必须手动 rollout restart 才生效。
-        "why": "LiteLLM 路由表",
-    },
-    {
         "cm": "cloud/oracle/manifests/litellm/litellm.yaml",
         "key": "config.yaml",
         "stamp": ("cloud/oracle/manifests/litellm/litellm.yaml", "checksum/config"),
-        # 为什么需要：同 homelab 那条 —— subPath 挂载 + 进程只在启动时读配置，改了路由表不重启就是静默跑旧表。
+        # 为什么需要：2026-08-25 在老实例（homelab）上实际踩过：ConfigMap 同步成功、ArgoCD Synced/Healthy、pod Running，网关却按旧路由表继续跑，必须手动 rollout restart。这里同理 —— subPath 挂载 + 进程只在启动时读配置，改了路由表不重启就是静默跑旧表。
         "why": "LiteLLM 路由表（oracle）",
     },
     {

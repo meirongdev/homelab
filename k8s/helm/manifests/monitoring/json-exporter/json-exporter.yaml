@@ -13,7 +13,7 @@
 # key 不对时 OMLX 日志刷 `GET /api/status → 401`，那是最快的判别点。
 #
 # ☠️ **必须钉控制面**：worker-106 是 tagged-device，netmap 里没有 Mac 这个源
-#    （同 litellm 的约束，见 manifests/litellm/litellm.yaml 的 nodeSelector 注释）。
+#    （2026-12-20 前 homelab 的 litellm 也钉过控制面，同一个原因；老清单见 git 历史）。
 #    调度到 worker 会 100% 抓不到，且表现为 target down 而不是报错。
 apiVersion: apps/v1
 kind: Deployment

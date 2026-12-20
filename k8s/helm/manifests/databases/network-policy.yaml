@@ -26,9 +26,6 @@ spec:
   ingress:
     - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: litellm
-            app: litellm
-        - matchLabels:
             k8s:io.kubernetes.pod.namespace: personal-services
             app.kubernetes.io/name: multica
             app.kubernetes.io/component: backend

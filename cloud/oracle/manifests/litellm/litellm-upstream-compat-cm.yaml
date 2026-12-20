@@ -1,6 +1,6 @@
 ---
 # ⚠️ 生成文件 —— 不要手改这里的 Python。
-# 源: k8s/helm/manifests/litellm/upstream_compat.py
+# 源: cloud/oracle/manifests/litellm/upstream_compat.py
 # 重新生成: just gen-embedded-scripts        （在 k8s/helm/）
 # CI 拦漂移: scripts/check-embedded-scripts.py 的 E1（static-checks.yml 里跑）
 #

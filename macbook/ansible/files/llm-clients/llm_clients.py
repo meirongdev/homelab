@@ -63,7 +63,7 @@ def qwen_gen(modalities: dict | None) -> dict:
 # 直连的代价：不进网关的 spend log、不受 key 白名单与限流管、DGX 宕机不降级。
 # 档位原样发成 Responses 的 reasoning.effort：非法值被 DGX 400 打回（12-19 实测）。
 # DGX 不看请求里的 model（任何名字都由当前模型作答，12-19 实测），所以 slug 沿用 dgx/main，DGX 换模型这里不用改；
-# 只有 DGX 主节点换地址才改 DGX_DIRECT（真相源：k8s/helm/manifests/litellm/litellm.yaml 里 dgx/main 的 api_base）。
+# 只有 DGX 主节点换地址才改 DGX_DIRECT（真相源：cloud/oracle/manifests/litellm/litellm.yaml 里 dgx/main 的 api_base）。
 # 换栈时引擎端口变了也不用改：:8001 由 DGX 那边的 `make ingress-install` 跟上。
 DGX_DIRECT = "http://100.97.87.120:8001/v1"
 CODEX_PROVIDERS = {  # provider 名 → (显示名, base_url, env_key；None = 不发 Authorization，DGX 不鉴权)

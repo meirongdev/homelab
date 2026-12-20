@@ -1,6 +1,6 @@
 # jobs-sg — LLM 富化（enrich）
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 > Status: 生效事实
 > Scope: `enrich` 阶段经 LiteLLM 网关调 DGX 的接线与取舍、耗时与超时、提速与封顶旋钮、归档读取。
 > 2026-11-25 从 [jobs-sg.md](jobs-sg.md) 拆出；部署形态、备份、告警等仍在那篇。DGX 栈本身的事实在
@@ -39,7 +39,7 @@ LLM_API_KEY / LLM_AUTH_HEADER / LLM_EXTRA_BODY`。换模型不改代码、不发
 挂了就换 `LLM_LIVE_KWARG` 试。2026-10-04（当时的 Qwen 栈）PASS，即 `LLM_THINKING_KWARG` 保持默认值。
 
 ```sh
-LLM_LIVE_URL=http://100.94.186.7:31400 LLM_LIVE_MODEL=dgx/main \
+LLM_LIVE_URL=http://100.107.166.37:31400 LLM_LIVE_MODEL=dgx/main \
   LLM_LIVE_KEY=$(VAULT_ADDR=https://vault.meirong.dev vault kv get -field=llm_api_key secret/homelab/jobs-sg) \
   go test ./internal/llm -run Live -v
 ```

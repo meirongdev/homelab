@@ -6,23 +6,23 @@
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
 > [decisions/litellm-llm-gateway.md](../decisions/litellm-llm-gateway.md)（决策与实测数据）。
 
-> 🚧 **已迁到 oracle（node0），旧实例待退役**：网关本体与公网入口（路由 + DNS）都在 oracle。
-> 2026-12-20 定：消费方**不再经过 homelab**。公网走 `https://llm.meirong.dev`（Cloudflare → oracle）；**集群内的调用都写 `litellm.litellm.svc:4000`**：
-> oracle 内就是本地 Service，homelab 里是 **ClusterMesh 全局 Service**（backend 在 oracle，不再经 homelab 的转发器；jobs-sg 的 `enrich`
-> 非流式、单次可超 100s，Cloudflare 有 100s 上限，所以它也走这条）。homelab 的 `litellm` ns 暂时还留着 nginx TCP 转发器，只给走 NodePort 31400 的
-> tailnet 客户端（Mac 等）用。**下面速览表以本段为准；正文里其余写 homelab 的叙述在旧实例退役时统一改写**。切换顺序、验收与回退见 [plans/2026-12-20-litellm-to-oracle.md](../plans/2026-12-20-litellm-to-oracle.md)。
+> 🚧 **已迁到 oracle（node0）；homelab 的老实例与转发器 2026-12-20 已退役，老库待清**：网关本体、公网入口（路由 + DNS）都在 oracle。
+> **集群内的调用都写 `litellm.litellm.svc:4000`**：oracle 内是本地 Service；homelab 里是 **ClusterMesh 全局 Service**（无 selector 的影子，
+> backend 在 oracle）。jobs-sg 的 `enrich` 非流式、单次可超 100s，Cloudflare 有 100s 上限，所以它走这条而不走公网。
+> 公网走 `https://llm.meirong.dev`（Cloudflare → oracle）；tailnet 运维入口是 oracle node0 的 NodePort `100.107.166.37:31400`（不经 Cloudflare，长请求也行）。
+> **下面速览表与本段为准；正文里其余写 homelab 部署的叙述还没统一改写**。切换顺序、验收与回退见 [plans/2026-12-20-litellm-to-oracle.md](../plans/2026-12-20-litellm-to-oracle.md)。
 
 ## 速览
 
 | | |
 |---|---|
-| 集群 / ns | oracle / `litellm`（node0：到 DGX / Studio / M2 都是直连；homelab 的 `litellm` ns 只留转发器）|
+| 集群 / ns | oracle / `litellm`（node0：到 DGX / Studio / M2 都是直连；homelab 的 `litellm` ns 只剩全局影子 Service）|
 | 集群内入口 | `litellm.litellm.svc:4000`（两集群都写这个名字；homelab 侧是 ClusterMesh 全局 Service，要 `service.cilium.io/global` 两侧都带；⚠️ mesh 断了 homelab 的消费方就连不上，告警见 `clustermesh-alerts.yaml`）|
 | 公网入口 | `llm.meirong.dev`（Cloudflare Tunnel → oracle 的 Cilium Gateway → HTTPRoute，`cloud/oracle/manifests/litellm/route-litellm.yaml`）|
-| tailnet 入口 | `100.94.186.7:31400`（homelab 的转发器，转到 oracle node0 的 NodePort）。Mac 与运维命令仍可用。经 Cloudflare 的 `error code: 1010`(403) 只挡 `Python-urllib` 这类默认 UA（2026-12-20 实测 curl / requests / httpx / OpenAI SDK / Go / Node 的默认 UA 都放行），脚本用 urllib 的要自带 UA，或像 oracle 的作业那样走集群内 Service |
+| tailnet 入口 | `100.107.166.37:31400`（oracle node0 的 NodePort Service `litellm-external`；运维命令与长请求走这里，不经 Cloudflare。2026-12-20 前是 homelab 的 `100.94.186.7:31400`，已退役）。经 Cloudflare 的 `error code: 1010`(403) 只挡 `Python-urllib` 这类默认 UA（2026-12-20 实测 curl / requests / httpx / OpenAI SDK / Go / Node 的默认 UA 都放行），脚本用 urllib 的要自带 UA，或像 oracle 的作业那样走集群内 Service |
 | 推理鉴权 | master key + 虚拟 key（`Authorization: Bearer sk-…`）|
 | 管理面 | `/ui`，LiteLLM 自带登录（`UI_USERNAME`/`UI_PASSWORD`，Vault→ESO）|
-| 路由表 | `k8s/helm/manifests/litellm/litellm.yaml` 的 ConfigMap（在 git 里）|
+| 路由表 | `cloud/oracle/manifests/litellm/litellm.yaml` 的 ConfigMap（在 git 里）|
 | key / spend | 同集群共享 Postgres `databases/apps-pg` 的 `litellm` 库（**不在 git 里**，见坑 A）|
 
 **配置真相源分成两半，这是本文档存在的理由**：
@@ -70,7 +70,7 @@ key not allowed to access model. This key can only access models=[...]. Tried to
 本机任意目录（`VK` = 要查或要改的那把虚拟 key）：
 
 ```bash
-GW=http://100.94.186.7:31400        # tailnet NodePort，不经 Cloudflare WAF
+GW=http://100.107.166.37:31400        # tailnet NodePort，不经 Cloudflare WAF
 MK=$(kubectl --context k3s-homelab -n litellm get secret litellm-secret \
       -o jsonpath='{.data.master-key}' | base64 -d)
 
@@ -184,7 +184,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 
 ```bash
 # 本机任意目录；VK 是虚拟 key。tailnet 入口不经 Cloudflare WAF（非浏览器 UA 会被 1010 挡）
-GW=http://100.94.186.7:31400
+GW=http://100.107.166.37:31400
 curl -sS -H "Authorization: Bearer $VK" -H "Content-Type: application/json" \
   -d '{"query":"cilium clustermesh"}' "$GW/v1/search/searxng-search"
 # → {"object":"search","results":[{"title":…,"url":…,"snippet":…}, …]}

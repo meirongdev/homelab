@@ -3,7 +3,7 @@
 # **仅集群内**：只有 ClusterIP Service，没有 HTTPRoute、不进 DNS、不挂 homepage / Uptime Kuma。
 #   调用方：http://searxng.personal-services.svc:8080/search?q=<词>&format=json
 #   自己看：kubectl --context k3s-homelab -n personal-services port-forward svc/searxng 8080:8080
-#   调用方：LiteLLM 网关（k8s/helm/manifests/litellm/litellm.yaml 的 search_tools，对外是 /v1/search/searxng-search）。
+#   调用方：LiteLLM 网关（cloud/oracle/manifests/litellm/litellm.yaml 的 search_tools，对外是 /v1/search/searxng-search）。
 #   OpenMAIC 直连（openmaic.yaml 的 webSearch 槽位，2026-12-13），不经网关。
 #   ⚠️ 所以它虽不上公网，经网关仍间接可达：所有虚拟 key 默认能搜，见 docs/reference/litellm-gateway.md「搜索」。
 #

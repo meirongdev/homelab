@@ -1,6 +1,6 @@
 # LiteLLM 网关的上游与兼容层
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 > Status: 生效事实
 > Scope: 网关背后各上游的生效事实（DGX 主力栈、Mac Studio、思维链模型的共性陷阱、OpenRouter 免费档），
 > 以及两个兼容 hook（坑 D `codex_compat`、坑 E `upstream_compat`）。2026-11-25 从
@@ -114,7 +114,7 @@ M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studi
 
 ```bash
 # 经 tailnet NodePort 出一张图（不经 Cloudflare，没有 100s 限制；约 2 分钟）；key 不进 argv
-curl -s http://100.94.186.7:31400/v1/images/generations \
+curl -s http://100.107.166.37:31400/v1/images/generations \
   --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}' \
   -H 'Content-Type: application/json' \
   -d '{"model":"m2/qwen-image-2.1-turbo","prompt":"a red fox in snow, watercolor","size":"1024x1024","seed":7}' \
@@ -154,14 +154,14 @@ LiteLLM 1.108.x 本来就实现了 OpenAI 的视频接口，网关侧只是多�
 
 ```bash
 # 经 tailnet NodePort 下一条片子（key 从环境取、不进 argv；也不走 Cloudflare，那条路 100s 就断）
-ID="$(curl -s http://100.94.186.7:31400/v1/videos \
+ID="$(curl -s http://100.107.166.37:31400/v1/videos \
   --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}' \
   -F model=m2/ltx-2.5-22b-q8 -F prompt='a red fox crossing snow, watercolor' -F seconds=2 \
   | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')"
 # 2s 的片子约 216s；status 从 queued → in_progress → completed，failed 时 error 里有原因
-curl -s "http://100.94.186.7:31400/v1/videos/$ID" \
+curl -s "http://100.107.166.37:31400/v1/videos/$ID" \
   --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}'
-curl -s "http://100.94.186.7:31400/v1/videos/$ID/content" \
+curl -s "http://100.107.166.37:31400/v1/videos/$ID/content" \
   --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}' -o out.mp4
 ```
 
@@ -223,7 +223,7 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
 - 症状：codex 经网关或直连自托管上游跑会派 subagent 的 skill，第一批 dispatch 就
   `Agent errored: ... validation errors ... Input should be 'shell_call'`。☠️ 与 shell 工具无关：codex v2 多 agent 协议发的
   私有 item `agent_message` 不在上游（vLLM / OMLX）校验用的 union 里，pydantic 把每个分支的失败都列了出来。
-- 已修：`k8s/helm/manifests/litellm/codex_compat.py` 的 `async_pre_call_hook` 在转发前降级上游不认的 4 种 item type，
+- 已修：`cloud/oracle/manifests/litellm/codex_compat.py` 的 `async_pre_call_hook` 在转发前降级上游不认的 4 种 item type，
   其余原样透传。改写规则、作用域与失败模式在它的文件头。
 - 验证（本机任意目录）：`kubectl --context k3s-homelab -n litellm logs deploy/litellm | grep codex_compat`。每个 pod 只有首次改写
   打一条 WARNING（`本层已生效（首次改写…）`），之后降到 INFO。☠️ 本部署没设 `LITELLM_LOG`，`verbose_proxy_logger` 生效级别是
@@ -250,7 +250,7 @@ Claude Code 的 `thinking` 会被翻成档位，所以它经网关时首轮必 4
 - ⚠️ `/v1/messages` 打 `openai/` 上游时，LiteLLM 1.103.1 与 1.108.26 都走 Responses API（DGX 收到的是 `instructions` + `input`），
   不是 chat；Claude Code 带的 `thinking` 被翻成 `reasoning.effort`。2026-11-26 前 deployment 没声明 `supports_reasoning`，这一步
   在 LiteLLM 参数层就被拒（`UnsupportedParamsError …`），客户端去掉 thinking 重试，重试那次才撞到上面第一种 400。
-- 修法：`k8s/helm/manifests/litellm/upstream_compat.py` 在请求发往 DGX 之前，按那条 deployment `model_info` 里的声明改写：
+- 修法：`cloud/oracle/manifests/litellm/upstream_compat.py` 在请求发往 DGX 之前，按那条 deployment `model_info` 里的声明改写：
   `upstream_system_first` 把中间的 system 并进开头（chat 并进 `messages[0]`、Anthropic 并进 `system`、Responses 并进
   `instructions`，后者 11-26 加），`upstream_reasoning_efforts` 把集合外的档位换成不低于它的最小档。
   规则、作用域与失败模式在它的文件头。☠️ **换栈时这两条声明要跟着重核**（档位集合每个栈都变过），runbook 已列为必改项。

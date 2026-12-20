@@ -27,7 +27,7 @@
 | 数据库 | oracle 的 CNPG `apps-pg` 里新增 `litellm` 库（`databases/litellm-tenant.yaml`），Vault 动态凭据 |
 | 夜备 | `backup/overlays/oracle` 的逐库 `pg_dump` 加了 litellm（漏了会静默不备份） |
 | 搜索工具后端 | SearXNG 仍在 homelab，经 ClusterMesh 全局 Service 解析同一个名字 |
-| 回调源码 | 三个 `.py` 仍在 `k8s/helm/manifests/litellm/`，两侧 ConfigMap 都登记到 `check-embedded-scripts.py`，一个源两份副本 |
+| 回调源码 | 三个 `.py` 在 `cloud/oracle/manifests/litellm/`，ConfigMap 登记到 `check-embedded-scripts.py`（2026-12-20 老实例退役后只剩 oracle 一份）|
 | 管理员 / 外部 key 的 master key | **不换**：oracle 的 ESO 直接读 `homelab/litellm` 等原路径（`eso-oracle.hcl`） |
 
 ## 3. 阶段
@@ -80,8 +80,17 @@
 - 通道已实测（读状态）：k8s-node、k8s-worker-106 到 oracle 的 ClusterMesh `1/1 remote clusters ready`、node 与 endpoint 健康 1/1；ACL 已有两节点到
   node0 `10.0.0.26` 的 udp 8472。litellm 只会落在 node0（vps-1 带污点、litellm 不容忍；vps-1 对 homelab 不通）。
 
-**没做（仍在待办）**：转发器本身与 ACL 的 node0 → k8s-node:31400——走 NodePort 31400 的 tailnet 客户端（mbp-m5 的运维命令等）改到新地址后才能收，见 §7。
+**已做（2026-12-20，用户定「都放到 oracle，清掉 homelab 的残余」）**：homelab 的 `litellm` ns 只剩 Namespace 与一个无 selector 的全局影子 Service。
+删了：老 Deployment 与 `litellm-config`、nginx 转发器、NodePort 31400、五个 ExternalSecret + 动态凭据的 SA/Role/VaultDynamicSecret、三个 hook ConfigMap、
+`guard-private-egress`；三处消费方出口策略里「本集群 litellm pod」那条；homelab apps-pg 入口放行里 litellm 那条。三个 `.py` 用 `git mv` 到 oracle 目录，
+检查器登记只剩 oracle 一份。运维入口换成 oracle node0 的 NodePort `100.107.166.37:31400`（`litellm-external` 保留）。
+⚠️ 回退不再是「把 replicas 改回 1」：老清单只在 git 历史里，回退要 revert 清理提交、去掉 homelab Service 的 global 注解、并恢复老库的入口放行。
 
+**仍待办**（都要用户在场或要等时间）：
+- 老库：homelab apps-pg 的 `litellm` 库与角色、Vault `database/roles/litellm`（`vault/terraform/database.tf`，要 `just vault login`）、备份脚本 2c) 的 `pg_dump litellm`、
+  `backup/overlays/homelab/external-secret.yaml` 的 `LITELLM_DB_PASSWORD`、`databases/externalsecret.yaml` 的 `LITELLM_PASSWORD`、`apps-pg.yaml` initdb 里的 `litellm` 租户行
+  （CNPG 的 bootstrap 改动要先确认不会触发重建）。**等跨过 12-22 01:51（+8）的凭据边界、确认 mesh 路径稳定后再删，库一删就没有回头路**（夜备最多还留 7 份日快照）。
+- ACL：`node0 → k8s-node:31400` 与 `k8s-node, worker → node0:31400` 两条已无监听方，下次 `just tf` 时删（`tailscale/terraform/main.tf`，含 tests 段）。
 
 ## 5. 验收清单（阶段 3、4 都要过）
 
@@ -109,14 +118,16 @@
 
 ## 7. 老实例退役清单（阶段 5）
 
-删清单文件前先 `grep '^kind:' <file>`（Namespace 在文件里会级联删光整个 ns）。
+删清单文件前先 `grep '^kind:' <file>`（Namespace 在文件里会级联删光整个 ns）。homelab 的 `litellm` App 带 `resources-finalizer`，**不能删 App**，只能缩小它的内容。
 
-- homelab：`k8s/helm/manifests/litellm/` 整个目录改成只剩转发 Service；`argocd/applications/` 里老 App 的处置；
-- homelab 的 `litellm` 库与 PVC（PVC 不会自动删，手工清；老库里的历史 SpendLogs 随之消失，这是用户 12-20 同意的）；
-- `check-embedded-scripts.py` 里 homelab 的三条登记，三个 `.py` 用 `git mv` 到 oracle 目录，改 `src` 与 ConfigMap 头注释；
-- 把 [litellm-gateway.md](../reference/litellm-gateway.md) 等现状文档里的 `100.94.186.7:31400` 改成新入口；
-- 删 homelab 三处出口策略里「本集群 litellm pod」那条规则（personal-services × 2、jobs-sg），只留带 `io.cilium.k8s.policy.cluster: oracle-k3s` 的；
-  删 `databases/network-policy.yaml` 里 homelab 的 litellm → apps-pg 放行；`litellm.yaml` 里 `litellm` Service 改成无 selector 的影子 Service（同 `searxng-global.yaml`）；
-- `netpol-wave2` 的 `litellm-ingress` 去掉 `100.94.186.7/32`（转发器的源）；ACL 里 node0 → k8s-node:31400 与 k8s-node、worker → node0:31400 两条一起删；
-- `music-bot/config.py` 的默认 `LITELLM_BASE_URL` 本来就是 `litellm.litellm.svc`，不用动。
+已做（2026-12-20，见 §4 末）：
+- ✅ homelab `k8s/helm/manifests/litellm/` 只剩 `namespace.yaml` 与无 selector 的影子 Service；老 App 保留（缩小）。
+- ✅ `check-embedded-scripts.py` 删了 homelab 的四条登记（三个 hook + 路由表），三个 `.py` 已 `git mv` 到 `cloud/oracle/manifests/litellm/`。
+- ✅ 现状文档里的 `100.94.186.7:31400` 改成 `100.107.166.37:31400`（oracle node0 的 NodePort）。
+- ✅ homelab 三处出口策略只留带 `io.cilium.k8s.policy.cluster: oracle-k3s` 的规则；apps-pg 入口放行里去掉 litellm；`netpol-wave2` 的 `litellm-ingress` 去掉 `100.94.186.7/32`。
+- ✅ `music-bot/config.py` 的默认 `LITELLM_BASE_URL` 本来就是 `litellm.litellm.svc`，不用动。
+
+待办：
+- homelab 的 `litellm` 库与 Vault 角色等（清单见 §4 末的「仍待办」；homelab 的 ns 里没有 PVC，原先「清 PVC」一条已过时；老库里的历史 SpendLogs 随之消失，这是用户 12-20 同意的）。
+- ACL 两条（同上）。
 - 稳定结论回写 `reference/` 后**删掉本文件**并从 [README](README.md) 索引移除。

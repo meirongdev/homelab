@@ -1,5 +1,5 @@
 ---
-# oracle-litellm —— LiteLLM 网关（2026-12-20 从 homelab 的 `litellm` App 迁入，蓝绿并行期间两个 App 同时存在）。
+# oracle-litellm —— LiteLLM 网关（2026-12-20 从 homelab 迁入；homelab 的 `litellm` App 现在只剩 ns 与一个全局影子 Service）。
 #
 # 目录源 + `directory.exclude: namespace.yaml`：Namespace 留在 oracle-k3s 根树（cloud/oracle/manifests/litellm/namespace.yaml
 # 由根 kustomization 登记）。☠️ 把 namespace.yaml 让业务 App 接管、日后又移走，被 prune 的就是整个 ns

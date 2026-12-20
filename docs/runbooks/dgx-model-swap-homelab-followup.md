@@ -1,6 +1,6 @@
 # DGX 换了主力模型：homelab 侧跟进 SOP
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 > Status: 生效事实 + 切换 SOP
 > 触发条件：`100.97.87.120:<port>/v1/models` 返回的 served name 与仓库里的引用不一致
 > —— 上游（`~/projects/meirongdev/nv-dgx-spark`）换栈、改 served name、或从换栈中
@@ -83,7 +83,7 @@ d=json.load(sys.stdin)["data"]
    `choices[0].message.reasoning_content` 的**字符数**（关掉时是 0）。
    下面这段脚本两种判据都打，换栈后看哪一个非空就用哪一个：
    ```bash
-   GW=http://100.94.186.7:31400   # 别走 llm.meirong.dev：WAF 对非浏览器 UA 回 1010
+   GW=http://100.107.166.37:31400   # 别走 llm.meirong.dev：WAF 对非浏览器 UA 回 1010
    MK=$(kubectl --context k3s-homelab -n litellm get secret litellm-secret \
          -o jsonpath='{.data.master-key}' | base64 -d)
    NEW=<新 served name>
@@ -114,7 +114,7 @@ d=json.load(sys.stdin)["data"]
 
 | # | 文件 | 字段 | 备注 |
 |---|---|---|---|
-| 1 | `k8s/helm/manifests/litellm/litellm.yaml` | **三条**指向 DGX 的 deployment 的 `model: openai/<served name>` 与 `model_info` 声明（含 `supports_reasoning: true`）：`dgx/main`、`homelab/dgx-first` 的 order 1、内部改道组 `homelab/studio-first` 的 order 2（各组其余几级是 Studio，不动）。对客户端的名字全部不带模型（2026-12-19 起），**一个都不改名** | 名字不动，所以外发 key 白名单、`aliases` 与 `general_settings.background_health_check_model_groups` 都不用碰（哪天真要改组名，三处一起改，漏改健康检查 = 不再探活，DGX 整机离线时每个请求先挨约 406s，[自动降级](../reference/litellm-gateway.md)）；☠️ `upstream_reasoning_efforts` 按 §1 采到的集合改，`upstream_system_first` 看新模板还拒不拒中间的 system（[坑 E](../reference/litellm-upstreams.md)）；☠️ 改完**必须** `cd k8s/helm && just gen-embedded-scripts` |
+| 1 | `cloud/oracle/manifests/litellm/litellm.yaml` | **三条**指向 DGX 的 deployment 的 `model: openai/<served name>` 与 `model_info` 声明（含 `supports_reasoning: true`）：`dgx/main`、`homelab/dgx-first` 的 order 1、内部改道组 `homelab/studio-first` 的 order 2（各组其余几级是 Studio，不动）。对客户端的名字全部不带模型（2026-12-19 起），**一个都不改名** | 名字不动，所以外发 key 白名单、`aliases` 与 `general_settings.background_health_check_model_groups` 都不用碰（哪天真要改组名，三处一起改，漏改健康检查 = 不再探活，DGX 整机离线时每个请求先挨约 406s，[自动降级](../reference/litellm-gateway.md)）；☠️ `upstream_reasoning_efforts` 按 §1 采到的集合改，`upstream_system_first` 看新模板还拒不拒中间的 system（[坑 E](../reference/litellm-upstreams.md)）；☠️ 改完**必须** `cd k8s/helm && just gen-embedded-scripts` |
 | 2 | `k8s/helm/manifests/jobs-sg/cronjob-enrich.yaml` | `LLM_MODELS` | `dgx/main`（不带兜底），换模型不用改 |
 | 3 | `k8s/helm/manifests/personal-services/open-notebook-provision.yaml` | `MODELS` + `DEFAULTS` 四个角色 + `EPISODE_PROFILE_LLMS` 三个 profile | 2026-12-05 起是 `studio/main`（key 带 aliases，Studio 首选、DGX 兜底），换 DGX 模型不用改 |
 | 4 | `cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml` | 内嵌脚本的 `LLM_MODEL` 默认值 + CronJob 的 `LLM_MODEL` | 2026-12-05 起是 `studio/main`，换 DGX 模型不用改；护栏要重验（DRY_RUN=1） |
@@ -146,7 +146,7 @@ git 管不到这一半。**只做 §2 不做本节 = 「清单正确 + ArgoCD Sy
 （窄白名单，只有 DGX 那一个别名），漏改它 = oracle 的元数据作业全 403。
 
 ```bash
-GW=http://100.94.186.7:31400
+GW=http://100.107.166.37:31400
 MK=$(kubectl --context k3s-homelab -n litellm get secret litellm-secret \
       -o jsonpath='{.data.master-key}' | base64 -d)
 # 列全量：POST 是 405，要 GET + 分页；返回的 keys 是 token 的 sha256（不是 key 原文）
@@ -373,5 +373,5 @@ DGX profile 与 Qwen 启动默认由 `nv-dgx-spark/scripts/qwen-model-switch.sh`
 
 Cloudflare（Tunnel / DNS / WAF —— 管理接口经公网会被 `error code: 1010` 挡，所以走
 NodePort）、Tailscale（tailnet 归属决定了 oracle 这类 tagged 设备**根本连不到**共享节点，
-这正是 `litellm-external` 存在的原因）、GitHub（ArgoCD 的 git 源 + CI + pre-push 钩子）、
+这正是 oracle 的 `litellm-external` NodePort 存在的原因）、GitHub（ArgoCD 的 git 源 + CI + pre-push 钩子）、
 镜像与权重分发（litellm 镜像按 digest pin；vLLM 镜像与 NVFP4 权重由上游拉，本仓库不碰）。
