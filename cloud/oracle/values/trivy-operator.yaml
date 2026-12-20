@@ -503,10 +503,12 @@ trivy:
   storageClassName: local-path
   storageSize: 2Gi
   server:
+    # 2026-12-20 右尺寸：request 256Mi → 192Mi。7d 工作集峰值 160Mi（含 DB 更新那次）×1.15 ≈ 184 → 192；
+    # 168h 历史覆盖整个窗口，limit 不动（DB 下载 / 解压时的尖峰留给它）。
     resources:
       requests:
         cpu: 25m
-        memory: 256Mi
+        memory: 192Mi
       limits:
         cpu: 500m
         memory: 512Mi

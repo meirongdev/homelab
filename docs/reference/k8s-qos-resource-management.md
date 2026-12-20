@@ -1,6 +1,6 @@
 # K8s 资源管理与 QoS 策略
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-20
 > Status: 生效事实（本文只定原则，不存具体数值）
 
 本文定 CPU/Memory requests & limits 与 Pod Priority 的原则和判据。**具体数值不在本文维护**，
@@ -296,6 +296,14 @@ mmap/顺序读文件重的负载（TSDB、对象存储缓存、大 SQLite），w
 - ⚠️ 突发型容器别按空载采样定 limits：按请求分配大块内存的路径（图片/PDF 转码、模板编译）空载时看不见。
   低于上游 chart 默认要有负载下的实测 →
   [records/2026-08-18-multica-frontend-idle-rightsizing-oom.md](../records/2026-08-18-multica-frontend-idle-rightsizing-oom.md)。
+
+### ⚠️ 判「request 虚高」要拿 7 天峰值比，别拿瞬时读数
+
+瞬时工作集会把尖峰型组件显得很闲：ArgoCD controller 某一刻只有七八百 Mi，但 7 天峰值高于它 1300Mi 的 request
+（那个 request 是**有意**抬上去的，决策记录在 `k8s/helm/values/argocd.yaml` 的注释里）。右尺寸前先读该值旁的注释，
+再用 `max_over_time(…[7d])` 并确认该 pod 有足够长的历史（重建过的 pod 看不到旧实例的峰值）。
+另：`sbomreports`（Trivy 生成）是两个集群里体积最大的一类对象，远大于其余右尺寸候选之和，压着 apiserver 与 ArgoCD 的列表缓存；
+`operator.sbomGenerationEnabled` 关掉后对漏洞扫描 / 指标的影响上游文档没写，**改前先在一侧实测**，别盲关。
 
 ### ⚠️ 内存余量别看 `kubectl top node`
 
