@@ -6,15 +6,16 @@
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
 > [decisions/litellm-llm-gateway.md](../decisions/litellm-llm-gateway.md)（决策与实测数据）。
 
-> 🚧 **迁移中**：网关正在从 homelab 蓝绿迁到 oracle（node0），切换前下表与全文仍以 homelab 老实例为准；切换顺序、验收与回退见
-> [plans/2026-12-20-litellm-to-oracle.md](../plans/2026-12-20-litellm-to-oracle.md)。
+> 🚧 **已迁到 oracle（node0），旧实例待退役**：网关本体与公网入口（路由 + DNS）都在 oracle；homelab 只剩 `litellm` ns 里的 nginx TCP 转发器，
+> 给集群内旧地址 `litellm.litellm.svc:4000` 与 NodePort `100.94.186.7:31400` 的消费方用。**下面速览表以本段为准；正文里其余写 homelab 的叙述
+> 在旧实例退役时统一改写**。切换顺序、验收与回退见 [plans/2026-12-20-litellm-to-oracle.md](../plans/2026-12-20-litellm-to-oracle.md)。
 
 ## 速览
 
 | | |
 |---|---|
-| 集群 / ns | homelab / `litellm`（**钉控制面**，只有它的 netmap 里有 DGX 与 Mac）|
-| 公网入口 | `llm.meirong.dev`（Cloudflare Tunnel → Cilium Gateway → HTTPRoute）|
+| 集群 / ns | oracle / `litellm`（node0：到 DGX / Studio / M2 都是直连；homelab 的 `litellm` ns 只留转发器）|
+| 公网入口 | `llm.meirong.dev`（Cloudflare Tunnel → oracle 的 Cilium Gateway → HTTPRoute，`cloud/oracle/manifests/litellm/route-litellm.yaml`）|
 | tailnet 入口 | `100.94.186.7:31400`（NodePort Service `litellm-external`）。oracle 的作业和管理接口都走这里：经 Cloudflare 调管理接口会被 WAF 以 `error code: 1010`(403) 挡（非浏览器 UA）|
 | 推理鉴权 | master key + 虚拟 key（`Authorization: Bearer sk-…`）|
 | 管理面 | `/ui`，LiteLLM 自带登录（`UI_USERNAME`/`UI_PASSWORD`，Vault→ESO）|

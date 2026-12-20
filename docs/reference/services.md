@@ -1,6 +1,6 @@
 # Services — 服务清单
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 > Status: 生效事实
 >
 > **这张表是服务清单的唯一真相源**：`docs/README.md`、`docs/ARCHITECTURE.md` 与各 runbook
@@ -27,7 +27,7 @@
 | Calibre-Web | oracle-k3s | `personal-services` | `book.meirong.dev` | |
 | Open Notebook (AI 研读) | homelab | `personal-services` | `notebook.meirong.dev` | 模型走 DGX + Mac OMLX（[open-notebook.md](open-notebook.md)） |
 | Multica (AI 编码 agent 协作台) | homelab | `personal-services` | `multica.meirong.dev` | ☠️ **服务是两半的**，daemon 在 MacBook 上；另有 `/` 重定向坑，见备忘 |
-| LiteLLM (LLM 网关) | homelab | `litellm` | `llm.meirong.dev` | inference API + 自带认证 admin UI `/ui`；DGX 主 + Mac Studio 兜底。运维事实与坑见 [litellm-gateway.md](litellm-gateway.md) |
+| LiteLLM (LLM 网关) | oracle | `litellm` | `llm.meirong.dev` | inference API + 自带认证 admin UI `/ui`；DGX 主 + Mac Studio 兜底。运维事实与坑见 [litellm-gateway.md](litellm-gateway.md) |
 | Nakama (游戏后端) | homelab | `personal-services` | `nakama.meirong.dev` + `nakama-console.meirong.dev` | 控制台用 Nakama 自带口令（不在 ZITADEL 后），见备忘 |
 | 家庭游戏大厅 (Godot Web) | homelab | `personal-services` | `game.meirong.dev` | ☠️ 这个域名下**还挂着 Nakama 的 API**，路由少两条游戏就打不开，见备忘 |
 | exam-website (KET 练习题) | homelab | `personal-services` | `exam.meirong.dev` | 应用自带登录（单管理员 + 学生账号）。题库在 apps-pg 的 `exam` 库（Vault 动态凭据），试卷图片和听力音频在 Garage `exam-assets`（音频在站外合成好再存进去，站点没有上传入口），都在夜备里。☠️ 版权素材：别给 `/api/assets/*` 加 Cloudflare 缓存规则。改了 schema 要先在库上跑迁移再升镜像（Pod 不建表），步骤在应用仓库 `meirongdev/exam-website` 的 `deploy/README.md` |

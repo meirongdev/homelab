@@ -46,17 +46,26 @@
 ⚠️ **库租户要在夜备窗口（03:30）之前建出来**：夜备脚本已加 `pg_dump -d litellm`，库不存在时那一晚的备份会在这一行失败
 （`set -eu` 故意如此，宁可响也不静默漏备）。推送时间选在能当天跟着做完 2d 的时候。
 
-## 4. 入口：先转发，域名后迁
+## 4. 入口：先转发，域名后迁（🚧 2026-12-20 域名迁移进行中，结果见本节末）
 
 快路径（已选）：homelab 的 `litellm` ns 里放 `litellm-forwarder`（`litellm-forwarder.yaml`，nginx `stream`，标签 `app: litellm`、端口 4000），转发到 node0:31400。
 所以 `litellm.litellm.svc:4000`、NodePort 31400、公网 `llm.meirong.dev`（homelab 的 HTTPRoute → `litellm` Service）全都不用动，
 消费方的 NetworkPolicy 也不用改（它们按「litellm ns 的 app=litellm pod」写）。出口策略里只加了 node0 的 `/32`。
 
-可选的后续（想让公网入口也离开 homelab 时再做，顺序不能反）：`llm.meirong.dev` 的 DNS 由 external-dns 按 HTTPRoute 自动建，
+后续（想让公网入口也离开 homelab 时再做，顺序不能反；**2026-12-20 用户批准，正在执行，步骤如下**）：`llm.meirong.dev` 的 DNS 由 external-dns 按 HTTPRoute 自动建，
 两个集群各有一份，同时存在两条路由会建出重复 CNAME（SOP §6 的老坑）。1. 先删 homelab 的 `route-litellm.yaml`，并删 Cloudflare 上的
 `llm` CNAME 与所有者 TXT `cname-llm`；2. 再在 oracle 加 HTTPRoute（`oracle-gateway` / `kube-system` / 80）。
 做完之后 oracle 的 calibre-metadata 改成集群内 `litellm.litellm.svc:4000`，去掉 ACL 里 node0 → k8s-node:31400，
 并删掉 `litellm-forwarder`（或只留给集群内消费方）。
+
+**执行步骤（2026-12-20，进行中；做完并回读后改成「执行记录」）**：①Git 同批：删 `k8s/helm/manifests/gateway/route-litellm.yaml`（只含一个 HTTPRoute）、加 oracle 的
+`cloud/oracle/manifests/litellm/route-litellm.yaml`、`litellm-availability` SLO 从 homelab 那组搬到 oracle 那组（指标带 `_total` 与
+`cluster="oracle-k3s"`）——☠️ 不搬的话它按家里网关的 Envoy 指标算，路由一走就只剩 `OR on() vector(1)` 的兜底，永远显示 100% 且不会告警。
+②两个 external-dns 都是 `upsert-only`，撤路由**不会**自动删记录：同步后手工删 Cloudflare 上的 `llm` CNAME 与 `cname-llm` TXT（已只读列出核对，
+现网恰好这两条）。③oracle 的 external-dns 每 1 分钟轮询，建出新记录后入口即切换，停机窗口约 1–2 分钟（用户已允许）。
+**没做（仍在待办）**：oracle 的 calibre-metadata 仍绕家里转发器（`100.94.186.7:31400`）、ACL 的 node0 → k8s-node:31400、转发器本身——
+这些消费方改到新地址后才能收，见 §7。
+
 
 ## 5. 验收清单（阶段 3、4 都要过）
 

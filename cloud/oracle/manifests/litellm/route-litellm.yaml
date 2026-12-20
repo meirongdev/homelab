@@ -1,0 +1,36 @@
+# llm.meirong.dev -> litellm（oracle 上的网关）— inference 与 /ui 同一后端；鉴权各自在 LiteLLM 内完成。
+#
+# 2026-12-20 从 homelab 迁来（此前是 homelab-gateway 上的同名路由，后端是 nginx 转发器 → node0:31400）。
+# HTTPRoute 与 backendRef 同命名空间（litellm）→ 无需 ReferenceGrant；oracle-gateway 允许所有命名空间的路由。
+#
+# ☠️ DNS：由 oracle 的 external-dns 从本 HTTPRoute 建（proxied CNAME → oracle 的隧道 + owner TXT），不要动 cloudflare/terraform。
+#    两个集群的 external-dns 都是 upsert-only 且 owner 不同：旧记录（owner=homelab-externaldns）不删，oracle 这边永远建不出来。
+#    迁移那天已手工删掉 Cloudflare 上的 `llm` CNAME 与 `cname-llm` TXT（计划 docs/plans/2026-12-20-litellm-to-oracle.md §4）。
+#    以后若要把入口再搬回 homelab，同样要先删这两条再加路由。
+#
+# ⚠️ 经 Cloudflare 的请求有 100s 源站超时（同步等超过它必 524）：长任务走 tailnet 的 NodePort 31400 或集群内 Service。
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: litellm
+  namespace: litellm
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: oracle-gateway
+      namespace: kube-system
+      port: 80
+  hostnames:
+    - "llm.meirong.dev"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: litellm
+          port: 4000
+          weight: 1
