@@ -84,6 +84,9 @@
 删了：老 Deployment 与 `litellm-config`、nginx 转发器、NodePort 31400、五个 ExternalSecret + 动态凭据的 SA/Role/VaultDynamicSecret、三个 hook ConfigMap、
 `guard-private-egress`；三处消费方出口策略里「本集群 litellm pod」那条；homelab apps-pg 入口放行里 litellm 那条。三个 `.py` 用 `git mv` 到 oracle 目录，
 检查器登记只剩 oracle 一份。运维入口换成 oracle node0 的 NodePort `100.107.166.37:31400`（`litellm-external` 保留）。
+☠️ **清理时踩到的坑（已修）**：Service 从「有 selector」改成「无 selector」后，k8s 不会清掉原来的 `Endpoints/litellm` 与 EndpointSlice——里面还留着已删转发器的 IP。
+Cilium 把它当本地 backend，与 oracle 的 backend 并存，新连接约一半落进黑洞（消费方报错或超时）。修法是**连源头一起删**：先删 `Endpoints/litellm`，再删两个 EndpointSlice
+（只删切片会被镜像控制器从 Endpoints 重建回来）。以后把有 selector 的 Service 改成影子，同一次操作里要手工清这三个对象；验收要「同一请求连打 8 次」，打一两次会漏掉。
 ⚠️ 回退不再是「把 replicas 改回 1」：老清单只在 git 历史里，回退要 revert 清理提交、去掉 homelab Service 的 global 注解、并恢复老库的入口放行。
 
 **仍待办**（都要用户在场或要等时间）：
