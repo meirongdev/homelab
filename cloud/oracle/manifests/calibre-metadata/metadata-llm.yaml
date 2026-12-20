@@ -69,11 +69,11 @@
 #     tailnet 归属问题，换端口不改变它，所以 1) 的网关绕行长期有效。
 #
 # 接通方式（三处改动，缺一不可）：
-#   1) 网络：homelab 侧新增 `litellm-external` NodePort 31400
-#      （k8s/helm/manifests/litellm/litellm.yaml），oracle 经 Tailscale 直连
-#      `100.94.186.7:31400`。**刻意不走公网 `llm.meirong.dev`**：那条路实测可达，
-#      但 Cloudflare 对非浏览器客户端返回 `error code: 1010`(403)，只有伪装浏览器 UA
-#      才 200 —— 靠绕自家 WAF 维生太脆。范式抄 monitoring-external.yaml。
+#   1) 网络：网关（LiteLLM）2026-12-20 起就在本集群的 `litellm` ns，作业直接走集群内
+#      Service `litellm.litellm.svc:4000`（出口白名单见 network-policy.yaml）。此前网关在
+#      homelab，经 Tailscale 直连 `100.94.186.7:31400`。**刻意不走公网 `llm.meirong.dev`**：
+#      本作业用 urllib，默认 UA（`Python-urllib/x.y`）被 Cloudflare 回 `error code: 1010`(403)，
+#      只有伪装浏览器 UA 才 200 —— 靠绕自家 WAF 维生太脆，何况集群内本来就不用出去。
 #   2) 鉴权：本脚本原先**只发 Content-Type、没有 Authorization 头**（旧 dgx-proxy 是
 #      裸 nginx 无鉴权），已补。key 走 Vault `oracle-k3s/calibre-metadata` → ESO
 #      → Secret `calibre-metadata-secrets`（本文件末尾）。
@@ -605,15 +605,15 @@ spec:
                 # 候选池 234 本，实测约 10s/本 ≈ 40 分钟。
                 - name: LIMIT
                   value: "300"
-                # 2026-08-29 接通：LiteLLM 网关（homelab `litellm` ns）的跨集群
-                # NodePort，经 Tailscale 直连控制面节点 k8s-node —— oracle 直连不到
-                # DGX（tagged 设备拿不到用户级共享），网关替它转发。
+                # 2026-08-29 接通：经 LiteLLM 网关 —— oracle 直连不到 DGX（tagged 设备拿不到
+                # 用户级共享），网关替它转发。2026-12-20 起网关就在本集群，走集群内 Service
+                # （此前是 homelab 的 Tailscale NodePort `100.94.186.7:31400`）。
                 # ⚠️ 是**完整端点**不是 base URL：脚本直接 Request(LLM_URL, ...)。
                 # ⚠️ 不要改成公网 llm.meirong.dev —— Cloudflare 对非浏览器 UA 返回
                 # `error code: 1010`(403)，只有伪装 UA 才通，见文件头。
-                # Service 定义：k8s/helm/manifests/litellm/litellm.yaml 的 litellm-external
+                # 出口放行：network-policy.yaml 的 calibre-metadata-egress（litellm ns 的 app=litellm:4000）
                 - name: LLM_URL
-                  value: "http://100.94.186.7:31400/v1/chat/completions"
+                  value: "http://litellm.litellm.svc.cluster.local:4000/v1/chat/completions"
                 # LiteLLM 强制 key 鉴权。这把 virtual key 的**模型白名单只有下面 LLM_MODEL
                 # 那一个网关别名**（实测：白名单内的模型 200、openrouter/* 403），
                 # 所以作业越权不了，也花不到 OpenRouter 的钱。

@@ -1,6 +1,6 @@
 # Observability — 告警、看板组织与 SLO
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-20
 > Status: 生效事实
 >
 > 遥测的消费侧：告警路由与覆盖盲区、Grafana 看板组织约定、SLI/SLO 体系。
@@ -126,7 +126,7 @@ yq '.spec' k8s/helm/manifests/monitoring/alerts/<file>.yaml \
   `clustermesh-servicemonitor.yaml`，oracle otel `prometheus/clustermesh`）。刻意不抓 cilium-agent：
   agent 只连本集群缓存，跨集群那一跳是 kvstoremesh，开 agent 指标还要对 Cilium 做 helm upgrade。
   三种互不蕴含的故障分开写：`readiness_status == 0`（配了连不上）、`remote_clusters == 0`
-  （peer 配置消失，前者此时无序列可判）、`absent(...)`（看不见了）。→ [tailscale-network.md](tailscale-network.md)
+  （peer 配置消失，前者此时无序列可判）、`absent(...)`（看不见了）。其中 NotReady / PeerConfigMissing / Flapping 三条「mesh 坏了」的规则是 critical（2026-12-20 起 `litellm/litellm` 全局 Service 承载 homelab 消费方的推理流量，mesh 断了直接失败）。→ [tailscale-network.md](tailscale-network.md)
   · 起因 [records/2026-08-05-…](../records/2026-08-05-clustermesh-up-but-stuck.md)
 - `readlist-alerts.yaml`（9 条，指标经 oracle otel `prometheus/readlist`）：夜间管道（UTC 01:05
   snapshot → 01:20 ingest → 01:40 score）全挂时 web 仍回 200，HTTP 探测原理上看不见。三条新鲜度互不

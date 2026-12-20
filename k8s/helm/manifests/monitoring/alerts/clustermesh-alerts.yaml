@@ -42,6 +42,11 @@
 # every 48h, so ExternalSecretNotReadyLong (eso-alerts.yaml, 24h, critical) fires with ~4 days
 # left before the miniflux / oracle-backup credentials expire.
 #
+# **2026-12-20: live traffic depends on the mesh again → the three "mesh is broken" rules are `critical`.**
+# `litellm/litellm` is a global Service: homelab's consumers (jobs-sg enrich, open-notebook, openmaic, xiaogpt,
+# exam-website, music-bot) resolve it to LiteLLM in oracle over ClusterMesh, so a mesh break fails their LLM calls
+# outright (same situation as dgx-proxy in 2026-08). The two "we cannot see the metrics" rules stay `warning`.
+#
 # Deployed via the ArgoCD `monitoring-dashboards` Application (git push → 3-min sync).
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -61,7 +66,7 @@ spec:
           expr: cilium_kvstoremesh_remote_cluster_readiness_status == 0
           for: 10m
           labels:
-            severity: warning
+            severity: critical
           annotations:
             summary: "ClusterMesh: {{ $labels.cluster }} cannot reach remote cluster {{ $labels.target_cluster }}"
             description: >-
@@ -83,7 +88,7 @@ spec:
           expr: cilium_kvstoremesh_remote_clusters == 0
           for: 15m
           labels:
-            severity: warning
+            severity: critical
           annotations:
             summary: "ClusterMesh: {{ $labels.cluster }} has NO remote cluster configured"
             description: >-
@@ -134,7 +139,7 @@ spec:
           expr: increase(cilium_kvstoremesh_remote_cluster_failures[30m]) > 3
           for: 15m
           labels:
-            severity: warning
+            severity: critical
           annotations:
             summary: "ClusterMesh: {{ $labels.cluster }} → {{ $labels.target_cluster }} connection is flapping"
             description: >-

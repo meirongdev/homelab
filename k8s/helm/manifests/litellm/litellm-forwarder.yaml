@@ -9,8 +9,9 @@
 # L4 而不是 L7：SSE 流式与大请求体原样透传，不缓冲、不改头（CF-Connecting-IP 等头由 LiteLLM 的 client_ip hook 读）。
 # ⚠️ 后端是 node0 的 Tailscale 地址（ACL：k8s-node / worker → node0 tcp:31400）。node0 不可达时这里 TCP 连接失败，客户端看到 502 / 连接重置；
 #    本 pod 自己的就绪探针只看 nginx 在不在，不看后端 —— 后端健康看 oracle 侧的 litellm。
-# 公网路由与 DNS 已于 2026-12-20 迁到 oracle（cloud/oracle/manifests/litellm/route-litellm.yaml），本文件现在只服务集群内 / tailnet 旧地址的消费方；
-# 这些消费方都改到新地址后即可删除（见计划 §7 退役清单）。
+# 公网路由与 DNS 已于 2026-12-20 迁到 oracle（cloud/oracle/manifests/litellm/route-litellm.yaml）。同日集群内的消费方改走 ClusterMesh 全局 Service
+# （litellm.yaml 的 `litellm` Service 注解），不再经本转发器；本文件现在只服务 NodePort 31400（litellm-external）的 tailnet 客户端，
+# 以及全局 Service 在 oracle 一个 backend 都没有时的本地兜底。这些客户端都改到新地址后即可删除（见计划 §7 退役清单）。
 apiVersion: v1
 kind: ConfigMap
 metadata:

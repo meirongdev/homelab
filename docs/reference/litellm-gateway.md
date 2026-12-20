@@ -6,17 +6,20 @@
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
 > [decisions/litellm-llm-gateway.md](../decisions/litellm-llm-gateway.md)（决策与实测数据）。
 
-> 🚧 **已迁到 oracle（node0），旧实例待退役**：网关本体与公网入口（路由 + DNS）都在 oracle；homelab 只剩 `litellm` ns 里的 nginx TCP 转发器，
-> 给集群内旧地址 `litellm.litellm.svc:4000` 与 NodePort `100.94.186.7:31400` 的消费方用。**下面速览表以本段为准；正文里其余写 homelab 的叙述
-> 在旧实例退役时统一改写**。切换顺序、验收与回退见 [plans/2026-12-20-litellm-to-oracle.md](../plans/2026-12-20-litellm-to-oracle.md)。
+> 🚧 **已迁到 oracle（node0），旧实例待退役**：网关本体与公网入口（路由 + DNS）都在 oracle。
+> 2026-12-20 定：消费方**不再经过 homelab**。公网走 `https://llm.meirong.dev`（Cloudflare → oracle）；**集群内的调用都写 `litellm.litellm.svc:4000`**：
+> oracle 内就是本地 Service，homelab 里是 **ClusterMesh 全局 Service**（backend 在 oracle，不再经 homelab 的转发器；jobs-sg 的 `enrich`
+> 非流式、单次可超 100s，Cloudflare 有 100s 上限，所以它也走这条）。homelab 的 `litellm` ns 暂时还留着 nginx TCP 转发器，只给走 NodePort 31400 的
+> tailnet 客户端（Mac 等）用。**下面速览表以本段为准；正文里其余写 homelab 的叙述在旧实例退役时统一改写**。切换顺序、验收与回退见 [plans/2026-12-20-litellm-to-oracle.md](../plans/2026-12-20-litellm-to-oracle.md)。
 
 ## 速览
 
 | | |
 |---|---|
 | 集群 / ns | oracle / `litellm`（node0：到 DGX / Studio / M2 都是直连；homelab 的 `litellm` ns 只留转发器）|
+| 集群内入口 | `litellm.litellm.svc:4000`（两集群都写这个名字；homelab 侧是 ClusterMesh 全局 Service，要 `service.cilium.io/global` 两侧都带；⚠️ mesh 断了 homelab 的消费方就连不上，告警见 `clustermesh-alerts.yaml`）|
 | 公网入口 | `llm.meirong.dev`（Cloudflare Tunnel → oracle 的 Cilium Gateway → HTTPRoute，`cloud/oracle/manifests/litellm/route-litellm.yaml`）|
-| tailnet 入口 | `100.94.186.7:31400`（NodePort Service `litellm-external`）。oracle 的作业和管理接口都走这里：经 Cloudflare 调管理接口会被 WAF 以 `error code: 1010`(403) 挡（非浏览器 UA）|
+| tailnet 入口 | `100.94.186.7:31400`（homelab 的转发器，转到 oracle node0 的 NodePort）。Mac 与运维命令仍可用。经 Cloudflare 的 `error code: 1010`(403) 只挡 `Python-urllib` 这类默认 UA（2026-12-20 实测 curl / requests / httpx / OpenAI SDK / Go / Node 的默认 UA 都放行），脚本用 urllib 的要自带 UA，或像 oracle 的作业那样走集群内 Service |
 | 推理鉴权 | master key + 虚拟 key（`Authorization: Bearer sk-…`）|
 | 管理面 | `/ui`，LiteLLM 自带登录（`UI_USERNAME`/`UI_PASSWORD`，Vault→ESO）|
 | 路由表 | `k8s/helm/manifests/litellm/litellm.yaml` 的 ConfigMap（在 git 里）|
@@ -297,7 +300,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | 家人的 MacBook Air（`mba-m1`）的 Qwen Code | 只有 `studio/main`，专用 key `key_alias=mba-m1`（带 `aliases`，Studio 首选、DGX 兜底；rpm 60、并发 8，不过期），2026-12-05 起。并发 12-06 从 2 提到 8：机主同时开几个 Qwen Code 会话，2 路时大部分请求 429。不拿三台共用的 `LITELLM_VK` | key 原文在 Vault `secret/homelab/llm-clients`（字段 `mba-m1`）；`cd macbook/ansible && just llm-clients mba-m1` 写进那台的 `~/.secrets.sh` |
 | Studio 受限 multica daemon（专用用户 `multica`，接 Telegram / 告警等不可信输入）的 Qwen Code | 直接请求 `homelab/studio-first`（Studio → DGX，不写具体模型），专用 key `key_alias=multica-restricted`（白名单只有这一组，另带同样的 `aliases`，好让上面的回读判据照旧成立；rpm 60、并发 4，不过期），2026-12-16 起。此前直连 Studio OMLX 的 Qwen3.8-27B、刻意不给网关 key；任务读得到这把 key，所以只给一组 | key 原文在 Vault `secret/homelab/multica`（字段 `studio_litellm_key`）；`cd macbook/ansible && just multica-studio` 写进该用户 `~/.qwen/settings.json` 的 `env`（0600）|
 | k8sgpt（默认 `--backend openai`，唯一的后端）| `studio/main`（`LITELLM_VK`，改道 Studio → DGX）| `~/Library/Application Support/k8sgpt/k8sgpt.yaml`（本机）。⚠️ k8sgpt 实际按 2048 token 截断（无视 `maxtokens: 4096`），思维链模型想太久就 explain 为空（网关记 `success`、`completion_tokens=2048`，10 月 DGX 那次就是）。网关上没有关思考的别名可退：Studio 的 Qwen4-35B-A3B 实测一条 explain 连思考约 400 token，够用；换模型后 explain 变空，先查 spend log 是不是顶到 2048 |
-| oracle 上的 calibre 元数据作业 | `studio/main`（2026-12-05 起；经 `litellm-external` NodePort；key 带 `aliases`，Studio 首选、DGX 兜底）。⚠️ 护栏没在 Studio 的 Qwen4-35B-A3B（12-05 起）上复验过，下次跑先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |
+| oracle 上的 calibre 元数据作业 | `studio/main`（2026-12-05 起；2026-12-20 起走集群内 `litellm.litellm.svc:4000`，此前经 homelab 的 NodePort；key 带 `aliases`，Studio 首选、DGX 兜底）。⚠️ 护栏没在 Studio 的 Qwen4-35B-A3B（12-05 起）上复验过，下次跑先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |
 | xiaogpt（小爱音箱，homelab `personal-services`）| `studio/main`，专用 key `key_alias=xiaogpt`（带 `aliases`，改道后多了 DGX 兜底）| [xiaogpt.yaml](../../k8s/helm/manifests/personal-services/xiaogpt.yaml) 的 ConfigMap |
 | Open Notebook（homelab `personal-services`）| `studio/main`（默认位与播客接线，2026-12-05 起；key 带 `aliases`，Studio 首选、DGX 兜底）+ OMLX 原名的 4 个别名（embedding / ASR / TTS×2：2026-12-08 起 Ming-3.0-tts 默认、CustomVoice 备选；原 chat 别名 12-07 已删），专用 key `key_alias=open-notebook`，2026-11-11 起 | [open-notebook.md](open-notebook.md)；key 由 provisioner 写进两个凭据 |
 | exam-website 写作 AI 预批（homelab `personal-services`）| `studio/main`，专用 key `key_alias=exam-website`（带 `aliases`，Studio 首选、DGX 兜底；rpm 60、并发 1，不过期），2026-12-08 起。并发 1 与应用的串行 worker 一致。☠️ 发的是学生作文，白名单只放自托管别名，不得加 `openrouter/*`。Studio 不可用时由 DGX 作答，但应用的草稿表照样记 `studio/main`，分清谁答的要看 spend log 的 `api_base` | key 原文在 Vault `secret/homelab/exam-website`（字段 `llm_api_key`），ESO 注入；接线见 [exam-website.yaml](../../k8s/helm/manifests/personal-services/exam-website.yaml) 的 `LLM_*` |

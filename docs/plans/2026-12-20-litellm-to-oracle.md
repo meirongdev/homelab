@@ -64,8 +64,23 @@
 ②两个 external-dns 都是 `upsert-only`，撤路由**不会**自动删记录：同步后手工删了 Cloudflare 上的 `llm` CNAME 与 `cname-llm` TXT（删前再读一次，恰好这两条且 TXT owner=homelab-externaldns 才删）。③oracle 的 external-dns 约 1 分钟后建出新 CNAME 与 owner=oracle-externaldns 的 TXT；CNAME 目标核对为 oracle 的隧道（不是旧的）。
 停机窗口从旧路由撤掉到新记录生效，约 2–3 分钟（未精确计时，用户已允许停机）。
 ④回读：公网 `https://llm.meirong.dev` 验收脚本 13/13 通过（含白名单回归：内部 key 200、外部 key 403、无 key 401）；SLO 告警规则只剩 oracle 组、SLI 有序列；家里 `litellm` ns 只剩转发器、没有重新长出路由。
-**没做（仍在待办）**：oracle 的 calibre-metadata 仍绕家里转发器（`100.94.186.7:31400`）、ACL 的 node0 → k8s-node:31400、转发器本身——
-这些消费方改到新地址后才能收，见 §7。
+**决定（2026-12-20，用户）：消费方不再经过 homelab；集群内调用走内部域名，homelab 侧用 ClusterMesh 全局 Service。** 做法：
+- oracle 的 `litellm` Service 加 `service.cilium.io/global: "true"` + `shared: "true"`；homelab 的同名 Service（`litellm.yaml`）加 `global` +
+  `shared: "false"` + `affinity: "remote"`。于是 homelab 里写 `litellm.litellm.svc:4000` 的工作负载（jobs-sg 的 enrich、open-notebook、openmaic、xiaogpt、
+  exam-website、music-bot）**一行清单都不用改**，Cilium 把它负载到 oracle 的 litellm pod。先例：searxng（方向相反）、apps-pg-vault。
+- 为什么不走 Cloudflare：enrich 非流式、30 天内有请求 >300s（最长 1267s），Cloudflare 免费档 100s 无响应就回 524，且 `Python-urllib` 这类默认 UA 会被 1010；
+  集群内本来也不用出去再绕回来。
+- ☠️ `policy-default-local-cluster=true`：CNP 里 `toEndpoints` 不写集群标签就只匹配**本集群**的 pod，对 oracle 的后端不生效、被静默丢包（客户端超时）。
+  所以 homelab 有出口默认拒绝的三处（personal-services 的 open-notebook-egress / openmaic-egress、jobs-sg 的 jobs-sg-egress）都加了带
+  `io.cilium.k8s.policy.cluster: oracle-k3s` 的规则；其余 ns 只有「拒私网段」的 guard，远端 pod 的身份不是 CIDR，不受影响。对端 oracle 的入口白名单
+  （§7.6 第二批）要放行 `io.cilium.k8s.policy.cluster: homelab` 的 personal-services / jobs-sg / media（已写在 `netpol-wave2` 分支）。
+- oracle 内的 calibre-metadata 直接写同一个名字（本地 Service）；它用 urllib，走公网会被 1010。出口白名单是 litellm ns 的 `app=litellm:4000`。
+- ⚠️ 新依赖：mesh 断了 homelab 的消费方就失去网关（`affinity: remote` 的本地兜底只在远端一个 backend 都没有时生效，隧道断了 Cilium 仍保留最后一次同步的
+  远端 backend）。所以 `clustermesh-alerts.yaml` 里三条「mesh 坏了」的规则升成 critical（先例：2026-08 的 dgx-proxy）。
+- 通道已实测（读状态）：k8s-node、k8s-worker-106 到 oracle 的 ClusterMesh `1/1 remote clusters ready`、node 与 endpoint 健康 1/1；ACL 已有两节点到
+  node0 `10.0.0.26` 的 udp 8472。litellm 只会落在 node0（vps-1 带污点、litellm 不容忍；vps-1 对 homelab 不通）。
+
+**没做（仍在待办）**：转发器本身与 ACL 的 node0 → k8s-node:31400——走 NodePort 31400 的 tailnet 客户端（mbp-m5 的运维命令等）改到新地址后才能收，见 §7。
 
 
 ## 5. 验收清单（阶段 3、4 都要过）
@@ -90,6 +105,7 @@
 - **冻结窗口**：最终复制那一刻 key 变更会丢，所以复制前先停止建 / 改 key（SpendLogs 本来就不迁，丢的只有切换窗口内的少量用量）。
 - **蓝绿期间两边各有一份 key 表**：期间任何 `/key/generate`、`/key/update` 只做在老实例上，最终复制再带过去。
 - **回退条件**：验收清单任意一项失败，且十分钟内查不出原因 → 回退提交：老 Deployment `replicas` 改回 1、`litellm-forwarder` 去掉（老库没被新实例写过，数据不丢）。
+  ⚠️ 全局 Service 生效后回退还要**去掉 homelab `litellm` Service 的 `global` / `shared` / `affinity` 三条注解**（`affinity: remote` 会继续把流量送去 oracle），再放老实例。
 
 ## 7. 老实例退役清单（阶段 5）
 
@@ -99,4 +115,8 @@
 - homelab 的 `litellm` 库与 PVC（PVC 不会自动删，手工清；老库里的历史 SpendLogs 随之消失，这是用户 12-20 同意的）；
 - `check-embedded-scripts.py` 里 homelab 的三条登记，三个 `.py` 用 `git mv` 到 oracle 目录，改 `src` 与 ConfigMap 头注释；
 - 把 [litellm-gateway.md](../reference/litellm-gateway.md) 等现状文档里的 `100.94.186.7:31400` 改成新入口；
+- 删 homelab 三处出口策略里「本集群 litellm pod」那条规则（personal-services × 2、jobs-sg），只留带 `io.cilium.k8s.policy.cluster: oracle-k3s` 的；
+  删 `databases/network-policy.yaml` 里 homelab 的 litellm → apps-pg 放行；`litellm.yaml` 里 `litellm` Service 改成无 selector 的影子 Service（同 `searxng-global.yaml`）；
+- `netpol-wave2` 的 `litellm-ingress` 去掉 `100.94.186.7/32`（转发器的源）；ACL 里 node0 → k8s-node:31400 与 k8s-node、worker → node0:31400 两条一起删；
+- `music-bot/config.py` 的默认 `LITELLM_BASE_URL` 本来就是 `litellm.litellm.svc`，不用动。
 - 稳定结论回写 `reference/` 后**删掉本文件**并从 [README](README.md) 索引移除。

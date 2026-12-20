@@ -304,7 +304,7 @@ metadata:
 spec:
   # 2026-12-20：网关已迁到 oracle（node0），本实例停用，清单与库原样保留作回退（把 replicas 改回 1，
   # 并让 litellm-forwarder 副本数归 0 即可；回退前先确认 homelab 的 litellm 库没被新实例写过）。
-  # 集群内的 `litellm.litellm.svc:4000` 与 NodePort 31400 现在由 litellm-forwarder.yaml 的 TCP 转发接住。
+  # NodePort 31400 现在由 litellm-forwarder.yaml 的 TCP 转发接住；集群内的 `litellm.litellm.svc:4000` 是 ClusterMesh 全局 Service（见下面的 Service）。
   replicas: 0
   selector:
     matchLabels:
@@ -440,6 +440,17 @@ kind: Service
 metadata:
   name: litellm
   namespace: litellm
+  # ClusterMesh 全局 Service（2026-12-20）：网关在 oracle，homelab 的消费方照旧写 `litellm.litellm.svc:4000`，
+  # Cilium 把它负载到 oracle 的 litellm pod（对端是同名同 ns 的 Service，见 cloud/oracle/manifests/litellm/litellm.yaml）。
+  # · shared=false：本集群的 pod（转发器、回退用的旧实例）不导出给 oracle，否则 oracle 内的调用会被分一部分绕回 homelab 再转回来。
+  # · affinity=remote：优先远端；只有远端一个 backend 都没有时才用本地的（转发器 / 回退实例）。
+  #   ⚠️ 这不是隧道断了的兜底：mesh 断开时 Cilium 仍保留最后一次同步的远端 backend，流量会进隧道后超时。依赖 ClusterMesh 的告警见
+  #   monitoring/alerts/clustermesh-alerts.yaml。
+  # ⚠️ 回退到旧实例时要先去掉这几条注解（否则 affinity=remote 仍会把流量送去 oracle）。
+  annotations:
+    service.cilium.io/global: "true"
+    service.cilium.io/shared: "false"
+    service.cilium.io/affinity: "remote"
 spec:
   type: ClusterIP
   selector:

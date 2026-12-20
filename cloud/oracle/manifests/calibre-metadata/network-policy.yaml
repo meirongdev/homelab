@@ -15,7 +15,7 @@ metadata:
   name: calibre-metadata-egress
   namespace: personal-services
 spec:
-  description: calibre-metadata 只能出公网；llm job 另可访问 homelab litellm 的 NodePort
+  description: calibre-metadata 只能出公网；llm job 另可访问本集群 litellm ns 的网关（4000）
   log:
     value: calibre-metadata-egress
   endpointSelector:
@@ -33,12 +33,17 @@ spec:
         - ports:
             - port: "53"
               protocol: ANY   # 纯 L4，不启用 DNS 代理
-    # ☠️ homelab litellm 的 Tailscale NodePort（metadata-llm.yaml 的 LLM 地址）。改那边的地址或端口时连这里一起改。
-    - toCIDR:
-        - 100.94.186.7/32
+    # ☠️ 本集群的 LiteLLM 网关（metadata-llm.yaml 的 LLM_URL）。改那边的地址或端口时连这里一起改。
+    # 2026-12-20 前是 homelab litellm 的 Tailscale NodePort（100.94.186.7:31400），网关搬来 oracle 后改走集群内。
+    # 对端 litellm 若加了入口白名单（docs/plans/2026-11-10-cilium-network-policy.md §7.6），
+    # 要在那条 CNP 里放行 personal-services 的 app=calibre-metadata，否则这里放行了也会被对端丢掉。
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: litellm
+            app: litellm
       toPorts:
         - ports:
-            - port: "31400"
+            - port: "4000"
               protocol: TCP
     - toCIDRSet:
         - cidr: 0.0.0.0/0

@@ -461,6 +461,15 @@ kind: Service
 metadata:
   name: litellm
   namespace: litellm
+  # ClusterMesh 全局 Service（2026-12-20）：把本集群的 litellm pod 导出给 homelab。homelab 的同名 Service
+  # （k8s/helm/manifests/litellm/litellm.yaml）带 global 注解，才会把这里的 backend 合并进去。
+  # ⚠️ 两侧都要有 Service 对象且都带 global 注解；只写一侧时能解析、没后端，症状是连接超时而不是 DNS 失败。
+  # ⚠️ 本 pod 只会落在 node0（oracle-k3s）：vps-1 带 meirong.dev/edge 污点、litellm 不容忍。别给它加容忍——vps-1 对 homelab 不通（刻意没有 vps-1 → homelab），backend 落过去 homelab 就连不上。
+  # 依赖 ClusterMesh：mesh 断了，homelab 的消费方（jobs-sg enrich、open-notebook、openmaic、xiaogpt、exam-website、music-bot）
+  # 连不上网关；oracle 内的调用不受影响。
+  annotations:
+    service.cilium.io/global: "true"
+    service.cilium.io/shared: "true"
 spec:
   type: ClusterIP
   selector:
@@ -472,9 +481,9 @@ spec:
 ---
 # 跨集群入口 —— 供 **homelab** 的客户端经 Tailscale 直连本网关（2026-12-20 迁入 oracle 后方向与之前相反）。
 #
-# 谁用：homelab 里写 `litellm.litellm.svc:4000` 的那批工作负载（jobs-sg、open-notebook、xiaogpt、exam-website、
-# music-bot、openmaic……）不改清单：homelab 的 litellm ns 里留一个同名 Service 转发到这里
-# （k8s/helm/manifests/litellm/，切换时改写）。Mac 上的客户端走公网 llm.meirong.dev，不经这个口。
+# 谁用：现在只剩 homelab 的转发器（给走 NodePort 31400 的 tailnet 客户端）。homelab 里的工作负载
+# （jobs-sg、open-notebook、xiaogpt、exam-website、music-bot、openmaic）2026-12-20 起走上面那个全局 Service，不再经这里。
+# NodePort 客户端都改完后，本 Service 与 ACL 的 node0 / k8s-node tcp:31400 一起删（计划 §7）。
 #
 # 为什么不让它们走公网 `llm.meirong.dev`：Cloudflare 会对非浏览器客户端返回 **`error code: 1010`（403）**，
 # 靠伪装 UA 维生太脆；走 Tailscale 不经 Cloudflare。ACL：k8s-node / worker → node0 tcp:31400（tailscale/terraform/main.tf）。

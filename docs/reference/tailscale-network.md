@@ -269,6 +269,10 @@ homelab k8s-node → curl 100.97.87.120:8888/v1/models   → 200
   `dgx-proxy` 已于 2026-08-08 随旧 LLM 网关退役，接替者是 homelab 的 LiteLLM（[litellm-gateway.md](litellm-gateway.md)）。
   oracle 侧 `calibre-metadata-llm` 的接法与现状以
   `cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml` 文件头为准。
+- **当前的全局 Service（2026-12-20）**：`personal-services/searxng`（backend 在 homelab，oracle 的 LiteLLM 用）、`databases/apps-pg-vault`
+  （backend 在 oracle，homelab 的 Vault 用）、`litellm/litellm`（backend 在 oracle，homelab 的 enrich / open-notebook / openmaic 等用，**走推理的活流量**）。
+  ☠️ `policy-default-local-cluster=true`：CNP 的 `toEndpoints` / `fromEndpoints` 不带 `io.cilium.k8s.policy.cluster` 就只匹配本集群，
+  对端 pod 被静默丢包；写法见 `cloud/oracle/manifests/databases/network-policy.yaml`。
 - ⚠️ **Cilium global Service 要两个集群都有 Service 对象**：只注解一侧时对端 `cilium-dbg status --all-clusters`
   能看到 `1 services`，pod 却 `Could not resolve host`。backend 合并进的是本地 Service，`*.svc.cluster.local`
   记录来自本集群 CoreDNS，所以对端要有同名、无 backend 的影子 Service。
