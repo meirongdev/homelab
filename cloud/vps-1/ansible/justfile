@@ -45,6 +45,11 @@ os-patch mode="check":
 auto-upgrades:
     ansible-playbook playbooks/unattended-upgrades.yaml
 
+# 建普通登录用户 + 写入其公钥（密码锁定；sudo 逐用户显式开，为免密）。vars = 本地变量文件（含 vps_users），☠️ 放在被 gitignore 的 .private/，
+# 用户名与公钥不进仓库；格式见 playbooks/users.yaml 文件头。幂等；加 --check 可先预演：`just users <文件> --check`
+users vars *args:
+    ansible-playbook playbooks/users.yaml -e "@{{ vars }}" {{ args }}
+
 # 健康验收（只读）：内核是已装最高版本、tailscaled / ufw / fail2ban 正常、无失败 unit、apt 源干净。os-patch 重启后跑的是同一份
 verify:
     ansible-playbook playbooks/verify.yaml

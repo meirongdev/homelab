@@ -14,6 +14,7 @@ just sshd-harden       # sshd 只认 key，root 不许用密码
 just firewall          # ufw（入站默认拒绝，只放 22/tcp、41641/udp 与 tailscale0）+ fail2ban 的 sshd jail
 just auto-upgrades     # unattended-upgrades：只装 -security，不自动重启
 just os-patch          # 系统补丁预检；apply 装并按需重启 → 验收（流程见 docs/runbooks/os-patching.md）
+just users <文件>        # 建普通登录用户 + 写公钥（sudo 逐用户显式开）；用户名与公钥放被 gitignore 的 .private/ 变量文件，不进仓库（格式见 playbooks/users.yaml 文件头）
 just verify            # 只读健康验收：内核是已装最高版本、tailscaled / ufw / fail2ban 正常、无失败 unit、node_exporter 可抓
 just node-exporter     # 主机指标：只监听 Tailscale 地址:9100，homelab 的 Prometheus 抓（job node-exporter-vps-1）
 just k3s-agent         # 加入 oracle-k3s 当 edge agent（先读剧本文件头；前置：DaemonSet 排除 edge 的 Git 改动已同步、ACL grant L/M/N 已 apply）

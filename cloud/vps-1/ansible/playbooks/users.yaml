@@ -1,0 +1,134 @@
+---
+# 在 vps-1 上建普通登录用户，并把给定公钥写成该用户唯一的 authorized_keys。
+#
+# ☠️ 用户名与公钥不进仓库（仓库是公开的）：由调用方用 `-e @文件` 传入 `vps_users`，文件放在被 gitignore 的 `.private/`
+#   （配方 `just users <文件>`）。仓库里只有这份与具体人无关的逻辑，别在这里、README 或提交信息里写真实用户名。
+#   文件格式：
+#     vps_users:
+#       - name: <用户名>
+#         key: "ssh-ed25519 AAAA... <注释>"
+#         sudo: true        # 可选，默认 false
+#
+# 取舍：
+#   · 账号密码保持锁定，只能用 key 登录（sshd 已是 key-only，UsePAM 对锁定账号的 key 登录放行）。
+#   · sudo 只能是免密（NOPASSWD:ALL）：密码是锁定的，要求输密码等于用不了。这等于「持有该 key 的人就是 root」，
+#     所以默认关，逐用户显式写 `sudo: true`。规则放 /etc/sudoers.d/90-homelab-<用户名>（不碰 sudo 组），经 visudo -cf 校验才落盘；
+#     没写 sudo 的用户会被收回这条规则，变量文件就是唯一真相。
+#   · authorized_key 用 exclusive：这个用户的 key 以变量文件为准，手工塞进去的会被收回。
+#   · 只管变量文件里列出的用户，不删别人；撤销某人 = 另跑 `state: absent` 的专门步骤，不在这里。
+#   · 输出里的循环标签用序号而非用户名，避免名字落进终端日志 / CI 输出。
+- name: Login users on vps-1
+  hosts: vps
+  gather_facts: false
+  tasks:
+    - name: vps_users was passed and is well-formed
+      ansible.builtin.assert:
+        that:
+          - vps_users is defined
+          - vps_users is sequence
+          - vps_users | length > 0
+          - vps_users | map(attribute='name') | select('match', '^[a-z_][a-z0-9_-]{0,31}$') | list | length == vps_users | length
+          - "'root' not in (vps_users | map(attribute='name') | list)"
+          - vps_users | map(attribute='key') | select('match', '^ssh-(ed25519|rsa) [A-Za-z0-9+/=]+( .*)?$') | list | length == vps_users | length
+        fail_msg: "用 -e @文件 传入 vps_users（name 为合法的非 root 用户名，key 为单行 ssh-ed25519 / ssh-rsa 公钥）；格式见剧本文件头"
+        quiet: true
+
+    - name: Create the account (locked password)
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        shell: /bin/bash
+        create_home: true
+        password_lock: true
+        state: present
+      loop: "{{ vps_users }}"
+      loop_control:
+        label: "user #{{ ansible_loop.index }}"
+        extended: true
+
+    - name: Install the public key as the only authorized key
+      ansible.posix.authorized_key:
+        user: "{{ item.name }}"
+        key: "{{ item.key }}"
+        exclusive: true
+        manage_dir: true
+      loop: "{{ vps_users }}"
+      loop_control:
+        label: "user #{{ ansible_loop.index }}"
+        extended: true
+      # --check 时账号还没真建出来，本模块会报「user must exist」；只在预演时放过，真跑不放
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Passwordless sudo for users marked sudo (validated with visudo)
+      ansible.builtin.copy:
+        dest: "/etc/sudoers.d/90-homelab-{{ item.name }}"
+        content: |
+          # Managed by homelab cloud/vps-1/ansible/playbooks/users.yaml — do not edit by hand.
+          {{ item.name }} ALL=(ALL:ALL) NOPASSWD: ALL
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+      loop: "{{ vps_users | selectattr('sudo', 'defined') | selectattr('sudo') | list }}"
+      loop_control:
+        label: "sudo user #{{ ansible_loop.index }}"
+        extended: true
+
+    - name: Drop the sudo rule of users not marked sudo
+      ansible.builtin.file:
+        path: "/etc/sudoers.d/90-homelab-{{ item.name }}"
+        state: absent
+      loop: "{{ vps_users | rejectattr('sudo', 'defined') | list + vps_users | selectattr('sudo', 'defined') | rejectattr('sudo') | list }}"
+      loop_control:
+        label: "non-sudo user #{{ ansible_loop.index }}"
+        extended: true
+
+- name: Verify login users on vps-1
+  hosts: vps
+  gather_facts: false
+  tasks:
+    # 属主是用户本人、目录 0700（.ssh）/ authorized_keys 0600：sshd 的 StrictModes 对宽松权限会直接拒绝 key 登录
+    - name: Read owner and mode of .ssh and authorized_keys
+      ansible.builtin.command: "stat -c '%U %a' /home/{{ item.name }}/.ssh /home/{{ item.name }}/.ssh/authorized_keys"
+      register: user_ssh_stat
+      changed_when: false
+      check_mode: false
+      loop: "{{ vps_users }}"
+      loop_control:
+        label: "user #{{ ansible_loop.index }}"
+        extended: true
+      when: not ansible_check_mode
+
+    - name: Owned by the user, modes 0700 / 0600
+      ansible.builtin.assert:
+        that:
+          - item.stdout_lines == [item.item.name ~ ' 700', item.item.name ~ ' 600']
+        quiet: true
+      loop: "{{ user_ssh_stat.results }}"
+      loop_control:
+        label: "user #{{ ansible_loop.index }}"
+        extended: true
+      when: not ansible_check_mode
+
+    # sudo 规则是否真的生效：以该用户身份跑 `sudo -n true`（-n 不许输密码，有规则则 0，没规则则非 0）
+    - name: Effective sudo matches the variable file
+      ansible.builtin.command: "sudo -n -l -U {{ item.name }}"
+      register: user_sudo
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      loop: "{{ vps_users }}"
+      loop_control:
+        label: "user #{{ ansible_loop.index }}"
+        extended: true
+      when: not ansible_check_mode
+
+    - name: sudo listing says NOPASSWD only for users marked sudo
+      ansible.builtin.assert:
+        that:
+          - "('NOPASSWD: ALL' in item.stdout) == (item.item.sudo | default(false) | bool)"
+        quiet: true
+      loop: "{{ user_sudo.results }}"
+      loop_control:
+        label: "user #{{ ansible_loop.index }}"
+        extended: true
+      when: not ansible_check_mode
