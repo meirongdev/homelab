@@ -94,7 +94,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: music-bot
-          image: ghcr.io/meirongdev/music-bot:sha-617138d6bb72be1f7e7e993b7a3109197c7aa46d@sha256:715a747fe867c7f555a2cd5dc0adf211efbc9c86f510d40240bceb64c34b496c
+          image: ghcr.io/meirongdev/music-bot:sha-5d904f4eaeb3abcd5feef764de628e30f0514d12@sha256:f00031f55e66adc07c5ba34130b29471a49d90476cc4e43304816ba894d349b4
           env:
             - name: HOME
               value: /tmp/music-bot/home
