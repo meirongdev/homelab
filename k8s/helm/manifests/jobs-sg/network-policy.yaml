@@ -64,6 +64,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: litellm
             app: litellm
+        # 网关在 oracle：policy-default-local-cluster=true 时上一条只匹配本集群的 pod（转发器 / 回退实例），
+        # 经 ClusterMesh 全局 Service 到达的 oracle 后端要显式带集群标签，否则被静默丢包（客户端超时）。
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: litellm
+            app: litellm
+            io.cilium.k8s.policy.cluster: oracle-k3s
       toPorts:
         - ports:
             - port: "4000"
