@@ -160,9 +160,8 @@
     otel-collector 不再写「容忍一切」，改成只容忍控制面污点；nodeAffinity 留作第二道。**新增 DaemonSet 禁写无 key 的 `operator: Exists`**。
   - **剩余暴露面（有意接受）**：Cilium agent 的 ServiceAccount 令牌（可创建 CiliumIdentity、改 CiliumEndpoint；`cilium-secrets` 命名空间现为空，没有可读的 Gateway 私钥）；
     按 Node authorizer 的设计，kubelet 凭据只读得到绑到本节点的 pod 的 Secret（现在上去的只有 cilium / cilium-envoy / tetragon）；
-    对 oracle pod 网络的 IP 层可达：oracle 2026-12-20 翻 enforce 后实测，vps-1 本机连 `apps-pg-1:5432`（有入口白名单）超时被丢，连 `loki-gateway:8080`（无策略）124ms 连上——
-    **只有写了入口白名单的 ns（apps-pg / zitadel-pg / rsshub-redis / browserless）挡得住，其余 ns 对 vps-1 仍敞开**。按 Cilium 机制推断（未实测），持 root 的攻击者还能经 VXLAN 伪造
-    按身份写的白名单里的身份，这是 [ADR](../decisions/cilium-wireguard-not-enabled.md) 重评 WireGuard strict 的理由。
+    对 oracle pod 网络的 IP 层可达：靠各 ns 的入口白名单收窄，已写好并按 [方案 §7.6](../plans/2026-11-10-cilium-network-policy.md) 先灰度再转 enforce；基础设施 ns 不在范围内（方案 §3.2）。
+    持 root 的攻击者能否经 VXLAN 伪造按身份写的白名单里的身份，未实测，这是 [ADR](../decisions/cilium-wireguard-not-enabled.md) 重评 WireGuard strict 的理由。
   - **节点间加密不开**：链路本来就在 Tailscale 里，且要两集群同开，见 [ADR](../decisions/cilium-wireguard-not-enabled.md)。
 
 ## 8. 网络安全 (Network) — Cilium + Hubble

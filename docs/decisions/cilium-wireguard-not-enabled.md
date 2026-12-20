@@ -30,7 +30,7 @@ Cilium 节点间加密（`encryption.type=wireguard`）能不能收窄这一点�
 2. **它真正能加的是「发送方认证」**：WireGuard 用 AllowedIPs 把每个节点限定为只能发出自己 pod 网段的源地址；配合 strict ingress，
    经 VXLAN 注入的未加密包会被丢弃。按 Cilium 的机制推断（**未实测**），这能堵住「root 在 vps-1 的人伪造别的节点上 pod 的身份」。
    写 ADR 时 audit 不拦流量、这个收益兑现不了；**翻 enforce 之后它开始有意义**：按身份写的入口白名单（apps-pg 等）原则上能被伪造的身份绕过（仍要过数据库自己的认证）。
-   但它依旧**拦不住**对方从 vps-1 自己的 pod 网段正常发包到 oracle 的 pod，而 enforce 后实测 vps-1 对没有入口策略的 ns 仍是敞开的（security.md §7），所以更直接的收益来自给这些 ns 补入口策略。
+   但它依旧**拦不住**对方从 vps-1 自己的 pod 网段正常发包到 oracle 的 pod，所以更直接的收益来自给各 ns 补入口策略（方案 §7.6）。
 3. **代价横跨两个集群**：ClusterMesh 要求两边一起开，两边的 Cilium 都是 manual-helm，各要 `deploy-cilium` + 重跑 `connect-clustermesh`；
    ACL 要补 UDP 51871；WireGuard 是全网状，homelab 的节点也会去和 vps-1 建对等体，而 `vps-1 → homelab` 这条边是**刻意没放**的
    （握手要双向，按文档推断，未实测）；pod 的 MTU 本来就是从 Tailscale 的 1280 里扣掉 VXLAN（见 [tailscale-network.md 的 MTU 一节](../reference/tailscale-network.md)，2026-07-07 踩过黑洞），再扣一层 WireGuard 只会更小。
@@ -40,5 +40,5 @@ Cilium 节点间加密（`encryption.type=wireguard`）能不能收窄这一点�
 ## 后果
 
 - vps-1 被攻破的剩余暴露面见 [security.md](../reference/security.md)：Cilium agent 的 ServiceAccount 令牌（能创建 CiliumIdentity、
-  改 CiliumEndpoint）、对没有入口策略的 oracle ns 的 IP 层可达性（enforce 后实测：apps-pg 挡住、loki-gateway 连得上）。
+  改 CiliumEndpoint）、对 oracle pod 网络的 IP 层可达性（靠各 ns 入口白名单收窄，方案 §7.6）。
 - 若不愿接受上面的暴露面，更直接的选择是给其余 ns 补入口白名单，或不让公网机器进集群，而不是给它加密。

@@ -24,6 +24,7 @@
 >          ClusterMesh 两侧 `retrieved=true`，oracle agent 未被滚动、仍是 audit）。§7.4 正反向检查全过，结果见 §7.4 末。oracle 最早 12-26 翻。
 >       ✅ 2026-12-20 oracle 翻 enforce（用户拍板，早于原定的 12-26）：`deploy-cilium` → `connect-clustermesh` → agent 两次被滚动，两个 agent（oracle-k3s、vps-1）`PolicyAuditMode: Disabled`，
 >          ClusterMesh 两侧 `1/1 remote clusters ready`。§7.4 正反向检查全过，结果见 §7.4 末。⏳ 剩 7 天观察期与 `reserved:init` 那一项，做完回写 security.md 后删本文件。
+>       ✅ 2026-12-20 oracle 入口白名单（§7.6）已写好并用 30 天调用边预检通过；⏳ 推送后按 §7.6 先开 endpoint audit 灰度、零误伤再转 enforce。
 > 关联: [security.md §8 / §11-2](../reference/security.md) · [security-hardening 末节](../runbooks/security-hardening.md) ·
 >       [tailscale-network.md](../reference/tailscale-network.md) · [networking-ingress.md](../reference/networking-ingress.md)
 
@@ -409,7 +410,8 @@ spec:
 每个对外 ns 一条：放行 `ingress` 实体、同 ns、monitoring（抓指标）以及基线里实测到的跨 ns 调用方
 （例如 uptime-kuma → homepage、miniflux；各 ns → litellm；oracle → litellm NodePort 走 CIDR）。
 有了阶段 1–3，它多防住的只剩「打穿一个对外应用后再横向进另一个对外应用」，依赖面却最宽。
-**建议阶段 1–3 enforce 满一个月、`CiliumPolicyDrops` 一直安静时，再决定做不做。**
+~~建议阶段 1–3 enforce 满一个月、`CiliumPolicyDrops` 一直安静时，再决定做不做。~~
+**2026-12-20 提前做了（oracle）**：原因是公网 edge 节点 vps-1 入了 oracle-k3s，威胁面从「被打穿的应用横向」变成「被攻破的节点直连」，这条建议的前提变了，见 §7.6。homelab 没有公网节点，维持原建议。
 
 ## 7. 灰度与验收（每个集群走一遍：先 homelab，稳定一周后 oracle）
 
@@ -524,7 +526,7 @@ Grafana 能查 Loki 和 Tempo；ArgoCD 两侧的 App 全部 Synced。
   LiteLLM 到 DGX / Studio / M2 的各个上游端口与家里 SearXNG 全通，`llm.meirong.dev` 返回 200。
 - 反向：`rsshub` 去 IMDS、去家里 `k8s-node:6443` 12ms 内 `EHOSTUNREACH`；去 `loki-gateway` **超时 5s**——Hubble 判决是 `EGRESS DENIED`（`policy-verdict:none`），确实拦了，
   但 pod 到 pod 的默认拒绝是**静默丢包、不回 ICMP**，所以上面「立即报错」的预期只对私网 / IMDS 成立。
-- vps-1：本机连 `apps-pg-1:5432` 超时被丢，连无策略的 `loki-gateway:8080` 124ms 连上，见 security.md §7 的 edge 节点一条。
+- vps-1：本机连有入口白名单的 `apps-pg-1:5432` 超时被丢（静默丢包，不是立即报错），见 security.md §7 的 edge 节点一条。
 
 ### 7.5 回滚
 
@@ -534,6 +536,37 @@ Grafana 能查 Loki 和 Tempo；ArgoCD 两侧的 App 全部 Synced。
 2. **定点撤一条**：`git revert` 掉那条 CNP 并 push，ArgoCD prune 掉（不超过 3 分钟）。
    ⚠️ 只用 `kubectl delete cnp` 没用：git 里还有它，selfHeal 会在 3 分钟内把它建回来。
 3. **整体退回**：values 改回 `policyAuditMode: true`，按 §7.4 的流程再走一遍。
+
+### 7.6 入口白名单灰度（2026-12-20，oracle：阶段 2b + 阶段 4）
+
+范围：monitoring（loki-gateway、loki、tempo、kube-state-metrics、otel-collector）、opencost、cloudflared（指标口）、
+litellm、personal-services、zitadel / zitadel-login、homepage、miniflux。**不动**基础设施 ns（kube-system、argocd、backup、
+external-secrets、external-dns、trivy-system、cnpg-system、tetragon、reloader），依据 §3.2。rsshub 本身 30 天内没有调用方，也不动。
+
+做法：**先写策略并用 30 天调用边回放预检，再给目标 endpoint 单独开 audit，推送后观察，零误伤再转 enforce。**
+
+1. **回放预检**：Loki 里的 Cilium 新建连接日志留存 30 天，按 6h 分片（1d 的查询会被 Loki 拒）串行取出目的在目标 ns 的全部边，
+   逐条对着新白名单评估。预检只证明「历史上出现过的调用都被放行」，证明不了没出现过的。
+   ☠️ 导出器排除了 `loki-gateway → loki`（噪声）和源为 host 的流（kubelet 探针，Cilium 默认放行），这两类要手写，不能靠回放。
+2. **endpoint 级 audit**：`just helm netpol-endpoint-audit Enabled <ns> <selector> oracle-k3s`，在**推送之前**对目标 pod 开。
+   ⚠️ **audit 是整个 endpoint、不分方向**（v1.20.5 `bpf/lib/policy.h` 里 `policy_can_ingress` 与 `policy_can_egress` 都在 `POLICY_AUDIT_MODE`
+   下把丢包改成放行）：开了之后该 pod 已有的出口护栏（私网 / IMDS）也只记录不拦。所以第二批（对外应用）的灰度窗口要尽量短，
+   且审计期间告警 `CiliumPolicyAuditVerdicts` 仍会响，试图访问私网仍会被看见。
+3. ⚠️ **只在 pod 生命周期内有效**：pod 重建或 agent 重启后回到全局值（enforce）。灰度期间有重启就重跑 Enabled；
+   `Status` 模式只读，可随时核对哪些 endpoint 还在 audit。
+4. **观察**：`just helm netpol-audit 24h oracle-k3s` 与 `netpol-verdicts`。通过标准：窗口内只剩已解释的判决（例如从 vps-1 发起的验证）。
+5. **转 enforce**：`just helm netpol-endpoint-audit Disabled <ns> <selector> oracle-k3s`，再用 vps-1 本机复测，应该被丢（5s 超时，不是立即报错：
+   pod 间被拒是静默丢包）。回滚同 §7.5：`git revert` 那条 CNP；或 `netpol-endpoint-audit Enabled` 单点放行。
+
+**预检结果（2026-12-20）**：30 天回放共 120 个 6h 分片（其中 1 片首次因 apiserver 连接超时失败，已单独补跑并合并，没有新增边）；
+评估 43 条调用边全部放行，唯一会被拒的一条是 vps-1 的验证连接，符合预期；3 条标签未知的边已逐条核对：`identity:162099` 就是 uptime-kuma 自身（同 ns），
+`uptime-kuma-provisioner` 是同 ns 的 Job，`default/` 下一个已不存在的 pod 调过 litellm、30 天里只出现 1 个分片。
+反向对照：故意删掉 loki-gateway 的 tailnet 规则和 litellm 的 `ingress` 规则，被拒边数立刻从 1 变 7，说明预检不是空转。
+脚本是一次性的、不入库；要复核就按本节第 1 条重做。
+
+外部来源一律写 tailnet 的 `/32`，不写 `100.64.0.0/10`：vps-1 自己在 tailnet 里，写整段等于没挡。
+☠️ **loki-gateway 的 8080 推送与查询共用同一个口**，白名单不区分读写：放行谁推日志，就等于放行谁读。
+vps-1 以后要外送日志，走 otel-collector 的 OTLP 写入口（只收不查），不要放进 loki-gateway 的白名单。
 
 ## 8. CI 护栏（暂缓）
 
