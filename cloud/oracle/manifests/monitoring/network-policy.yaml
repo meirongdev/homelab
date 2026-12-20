@@ -1,0 +1,188 @@
+# monitoring ns（oracle 的观测链）的入口白名单（2026-12-20，方案 §3.1 的 2b）。
+#
+# 为什么要有：oracle 有一台公网 edge 节点 vps-1，按「它的 root 会被拿走」设防，
+# 所以把它（remote-node 身份）能直接连到的 pod 收到最小。
+# 这里只写 ingress，出口不受影响（出口护栏在 IMDS 的 CCNP 里）。
+#
+# 数据来源：Loki 里的 Cilium 新建连接日志（hubble-flows），30 天内每条边都核过；
+# ☠️ 但日志导出器排除了 loki-gateway → loki 这条边（nginx 不复用连接，噪声太大，见
+#    cloud/oracle/values/cilium.yaml 的 hubble.export），所以 loki 的白名单要手写这条，不能靠回放。
+# 来自本机 host 的流量（kubelet 探针等）Cilium 默认放行，不用写。
+#
+# 外部来源写 tailnet 的 /32，不写 100.64.0.0/10：vps-1 本身也在 tailnet 里，写整段等于没挡。
+# /32 对应的机器（tailscale status）：
+#   100.94.186.7   k8s-node（homelab 控制面；Grafana 和家里 nginx 转发器所在）
+#   100.74.162.97  k3s-exp（106 上的 VM）
+#   100.118.193.51 pve
+#   100.110.27.111 storage
+#   100.114.53.49  mbp-m5
+# ☠️ 以后要让 vps-1 往 Loki / Tempo 推日志或追踪，必须在这里显式加它，别放宽成整段。
+#
+# 灰度：翻 enforce 之前先给目标 endpoint 开 audit（`just helm netpol-endpoint-audit`），
+# 流程与取舍见 docs/plans/2026-11-10-cilium-network-policy.md 的「入口白名单灰度」。
+# 写法约定见同一份方案 §3.3。由 kustomization.yaml 收编。
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: loki-gateway-ingress
+  namespace: monitoring
+spec:
+  description: loki-gateway 只接受本集群 otel-collector 和家里几台已知机器的推送 / 查询
+  log:
+    value: loki-gw-ingress
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+      app.kubernetes.io/component: gateway
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app: otel-collector
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    # 经 NodePort 31080 从 tailnet 进来，源地址保留为对端的 tailnet IP
+    - fromCIDR:
+        - 100.94.186.7/32
+        - 100.74.162.97/32
+        - 100.118.193.51/32
+        - 100.110.27.111/32
+        - 100.114.53.49/32
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: loki-ingress
+  namespace: monitoring
+spec:
+  description: loki 单体只接受自己的网关；memberlist / gRPC 只在自己人之间
+  log:
+    value: loki-ingress
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+      app.kubernetes.io/component: single-binary
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: loki
+            app.kubernetes.io/component: gateway
+      toPorts:
+        - ports:
+            - port: "3100"
+              protocol: TCP
+    # 单副本也留着：memberlist（7946）和内部 gRPC（9095）会经 Service 回连自己
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: loki
+            app.kubernetes.io/component: single-binary
+      toPorts:
+        - ports:
+            - port: "3100"
+              protocol: TCP
+            - port: "9095"
+              protocol: TCP
+            - port: "7946"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tempo-ingress
+  namespace: monitoring
+spec:
+  description: tempo 的 OTLP 写入口（4317）和查询口（3200）只给已知来源
+  log:
+    value: tempo-ingress
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: tempo
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app: otel-collector
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
+    # homelab 的 collector 推追踪（4317）；Grafana 查询（3200）经 k8s-node 出来
+    - fromCIDR:
+        - 100.94.186.7/32
+        - 100.74.162.97/32
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
+    - fromCIDR:
+        - 100.94.186.7/32
+      toPorts:
+        - ports:
+            - port: "3200"
+              protocol: TCP
+    # 单副本回连自己（memberlist / gRPC / HTTP）
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: tempo
+      toPorts:
+        - ports:
+            - port: "3200"
+              protocol: TCP
+            - port: "9095"
+              protocol: TCP
+            - port: "7946"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kube-state-metrics-ingress
+  namespace: monitoring
+spec:
+  description: kube-state-metrics 只给本集群 otel-collector 抓取
+  log:
+    value: ksm-ingress
+  endpointSelector:
+    matchLabels:
+      app: kube-state-metrics
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app: otel-collector
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: otel-collector-ingress
+  namespace: monitoring
+spec:
+  description: >-
+    otel-collector 的 OTLP 接收口（4317/4318）30 天内没有任何调用方（oracle 上没有应用往这里发 OTLP）。
+    只留 host，等于只让 kubelet 探针进来，其余入口关死。
+  log:
+    value: otel-ingress
+  endpointSelector:
+    matchLabels:
+      app: otel-collector
+  ingress:
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "13133"
+              protocol: TCP

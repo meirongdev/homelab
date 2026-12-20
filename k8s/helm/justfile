@@ -270,6 +270,39 @@ netpol-brake context=ctx:
         echo "$p: $(kubectl --context "{{context}}" -n kube-system exec "$p" -c cilium-agent -- cilium-dbg config | grep -E '^PolicyAuditMode')"
     done
 
+# 单个 workload 的 endpoint 级 audit：翻 enforce 前给新写的入口白名单做灰度，不动全局开关。
+# ⚠️ audit 是**整个 endpoint、不分方向**（v1.20.5 bpf/lib/policy.h：policy_can_ingress / policy_can_egress
+#    都在 POLICY_AUDIT_MODE 下把丢包改成放行）。所以开了之后，这个 pod 已有的出口护栏（私网 / IMDS）也只记录不拦；
+#    灰度期要短，别开在 SSRF 面大的 pod 上超过必要的时间。
+# ⚠️ 只在该 pod 的生命周期内有效：pod 重建（滚动、驱逐、节点重启）或 agent 重启后回到全局值（enforce）。
+#    灰度期间有 pod 重启，要重跑一遍 Enabled；`Status` 只读，随时可跑。
+# 用法：just helm netpol-endpoint-audit Status  monitoring app=otel-collector oracle-k3s
+#       just helm netpol-endpoint-audit Enabled monitoring "" oracle-k3s     # selector 留空 = ns 内全部 pod
+#       just helm netpol-endpoint-audit Disabled monitoring app=otel-collector oracle-k3s   # 转 enforce
+# 网络策略 endpoint 级 audit（Enabled / Disabled / Status）
+netpol-endpoint-audit mode ns selector="" context=ctx:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{mode}}" in Enabled|Disabled|Status) ;; *) echo "mode 只能是 Enabled / Disabled / Status" >&2; exit 2;; esac
+    k() { kubectl --context "{{context}}" "$@" </dev/null; }
+    sel="{{selector}}"
+    [ "{{mode}}" = Enabled ] && echo "⚠️  Enabled：目标 pod 的入口 + 出口策略都只记录不拦截（含私网 / IMDS 出口护栏），pod 重建后失效"
+    n=0
+    while IFS=$'\t' read -r pod node ip; do
+        n=$((n+1))
+        agent=$(k -n kube-system get pod -l k8s-app=cilium --field-selector "spec.nodeName=$node" -o name | head -1)
+        ep=$(k -n kube-system exec "$agent" -c cilium-agent -- cilium-dbg endpoint list -o json \
+              | jq -r --arg ip "$ip" '[.[] | select([.status.networking.addressing[]?.ipv4] | index($ip))][0].id // empty')
+        if [ -z "$ep" ]; then echo "{{ns}}/$pod: 在 $node 的 agent 上找不到 endpoint（ip=$ip）" >&2; exit 1; fi
+        if [ "{{mode}}" != Status ]; then
+            k -n kube-system exec "$agent" -c cilium-agent -- cilium-dbg endpoint config "$ep" PolicyAuditMode="{{mode}}" >/dev/null
+        fi
+        cur=$(k -n kube-system exec "$agent" -c cilium-agent -- cilium-dbg endpoint get "$ep" -o json | jq -r '.[0].spec.options.PolicyAuditMode')
+        printf '%s/%s\tnode=%s\tendpoint=%s\tPolicyAuditMode=%s\n' "{{ns}}" "$pod" "$node" "$ep" "$cur"
+    done < <(k -n "{{ns}}" get pods ${sel:+-l "$sel"} -o json \
+              | jq -r '.items[] | select(.status.phase=="Running") | select(.spec.hostNetwork != true) | [.metadata.name, .spec.nodeName, .status.podIP] | @tsv')
+    [ "$n" -gt 0 ] || { echo "没有匹配的 Running pod（ns={{ns}} selector=$sel）" >&2; exit 1; }
+
 # 网络策略 audit 判决：窗口内每个 workload 对被记了多少次 audit。日常由告警
 # CiliumPolicyAuditVerdicts 推 Telegram；翻 enforce 前用它核，通过标准是最近 72h 为空。oracle 的指标经 remote-write 进同一个 Prometheus，用 cluster 过滤。
 # 两个分支同告警 CiliumPolicyDrops / CiliumPolicyAuditVerdicts：第二个分支接住窗口内才第一次出现的序列（increase 会把它读成 0）。

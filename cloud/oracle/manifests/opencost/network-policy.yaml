@@ -1,0 +1,26 @@
+# opencost ns 的入口白名单（2026-12-20）：指标口 9003 只给本集群 otel-collector 抓取。
+# 30 天内的 Cilium 新建连接日志里，这个 pod 只有 otel-collector 一个调用方；9090（UI）没人用。
+# 工作负载由独立的 opencost-oracle Helm App 部署，策略放在本目录（与 namespace.yaml 同归 oracle-k3s App）。
+# 灰度与取舍见 docs/plans/2026-11-10-cilium-network-policy.md 的「入口白名单灰度」。
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: opencost-ingress
+  namespace: opencost
+spec:
+  description: opencost 的指标口只给 monitoring 的 otel-collector
+  log:
+    value: opencost-ingress
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: opencost
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app: otel-collector
+      toPorts:
+        - ports:
+            - port: "9003"
+              protocol: TCP

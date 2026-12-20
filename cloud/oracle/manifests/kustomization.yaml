@@ -64,6 +64,7 @@ resources:
   # OpenCost 成本归因：仅 namespace（工作负载由独立 opencost-oracle Helm App 部署，同 tetragon 模式）
   # 见 docs/reference/cost-and-rightsizing.md
   - opencost/namespace.yaml
+  - opencost/network-policy.yaml
   # Tetragon 运行时检测（2026-11-24 起取代 Falco，Falco 的 ns 与 falcosidekick 凭据同日删除）：仅 namespace（工作负载由独立 tetragon-oracle Helm App 部署）
   - tetragon/namespace.yaml
   # Reloader（2026-12-02）：仅 namespace（工作负载由独立 reloader-oracle Helm App 部署）。
