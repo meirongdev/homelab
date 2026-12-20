@@ -32,6 +32,11 @@ data:
       cf_analytics_daily_requests_by_class{host,date,class}   按来源分类的请求数
       cf_analytics_daily_client_ips_by_class{host,date,class} 按来源分类的独立 IP 数
       cf_analytics_daily_bot_requests{date,category}   全站已验证爬虫，按 Cloudflare 分类
+      cf_analytics_daily_zone_requests{date}           全站请求数（httpRequests1dGroups，含缓存命中）
+      cf_analytics_daily_zone_bytes{date}              全站回给访客的字节数（Cloudflare 面板的「Data Served」）
+      cf_analytics_daily_zone_cached_requests{date}    其中边缘缓存命中的请求数
+      cf_analytics_daily_zone_cached_bytes{date}       其中边缘缓存命中的字节数
+      cf_analytics_daily_host_bytes{host,date}         按域名的回给访客字节数（adaptive 数据集，见下）
       cf_analytics_daily_page_requests{path,date}        博客 HTML 页面的 200 请求数（见下）
       cf_analytics_daily_page_requests_browser{path,date} 同上，只数 UA 是已知浏览器的那部分
       cf_analytics_page_rows_truncated            按 path 的查询撞到行数上限则为 1
@@ -48,6 +53,17 @@ data:
 
     ☠️ **不导出任何客户端 IP 本身**，只导出去重后的计数。原始 IP 是访客 PII，且仓库
        有「不落公网 IP」的硬约束；放进 label 还会把基数炸到几千。
+
+    流量（字节）的两路来源（2026-12-20 新增，给 daily-digest 的「流量」一节用）：
+      · `zone_*` 四个来自 httpRequests1dGroups（与 uniques 同一数据集、同样一次查完整段，
+        保留期 ≥14 天）：全站总量与缓存命中，是 Cloudflare 面板「Data Served」的口径。
+      · `host_bytes` 来自 adaptive 数据集的 `sum { edgeResponseBytes }`，按域名逐日查（同样
+        ≤8 天）。☠️ adaptive 数据集是**自适应采样**的估值，各域名之和与 zone_bytes 会有小偏差，
+        别拿它们互相对账；它只回答「哪个域名吃流量」。
+      · 两路都与既有查询**分开发、分开容错**：字段在套餐变化后失效时，只丢这几个新指标，
+        不能连累 uniques / 按域名的访客数（同按 path 那一问的取向）。
+      · 2026-12-20 用本仓库 token 实测：免费版两个字段都可读（sum.bytes / cachedBytes /
+        cachedRequests / requests 与 sum.edgeResponseBytes）。
 
     按 path 的两个指标（2026-09-07 新增）只覆盖 `BLOG_HOST` 一个域名，且只数
     `edgeResponseStatus=200` + `edgeResponseContentTypeName=html`：
@@ -246,6 +262,43 @@ data:
     }
     """
 
+    # 全站每日流量：与 Q_UNIQUES 同一个数据集、同一段窗口，但**单独一问**（理由见文件头）。
+    Q_ZONE_TRAFFIC = """
+    query ($zone: String!, $start: Date!, $end: Date!) {
+      viewer {
+        zones(filter: {zoneTag: $zone}) {
+          httpRequests1dGroups(
+            limit: 60,
+            filter: {date_geq: $start, date_leq: $end},
+            orderBy: [date_ASC]
+          ) {
+            dimensions { date }
+            sum { requests bytes cachedRequests cachedBytes }
+          }
+        }
+      }
+    }
+    """
+
+    # 按域名的回给访客字节数。一天一问（adaptive 数据集单次 ≤1 天）；limit 100 按字节降序，
+    # 即使域名多到截断，丢的也是最小的那些。
+    Q_HOST_BYTES = """
+    query ($zone: String!, $day: Date!) {
+      viewer {
+        zones(filter: {zoneTag: $zone}) {
+          httpRequestsAdaptiveGroups(
+            limit: 100,
+            filter: {date_geq: $day, date_leq: $day},
+            orderBy: [sum_edgeResponseBytes_DESC]
+          ) {
+            dimensions { clientRequestHTTPHost }
+            sum { edgeResponseBytes }
+          }
+        }
+      }
+    }
+    """
+
     # 按 (clientIP, host, verifiedBotCategory, userAgent) 分组：请求数求和，独立 IP 去重计数，
     # 来源分类在本地算（见 classify）。
     # ⚠️ 没有 `uniq { uniques }` 可用 —— adaptive 数据集不支持该字段（实测报
@@ -346,6 +399,29 @@ data:
             "httpRequests1dGroups",
         )
         return {r["dimensions"]["date"]: r["uniq"].get("uniques", 0) for r in rows}
+
+
+    def fetch_zone_traffic() -> dict:
+        """全站每日流量，一次查完整段。→ {date: (requests, bytes, cached_requests, cached_bytes)}"""
+        rows = _zone_rows(
+            gql(Q_ZONE_TRAFFIC, {"zone": ZONE_ID, "start": utc_date(UNIQ_WINDOW_DAYS), "end": utc_date(1)}),
+            "httpRequests1dGroups",
+        )
+        out = {}
+        for r in rows:
+            s = r.get("sum") or {}
+            out[r["dimensions"]["date"]] = (
+                s.get("requests", 0), s.get("bytes", 0),
+                s.get("cachedRequests", 0), s.get("cachedBytes", 0),
+            )
+        return out
+
+
+    def fetch_host_bytes(day: str) -> dict:
+        """某一完整 UTC 日各域名回给访客的字节数。→ {host: bytes}"""
+        rows = _zone_rows(gql(Q_HOST_BYTES, {"zone": ZONE_ID, "day": day}), "httpRequestsAdaptiveGroups")
+        return {r["dimensions"]["clientRequestHTTPHost"]: (r.get("sum") or {}).get("edgeResponseBytes", 0)
+                for r in rows}
 
 
     def fetch_host_day(day: str) -> dict:
@@ -454,6 +530,8 @@ data:
             "requests_by_class": {},     # (date, host, class) -> count
             "client_ips_by_class": {},   # (date, host, class) -> distinct ip count
             "bot_requests": {},          # (date, category) -> count
+            "zone_traffic": {},          # date -> (requests, bytes, cached_requests, cached_bytes)
+            "host_bytes": {},            # (date, host) -> bytes
             "pages": {},                 # (date, path) -> (requests, browser_requests)
             "page_truncated": 0,
             "host_window_days": 0,
@@ -468,6 +546,13 @@ data:
         except Exception as exc:  # noqa: BLE001
             ok = False
             data["errors"].append(f"uniques: {exc}")
+
+        # 全站流量单独一问、单独容错：它坏了不该连累上面的 uniques 与下面按域名的访客数。
+        try:
+            data["zone_traffic"] = fetch_zone_traffic()
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            data["errors"].append(f"zone traffic: {exc}")
 
         # 逐日往回走；撞到保留期就停（窗口到头，不算失败）。
         pages_ok = True
@@ -496,6 +581,17 @@ data:
                     data[key][(day, host, cls)] = val
             for category, cnt in got["bot_requests"].items():
                 data["bot_requests"][(day, category)] = cnt
+
+            # 按域名的字节数同样是**附加**的一问：坏了只丢这一项。撞保留期说明窗口到头
+            # （上面同一数据集的 host 查询正常会先 break），这里只兜住顺序反过来的情况。
+            try:
+                for host, nbytes in fetch_host_bytes(day).items():
+                    data["host_bytes"][(day, host)] = nbytes
+            except RetentionExceeded:
+                pass
+            except Exception as exc:  # noqa: BLE001
+                ok = False
+                data["errors"].append(f"{day} host bytes: {exc}")
 
             # 按 path 的那一问单独容错：它是**附加**的一次调用，坏了不该让当天按域名的
             # 数据也一起丢。撞保留期说明窗口到头（上面的 host 查询同一个数据集、同一个
@@ -583,6 +679,25 @@ data:
             "Zone-wide requests from Cloudflare-verified bots, by Cloudflare's bot category.",
             [f'cf_analytics_daily_bot_requests{{category="{_esc(cat)}",date="{d}"}} {v}'
              for (d, cat), v in sorted(c.get("bot_requests", {}).items())],
+        )
+        zt = c.get("zone_traffic", {})
+        for idx, (name, help_text) in enumerate((
+            ("cf_analytics_daily_zone_requests",
+             "Zone-wide requests for a complete UTC day (httpRequests1dGroups, cache hits included)."),
+            ("cf_analytics_daily_zone_bytes",
+             "Zone-wide bytes served to visitors for a complete UTC day (Cloudflare's 'Data Served')."),
+            ("cf_analytics_daily_zone_cached_requests",
+             "Zone-wide requests answered from Cloudflare's edge cache for a complete UTC day."),
+            ("cf_analytics_daily_zone_cached_bytes",
+             "Zone-wide bytes answered from Cloudflare's edge cache for a complete UTC day."),
+        )):
+            gauge(name, help_text, [f'{name}{{date="{d}"}} {vals[idx]}' for d, vals in sorted(zt.items())])
+        gauge(
+            "cf_analytics_daily_host_bytes",
+            "Bytes served to visitors per hostname for a complete UTC day (adaptive dataset: "
+            "sampled estimate, so the sum over hosts differs slightly from cf_analytics_daily_zone_bytes).",
+            [f'cf_analytics_daily_host_bytes{{host="{_esc(h)}",date="{d}"}} {v}'
+             for (d, h), v in sorted(c.get("host_bytes", {}).items())],
         )
         # 按 path：每天各自取前 PAGE_TOP_N，其余并进 __other__（基数控制，见文件头）。
         # 排序键是 browser_requests 优先 —— 「哪篇被人读得多」比「哪篇被打得多」有用，

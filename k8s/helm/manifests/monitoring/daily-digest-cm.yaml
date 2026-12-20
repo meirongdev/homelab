@@ -12,13 +12,15 @@ metadata:
 data:
   daily-digest.py: |
     #!/usr/bin/env python3
-    """daily-digest — 每天一条 Telegram：全部主机过去 24h 的负载 + 各子域名的疑似真人访客。
+    """daily-digest — 每天一条 Telegram：全部主机过去 24h 的负载 + 各子域名的疑似真人访客 + Cloudflare 流量。
 
     数据全来自 homelab 的 Prometheus（外加 Alertmanager 的活跃告警），本脚本只查不采：
         · 9 台机器的 node_exporter 早就都汇到这里（集群内 2 台、pve/106 宿主、oracle 经
           remote write、DGX ×2 与两台 Mac 经 Tailscale 拉取），见 observability-multicluster.md。
         · 访客数来自 cf-analytics-exporter 的 cf_analytics_daily_client_ips_human，
           口径见 public-traffic-analysis.md。
+        · 流量（回给访客的字节、请求数、缓存命中、各域名的字节）来自同一个 exporter 的
+          cf_analytics_daily_zone_* 与 cf_analytics_daily_host_bytes（2026-12-20 起）。
     零新增采集器、零新增抓取目标；再加一台机器只要它进了 Prometheus，日报自动带上。
 
     ☠️ 写这类报告最容易静默说谎的几处（每条都在线上实测过）：
@@ -38,6 +40,12 @@ data:
          瞬时值对 GPU、CPU 几乎总能采到 100%，没有信息量。
       7. 访客数是「完整的 UTC 自然日」，exporter 每 6h 刷一次，早上发时最新的一天
          多半是前天（UTC）。所以消息里写的是数据本身的日期，而不是假定「昨天」。
+      8. 流量一节的两路口径不能互相对账：总量（字节 / 请求 / 缓存命中）来自 Cloudflare 的日汇总
+         数据集，各域名的字节来自 adaptive 数据集的**采样估值**，各域名之和与总量会有小偏差。
+         所以只用总量算缓存命中率与「前 7 天均值」，域名那一行只回答「谁最吃流量」。
+         缓存命中**按字节**与**按请求**差很多（线上实测 12-19：字节 87%、请求 26%：大文件命中、
+         小请求大多回源），两个都列，别只挑一个好看的。日期取总量序列里最新的一天，
+         域名行只取同一天，那天没有就不显示这一行。
 
     失败策略：每个分节各自 try，查不到就在消息里写一行原因，绝不让一节拖垮整条消息
     （报告发不出去比报告缺一节严重得多）。只有 Telegram 发送失败才以非零退出 ——
@@ -101,6 +109,11 @@ data:
     VISITOR_SPIKE_RATIO = 3.0    # 某子域真人 IP ≥ 7 日均值 ×3 且多出 ≥100 → 提示
     VISITOR_SPIKE_ABS = 100
     VISITOR_TOP_N = 10
+    # 全站流量比前 7 天均值高 ×3 且多出 ≥5 GB 才提示。依据是线上 14 天实测：日流量 0.9–5.1 GB，
+    # 最高那天（12-19）是前 7 天均值的 2.5 倍，不该触发；改之前先回放一遍 zone_bytes。
+    TRAFFIC_SPIKE_RATIO = 3.0
+    TRAFFIC_SPIKE_ABS = 5e9
+    TRAFFIC_TOP_N = 5            # 「最大头」列几个域名
     IGNORED_ALERTS = {"Watchdog", "InfoInhibitor"}
 
     WEEKDAY = "一二三四五六日"
@@ -154,6 +167,15 @@ data:
 
     def gib(b: float) -> str:
         return f"{b / 2**30:.0f}G"
+
+
+    def size(b: float) -> str:
+        # 十进制（1 GB = 1e9 字节），与 Cloudflare 面板的「Data Served」同口径，方便对照
+        if b >= 1e9:
+            return f"{b / 1e9:.1f} GB"
+        if b >= 1e6:
+            return f"{b / 1e6:.0f} MB"
+        return f"{b / 1e3:.0f} KB"
 
 
     def ts(epoch: float) -> str:
@@ -389,10 +411,42 @@ data:
                 continue
             hosts.append((host, v, avg(host)))
         hosts.sort(key=lambda x: -x[1])
+        return {"date": latest, "total": by_date[latest]["__total__"], "total_avg": avg("__total__"),
+                "hosts": hosts, "ok": cf_ok()}
+
+
+    def cf_ok() -> bool:
+        """cf-analytics-exporter 最近一轮是否完整成功（访客与流量两节共用）。"""
         health = vec("max(cf_analytics_scrape_success)", "")
         failed = vec("max(cf_analytics_host_days_failed)", "")
-        return {"date": latest, "total": by_date[latest]["__total__"], "total_avg": avg("__total__"),
-                "hosts": hosts, "ok": health.get("") == 1 and not failed.get("")}
+        return health.get("") == 1 and not failed.get("")
+
+
+    def collect_traffic() -> dict:
+        def by_date(metric: str) -> dict[str, float]:
+            return {m["date"]: v for m, v in prom(f"max by (date) ({metric})")}
+
+        byt = by_date("cf_analytics_daily_zone_bytes")
+        if not byt:
+            raise RuntimeError("cf_analytics_daily_zone_bytes 没有数据")
+        reqs = by_date("cf_analytics_daily_zone_requests")
+        c_byt = by_date("cf_analytics_daily_zone_cached_bytes")
+        c_reqs = by_date("cf_analytics_daily_zone_cached_requests")
+        dates = sorted(byt)
+        latest, prev = dates[-1], dates[-8:-1]
+
+        def avg(series: dict[str, float]) -> float | None:
+            # 与访客不同：这里缺一天是「那天没取到」而不是「那天是 0」，只对有值的天求均值
+            vals = [series[d] for d in prev if d in series]
+            return sum(vals) / len(vals) if vals else None
+
+        hosts = sorted(((m["host"], v) for m, v in
+                        prom(f'max by (host) (cf_analytics_daily_host_bytes{{date="{latest}"}})') if v > 0),
+                       key=lambda x: -x[1])
+        return {"date": latest, "bytes": byt[latest], "bytes_avg": avg(byt),
+                "requests": reqs.get(latest), "requests_avg": avg(reqs),
+                "cached_bytes": c_byt.get(latest), "cached_requests": c_reqs.get(latest),
+                "hosts": hosts, "ok": cf_ok()}
 
 
     def short_host(h: str) -> str:
@@ -427,6 +481,11 @@ data:
             visitors = collect_visitors()
         except Exception as e:  # noqa: BLE001
             errors.append(f"访客数据查询失败：{esc(type(e).__name__)}: {esc(str(e))[:200]}")
+        traffic: dict | None = None
+        try:
+            traffic = collect_traffic()
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"流量数据查询失败：{esc(type(e).__name__)}: {esc(str(e))[:200]}")
 
         # 主机
         groups: dict[str, list[dict]] = {}
@@ -479,6 +538,31 @@ data:
                 tail.append(f"{zero} 个子域只有监控/爬虫访问")
             if tail:
                 body.append(f"<i>{'；'.join(tail)}</i>")
+
+        # 流量
+        if traffic:
+            body.append("")
+            stale = "" if traffic["ok"] else " ⚠️ 采集不完整"
+            body.append(f"📡 <b>流量</b> · {traffic['date']}（UTC 日，Cloudflare 边缘）{stale}")
+            b, ba = traffic["bytes"], traffic["bytes_avg"]
+            r, ra = traffic["requests"], traffic["requests_avg"]
+            line = f"回给访客 {size(b)}" + (f"（前 7 天均值 {size(ba)}）" if ba is not None else "")
+            if r is not None:
+                line += f" · 请求 {human(r)}" + (f"（均值 {human(ra)}）" if ra is not None else "")
+            body.append(line)
+            cache = []
+            if traffic["cached_bytes"] is not None and b:
+                cache.append(f"字节 {pct(traffic['cached_bytes'] / b)}%")
+            if traffic["cached_requests"] is not None and r:
+                cache.append(f"请求 {pct(traffic['cached_requests'] / r)}%")
+            if cache:
+                body.append("缓存命中：" + " / ".join(cache))
+            top = traffic["hosts"][:TRAFFIC_TOP_N]
+            if top:
+                body.append("最大头：" + " · ".join(f"{esc(short_host(h))} {size(v)}" for h, v in top))
+            if ba and b >= ba * TRAFFIC_SPIKE_RATIO and b - ba >= TRAFFIC_SPIKE_ABS:
+                big = f"，大头是 {esc(short_host(top[0][0]))} {size(top[0][1])}" if top else ""
+                attention.append(f"全站流量 {size(b)}，是前 7 天均值的 {b / ba:.1f} 倍{big}")
 
         # 头部
         n_up = sum(1 for h in hosts if h["up"])

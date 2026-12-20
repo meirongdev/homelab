@@ -1,8 +1,8 @@
 # daily-digest — 每天 08:30 往 Telegram「📊 每日概览」话题发一条：
-# 全部 9 台主机过去 24h 的负载 + 各子域名的疑似真人访客。
+# 全部 9 台主机过去 24h 的负载 + 各子域名的疑似真人访客 + Cloudflare 流量（字节 / 请求 / 缓存命中）。
 #
 # 只读 Prometheus 与 Alertmanager，不采集任何东西：主机指标早已汇进 homelab Prometheus
-# （集群内节点、pve/106、oracle 经 remote write、DGX/Mac 经 Tailscale），访客数来自
+# （集群内节点、pve/106、oracle 经 remote write、DGX/Mac 经 Tailscale），访客数与流量来自
 # cf-analytics-exporter。脚本与「哪些查询会静默说谎」的逐条说明见同目录 daily-digest.py 的文件头。
 #
 # 不需要 K8s API：没有 ServiceAccount 权限，且关掉 token 自动挂载。
@@ -34,7 +34,7 @@ spec:
             # 由 `just gen-embedded-scripts` 写入 daily-digest.py 的 sha256 前 16 位。
             # CronJob 每轮都新建 pod，必然读到当前 ConfigMap；留着是让「脚本改了」在
             # git diff 与 ArgoCD 上可见（同 krr.yaml 的说明），CI 的 E1 校验它。
-            checksum/daily-digest-py: "a69f610eb8f14a1f"
+            checksum/daily-digest-py: "e00926aa0f9e2e52"
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false

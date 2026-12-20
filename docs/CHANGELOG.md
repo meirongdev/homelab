@@ -274,6 +274,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-20 | **oracle 网络策略翻 enforce（ROADMAP #24，用户拍板）**：14 条策略改为拦截，翻前 72h 的 2 组 audit 判决都已解释；`deploy-cilium` 后 ClusterMesh 断，补 `connect-clustermesh` 恢复。域名、ESO、ArgoCD、夜备、LiteLLM 各上游全过；pod 间被拒是静默丢包（[方案](plans/2026-11-10-cilium-network-policy.md)） |
 | 2026-12-20 | **LiteLLM 迁到 oracle（node0）并直升 v1.114.2**：用户允许停机，老实例停用、库原样保留作回退；homelab 的 `litellm` Service / NodePort 31400 由 nginx TCP 转发接到 node0；SpendLogs 不迁、新库留 14 天 ([计划](reference/litellm-gateway.md))
 | 2026-12-20 | **LiteLLM 退役 homelab 侧全部残留**：老库（约 2.9GB）、Vault 的 homelab `litellm` 角色（先吊销租约再删）、备份里的 dump、ACL 的两条 31400 授权（tests 改 deny 回归）；同一请求连打 8 次全 200。迁移留下的坑见 [litellm-gateway.md 坑 D](reference/litellm-gateway.md)，方案已删 |
+| 2026-12-20 | **Cloudflare 流量进每日概览**：cf-analytics-exporter 新增全站字节 / 请求 / 缓存命中与各域名字节（两问独立容错，不连累访客数），日报多一节「📡 流量」；12-19 实测 5.1 GB、缓存字节命中 87%（请求仅 26%）。全站字节超前 7 天均值 3× 且多出 5 GB 才进「需要注意」 |
 
 ### 审计与清理（历史）
 

@@ -197,16 +197,20 @@ node-exporter mixin 规则（`NodeMemoryHighUtilization` / `NodeFilesystemAlmost
   推理机带请求量；两个 K8s 集群另带 requests 占可分配的比例与容器重启数。
 - 各子域名的疑似真人访客 IP（`cf_analytics_daily_client_ips_human`，口径见
   [public-traffic-analysis.md](public-traffic-analysis.md)），与前 7 天均值比。
+- Cloudflare 流量（2026-12-20 起，「📡 流量」一节）：全站回给访客的字节与请求数（与前 7 天均值比）、
+  缓存命中（按字节与按请求）、最吃流量的 5 个域名；指标与口径见 [public-traffic-analysis.md](public-traffic-analysis.md)。
+  全站字节 ≥ 前 7 天均值 ×3 且多出 ≥ 5 GB 才进「需要注意」（线上 14 天实测日流量 0.9–5.1 GB，最高一天仅 2.5 倍）。
 - 顶部「需要注意」汇总越线项，并列出 Alertmanager 里未静默、未抑制的活跃告警名。
 
-只读 Prometheus 与 Alertmanager，不新增采集。主机清单从 `up` 的 7 天窗口列出，新机器进了 Prometheus
+日报脚本只读 Prometheus 与 Alertmanager、自己不采集（流量一节的指标是 2026-12-20 在 cf-analytics-exporter 里新增的，
+没有新组件）。主机清单从 `up` 的 7 天窗口列出，新机器进了 Prometheus
 就自动出现，掉线的显示「离线」而不是消失。脚本是 `k8s/helm/manifests/monitoring/daily-digest.py`
 （文件头列了每条会静默说谎的查询与阈值依据），改完在 `k8s/helm/` 跑 `just gen-embedded-scripts`。
 
 - ⚠️ 「需要注意」的内存判据是 PSI 停顿与 OOM 次数，不是占比：pve（内存分给了 K3s VM）和 DGX
   （模型常驻统一内存）的占比长期在 85% 以上，对会不会 OOM 没有预测力，只作参考数字展示。
-- ⚠️ 访客段是完整的 UTC 日，exporter 每 6 小时刷新一次，早上发时最新的一天多半是前天（UTC）。
-  消息里写的是数据本身的日期。
+- ⚠️ 访客段与流量段都是完整的 UTC 日，exporter 每 6 小时刷新一次，早上发时最新的一天多半是前天（UTC）。
+  消息里写的是数据本身的日期。流量段的域名字节是采样估值，与全站总量不可对账。
 - ⚠️ DGX 两行的「盘 —」是采集缺口（容器化 node_exporter 未挂宿主根，见上文「告警覆盖 ≠ 抓取覆盖」），
   不是脚本的问题。
 - 没发出来时 `DailyDigestStale`（26 小时没成功一轮）走告警话题。

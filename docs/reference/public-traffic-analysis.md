@@ -1,6 +1,6 @@
 # 公网访问分析：谁在访问我的服务
 
-> Last updated: 2026-10-28
+> Last updated: 2026-12-20
 > Status: 生效事实
 > Scope: 「有多少人访问了哪个域名、其中多少是真人 / 爬虫 / 我自己的机器」，以及
 > 「博客的哪几篇文章被读了」：口径定义、可信度分级、已知失真、查询配方。数据由
@@ -79,6 +79,9 @@ exporter 把每一条 `(clientIP, host, verifiedBotCategory, userAgent)` 分组�
 | `cf_analytics_daily_client_ips_by_class{host,date,class}` | 按来源的独立 IP 数，☠️ **不可相加** |
 | `cf_analytics_daily_bot_requests{date,category}` | 全站已验证爬虫，按 CF 分类 |
 | `cf_analytics_daily_uniques{date}` | Cloudflare 自己算的全站 uniq（另一个数据集） |
+| `cf_analytics_daily_zone_bytes{date}` | 全站回给访客的字节数（Cloudflare 面板的「Data Served」，十进制 GB），保留 14 天 |
+| `cf_analytics_daily_zone_requests{date}` / `_zone_cached_requests` / `_zone_cached_bytes` | 全站请求数，及其中边缘缓存命中的请求数 / 字节数。与 `daily_requests{host="__total__"}` 不是同一数据集，别混着除 |
+| `cf_analytics_daily_host_bytes{host,date}` | 按域名的回给访客字节数。☠️ adaptive 数据集的**采样估值**，各域名之和与 `zone_bytes` 有小偏差，只用来回答「谁最吃流量」，保留约 8 天 |
 | `cf_analytics_daily_page_requests{path,date}` | 博客单个页面的 200 HTML 请求数（含爬虫） |
 | `cf_analytics_daily_page_requests_browser{path,date}` | 同上，只数 UA 是已知浏览器的（**通常你要的是这个**） |
 | `cf_analytics_page_rows_truncated` | 按 path 的查询撞到行数上限则为 1 |
@@ -173,6 +176,16 @@ cf_analytics_daily_page_requests_browser{date="$date"}
 # 某域名流量涨了，是真人还是爬虫？（对比两天）
 max by (host) (cf_analytics_daily_client_ips_human{date="2026-08-14"})
   - max by (host) (cf_analytics_daily_client_ips_human{date="2026-08-13"})
+
+# 哪个域名最吃流量？（字节降序；每日概览的「最大头」就是这条）
+topk(10, max by (host) (cf_analytics_daily_host_bytes{date="$date"}))
+
+# 缓存命中率：按字节与按请求差很多（12-19 实测字节 87%、请求 26%），两个都看
+max(cf_analytics_daily_zone_cached_bytes{date="$date"}) / max(cf_analytics_daily_zone_bytes{date="$date"})
+max(cf_analytics_daily_zone_cached_requests{date="$date"}) / max(cf_analytics_daily_zone_requests{date="$date"})
+
+# 全站每日流量走势（date 是标签：用 barchart + instant）
+max by (date) (cf_analytics_daily_zone_bytes)
 ```
 
 ## 免费版的能力边界
@@ -183,7 +196,9 @@ zone `meirong.dev` 是 Free 套餐（`plan id = 0feeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 拿得到：`verifiedBotCategory` · `userAgent` · `userAgentBrowser` · `userAgentOS` ·
 `clientDeviceType` · `requestSource` · `clientIP` · `clientCountryName` ·
 `clientRequestHTTPHost` · `clientRequestPath` · `edgeResponseStatus` ·
-`edgeResponseContentTypeName`（既能当维度也能当过滤器，按 path 的查询靠它挡掉静态资源）
+`edgeResponseContentTypeName`（既能当维度也能当过滤器，按 path 的查询靠它挡掉静态资源）·
+流量：`httpRequests1dGroups` 的 `sum { bytes cachedBytes cachedRequests requests }` 与 adaptive 的
+`sum { edgeResponseBytes }`（2026-12-20 实测都可读）
 
 拿不到（403 `does not have access to the field`）：
 
