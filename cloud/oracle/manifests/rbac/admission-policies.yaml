@@ -163,3 +163,50 @@ metadata:
 spec:
   policyName: default-sa-token-not-mounted
   validationActions: ["Warn", "Audit"]
+---
+# ── 节点注册白名单（2026-12-20）：公网 edge 节点 vps-1 入群后补的一道闸 ─────────────────────────────
+# 威胁：vps-1 上有 k3s 的 agent token（/etc/rancher/k3s/agent-token，0600 root）。拿到该机 root 的人能用它以**任意节点名**
+# 注册一台**不带污点**的节点；调度器会把普通 pod 放上去（污点是唯一的闸），那些 pod 的 Secret 对这个节点就是可读的。
+# 本地一次性 k3s v1.36.6 实测：6 个无容忍的 pod，一半落到这台随便起名的节点上，带污点的 vps-1 一个没有。
+# NodeRestriction 只管「已有凭据的节点改自己」：禁改污点、禁碰 node-restriction.kubernetes.io/ 前缀的标签、只能建同名 Node，
+# 管不到「新名字的新节点」；节点也删不掉自己的 Node 对象（SAR 实测）——所以缺口只在**注册**这一步，闸也只放在这一步。
+#
+# 只拦 kubelet 身份（system:node:*）的 CREATE：人和控制器不受影响，既有节点的更新 / 状态心跳不经过这里。
+# 本地实测（同版本 k3s）：任意名 → 拒；vps-1 无 spec.taints / 错污点 / 错 effect → 拒（⚠️ failurePolicy: Ignore 下 CEL 报错会放行，
+# 所以「无 taints 字段」这条路径专门测过，用 has() 守卫，结果是拒而不是报错放行）；vps-1 带对的污点 → 过；
+# 真实 kubelet：改名的恶意 agent 一直注册不上，合法的 vps-1 与控制面节点（oracle-k3s）重启后正常重新注册，0 条拒绝。
+# ☠️ 新增节点（含重建控制面改了名）**先**把名字加进下面的名单再让它入群，否则它起不来。
+# Deny + Audit：审计日志里带 validation.policy.admission.k8s.io/validation_failure 注解，进 Loki 可查。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: node-registration-allowlist
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["nodes"]
+  matchConditions:
+    - name: from-a-kubelet-identity
+      expression: "request.userInfo.username.startsWith('system:node:')"
+  validations:
+    - expression: "object.metadata.name in ['oracle-k3s', 'vps-1']"
+      messageExpression: >-
+        "拒绝注册节点 " + object.metadata.name + "：不在允许名单里。新增节点先把名字加进 node-registration-allowlist"
+    # edge 节点必须带污点注册：污点注册后节点自己改不了（NodeRestriction），这是它与业务 pod 之间不可被篡改的隔离。
+    - expression: >-
+        object.metadata.name != 'vps-1' ||
+        (has(object.spec.taints) &&
+         object.spec.taints.exists(t, t.key == 'meirong.dev/edge' && t.value == 'true' && t.effect == 'NoSchedule'))
+      message: "vps-1 必须带 meirong.dev/edge=true:NoSchedule 污点才能注册"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: node-registration-allowlist
+spec:
+  policyName: node-registration-allowlist
+  validationActions: ["Deny", "Audit"]

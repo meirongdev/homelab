@@ -3,12 +3,16 @@
 #
 # ⚠️ 先读：这台是 2 vCPU / 2GB 的公网 VPS（amd64；oracle 的 node0 是 arm64、2 OCPU / 12GB）。它是个**小的 edge 节点**，不是第二台 node0：
 #   · 到 node0 直连 ~100ms，所以**数据库型服务（miniflux、litellm → apps-pg 在 node0）绝不能调度过来**，每次查询多 100ms。
-#   · 容忍一切污点的 DaemonSet（cilium、cilium-envoy、tetragon）会自动上来，合计占掉约 0.5GB；其余容忍一切的
-#     （node-exporter、node-mem-profile、otel-collector）已在 cloud/oracle/manifests/monitoring/ 里用 nodeAffinity 排除了 edge 节点。
+#   · 容忍一切污点的 DaemonSet（cilium、cilium-envoy、tetragon）会自动上来，合计占掉约 0.5GB；我们自己的另外三个
+#     （node-exporter、node-mem-profile、otel-collector）已改成只容忍控制面污点、不再「容忍一切」，由 edge 污点挡在外面，
+#     另留 nodeAffinity 作第二道（标签节点能自己改，不可信，见 cloud/oracle/manifests/monitoring/ 里的注释）。
 #   · trivy-operator 会给每个节点建一个钉死主机名的 node-collector Job，不容忍污点就永远 Pending（加节点当天出现过），
 #     已在 cloud/oracle/values/trivy-operator.yaml 用 `nodeCollector.excludeNodes` 排除 edge 节点。
 #     ☠️ **这些 Git 改动必须先推送再跑本剧本**：节点一注册，没排除的 DaemonSet 立刻涌上来，2GB 的机器可能被打到 OOM。
 #   · 节点带 `meirong.dev/edge=true:NoSchedule` 污点：业务 pod 默认不会来，要来的必须显式写 toleration + nodeSelector。
+#   · ☠️ 这台是公网机器，**拿到它 root 的人也就拿到了本剧本写下的 agent token**，能用任意节点名注册一台不带污点的节点、把业务 pod 引过去。
+#     闸在 oracle 的 `node-registration-allowlist`（cloud/oracle/manifests/rbac/admission-policies.yaml）：只放行名单里的节点名，且 vps-1 必须带上面那条污点。
+#     所以**换节点名、或再加一台 edge 节点，都要先改那份名单**（否则注册被拒），并同步改本剧本里的 node-name / 污点。
 #   · 它够不到 homelab（ACL 刻意只放 homelab → vps-1 的 Cilium 最小集合，没放 vps-1 → homelab）：别把要访问 homelab 的负载放这里。
 #
 # 为什么不是第二台 A1：ap-osaka-1 的 A1 长期没容量（见 cloud/oracle/terraform/variables.tf），vps-1 是现成的 2 个 vCPU。
@@ -105,8 +109,8 @@
           node-name: vps-1
           # 节点 IP = Tailscale 地址：Cilium 的 VXLAN 外层、kubelet、cilium-health 都用它（ACL 的 grant L / M / N 对的就是它）。
           node-ip: {{ k3s_node_ip }}
-          # edge 节点：DaemonSet 用这个标签排除自己（见 cloud/oracle/manifests/monitoring/*.yaml 的 nodeAffinity）；
-          # 污点让业务 pod 默认不来。容忍一切的 DaemonSet 拦不住，所以标签那一层不能省。
+          # edge 节点：污点让业务 pod 默认不来，且节点注册后改不了它（防篡改的那道，注册时必须带它由 oracle 的
+          # node-registration-allowlist 保证）；标签只给 nodeAffinity / trivy 排除用，节点能自己改，不可信。
           node-label:
             - "meirong.dev/node-class=edge"
           node-taint:

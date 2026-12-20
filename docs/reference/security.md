@@ -151,6 +151,17 @@
   `sudo` 提权 `{service_name="kube-apiserver-audit"} |= "impersonatedUser" | json imp="impersonatedUser.username", user="user.username" | imp="sudo:admin"`；
   进容器 `{service_name="kube-apiserver-audit"} |= "\"subresource\":\"exec\""`。静态加密是 k3s `secrets-encryption`（aescbc）；
   ☠️ 跑过 `rotate-keys` 之后不能再删 `51-secrets-encryption.yaml`，否则 apiserver 读不出任何 Secret。
+- **edge 节点（vps-1）的信任边界**（2026-12-20）：公网机器入群后，按「它的 root 会被拿走」设防。
+  - **注册闸**：k3s 的 agent token 在节点上，持有者能用**任意节点名**注册一台不带污点的节点（本地同版本 k3s 复现：6 个无容忍的 pod 一半落了上去）。
+    NodeRestriction 只管已有凭据的节点改自己（禁改污点、禁碰 `node-restriction.kubernetes.io/` 标签、只能建同名 Node），管不到新名字；
+    节点也删不掉自己的 Node。闸是 oracle 的 VAP `node-registration-allowlist`（Deny + Audit，只拦 kubelet 身份的注册）：只放行 `oracle-k3s` / `vps-1`，
+    且 `vps-1` 必须带 `meirong.dev/edge` 污点。⚠️ **新增或改名节点要先改这份名单**。
+  - **隔离靠污点、不靠标签**：节点能改自己的非保留标签（`--dry-run=server` 实测放行），改不了污点。所以我们自己的 node-exporter / node-mem-profile /
+    otel-collector 不再写「容忍一切」，改成只容忍控制面污点；nodeAffinity 留作第二道。**新增 DaemonSet 禁写无 key 的 `operator: Exists`**。
+  - **剩余暴露面（有意接受）**：Cilium agent 的 ServiceAccount 令牌（可创建 CiliumIdentity、改 CiliumEndpoint；`cilium-secrets` 命名空间现为空，没有可读的 Gateway 私钥）；
+    按 Node authorizer 的设计，kubelet 凭据只读得到绑到本节点的 pod 的 Secret（现在上去的只有 cilium / cilium-envoy / tetragon）；
+    对 oracle pod 网络的 IP 层可达——oracle 网络策略仍是全局 audit，收窄靠 [ROADMAP #24](../ROADMAP.md)。
+  - **节点间加密不开**：链路本来就在 Tailscale 里，且要两集群同开，见 [ADR](../decisions/cilium-wireguard-not-enabled.md)。
 
 ## 8. 网络安全 (Network) — Cilium + Hubble
 

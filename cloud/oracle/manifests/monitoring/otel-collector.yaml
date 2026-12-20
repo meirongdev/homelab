@@ -101,8 +101,10 @@ spec:
       priorityClassName: high
       serviceAccountName: otel-collector
       # edge 节点（vps-1，2GB 内存的公网 VPS，2026-12-20 作为 agent 加入）不跑这个 DaemonSet：它要 256Mi，而 edge 上没有业务 pod 的日志可收（只有 Cilium / Tetragon 这类系统 pod）。
-      # 标签与污点由 cloud/vps-1/ansible/playbooks/k3s-agent.yaml 在节点注册时写入；DaemonSet 默认容忍一切污点，
-      # 所以**只有 nodeAffinity 拦得住**。新增 DaemonSet 时同样要判断「它该不该上 edge 节点」。
+      # 防线两道：① 本 DaemonSet 的 tolerations 不容忍 edge 的 `meirong.dev/edge` 污点——**这是防篡改的那道**：节点改不了自己的污点
+      #（NodeRestriction），带污点注册由 rbac/admission-policies.yaml 的 node-registration-allowlist 保证；
+      # ② 这条 nodeAffinity 靠标签，而节点**能改自己的非保留标签**（2026-12-20 在本地同版本 k3s 实测：节点摘掉自己的 node-class 标签后，旧的「容忍一切 + NotIn」写法立刻被调度上去），
+      # 所以它只是第二道，不可信。新增 DaemonSet 同样要判断「它该不该上 edge 节点」，且别写「容忍一切」。
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -228,4 +230,8 @@ spec:
             path: /var/log/audit
             type: DirectoryOrCreate
       tolerations:
-        - operator: Exists
+        # 只容忍控制面可能带的污点（oracle-k3s 现在没有，将来加了也要跑）。
+        # ☠️ 不要写无 key 的 `operator: Exists`：那是「容忍一切」，连 edge 节点（vps-1）的 meirong.dev/edge 污点也一起容忍了。
+        - { key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }
+        - { key: node-role.kubernetes.io/master, operator: Exists, effect: NoSchedule }
+        - { key: CriticalAddonsOnly, operator: Exists }
