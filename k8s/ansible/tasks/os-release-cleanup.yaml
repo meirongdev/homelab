@@ -1,0 +1,155 @@
+---
+# 发行版升级后的一次性收尾：只清「上一代的遗留」，不碰回滚点（VM 快照 / 启动卷备份见 runbooks/os-release-upgrade.md §5）。
+# 共用任务：k8s/ansible 与 cloud/oracle/ansible 两边的 os-release-cleanup.yaml 引用。
+#
+# 输入（都有默认值）：
+#   os_cleanup_apply        false = 只列出会做什么（默认）；true = 执行。值不是布尔就当 false
+#   os_cleanup_old_kernel   上一代内核的版本串，如 "6.8.0-155"；空 = 不清内核
+#   os_cleanup_extra_purge  要一起 purge 的包名列表（旧内核清掉后才会变成无人依赖的那些）
+#
+# ☠️ 永远不 autoremove、不按 `apt list ?obsolete` 批量删：oracle 正在跑的内核来自 24.04 的 backport 线，
+#    版本号比 26.04 源里的还高，会被列成 obsolete。这里只删显式点名的包，而且先模拟、断言「模拟要删的 ⊆ 点名的」，
+#    出现任何连带删除就整个拒绝执行。
+- name: Cleanup | the running kernel (never touched)
+  ansible.builtin.command: uname -r
+  register: os_cleanup_running
+  changed_when: false
+
+# ---- 1) logrotate：升级新装了 cloud-init-base，旧 cloud-init 里留着同内容的配置，同一份日志被定义两次 ----
+# logrotate.service 因此从升级后第一次每日轮转起天天失败（日志照常轮转——先读到的那份生效——只是 unit 一直红，
+# 会让「无失败 unit」这类验收失真）。字节一致才删 cloud-init-base，保证生效的配置不变。
+- name: Cleanup | logrotate dry run
+  ansible.builtin.command: logrotate -d /etc/logrotate.conf
+  register: os_cleanup_lr_dry
+  failed_when: false
+  changed_when: false
+
+- name: Cleanup | logrotate duplicate files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+  loop:
+    - /etc/logrotate.d/cloud-init
+    - /etc/logrotate.d/cloud-init-base
+  register: os_cleanup_lr_files
+
+- name: Cleanup | logrotate duplicate is the cause?
+  ansible.builtin.set_fact:
+    os_cleanup_lr_dup: >-
+      {{ os_cleanup_lr_dry.rc != 0
+         and os_cleanup_lr_files.results[0].stat.exists
+         and os_cleanup_lr_files.results[1].stat.exists
+         and os_cleanup_lr_files.results[0].stat.checksum == os_cleanup_lr_files.results[1].stat.checksum }}
+
+- name: Cleanup | logrotate fails for some other reason (not ours to guess)
+  ansible.builtin.fail:
+    msg: "logrotate -d 失败但不是 cloud-init 重复配置：{{ os_cleanup_lr_dry.stderr | default('') | truncate(400) }}"
+  when: os_cleanup_lr_dry.rc != 0 and not (os_cleanup_lr_dup | bool)
+
+- name: Cleanup | logrotate (check) — would remove the duplicate
+  ansible.builtin.debug:
+    msg: "会删 /etc/logrotate.d/cloud-init-base（与 cloud-init 字节一致），然后跑一次 logrotate.service 验证"
+  when: (os_cleanup_lr_dup | bool) and not (os_cleanup_apply | bool)
+
+- name: Cleanup | logrotate (apply) — drop the duplicate conffile, then prove it
+  when: (os_cleanup_lr_dup | bool) and (os_cleanup_apply | bool)
+  block:
+    # 删 conffile 是 dpkg 认可的本地修改：包升级时不会把删掉的未改动 conffile 再装回来
+    - name: Remove the duplicate
+      ansible.builtin.file:
+        path: /etc/logrotate.d/cloud-init-base
+        state: absent
+
+    - name: logrotate dry run is clean now
+      ansible.builtin.command: logrotate -d /etc/logrotate.conf
+      changed_when: false
+
+    - name: Clear the failed state and run the unit for real
+      ansible.builtin.shell: systemctl reset-failed logrotate.service && systemctl start logrotate.service
+      changed_when: true
+
+    - name: Unit result is success
+      ansible.builtin.command: systemctl show -p Result --value logrotate.service
+      register: os_cleanup_lr_result
+      changed_when: false
+      failed_when: os_cleanup_lr_result.stdout != 'success'
+
+# ---- 2) 上一代的包 ----
+- name: Cleanup | previous generation packages
+  when: (os_cleanup_old_kernel | length > 0) or (os_cleanup_extra_purge | length > 0)
+  block:
+    - name: Never the running kernel, and the running kernel's image must stay installed
+      ansible.builtin.shell: |
+        set -o pipefail
+        dpkg-query -W -f='${db:Status-Abbrev}' "linux-image-{{ os_cleanup_running.stdout }}" | grep -q '^ii'
+      args:
+        executable: /bin/bash
+      changed_when: false
+      failed_when: false
+      register: os_cleanup_running_image
+
+    - name: Guard
+      ansible.builtin.assert:
+        that:
+          - os_cleanup_old_kernel == '' or os_cleanup_old_kernel not in os_cleanup_running.stdout
+          - os_cleanup_running_image.rc == 0
+        fail_msg: "拒绝：要清的内核就是正在跑的，或正在跑的内核的 linux-image 包不在（running={{ os_cleanup_running.stdout }}）"
+
+    - name: Installed packages that carry the old kernel version
+      ansible.builtin.shell: |
+        set -o pipefail
+        dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\n' \
+          | awk -F'\t' -v v="{{ os_cleanup_old_kernel }}" '$1 ~ /^(ii|rc)/ && v != "" && index($2, v) {print $2}'
+      args:
+        executable: /bin/bash
+      register: os_cleanup_kernel_pkgs
+      changed_when: false
+
+    - name: The purge list
+      ansible.builtin.set_fact:
+        os_cleanup_list: >-
+          {{ (os_cleanup_kernel_pkgs.stdout_lines + os_cleanup_extra_purge) | unique | sort }}
+
+    - name: Simulate (apt-get -s purge)
+      ansible.builtin.command:
+        argv: "{{ ['apt-get', '-s', 'purge', '--'] + os_cleanup_list }}"
+      register: os_cleanup_sim
+      changed_when: false
+      when: os_cleanup_list | length > 0
+
+    - name: Simulation removes exactly what we named, nothing else
+      ansible.builtin.assert:
+        that:
+          - os_cleanup_sim_removed | difference(os_cleanup_list) | length == 0
+          # 反方向也要对上：否则「解析不到 Remv/Purg 行」会得到空集合而空洞地通过
+          - os_cleanup_list | difference(os_cleanup_sim_removed) | length == 0
+        fail_msg: >-
+          模拟结果与点名不一致：多删 {{ os_cleanup_sim_removed | difference(os_cleanup_list) }}，
+          少删 {{ os_cleanup_list | difference(os_cleanup_sim_removed) }}。拒绝执行，先人工看 apt-get -s purge
+        success_msg: "模拟删除 {{ os_cleanup_sim_removed | length }} 个，与点名完全一致"
+      vars:
+        os_cleanup_sim_removed: >-
+          {{ os_cleanup_sim.stdout_lines | default([]) | select('match', '^(Remv|Purg) ') | map('regex_replace', '^(?:Remv|Purg) (\S+).*$', '\1') | unique | list }}
+      when: os_cleanup_list | length > 0
+
+    - name: Show the list
+      ansible.builtin.debug:
+        msg: "{{ 'purge' if (os_cleanup_apply | bool) else '会 purge（check 模式）' }}：{{ os_cleanup_list | join(' ') }}"
+
+    - name: Purge
+      ansible.builtin.apt:
+        name: "{{ os_cleanup_list }}"
+        state: absent
+        purge: true
+        autoremove: false
+      when: (os_cleanup_apply | bool) and (os_cleanup_list | length > 0)
+
+    - name: Still booting the same kernel from a complete install
+      ansible.builtin.shell: |
+        set -o pipefail
+        test -e "/boot/vmlinuz-{{ os_cleanup_running.stdout }}" \
+          && dpkg-query -W -f='${db:Status-Abbrev}' "linux-image-{{ os_cleanup_running.stdout }}" | grep -q '^ii'
+      args:
+        executable: /bin/bash
+      changed_when: false
+      when: (os_cleanup_apply | bool) and (os_cleanup_list | length > 0)

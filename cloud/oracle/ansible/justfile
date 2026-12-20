@@ -47,6 +47,18 @@ os-release-upgrade mode="check":
     ansible-playbook playbooks/os-release-upgrade.yaml --private-key ~/.ssh/vgio -e "os_upgrade_apply=$apply"
     if [ "$apply" = true ]; then bash ../../../scripts/verify-oracle-node.sh; fi
 
+# 升级跑稳后的收尾：只清升级留下的 logrotate 重复配置（上一代的包在 oracle 上一个都不清，原因见剧本头注释）。
+# mode：check（默认，只列出会做什么）· apply。启动卷备份不归这里（runbook §5，走 terraform）
+os-release-cleanup mode="check":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ mode }}" in
+      check) apply=false ;;
+      apply) apply=true ;;
+      *) echo "mode 只能是 check / apply，收到：{{ mode }}" >&2; exit 2 ;;
+    esac
+    ansible-playbook playbooks/os-release-cleanup.yaml --private-key ~/.ssh/vgio -e "os_cleanup_apply=$apply"
+
 # 卸载 K3s（重装前执行）
 cleanup-k3s:
     ansible -i inventory/hosts.yaml oracle_masters -b -m shell \

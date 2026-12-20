@@ -52,6 +52,18 @@ os-release-upgrade host mode="check":
     ansible-playbook playbooks/os-release-upgrade.yaml --limit "{{ host }}" -e "os_upgrade_apply=$apply"
     if [ "$apply" = true ] && [ "{{ host }}" = k8s-node ]; then just verify-node; fi
 
+# 升级跑稳后的收尾（不重启、不 drain，一次一台）：上一代的内核与库、升级留下的 logrotate 重复配置。
+# mode：check（默认，只列出会做什么，先模拟 purge、有连带删除就拒绝）· apply。VM 快照不归这里（runbook §5）
+os-release-cleanup mode="check":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ mode }}" in
+      check) apply=false ;;
+      apply) apply=true ;;
+      *) echo "mode 只能是 check / apply，收到：{{ mode }}" >&2; exit 2 ;;
+    esac
+    ansible-playbook playbooks/os-release-cleanup.yaml -e "os_cleanup_apply=$apply"
+
 # 两台节点的宿主层安全监控（幂等，一次一台）：补丁状态 / Lynis 两个 textfile 采集器 + auditd。
 # 审计日志由集群里的 OTel DaemonSet 送 Loki。limit 可填单台节点名。见 docs/reference/host-security-monitoring.md
 host-security limit="k8s_cluster":

@@ -1,6 +1,6 @@
 # Ubuntu 发行版原地升级（三台 k3s 节点）
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-20
 > Status: SOP：2026-12-13 三台 24.04 → 26.04 按本文执行（见 §7）。流程全在剧本里，本文只讲顺序、停机面、回滚和剧本管不到的事。
 > 触发条件：新 LTS 出了第一个点版本（节点上 `do-release-upgrade -c` 提示 `New release 'XX.04.1 LTS'`），
 > 且 Cilium、Tetragon、k3s 在那一代内核上已有人跑通（26.04 那次，7.0 内核先在 `k8s-node` / oracle 上跑了几周）。
@@ -29,6 +29,10 @@ tailscaled 与 ip rule 守护、开机以来无容器信号被拒、`apt-get upd
 
 **可续跑**：中途断了就再跑同一条 `apply`。节点已是目标版本时跳过预检闸门、快照和升级本身，只做后半段
 （需要时重启 → 收敛 → 验收 → uncordon）；都做完了再跑只是重新验收。
+
+**收尾配方**（升级跑稳一周、跨过至少一次每日轮转与一次补丁之后；不重启、不 drain，`check` 默认）：
+`just ansible os-release-cleanup [check|apply]` 与 `just oracle-ansible os-release-cleanup [check|apply]`，做什么见 §5。
+回滚点（VM 快照 / 启动卷备份）不归它。
 
 ## 2. 顺序
 
@@ -85,9 +89,16 @@ ssh -i ~/.ssh/vgio root@<宿主> 'qm delsnapshot <vmid> <快照名>'
   换掉了 `sysctl.conf`，留下的 `.dpkg-old` 两年没人看（2026-12-13 起改由 `setup-k3s.yaml` 写进单独的 sysctl 文件）。
 - **残留配置包**（`dpkg -l | grep ^rc`）：purge 会跑包的卸载脚本，有的会删数据（`docker.io` 会清空 `/var/lib/docker`）。
   先 `grep -n 'rm -r' /var/lib/dpkg/info/<包>.postrm` 看它删哪里、那里有什么，再 `apt-get purge`。
-- **上一代的包**（旧发行版的内核、`libpython3.12*` 这类）：先 `apt-get -s purge` 看会连带删掉什么。
+- **上一代的包**（旧发行版的内核、`libpython3.12*` 这类）：走 `os-release-cleanup`，每台要清什么写在剧本的
+  `os_cleanup_per_host` 里（含为什么）；下一次升级照实际盘点重填。剧本先 `apt-get -s purge` 模拟，模拟结果与点名不完全一致
+  （多删或少删）就拒绝执行，也拒绝清正在跑的内核，从不 autoremove。
   ☠️ 别按 `apt list '?obsolete'` 批量删：oracle 正在跑的内核来自 24.04 的 backport 线，版本号比 26.04 源里的还高，
-  所以也被列成 obsolete。oracle 上的 `libpython3.12t64` 也先留着，正在跑的那个内核的 `linux-tools` 还依赖它。
+  所以也被列成 obsolete。oracle 上的 `libpython3.12t64` 也先留着，正在跑的那个内核的 `linux-tools` 还依赖它（剧本里 oracle 一个包都不清）。
+  26.04 上的上一个内核（`k8s-node` 的 7.0.0-44、oracle 的 7.0.0-1016）不算「上一代」：那是 [os-patching.md](os-patching.md) §5 的回滚内核，要留。
+- **重复的 logrotate 配置**：升级新装了 `cloud-init-base`，旧 `cloud-init` 里留着字节相同的 `/etc/logrotate.d/` 配置，
+  同一份日志被定义两次，`logrotate.service` 从升级后第一次每日轮转起天天失败（日志照常轮转，只是 unit 一直红）。
+  `os-release-cleanup` 删掉 `cloud-init-base` 那份（字节一致才删）并实跑一次 unit 验证。
+  ☠️ 升级当天的「无失败 unit」核对跑在第一次每日轮转之前，看不到它：收尾那天要再查一次 `systemctl --failed`。
 - **不用专门清**：没人用的容器镜像由 kubelet 在磁盘到 85% 时自己回收。要提前腾地方，就逐个 `crictl --timeout 60s rmi`，
   并跳过 pause 镜像（`crictl rmi --prune` 会把它一起删，新 pod 就得等重新拉）。默认 2 秒超时下，删大镜像会报失败，
   但其实已经删掉了。
@@ -121,3 +132,10 @@ ssh -i ~/.ssh/vgio root@<宿主> 'qm delsnapshot <vmid> <快照名>'
 | 17:24 | `k8s-node` 冷快照；17:26 升级器启动，17:41 完成。控制机 17:35 合盖睡眠，轮询被挂起，18:53 才重启 |
 | 18:57 | `k8s-node` 验收通过、`verify-node` 8/8。三台都是 26.04.1：全部 pod 就绪、ArgoCD 全 Synced/Healthy、ClusterMesh 双向就绪、Vault 已解封、公网入口正常 |
 | 20:30 | 先做不影响回滚的那部分收尾（§5）：三台节点与两台宿主的残留配置包、apt 缓存，oracle 与 `k8s-node` 上没人用的镜像，两台宿主的 6.14 内核，比对后删掉被换掉的配置。上一代的包留到删回滚点时一起清 |
+
+12-14 起三台的 `logrotate.service` 每天失败（§5 最后一条），一周后收尾时才看到。**12-20 收尾**（升级后第 7 天，三台一直稳定），按顺序：
+
+1. 盘点：worker 还有 6.8 内核系 6 个包与 `libpython3.12*` 3 个；`k8s-node` 只有 26.04 上的上一个内核（要留）；oracle 的 `libpython3.12t64` 被 `linux-tools` 依赖（要留）。
+2. 新写 `os-release-cleanup`，三台上先 `check`；用「清正在跑的内核」「点名不全」两个反例确认它拒绝执行；再 `apply`：worker 清掉 9 个包，三台各删一份重复的 logrotate 配置，`logrotate.service` 实跑成功，failed unit 归零，运行内核不变。
+3. 删两台 VM 的冷快照 `pre-2604-20261213`（`qm delsnapshot`），宿主 thin pool 占用回落；两个集群的节点仍 Ready，`/readyz` ok。
+4. oracle 启动卷备份 `pre-2604-20261213`：从 `boot_volume_backups` 删名字，`just oracle-terraform plan` 再 `apply`（做的时候 Vault token 已过期，等用户 `just vault login` 后做）。

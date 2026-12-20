@@ -1,0 +1,23 @@
+---
+# oracle-k3s 的发行版升级收尾：只清升级留下的 logrotate 重复配置（流程共用 k8s/ansible/tasks/os-release-cleanup.yaml）。
+# 回滚点（启动卷备份）不归这里：从 cloud/oracle/terraform/boot-volume-backups.tf 的默认集合里删名字再 apply。
+#
+# ☠️ 上一代的包这里一个都不清（os_cleanup_old_kernel / extra_purge 刻意留空）：
+#   · oracle 正在跑的内核（7.0.0-1020-oracle）来自 24.04 的 backport 线，版本号比 26.04 源里的还高，会被 apt 列成 obsolete；
+#   · libpython3.12t64 / -stdlib / -minimal 被它的 linux-tools-7.0.0-1020-oracle 依赖，purge 会连带删掉 perf 工具；
+#   · 7.0.0-1016-oracle 是上一个内核，留作回滚内核（os-patching.md §5）。
+#
+# 用法（cloud/oracle/ansible/ 下，或根目录 just oracle-ansible os-release-cleanup …）：
+#   just os-release-cleanup            # 只列出会做什么
+#   just os-release-cleanup apply
+- name: Clean up after the release upgrade (oracle)
+  hosts: oracle_masters
+  become: true
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+    os_cleanup_apply: false
+    os_cleanup_old_kernel: ""
+    os_cleanup_extra_purge: []
+  tasks:
+    - name: Cleanup
+      ansible.builtin.import_tasks: ../../../../k8s/ansible/tasks/os-release-cleanup.yaml

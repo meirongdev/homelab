@@ -1,0 +1,31 @@
+---
+# 发行版升级（os-release-upgrade）跑稳之后的收尾：上一代的内核与库、升级留下的 logrotate 重复配置。
+# 流程在 ../tasks/os-release-cleanup.yaml（oracle 那边共用）。回滚点（VM 快照）不归这里，见
+# docs/runbooks/os-release-upgrade.md §5：`ssh root@<宿主> 'qm delsnapshot <vmid> <快照名>'`。
+#
+# 用法（k8s/ansible/ 下，或根目录 just ansible os-release-cleanup …）：
+#   just os-release-cleanup            # 只列出每台会做什么（先模拟，连带删除会被拒绝）
+#   just os-release-cleanup apply
+# 不重启、不 drain：purge 旧内核只会让 update-grub 重跑，正在跑的内核与它的 linux-image 包有断言守着。
+- name: Clean up after the release upgrade
+  hosts: k8s_cluster
+  serial: 1
+  become: true
+  vars:
+    # 同 os-release-upgrade：别用自动探测到的带版本号路径
+    ansible_python_interpreter: /usr/bin/python3
+    os_cleanup_apply: false
+    # 每台要清的上一代遗留。原因要写清楚，下一次升级照着这张表重新盘点：
+    #   k8s-worker-106：24.04 的 6.8 内核系是升级前的老内核（7.0 起用 -48）；清掉后 linux-tools-6.8 不再依赖
+    #     libpython3.12*，三个库一起清（模拟断言保证没有别的连带）。
+    #   k8s-node：升级前就没有 6.8，7.0.0-44 是 26.04 上的上一个内核——那是 os-patching.md §5 的回滚内核，要留。
+    os_cleanup_per_host:
+      k8s-worker-106:
+        old_kernel: "6.8.0-155"
+        extra_purge: [libpython3.12t64, libpython3.12-stdlib, libpython3.12-minimal]
+      k8s-node: {}
+    os_cleanup_old_kernel: "{{ (os_cleanup_per_host[inventory_hostname] | default({})).old_kernel | default('') }}"
+    os_cleanup_extra_purge: "{{ (os_cleanup_per_host[inventory_hostname] | default({})).extra_purge | default([]) }}"
+  tasks:
+    - name: Cleanup
+      ansible.builtin.import_tasks: ../tasks/os-release-cleanup.yaml
