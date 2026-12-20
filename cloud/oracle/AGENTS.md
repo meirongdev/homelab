@@ -22,7 +22,7 @@
 ## 3. 网络、IMDS 与节点验证
 
 - ☠️ **IMDS 封禁只写 `169.254.169.254:80`**：同地址 `:53` 是 OCI VCN DNS，整址封掉会立刻打断 CoreDNS 转发。
-- 第 9 层网络策略目前在全局 audit 下只记录不拦截，验收看 `just helm netpol-verdicts`（别用“连得上”判规则正确）。
+- 第 9 层网络策略已 enforce（2026-12-20）：被拒看 `just helm netpol-verdicts`，止血 `just helm netpol-brake oracle-k3s`。
 - `cloudflared` 必须保留 `--protocol http2`（该节点出向 UDP/QUIC 不通）。
 - 升 Cilium 后同步跑 `just oracle deploy-gateway-api-crds` 与 `just oracle connect-clustermesh <homelab-ts>:32379 <oracle-ts>:32379`。
 - 节点重启或变更后必跑 `just oracle verify-node`（含 apiserver 认证/审计/静态加密）。

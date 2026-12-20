@@ -34,7 +34,7 @@
 - **新子域名只写一条 HTTPRoute**：由 external-dns 自动建 DNS + 隧道通配路由转发，不动 `cloudflare/terraform`。
 - **☠️ `stack.meirong.dev` 不归本仓库**：由 `home-stack` 仓部署到 Cloudflare Workers，本仓既不声明也不当游离记录清理（[ADR](docs/decisions/home-stack-repo-boundary.md)）。
 - **应用数据只有一个家**：集群内 `apps-pg` + `local-path`（`aiven/` 是外部额外库，不在集群也不在 restic 备份面，往外挪先立 ADR → [aiven/README.md](aiven/README.md)）。**SQLite 绝不上 NFS**；新增有状态 PVC 必须显式加入 restic 三套 CronJob 白名单（H4）。
-- **硬件与安全基线**：homelab 控制面是内存紧、靠降频控温的 5600H 笔记本（[实测事实](docs/reference/homelab-host-power-thermal.md)），所有安全组件 **fail-open + 控 CPU**；判断内存余量看 `free -m` 的 available 或 `rssBytes`，不信 `kubectl top node`。第 9 层网络策略 homelab 已 enforce（被拒立即失败，止血 `just helm netpol-brake`），oracle 仍是全局 audit（只记录不拦截，见 ROADMAP #24）。
+- **硬件与安全基线**：homelab 控制面是内存紧、靠降频控温的 5600H 笔记本（[实测事实](docs/reference/homelab-host-power-thermal.md)），所有安全组件 **fail-open + 控 CPU**；判断内存余量看 `free -m` 的 available 或 `rssBytes`，不信 `kubectl top node`。第 9 层网络策略两集群均已 enforce（私网 / IMDS 被拒立即失败，pod 间被拒是静默丢包会超时；止血 `just helm netpol-brake <ctx>`）。
 - **☠️ 密钥与公网 IP 红线**：
   - 不提交密钥（gitleaks 全量扫）与公网 IP（`check-public-ips.py`；文档写 `<ORACLE_PUBLIC_IP>`，第三方 anycast DNS 写 `public-ip-ok: <理由>`）。
   - **密钥绝不进命令行参数**：Tetragon 把进程 argv 送进 Loki。口令走 stdin / 文件 / heredoc，curl 用 `--variable` + `--expand-header`；判空只写 `${VAR:+set}`（`${VAR:-…}` 会展开密钥）。

@@ -7,8 +7,8 @@
 # Prometheus :31090、两台 Mac、DGX、pve）。
 #
 # 写法约定见 docs/plans/2026-11-10-cilium-network-policy.md §3.3。
-# audit 窗口（cloud/oracle/values/cilium.yaml 的 policyAuditMode=true）期间只记录不拦截，
-# 有新判决时 CiliumPolicyAuditVerdicts 推 Telegram；也可 `just helm netpol-audit 24h oracle-k3s`。
+# 2026-12-20 起已 enforce（cloud/oracle/values/cilium.yaml 的 policyAuditMode=false）：违规流量被拦；
+# 被拒时 CiliumPolicyDrops 推 Telegram，明细看 `just helm netpol-verdicts 24h oracle-k3s`。
 ---
 # 阶段 1：禁止访问私网段（与下面的出口白名单叠加，deny 压过 allow）。
 apiVersion: cilium.io/v2

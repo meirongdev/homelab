@@ -9,8 +9,8 @@
 
 - **11 层纵深防御（加第 12 行横切安全可观测）**：WAF → OIDC → Vault+ESO → PSA → Kyverno → Trivy → CIS →
   节点加固 → 网络 → 运行时 → restic。
-- **第 9 层（网络）homelab 已拦截、oracle 仍只记录**：两集群 22 条定向 CNP 与 oracle 拦 IMDS 的 CCNP 都在；homelab 2026-12-19 翻 enforce，
-  oracle 仍开着 2026-11-10 起的全局 audit，排在 homelab 稳定一周之后（ROADMAP #24，§8）；集群级默认拒绝刻意延后。
+- **第 9 层（网络）两集群都在拦截**：22 条定向 CNP 与 oracle 拦 IMDS 的 CCNP 都在；homelab 2026-12-19、oracle 2026-12-20 翻 enforce
+  （ROADMAP #24 只剩观察期，§8）；集群级默认拒绝刻意延后。
 - **硬约束**：homelab 笔记本控制面（内存紧、靠降频控温）fail-open + 控 CPU；GitOps 优先（PSA 标签 / Vault / ESO / argocd 例外）。
 - 威胁覆盖矩阵见 § 10，已知缺口与路线图见 § 11。
 
@@ -160,7 +160,9 @@
     otel-collector 不再写「容忍一切」，改成只容忍控制面污点；nodeAffinity 留作第二道。**新增 DaemonSet 禁写无 key 的 `operator: Exists`**。
   - **剩余暴露面（有意接受）**：Cilium agent 的 ServiceAccount 令牌（可创建 CiliumIdentity、改 CiliumEndpoint；`cilium-secrets` 命名空间现为空，没有可读的 Gateway 私钥）；
     按 Node authorizer 的设计，kubelet 凭据只读得到绑到本节点的 pod 的 Secret（现在上去的只有 cilium / cilium-envoy / tetragon）；
-    对 oracle pod 网络的 IP 层可达——oracle 网络策略仍是全局 audit，收窄靠 [ROADMAP #24](../ROADMAP.md)。
+    对 oracle pod 网络的 IP 层可达：oracle 2026-12-20 翻 enforce 后实测，vps-1 本机连 `apps-pg-1:5432`（有入口白名单）超时被丢，连 `loki-gateway:8080`（无策略）124ms 连上——
+    **只有写了入口白名单的 ns（apps-pg / zitadel-pg / rsshub-redis / browserless）挡得住，其余 ns 对 vps-1 仍敞开**。按 Cilium 机制推断（未实测），持 root 的攻击者还能经 VXLAN 伪造
+    按身份写的白名单里的身份，这是 [ADR](../decisions/cilium-wireguard-not-enabled.md) 重评 WireGuard strict 的理由。
   - **节点间加密不开**：链路本来就在 Tailscale 里，且要两集群同开，见 [ADR](../decisions/cilium-wireguard-not-enabled.md)。
 
 ## 8. 网络安全 (Network) — Cilium + Hubble
@@ -171,12 +173,12 @@
   CNP 管被策略选中的 pod；ACL 管节点本身、hostNetwork 进程与没进护栏的 ns，两层互补。ACL 只认节点，同一节点上的 pod 共享该节点的授权。
   规则表与加端口的流程见 [tailscale-network.md](tailscale-network.md#tailscale-tags-and-acl)。
 - **定向收口的 CNP**（2026-11-10 上线）：homelab 10 条、oracle 12 条（私网出口护栏、Vault / Postgres 等入口白名单、抓取类出口白名单）。
-  **homelab 2026-12-19 起拦截**（`policy-audit-mode: false`）：被拒的出口回 ICMP 不可达、立即失败；丢包进 `CiliumPolicyDrops` 告警与 Loki，`just helm netpol-verdicts` 看明细，
-  止血用 `just helm netpol-brake k3s-homelab`（秒级切回只记录，agent 重启后失效）。
-  **oracle 仍是全局 audit**（`policy-audit-mode: true`），判决进 Hubble 指标与 Loki，`just helm netpol-audit` 列出。audit 是按 endpoint 生效的，所以下面 readlist 的零出口 NetworkPolicy、
-  IMDS 那条 CCNP、argocd chart 的 4 条 NetworkPolicy 现在**同样只记录**（2026-12-02 实测 oracle 上所有带策略的 endpoint 都是 `Disabled (Audit)`）；
-  方案当初按「audit 窗口约 8 天」接受了这个代价，实际已持续 5 周以上。IMDS 仍有第①层（关 IMDSv1）挡 SSRF。⚠️ audit 下「连得上」不能证明规则写对，要看判决。oracle 翻 enforce 见 [方案](../plans/2026-11-10-cilium-network-policy.md)（ROADMAP #24）。
-- **自建网络管控之一：readlist Job 零出口**（oracle）：`readlist-snapshot-no-egress` / `readlist-score-no-egress`，标准 `networking.k8s.io/v1` NetworkPolicy（Cilium 照常执行，不需要 CNP；⚠️ 但全局 audit 期间它和 argocd chart 的 4 条一样只记录不拦截，见上条），`egress: []` 即全拒（含 DNS）。按数据敏感度切分：能读 calibre 书库与 `app.db`（含密码 hash/OIDC 凭据）的 snapshot/score 零出口，能出网的 ingest 挂不到 calibre 卷。可复用到其它碰敏感卷的 Job，但**只覆盖这两个短命 Job**，不代表有 ns 级或集群级默认拒绝。
+  **两集群都在拦截**（`policy-audit-mode: false`；homelab 2026-12-19、oracle 2026-12-20）：被拒到私网 / IMDS 的出口回 ICMP 不可达、立即失败；
+  ⚠️ **pod 到 pod 的默认拒绝是静默丢包**（oracle 实测 `rss-system → loki-gateway` 是 `EGRESS DENIED`、`policy-verdict:none`，客户端超时而不是立即报错）。
+  丢包进 `CiliumPolicyDrops` 告警与 Loki，`just helm netpol-verdicts` 看明细，止血用 `just helm netpol-brake <context>`（秒级切回只记录，agent 重启后失效）。
+  oracle 翻 enforce 时，readlist 的零出口 NetworkPolicy、IMDS 那条 CCNP、argocd chart 的 4 条 NetworkPolicy 也一并从「只记录」变成拦截（此前 audit 是按 endpoint 生效的，
+  2026-12-02 实测所有带策略的 endpoint 都是 `Disabled (Audit)`），audit 窗口实际持续了 5 周以上。翻之前核过的判决：opencost / zitadel-login 探 IMDS（该拦；opencost 启动时探一次云厂商，拿不到照常回落默认）、homelab 节点本机 → `apps-pg-1:80`（pod 不监听 80，无依赖）。IMDS 仍有第①层（关 IMDSv1）挡 SSRF。⚠️ audit 下「连得上」不能证明规则写对，要看判决。翻转的过程与验收见 [方案](../plans/2026-11-10-cilium-network-policy.md) §7.4。
+- **自建网络管控之一：readlist Job 零出口**（oracle）：`readlist-snapshot-no-egress` / `readlist-score-no-egress`，标准 `networking.k8s.io/v1` NetworkPolicy（Cilium 照常执行，不需要 CNP；⚠️ oracle 2026-12-20 翻 enforce 之前的全局 audit 期间，它和 argocd chart 的 4 条一样只记录不拦截，现已拦截），`egress: []` 即全拒（含 DNS）。按数据敏感度切分：能读 calibre 书库与 `app.db`（含密码 hash/OIDC 凭据）的 snapshot/score 零出口，能出网的 ingest 挂不到 calibre 卷。可复用到其它碰敏感卷的 Job，但**只覆盖这两个短命 Job**，不代表有 ns 级或集群级默认拒绝。
 - **自建网络管控之二：oracle 的 IMDS**（2026-11-10）。pod 的出口经节点 SNAT，IMDS 分不出请求来自 pod 还是节点；此前任何 pod 发一个不带头的 GET，就能取到实例主体的证书和私钥。现在有两层：①实例关了 IMDSv1（`cloud/oracle/terraform/main.tf` 的 `instance_options`），v2 必须带 `Authorization: Bearer Oracle` 头，SSRF 带不上；②CCNP `deny-oci-imds` 拦所有 pod 到 `169.254.169.254:80`，防 pod 被拿下 RCE 后自己加头。hostNetwork 进程（oracle-cloud-agent）不受影响。☠️ 只拦 80：同一地址的 `:53` 是 VCN DNS，CoreDNS 的 `oraclevcn.com` 块只转发给它，误拦会重演 2026-08-13 的 musl SERVFAIL 故障。2026-11-10 在控制台核对过，没有 dynamic group 匹配这台实例，实例主体凭据当前没有任何权限；以后要用实例主体授权，先确认这两层都还在。
 
 ## 8.5 运行时检测 (Runtime detection) — 两集群统一 Tetragon

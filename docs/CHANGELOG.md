@@ -270,6 +270,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-20 | **llm.meirong.dev 的公网路由与 DNS 迁到 oracle**：删家里的 HTTPRoute、加 oracle 的；两个 external-dns 都 upsert-only，Cloudflare 上的旧 CNAME/TXT 手工删；`litellm-availability` SLO 随之搬到 oracle 组（[计划 §4](plans/2026-12-20-litellm-to-oracle.md)) |
 | 2026-12-20 | **vps-1 作为 edge agent 加入 oracle-k3s**：2GB 小节点，带污点与 `node-class=edge` 标签，3 个容忍一切的 DaemonSet 用 nodeAffinity、trivy 节点扫描用 excludeNodes 排除；ACL 加 grant L/M/N，剧本 `just vps-ansible k3s-agent` ([剧本](../cloud/vps-1/ansible/playbooks/k3s-agent.yaml)) |
 | 2026-12-20 | **edge 节点的注册闸与污点隔离**：拿到 vps-1 的 root 就拿到 k3s agent token，可用任意节点名注册无污点节点把业务 pod 引过去（本地同版本 k3s 复现）；oracle 加 VAP `node-registration-allowlist`（Deny），三个 DaemonSet 不再「容忍一切」，改靠不可篡改的污点。Cilium 节点间加密评估后不开（[ADR](decisions/cilium-wireguard-not-enabled.md)） |
+| 2026-12-20 | **oracle 网络策略翻 enforce（ROADMAP #24，用户拍板）**：14 条策略改为拦截，翻前 72h 的 2 组 audit 判决都已解释；`deploy-cilium` 后 ClusterMesh 断，补 `connect-clustermesh` 恢复。域名、ESO、ArgoCD、夜备、LiteLLM 各上游全过；pod 间被拒是静默丢包（[方案](plans/2026-11-10-cilium-network-policy.md)） |
 | 2026-12-20 | **LiteLLM 迁到 oracle（node0）并直升 v1.114.2**：用户允许停机，老实例停用、库原样保留作回退；homelab 的 `litellm` Service / NodePort 31400 由 nginx TCP 转发接到 node0；SpendLogs 不迁、新库留 14 天 ([计划](plans/2026-12-20-litellm-to-oracle.md))
 
 ### 审计与清理（历史）

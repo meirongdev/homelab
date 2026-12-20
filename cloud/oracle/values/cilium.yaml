@@ -116,10 +116,12 @@ hubble:
 #    hubble.metrics（pod 模板变了）才会自动滚 agent；以后单独改它们（例如翻 enforce）必须
 #    `kubectl --context oracle-k3s -n kube-system rollout restart ds/cilium`，再跑
 #    `cilium-dbg config | grep PolicyAuditMode` 核实。
-# ⚠️ audit 窗口内 oracle 原有的策略也只记录不拦截：readlist 的 no-egress、argocd 的 4 条 NP，
-#    以及 base/deny-oci-imds.yaml（IMDSv1 已关，SSRF 仍拿不到凭据；实例主体当前无任何权限）。
+# 2026-12-20 翻 enforce（ROADMAP #24）：此前 audit 窗口内 oracle 原有的策略也只记录不拦截——readlist 的 no-egress、
+#    argocd 的 4 条 NP、base/deny-oci-imds.yaml，现在一并开始拦。核过的两组 audit 判决：opencost / zitadel-login 的 IMDS 访问
+#    （本来就该拦，opencost 启动时探一次云厂商、拿不到也照常回落默认）；homelab 节点本机 → apps-pg-1:80（pod 不监听 80，无依赖）。
+# ☠️ 紧急刹车：`just helm netpol-brake oracle-k3s`（秒级、全集群只记录不拦截；agent 重启后回到本值，要持久就改回 true 再 deploy-cilium）。
 policyDenyResponse: icmp   # 出口被策略拒绝时回 ICMP 不可达：应用立即报错，不再静默超时
-policyAuditMode: true      # audit 窗口：全集群策略只记录不拦截。soak 通过后改 false，即翻 enforce
+policyAuditMode: false     # enforce。以逐个 agent 的 `cilium-dbg config | grep PolicyAuditMode` 为准：2026-12-20 实测 deploy 期间 agent 被直接滚了，connect-clustermesh 还会再滚一次；若仍是 Enabled 才 rollout restart ds/cilium
 
 # --- Gateway API: Cilium-managed ingress ---
 gatewayAPI:

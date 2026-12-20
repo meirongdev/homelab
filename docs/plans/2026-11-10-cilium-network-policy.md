@@ -22,6 +22,8 @@
 >       ⏳ 2026-12-09：exam-website → apps-pg 漏进入口白名单（12-07 上线起告警反复响），已补并核实；homelab 的 72h 零判决从同步后重新计时（§7.3）。
 >       ✅ 2026-12-19 homelab 翻 enforce（`a47838e4`，helm rev 30 → connect-clustermesh → 滚 agent；两个 agent `PolicyAuditMode: Disabled`，
 >          ClusterMesh 两侧 `retrieved=true`，oracle agent 未被滚动、仍是 audit）。§7.4 正反向检查全过，结果见 §7.4 末。oracle 最早 12-26 翻。
+>       ✅ 2026-12-20 oracle 翻 enforce（用户拍板，早于原定的 12-26）：`deploy-cilium` → `connect-clustermesh` → agent 两次被滚动，两个 agent（oracle-k3s、vps-1）`PolicyAuditMode: Disabled`，
+>          ClusterMesh 两侧 `1/1 remote clusters ready`。§7.4 正反向检查全过，结果见 §7.4 末。⏳ 剩 7 天观察期与 `reserved:init` 那一项，做完回写 security.md 后删本文件。
 > 关联: [security.md §8 / §11-2](../reference/security.md) · [security-hardening 末节](../runbooks/security-hardening.md) ·
 >       [tailscale-network.md](../reference/tailscale-network.md) · [networking-ingress.md](../reference/networking-ingress.md)
 
@@ -513,6 +515,16 @@ Grafana 能查 Loki 和 Tempo；ArgoCD 两侧的 App 全部 Synced。
   去 `192.168.50.4:8006` 立即 `No route to host`（ICMP 拒绝生效），去 Studio OMLX 的 tailnet 例外照常连通。
   这一次丢包在 Loki（`just helm netpol-verdicts`）里带着命中的策略名，并触发了一次 `CiliumPolicyDrops`（新序列由告警的 `unless … offset` 分支接住）。
 - 遗留：§7.3 记的「翻 enforce 后第一次计划内重启，核 kube-system 的 `reserved:init` 流量有没有拖慢 coredns 启动」还没机会验。
+
+**oracle 2026-12-20 结果**（翻之前核：72h 的 2 组 audit 判决都已解释，见 security.md §8；14 条策略全部 `Valid=True`；homelab 翻后 36h 唯一一次 DROPPED 是自己的反向检查）：
+- ☠️ **翻 enforce 比预想的快、也比文档写的多一步**：`deploy-cilium` 期间 agent 被直接滚了（原因没查；不是文档里「只改 ConfigMap、要手动 `rollout restart`」的那种情形），所以 helm 还在 `pending-upgrade` 时 enforce 已经生效；
+  `--reset-values` 同时冲掉了跨集群 CA 信任（`0/1 remote clusters ready, retrieved=false`），`connect-clustermesh` 又滚了一次 agent，之后两个 agent 仍是 `Disabled`。**部署前就要做好基线，别指望 helm 退出后才开始拦。**
+- 基线：28 个对外域名翻前翻后状态码逐个一致；两集群 ExternalSecret 全部 Ready；ArgoCD 全部 Synced / Healthy。
+- 正向：手动跑 `restic-backup`——miniflux / litellm / zitadel 三个库 dump 成功、快照已存、退出码 0（`apps-pg-ingress` 的 restic 入口走通）；家里 Vault → `apps-pg-vault:5432` 三次连通；
+  LiteLLM 到 DGX / Studio / M2 的各个上游端口与家里 SearXNG 全通，`llm.meirong.dev` 返回 200。
+- 反向：`rsshub` 去 IMDS、去家里 `k8s-node:6443` 12ms 内 `EHOSTUNREACH`；去 `loki-gateway` **超时 5s**——Hubble 判决是 `EGRESS DENIED`（`policy-verdict:none`），确实拦了，
+  但 pod 到 pod 的默认拒绝是**静默丢包、不回 ICMP**，所以上面「立即报错」的预期只对私网 / IMDS 成立。
+- vps-1：本机连 `apps-pg-1:5432` 超时被丢，连无策略的 `loki-gateway:8080` 124ms 连上，见 security.md §7 的 edge 节点一条。
 
 ### 7.5 回滚
 
