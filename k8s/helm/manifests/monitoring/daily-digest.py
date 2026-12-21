@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""daily-digest — 每天一条 Telegram：全部主机过去 24h 的负载 + 各子域名的疑似真人访客 + Cloudflare 流量。
+"""daily-digest — 每天一条 Telegram：全部主机过去 24h 的负载 + 各推理引擎的使用量 + 各子域名的疑似真人访客 + Cloudflare 流量。
 
 数据全来自 homelab 的 Prometheus（外加 Alertmanager 的活跃告警），本脚本只查不采：
     · 9 台机器的 node_exporter 早就都汇到这里（集群内 2 台、pve/106 宿主、oracle 经
@@ -8,6 +8,9 @@
       口径见 public-traffic-analysis.md。
     · 流量（回给访客的字节、请求数、缓存命中、各域名的字节）来自同一个 exporter 的
       cf_analytics_daily_zone_* 与 cf_analytics_daily_host_bytes（2026-12-20 起）。
+    · 推理引擎用量：DGX（job=dgx-inference，TensorFold 或 vLLM）的请求 / token / 缓存命中 / 延迟，
+      两台 Mac 的 OMLX 按模型的累计计数器（omlx_alltime_*，口径见 omlx-inference-metrics.md）。
+      网关（LiteLLM）没有 Prometheus 指标，M2 的 mlx-serve 也没有，这两处不在这一节里。
 零新增采集器、零新增抓取目标；再加一台机器只要它进了 Prometheus，日报自动带上。
 
 ☠️ 写这类报告最容易静默说谎的几处（每条都在线上实测过）：
@@ -33,6 +36,11 @@
      缓存命中**按字节**与**按请求**差很多（线上实测 12-19：字节 87%、请求 26%：大文件命中、
      小请求大多回源），两个都列，别只挑一个好看的。日期取总量序列里最新的一天，
      域名行只取同一天，那天没有就不显示这一行。
+  9. 推理引擎的指标前缀随换栈变（vllm ↔ tensorfold，12-19/20 就换过一次），两族都查，哪族 24h 内
+     有请求就出哪族一行；两族都没有 = 前缀又变了或引擎停了，必须在「需要注意」里点出来，
+     否则这一节会静默消失，看起来像「没有推理」。OMLX 的 24h 用量来自 stats.json 的快照（300s 才落盘、
+     60s 渲染一次），采集器死了数字只会偏低不会报错，所以单独检查快照渲染时刻。
+     「请求数」不能跨引擎相加：DGX 数的是进来的请求，OMLX 的 embedding / ASR / TTS 也算请求但没有 token。
 
 失败策略：每个分节各自 try，查不到就在消息里写一行原因，绝不让一节拖垮整条消息
 （报告发不出去比报告缺一节严重得多）。只有 Telegram 发送失败才以非零退出 ——
@@ -101,6 +109,8 @@ VISITOR_TOP_N = 10
 TRAFFIC_SPIKE_RATIO = 3.0
 TRAFFIC_SPIKE_ABS = 5e9
 TRAFFIC_TOP_N = 5            # 「最大头」列几个域名
+OMLX_STALE_S = 1800          # OMLX 快照 30 分钟没渲染 = 采集器停了（正常 60s 一次）
+OMLX_TOP_MODELS = 3          # 每台 Mac 最多展开几个有 token 产出的模型
 IGNORED_ALERTS = {"Watchdog", "InfoInhibitor"}
 
 WEEKDAY = "一二三四五六日"
@@ -229,7 +239,7 @@ def collect_hosts(now: float) -> list[dict]:
     disk_now = prom(disk_expr())
     disk_old = {(m["instance"], m.get("mountpoint", "")): v for m, v in prom(disk_expr("7d"))}
 
-    # 以下按 nodename 关联：macmon / OMLX / 推理引擎都是另外的 job，instance 端口不同
+    # 以下按 nodename 关联：macmon 是另外的 job，instance 端口不同
     # CPU 与 GPU 温度分两次查再取大：用 {__name__=~…} 一次查，max_over_time 会丢掉 __name__，
     # 两条序列标签撞车直接 422。（macbook 的 CPU 温度是坏读数，抓取时已丢，那台只有 GPU 的。）
     mac_temp: dict[str, float] = {}
@@ -238,11 +248,6 @@ def collect_hosts(now: float) -> list[dict]:
             mac_temp[k] = max(v, mac_temp.get(k, v))
     gpu_avg = vec("max by (nodename) (avg_over_time(macmon_gpu_active_ratio[24h]))", "nodename")
     gpu_max = vec("max by (nodename) (max_over_time(avg_over_time(macmon_gpu_active_ratio[5m])[24h:5m]))", "nodename")
-    # 推理引擎换栈（vllm ↔ sglang）时这里静默变空，只是少一个数，不影响其余内容
-    infer_req = vec("sum by (nodename) (increase(omlx_alltime_requests_total[24h]))"
-                    " or sum by (nodename) (increase(vllm:request_success_total[24h]))", "nodename")
-    infer_tok = vec("sum by (nodename) (increase(omlx_alltime_completion_tokens_total[24h]))"
-                    " or sum by (nodename) (increase(vllm:generation_tokens_total[24h]))", "nodename")
 
     out = []
     for inst, h in hosts.items():
@@ -260,7 +265,6 @@ def collect_hosts(now: float) -> list[dict]:
         h["mem_psi"], h["oom"] = mem_psi.get(inst), oom.get(inst)
         h["temp"] = temp.get(inst, mac_temp.get(nodename))
         h["gpu_avg"], h["gpu_max"] = gpu_avg.get(nodename), gpu_max.get(nodename)
-        h["infer_req"], h["infer_tok"] = infer_req.get(nodename), infer_tok.get(nodename)
         b = boot.get(inst)
         h["rebooted"] = b if b and now - b < 86400 else None
         fs = [(m.get("mountpoint", ""), v) for m, v in disk_now if m.get("instance") == inst]
@@ -333,11 +337,6 @@ def host_lines(h: dict) -> list[str]:
         m.append(d)
     if h["temp"] is not None:
         m.append(f"{h['temp']:.0f}°C")
-    if h["infer_req"]:
-        s = f"推理 {human(h['infer_req'])} 次"
-        if h["infer_tok"]:
-            s += f"/{human(h['infer_tok'])} tok"
-        m.append(s)
     return [head, " · ".join(m)]
 
 
@@ -436,6 +435,183 @@ def collect_traffic() -> dict:
             "hosts": hosts, "ok": cf_ok()}
 
 
+# ── 推理引擎 ────────────────────────────────────────────────────────────────
+
+# DGX 推理引擎的指标前缀随换栈变（见文件头第 9 条），两族都查，哪族 24h 内有请求就出哪族。
+# @J@ 在查询前替换成 job 选择器（这里不用 f-string，PromQL 自己的花括号会撞）。
+DGX_JOB = 'job="dgx-inference"'
+DGX_ENGINES = {
+    "TensorFold": {
+        "requests": "sum(increase(tensorfold:requests_started_total{@J@}[24h]))",
+        "prompt": "sum(increase(tensorfold:prompt_tokens_total{@J@}[24h]))",
+        "cached": "sum(increase(tensorfold:prompt_tokens_cached_total{@J@}[24h]))",
+        "gen": "sum(increase(tensorfold:generation_tokens_total{@J@}[24h]))",
+        "ttft": "tensorfold:time_to_first_token_seconds_bucket",
+        "e2e": "tensorfold:e2e_request_latency_seconds_bucket",
+        "running": "max(max_over_time(tensorfold:requests_running{@J@}[24h]))",
+        "kv": "max(max_over_time(tensorfold:kv_cache_usage_ratio{@J@}[24h]))",
+        "failed": ("sum by (reason) (increase(tensorfold:request_failures_total{@J@}[24h]))", "reason"),
+        "refused": ("sum by (reason) (increase(tensorfold:request_refusals_total{@J@}[24h]))", "reason"),
+        "model": ("max by (model) (tensorfold:server_info{@J@})", "model"),
+    },
+    "vLLM": {
+        "requests": "sum(increase(vllm:request_success_total{@J@}[24h]))",
+        "prompt": "sum(increase(vllm:prompt_tokens_total{@J@}[24h]))",
+        "cached": "sum(increase(vllm:prompt_tokens_cached_total{@J@}[24h]))",
+        "gen": "sum(increase(vllm:generation_tokens_total{@J@}[24h]))",
+        "ttft": "vllm:time_to_first_token_seconds_bucket",
+        "e2e": "vllm:e2e_request_latency_seconds_bucket",
+        "running": "max(max_over_time(vllm:num_requests_running{@J@}[24h]))",
+        "kv": "max(max_over_time(vllm:kv_cache_usage_perc{@J@}[24h]))",
+        "failed": ('sum by (finished_reason) (increase(vllm:request_success_total{@J@,finished_reason="error"}[24h]))',
+                   "finished_reason"),
+        "refused": ("sum(increase(vllm:admission_rejections_total{@J@}[24h]))", ""),
+        # 退役的引擎在 5 分钟回看窗外就查不到了，用 last_over_time 才带得出模型名
+        "model": ("max by (model_name) (last_over_time(vllm:request_success_total{@J@}[24h]))", "model_name"),
+    },
+}
+# 这几类是客户端自己发错了（参数不合法等），不是引擎的毛病，不进「失败 / 拒绝」
+DGX_CLIENT_ERRORS = {"invalid_request"}
+
+
+def scalar(expr: str) -> float | None:
+    """单值查询；没有序列返回 None（与「值是 0」区分：前者是指标不在，后者是真的没有）。"""
+    r = prom(expr)
+    return r[0][1] if r else None
+
+
+def counts_by(expr: str, key: str) -> dict[str, float]:
+    """按标签取 24h 增量，只留 ≥ 0.5 的（increase 是外推值，会有 0.0002 这类零头）。"""
+    return {m.get(key, ""): v for m, v in prom(expr) if v >= 0.5}
+
+
+def collect_dgx() -> list[dict]:
+    out = []
+    for engine, spec in DGX_ENGINES.items():
+        def q(x, spec=spec):
+            return (x[0] if isinstance(x, tuple) else x).replace("@J@", DGX_JOB)
+
+        req = scalar(q(spec["requests"]))
+        if req is None:
+            continue
+
+        def quant(p: float, bucket: str) -> float | None:
+            return scalar(f"histogram_quantile({p}, sum by (le) (increase({bucket}{{{DGX_JOB}}}[24h])))")
+
+        models = [m.get(spec["model"][1]) for m, _ in prom(q(spec["model"]))]
+        failed = counts_by(q(spec["failed"]), spec["failed"][1])
+        refused = {k: v for k, v in counts_by(q(spec["refused"]), spec["refused"][1]).items()
+                   if k not in DGX_CLIENT_ERRORS}
+        out.append({
+            "engine": engine, "model": next((m for m in models if m), None),
+            "requests": req, "prompt": scalar(q(spec["prompt"])), "cached": scalar(q(spec["cached"])),
+            "gen": scalar(q(spec["gen"])),
+            "ttft50": quant(0.5, spec["ttft"]), "ttft95": quant(0.95, spec["ttft"]),
+            "e2e95": quant(0.95, spec["e2e"]),
+            "running": scalar(q(spec["running"])), "kv": scalar(q(spec["kv"])),
+            "failed": failed, "refused": refused,
+        })
+    return out
+
+
+def collect_omlx() -> dict:
+    """两台 Mac 的 OMLX 按模型的 24h 用量。返回 {"nodes": {节点: [模型行…]}, "stale": {节点: 快照年龄秒}}。"""
+    node_reqs = vec("sum by (nodename) (increase(omlx_alltime_requests_total[24h]))", "nodename")
+
+    def per(metric: str) -> dict[tuple[str, str], float]:
+        return {(m.get("nodename", ""), m.get("model", "")): v
+                for m, v in prom(f"sum by (nodename, model) (increase({metric}[24h]))")}
+
+    reqs = per("omlx_alltime_model_requests_total")
+    prompt = per("omlx_alltime_model_prompt_tokens_total")
+    cached = per("omlx_alltime_model_cached_prompt_tokens_total")
+    gen = per("omlx_alltime_model_completion_tokens_total")
+    gen_s = per("omlx_alltime_model_generation_seconds_total")
+    nodes: dict[str, list[dict]] = {}
+    for node in sorted(node_reqs):
+        rows = [{"model": model.rsplit("__", 1)[-1], "requests": r,
+                 "prompt": prompt.get((n, model)), "cached": cached.get((n, model)),
+                 "gen": gen.get((n, model)) or 0, "gen_s": gen_s.get((n, model))}
+                for (n, model), r in reqs.items() if n == node and round(r) >= 1]
+        rows.sort(key=lambda x: -x["requests"])
+        nodes[node] = rows
+    stale = vec("time() - max by (nodename) (omlx_alltime_stats_collected_timestamp_seconds)", "nodename")
+    return {"nodes": nodes, "stale": stale}
+
+
+def collect_inference() -> dict:
+    return {"dgx": collect_dgx(), "omlx": collect_omlx()}
+
+
+def secs(v: float | None) -> str:
+    if v is None:
+        return "—"
+    return f"{v * 1000:.0f}ms" if v < 1 else f"{v:.1f}s"
+
+
+def inference_lines(inf: dict, attention: list[str]) -> list[str]:
+    """推理一节的正文；需要人看的异常追加进 attention。"""
+    body = ["", "🤖 <b>推理</b> · 过去 24h"]
+
+    if not inf["dgx"]:
+        attention.append("DGX 推理引擎没有指标（引擎停了，或换栈后指标前缀变了）")
+    for d in inf["dgx"]:
+        head = f"<b>DGX</b> {d['engine']}" + (f" · {esc(d['model'])}" if d["model"] else "")
+        body.append(head)
+        if not round(d["requests"]):
+            body.append("24h 无请求")
+            continue
+        line = f"请求 {human(d['requests'])}"
+        if d["prompt"]:
+            line += f" · 输入 {human(d['prompt'])}"
+            if d["cached"] is not None:
+                line += f"（缓存命中 {pct(d['cached'] / d['prompt'])}%）"
+        if d["gen"] is not None:
+            line += f" · 输出 {human(d['gen'])} tok"
+        body.append(line)
+        lat = [f"首 token p50 {secs(d['ttft50'])} / p95 {secs(d['ttft95'])}", f"整请求 p95 {secs(d['e2e95'])}"]
+        if d["running"] is not None:
+            lat.append(f"并发峰值 {d['running']:.0f}")
+        if d["kv"] is not None:
+            lat.append(f"KV 峰值 {pct(d['kv'])}%")
+        body.append(" · ".join(lat))
+        for label, bad in (("请求失败", d["failed"]), ("被引擎拒绝", d["refused"])):
+            if bad:
+                why = "、".join(f"{esc(k)}×{v:.0f}" for k, v in sorted(bad.items(), key=lambda x: -x[1]) if k)
+                attention.append(f"DGX {d['engine']} 24h 内 {sum(bad.values()):.0f} 次{label}" + (f"（{why}）" if why else ""))
+
+    omlx = inf["omlx"]
+    if not omlx["nodes"]:
+        attention.append("OMLX 没有累计用量指标（Mac 上的快照采集链路断了？）")
+    for node, rows in omlx["nodes"].items():
+        age = omlx["stale"].get(node)
+        if age is not None and age > OMLX_STALE_S:
+            attention.append(f"{esc(node)} 的 OMLX 用量快照 {age / 3600:.1f} 小时没更新（上面的数字偏低）")
+        llm = [r for r in rows if round(r["gen"]) >= 1][:OMLX_TOP_MODELS]
+        other = [r for r in rows if round(r["gen"]) < 1]
+        if not rows:
+            body.append(f"<b>{esc(node)}</b> OMLX · 24h 无请求")
+            continue
+        for r in llm:
+            body.append(f"<b>{esc(node)}</b> OMLX · {esc(r['model'])}")
+            line = f"请求 {human(r['requests'])}"
+            if r["prompt"]:
+                line += f" · 输入 {human(r['prompt'])}"
+                if r["cached"] is not None:
+                    line += f"（缓存命中 {pct(r['cached'] / r['prompt'])}%）"
+            line += f" · 输出 {human(r['gen'])} tok"
+            if r["gen_s"]:
+                line += f" · 解码 {r['gen'] / r['gen_s']:.0f} tok/s"
+            body.append(line)
+        if other:
+            # 没有 token 产出的是 embedding / rerank / ASR / TTS：只数请求
+            tail = " · ".join(f"{esc(r['model'])} ×{r['requests']:.0f}" for r in other[:4])
+            if len(other) > 4:
+                tail += f" 等 {len(other)} 个"
+            body.append((f"另有 {tail}" if llm else f"<b>{esc(node)}</b> OMLX · {tail}"))
+    return body
+
+
 def short_host(h: str) -> str:
     return h[: -len(".meirong.dev")] if h.endswith(".meirong.dev") else h
 
@@ -468,6 +644,11 @@ def build(now: float) -> str:
         visitors = collect_visitors()
     except Exception as e:  # noqa: BLE001
         errors.append(f"访客数据查询失败：{esc(type(e).__name__)}: {esc(str(e))[:200]}")
+    inference: dict | None = None
+    try:
+        inference = collect_inference()
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"推理用量查询失败：{esc(type(e).__name__)}: {esc(str(e))[:200]}")
     traffic: dict | None = None
     try:
         traffic = collect_traffic()
@@ -498,6 +679,10 @@ def build(now: float) -> str:
         body.append(title)
         for h in groups[g]:
             body += host_lines(h)
+
+    # 推理
+    if inference:
+        body += inference_lines(inference, attention)
 
     # 访客
     if visitors:

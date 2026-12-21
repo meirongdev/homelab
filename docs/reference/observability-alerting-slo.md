@@ -1,6 +1,6 @@
 # Observability — 告警、看板组织与 SLO
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 > Status: 生效事实
 >
 > 遥测的消费侧：告警路由与覆盖盲区、Grafana 看板组织约定、SLI/SLO 体系。
@@ -193,8 +193,13 @@ node-exporter mixin 规则（`NodeMemoryHighUtilization` / `NodeFilesystemAlmost
 `monitoring/daily-digest` CronJob 每天 08:30（Asia/Shanghai）往群 MatthewDaily 的「📊 每日概览」话题
 （`messageThreadID: 4489`，与告警话题分开）发一条：
 
-- 全部主机过去 24h 的 CPU / 内存（均值 / 最忙 5 分钟）、最满分区与 7 天变化、温度峰值，Mac 另带 GPU，
-  推理机带请求量；两个 K8s 集群另带 requests 占可分配的比例与容器重启数。
+- 全部主机过去 24h 的 CPU / 内存（均值 / 最忙 5 分钟）、最满分区与 7 天变化、温度峰值，Mac 另带 GPU；
+  两个 K8s 集群另带 requests 占可分配的比例与容器重启数。
+- 推理引擎用量（2026-12-21 起，「🤖 推理」一节，滚动 24h）：DGX 的请求数、输入 / 输出 token、缓存命中、
+  首 token 与整请求延迟（p50 / p95）、并发与 KV 占用峰值；每台 Mac 的 OMLX 按模型列请求、token、缓存命中与
+  解码速度，embedding / ASR / TTS 这类没有 token 产出的只数请求。DGX 有失败或被引擎拒绝的请求、OMLX 用量快照
+  超过 30 分钟没渲染、某个引擎一个指标都没有，才进「需要注意」。**不在这一节里的**：LiteLLM 网关（没有
+  Prometheus 指标，用量只在 `LiteLLM_SpendLogs`，见 [litellm-gateway.md](litellm-gateway.md)）与 M2 的 mlx-serve（无指标）。
 - 各子域名的疑似真人访客 IP（`cf_analytics_daily_client_ips_human`，口径见
   [public-traffic-analysis.md](public-traffic-analysis.md)），与前 7 天均值比。
 - Cloudflare 流量（2026-12-20 起，「📡 流量」一节）：全站回给访客的字节与请求数（与前 7 天均值比）、
@@ -209,6 +214,10 @@ node-exporter mixin 规则（`NodeMemoryHighUtilization` / `NodeFilesystemAlmost
 
 - ⚠️ 「需要注意」的内存判据是 PSI 停顿与 OOM 次数，不是占比：pve（内存分给了 K3s VM）和 DGX
   （模型常驻统一内存）的占比长期在 85% 以上，对会不会 OOM 没有预测力，只作参考数字展示。
+- ⚠️ DGX 引擎的指标前缀随换栈变（`vllm:*` ↔ `tensorfold:*`，2026-12-19/20 刚换过一次）。推理一节两族都查、
+  哪族 24h 内有请求就出哪族（换栈当天两族各出一行）；两族都没有就在「需要注意」里点名，不会静默消失。
+  换到第三种引擎要在 `daily-digest.py` 的 `DGX_ENGINES` 里加一族。「请求数」不能跨引擎相加：OMLX 的
+  embedding / ASR / TTS 也算请求，但没有 token。
 - ⚠️ 访客段与流量段都是完整的 UTC 日，exporter 每 6 小时刷新一次，早上发时最新的一天多半是前天（UTC）。
   消息里写的是数据本身的日期。流量段的域名字节是采样估值，与全站总量不可对账。
 - ⚠️ DGX 两行的「盘 —」是采集缺口（容器化 node_exporter 未挂宿主根，见上文「告警覆盖 ≠ 抓取覆盖」），

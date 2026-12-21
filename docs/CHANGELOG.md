@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -274,6 +274,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-20 | **oracle 网络策略翻 enforce（ROADMAP #24，用户拍板）**：14 条策略改为拦截，翻前 72h 的 2 组 audit 判决都已解释；`deploy-cilium` 后 ClusterMesh 断，补 `connect-clustermesh` 恢复。域名、ESO、ArgoCD、夜备、LiteLLM 各上游全过；pod 间被拒是静默丢包（[方案](plans/2026-11-10-cilium-network-policy.md)） |
 | 2026-12-20 | **LiteLLM 迁到 oracle（node0）并直升 v1.114.2**：用户允许停机，老实例停用、库原样保留作回退；homelab 的 `litellm` Service / NodePort 31400 由 nginx TCP 转发接到 node0；SpendLogs 不迁、新库留 14 天 ([计划](reference/litellm-gateway.md))
 | 2026-12-20 | **LiteLLM 退役 homelab 侧全部残留**：老库（约 2.9GB）、Vault 的 homelab `litellm` 角色（先吊销租约再删）、备份里的 dump、ACL 的两条 31400 授权（tests 改 deny 回归）；同一请求连打 8 次全 200。迁移留下的坑见 [litellm-gateway.md 坑 D](reference/litellm-gateway.md)，方案已删 |
+| 2026-12-21 | **各推理引擎用量进每日概览**：日报多一节「🤖 推理」，滚动 24h：DGX（TensorFold / vLLM 两族都查，换栈不会让这节静默消失）的请求、token、缓存命中、首 token / 整请求延迟、并发与 KV 峰值，两台 Mac 的 OMLX 按模型的请求 / token / 解码速度；DGX 有失败请求、OMLX 快照停更、引擎没有指标才进「需要注意」。顺带去掉主机行里那个只对 OMLX 生效、且 vLLM 备选早已失效的「推理 N 次」。LiteLLM 网关与 M2 mlx-serve 没有 Prometheus 指标，不在这一节 |
 | 2026-12-20 | **Cloudflare 流量进每日概览**：cf-analytics-exporter 新增全站字节 / 请求 / 缓存命中与各域名字节（两问独立容错，不连累访客数），日报多一节「📡 流量」；12-19 实测 5.1 GB、缓存字节命中 87%（请求仅 26%）。全站字节超前 7 天均值 3× 且多出 5 GB 才进「需要注意」 |
 | 2026-12-21 | **Trivy 扫描调度不上（oracle）**：节点按 requests 只剩 ~748Mi，多容器负载扫描 pod（容器/init 各一个 Trivy 容器）3–4 × 256Mi 全 Pending 到 20m DeadlineExceeded，四个负载反复触发 `TrivyScanJobFailed`；requests 降到 128Mi（[trivy-cve-ops ⑥](reference/trivy-cve-ops.md)）。另记 node-collector 的 `excludeNodes` 只在 operator 启动时读，改完要重启才生效 |
 
