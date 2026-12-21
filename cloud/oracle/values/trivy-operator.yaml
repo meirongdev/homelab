@@ -44,6 +44,10 @@ excludeNamespaces: "kube-system,kube-public,kube-node-lease,trivy-system"
 # `kubernetes.io/hostname` 钉死的 node-collector Job，而 edge 节点带污点 `meirong.dev/edge`，Job 不容忍就永远 Pending
 # （加节点当天就出现过一个）。标签由 cloud/vps-1/ansible/playbooks/k3s-agent.yaml 在节点注册时写入。
 # 代价：这台节点没有节点级配置扫描；镜像漏洞 / 配置审计扫描不受影响（那些 Job 不钉节点，会落在 node0）。
+# ⚠️ 这个键渲染进 `trivy-operator` ConfigMap（不是 envFrom 的 `trivy-operator-config`），operator 只在启动时读一次；
+# chart 的 checksum/config 只算 `trivy-operator-config`，所以 ArgoCD 同步本文件**不会滚动 operator pod**。
+# 2026-12-21 实测踩到：12-20 加的这行当天一直没生效，node-collector 仍反复钉着 vps-1 起 Pending pod。
+# 改完必须手动 `kubectl --context oracle-k3s -n trivy-system rollout restart deploy/trivy-operator`。
 nodeCollector:
   excludeNodes: "meirong.dev/node-class=edge"
 
@@ -493,7 +497,16 @@ trivy:
   resources:
     requests:
       cpu: 50m
-      memory: 256Mi
+      # ☠️ 2026-12-21 256Mi → 128Mi。扫描 pod 给被扫负载的**每个容器（含 init）**起一个
+      # Trivy 容器并行跑，requests 按容器数相加。本集群按 requests 只剩约 748Mi 余量
+      # （allocatable 8865Mi − 已请求 8117Mi；vps-1 带 `meirong.dev/edge` 污点，scan pod
+      # 不落那边），于是一次 3 容器扫描要 768Mi、4 容器要 1024Mi，全 Pending 到 20m
+      # DeadlineExceeded：12-20~21 的 argocd-repo-server（1+2 init）、calibre-web（2+2）、
+      # krr CronJob（1+2）、zitadel-setup Job（4）反复触发 TrivyScanJobFailed，报告缺失。
+      # 改成与 homelab 2026-11-06 同口径的 128Mi：最重的 4 容器 = 512Mi < 748Mi。
+      # 本值在 plugin configmap 里、operator 每次扫描时现读，ArgoCD 同步后新 Job 即生效；
+      # 已 Pending 的旧 Job 不受影响（旧 request 已烤进 Job spec），要删掉等 operator 重排。
+      memory: 128Mi
     limits:
       cpu: 500m
       memory: 512Mi
