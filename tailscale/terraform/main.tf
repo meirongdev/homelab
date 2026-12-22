@@ -18,9 +18,9 @@ locals {
       "pve"      = "100.118.193.51"
       "vps-1"    = "100.127.205.116"
       # agent 主机（2026-12-07 起不再是运维终端：只给只读 kubectl 用的 6443，另外作为 OMLX 等的服务端）
-      "m2"     = "100.89.15.120"
+      # M2 于 2026-12-22 损坏下线，别名与全部授权一并删除；它的 IP 不再出现在任何规则里
       "studio" = "100.98.220.75"
-      # M3 Pro 顶替坏掉的 M2（2026-12-22）。目前只放指标口，OMLX 与 k8s 只读身份上线时再各加一条
+      # M3 Pro 顶替 M2（2026-12-22）。目前只放指标口，OMLX 与 k8s 只读身份上线时再各加一条
       "m3" = "100.97.3.5"
       # subnet route 后面的节点地址（cilium-health / VXLAN 用节点 IP，不用 Tailscale IP）
       "k8s-node-lan" = "10.10.10.10"
@@ -34,20 +34,20 @@ locals {
       # H 运维终端：全通（含 pve 通告的两段 LAN）
       { src = ["mbpm5", "phone"], dst = ["*"], ip = ["*"] },
       # agent 主机 → 两个集群的 API（OIDC 只读身份）。只给 6443，不给 22 与 NodePort。
-      { src = ["m2", "studio"], dst = ["k8s-node", "node0"], ip = ["tcp:6443"] },
+      { src = ["studio"], dst = ["k8s-node", "node0"], ip = ["tcp:6443"] },
       # A B homelab → oracle 的 NodePort（ClusterMesh、Loki、Tempo 写入与查询）与 cilium-health
       { src = ["k8s-node", "worker"], dst = ["node0"], ip = ["tcp:32379", "tcp:31080", "tcp:31317", "tcp:31320", "tcp:4240", "icmp:*"] },
       # C homelab → node0 的 VCN IP：健康探测与 VXLAN
       { src = ["k8s-node", "worker", "k8s-node-lan", "worker-lan"], dst = ["node0-vcn"], ip = ["tcp:4240", "udp:8472", "icmp:*"] },
-      # D homelab → Mac：OMLX 推理、指标、M2 出图（mlx-serve / ltx-serve）、Studio mineru
-      { src = ["k8s-node", "worker"], dst = ["m2"], ip = ["tcp:8000", "tcp:9090", "tcp:9100", "tcp:11234", "tcp:11235"] },
+      # D homelab → Mac：OMLX 推理、指标、Studio mineru
       { src = ["k8s-node", "worker"], dst = ["studio"], ip = ["tcp:8000", "tcp:9090", "tcp:9100", "tcp:11236"] },
-      #   m3：只有 macmon 与 node_exporter。OMLX（:8000）、k8s 只读身份（→ 6443）都还没部署，部署时各加一条并补 test。
-      { src = ["k8s-node", "worker"], dst = ["m3"], ip = ["tcp:9090", "tcp:9100"] },
+      #   m3：macmon、node_exporter，加上 OMLX :8000（json-exporter 抓 /api/status 与 /v1/models/status）。
+      #   k8s 只读身份（→ 6443）还没部署，部署时加一条并补 test。
+      { src = ["k8s-node", "worker"], dst = ["m3"], ip = ["tcp:8000", "tcp:9090", "tcp:9100"] },
       # K oracle 的 LiteLLM → Mac 上的模型后端（2026-12-20 迁入 oracle）。DGX 不在这里：它是别人 tailnet 共享进来的，
-      #   node0 去 tag 后已经能连，策略在对方 tailnet。M2：OMLX 8000、mlx-serve 11234、ltx-serve 11235；Studio：OMLX 8000
-      { src = ["node0"], dst = ["m2"], ip = ["tcp:8000", "tcp:11234", "tcp:11235"] },
-      { src = ["node0"], dst = ["studio"], ip = ["tcp:8000"] },
+      #   node0 去 tag 后已经能连，策略在对方 tailnet。Studio、M3：OMLX 8000（M3 接手原 M2 的 embedding / TTS / ASR 四个别名）。
+      #   M2 的 mlx-serve / ltx-serve 两条随 M2 删除，对应的 m2/* 路由没有后端。
+      { src = ["node0"], dst = ["studio", "m3"], ip = ["tcp:8000"] },
       # E oracle → homelab 的 API 与 NodePort（ArgoCD、otel 远程写、Alertmanager、LiteLLM、Vault、ClusterMesh）
       { src = ["node0"], dst = ["k8s-node"], ip = ["tcp:6443", "tcp:31090", "tcp:31093", "tcp:31952", "tcp:32379"] },
       # F oracle → homelab 节点的 LAN IP（经 pve 的路由）
@@ -72,28 +72,27 @@ locals {
     tests = [
       { src = "k8s-node",
         accept = ["node0:32379", "node0:31080", "node0:31317", "node0:31320", "node0:4240", "node0-vcn:4240",
-        "m2:8000", "m2:11234", "m2:11235", "studio:9100", "studio:11236", "m3:9100", "m3:9090", "vps-1:9100", "vps-1:4240"],
-      deny = ["node0:22", "node0:6443", "node0:31400", "storage:22", "m2:22", "m3:22", "m3:8000", "pve:8006", "192.168.50.4:8006", "node0:31082", "vps-1:22"] },
-      { src = "worker", accept = ["node0:32379", "node0:31080", "node0:4240", "node0-vcn:4240", "m3:9100", "vps-1:9100", "vps-1:4240"],
+        "studio:9100", "studio:11236", "m3:8000", "m3:9100", "m3:9090", "vps-1:9100", "vps-1:4240"],
+      deny = ["node0:22", "node0:6443", "node0:31400", "storage:22", "m3:22", "m3:11234", "pve:8006", "192.168.50.4:8006", "node0:31082", "vps-1:22"] },
+      { src = "worker", accept = ["node0:32379", "node0:31080", "node0:4240", "node0-vcn:4240", "m3:8000", "m3:9100", "vps-1:9100", "vps-1:4240"],
       deny = ["k8s-node:22", "storage:22", "studio:22", "m3:22", "vps-1:22", "node0:31400"] },
       { src = "node0",
         accept = ["k8s-node:6443", "k8s-node:31090", "k8s-node:31093", "k8s-node:31952",
           "k8s-node:32379", "storage:22", "k8s-node-lan:4240", "worker-lan:4240",
-        "m2:8000", "m2:11234", "m2:11235", "studio:8000", "vps-1:10250", "vps-1:4240"],
-        deny = ["k8s-node:22", "k8s-node:10250", "k8s-node:31400", "k8s-node:31505", "storage:9100", "m2:22", "m2:9100",
-      "m3:8000", "m3:9100", "studio:22", "studio:11236", "192.168.50.4:8006", "k8s-node-lan:22", "vps-1:9100", "vps-1:22"] },
+        "studio:8000", "m3:8000", "vps-1:10250", "vps-1:4240"],
+        deny = ["k8s-node:22", "k8s-node:10250", "k8s-node:31400", "k8s-node:31505", "storage:9100",
+      "m3:11234", "m3:9100", "studio:22", "studio:11236", "192.168.50.4:8006", "k8s-node-lan:22", "vps-1:9100", "vps-1:22"] },
       { src = "node0", proto = "udp", accept = ["k8s-node-lan:8472", "vps-1:8472"], deny = ["k8s-node-lan:53", "vps-1:53"] },
       { src = "studio", accept = ["k8s-node:6443", "node0:6443"],
-      deny = ["node0:31080", "k8s-node:31952", "k8s-node:22", "node0:22", "storage:22", "pve:8006", "192.168.50.4:8006", "m2:8000"] },
-      { src = "m2", accept = ["k8s-node:6443", "node0:6443"], deny = ["node0:31080", "k8s-node:22", "studio:8000"] },
+      deny = ["node0:31080", "k8s-node:31952", "k8s-node:22", "node0:22", "storage:22", "pve:8006", "192.168.50.4:8006"] },
       # m3 目前什么都连不上：没有 k8s 只读身份，不该有 6443。加 k8s_agents 时把这条改成 accept。
       { src = "m3", deny = ["k8s-node:6443", "node0:6443", "k8s-node:22", "node0:31080", "studio:8000"] },
       { src = "pve", accept = ["node0:31080"], deny = ["node0:22", "k8s-node:6443"] },
       { src = "storage", accept = ["node0:31080"], deny = ["node0:22", "k8s-node:22"] },
-      { src = "mbpm5", accept = ["k8s-node:22", "node0:22", "storage:22", "studio:22", "m2:22", "m3:22", "vps-1:22", "192.168.50.4:8006", "10.10.10.10:22"] },
+      { src = "mbpm5", accept = ["k8s-node:22", "node0:22", "storage:22", "studio:22", "m3:22", "vps-1:22", "192.168.50.4:8006", "10.10.10.10:22"] },
       { src    = "vps-1",
         accept = ["node0:6443", "node0:4240", "node0-vcn:6443", "node0-vcn:4240"],
-      deny = ["k8s-node:22", "k8s-node:6443", "k8s-node-lan:4240", "node0:22", "node0:31400", "node0:32379", "storage:22", "m2:22", "studio:22", "pve:22", "worker:22", "192.168.50.4:8006"] },
+      deny = ["k8s-node:22", "k8s-node:6443", "k8s-node-lan:4240", "node0:22", "node0:31400", "node0:32379", "storage:22", "studio:22", "pve:22", "worker:22", "192.168.50.4:8006"] },
       { src = "vps-1", proto = "udp", accept = ["node0-vcn:8472"], deny = ["k8s-node-lan:8472", "node0:8472"] },
     ]
     autoApprovers = {
