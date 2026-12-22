@@ -4,7 +4,7 @@
 
 ## 1. 主机分组硬边界（[ansible/inventory.yaml](ansible/inventory.yaml)）
 
-- 机器角色不同：`mbp-m3-pro`（M3 Pro 18G，顶替 2026-12-22 损坏下线的 M2，软件环境 + herdr + OMLX 语音/向量小模型）、`mac-studio`（Studio，主对话 OMLX + 受限/全权限 multica）、`m5`（本机工作站，仅软件与音乐工具链）、`mba-m1`（家人 Air，电池/睡眠，仅精简包 + `qwen` + `herdr`）。
+- 机器角色不同：`mbp-m3-pro`（M3 Pro 18G，顶替 2026-12-22 损坏下线的 M2，软件环境 + herdr + OMLX 语音/向量小模型）、`mac-studio`（Studio，主对话 OMLX + mlx-serve 跑 LTX 视频（只在本机，key 非 Vault）+ 受限/全权限 multica）、`m5`（本机工作站，仅软件与音乐工具链）、`mba-m1`（家人 Air，电池/睡眠，仅精简包 + `qwen` + `herdr`）。
 - ☠️ **`m5` 不得加入 `macs` 组**：`macs` 会施加禁睡眠（`power`）、无人值守重启（`os-update`）与 `node-exporter`。
 - ☠️ **`mbp-m3-pro` 不得加入 `ltx_serve`**（27G 预算按 M2 的 32G 定的）；它在 `mlx_serve` 里但上限单独算（`mlxs_gpu_ceiling_gib`），与 OMLX 的上限一起改、一起测；`mac-sync` 有意没跑，见 mac-fleet.md §1。
 - ☠️ **`mba-m1` 不得加入 `macs` / `base` 组**：`base` 会下发 `mac-sync` 给它免密 SSH 进 Studio 的能力，且该机无 `role=agent` 凭据。它的登录用户名在 gitignored 的 `host_vars/mba-m1.yaml`，绝不提交真名。

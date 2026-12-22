@@ -2,6 +2,7 @@
 
 > 日期: 2026-10-03
 > 状态: ❌ 已退役（2026-10-03，同日上线同日撤下；原因见下方「退役」，下面的选型过程保留作记录）
+> 后续（2026-12-23）：Studio 上装了 mlx-serve 跑 **LTX-2.5 文生视频**（不是图，也没进网关；闲置 900s 卸载，出片时对话降速实测约 30%，出完恢复）→ [mac-fleet.md](../reference/mac-fleet.md)。
 > 后续（2026-12-07）：文生图回到网关，落在不跑对话的 M2 上（mlx-serve；先是 `m2/flux.2-klein-4b`，12-09 起只有 `m2/qwen-image-2.1-turbo`），
 >   正是下方「想再上的话」说的落点 → [litellm-upstreams.md「M2 文生图」](../reference/litellm-upstreams.md)。
 

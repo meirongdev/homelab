@@ -284,6 +284,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-22 | **M3 上 mlx-serve 跑 FLUX.2 klein 4B 4-bit**：`mlx_serve` 组接入 M3，内存上限按主机给（6G）；新增 `hf_fetch.py` 声明式下载（`mlx-serve pull` 认不了 mflux 布局）；OMLX 上限 10→6G 以免同驻出图大量换页；中文画字实测是乱码，网关未切 ([mac-fleet.md](reference/mac-fleet.md)) |
 | 2026-12-22 | **网关的 OMLX 四个别名切到 M3**：`api_base`、oracle egress、ACL（node0、k8s-node、worker → m3:8000）、Prometheus `omlx-*` 抓取都改指 M3，别名与模型 ID 不变；`m2/*` 文生图 / 视频仍无后端。上线依赖 M3 的防火墙放行、禁睡眠、ACL apply ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
 | 2026-12-22 | **网关加 `m3/flux.2-klein-4b`**：M3 的 mlx-serve 经 `tailscale serve`（由 `just mlx-serve` 建）暴露，ACL 放行 node0 → m3:11234；画不了中文字；`LITELLM_VK` 白名单要手动加 ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
+| 2026-12-23 | **Studio 装 mlx-serve 跑 LTX-2.5 4-bit 文生视频，只在本机用**：`mlx_serve` 组加 `mac-studio`（上限 60G、本机随机 key、不开 tailnet 转发）；评估 MiniMax-H3 后撤下（慢约 2 倍、对话降速更狠、许可证限地区）([mac-fleet.md](reference/mac-fleet.md)) |
 
 ### 审计与清理（历史）
 
