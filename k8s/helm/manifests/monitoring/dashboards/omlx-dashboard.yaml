@@ -10,8 +10,8 @@
 #      生产端 macbook/ansible/playbooks/omlx-metrics.yaml（`just omlx-metrics`）。
 # ☠️ 两套指标**同名不同义**（重启归零 vs 跨重启累加），靠 omlx_alltime_ 前缀分开；
 #    所有 target 都显式写 job= 或用带前缀的名字，别去掉。
-# ☠️ 两台 OMLX 节点（mbp-m2-pro / mac-studio）共用这张面板，靠 $nodename **单选**区分；
-#    每条查询都必须带 nodename="$nodename"。漏一条，那格就把两台机器加成一台不存在的机器
+# ☠️ 所有 OMLX 节点（现在只有 mac-studio，M3 待接入）共用这张面板，靠 $nodename **单选**区分；
+#    每条查询都必须带 nodename="$nodename"。漏一条，那格就把多台机器加成一台不存在的机器
 #    （pool 内存、驻留字节、吞吐全都会被 sum 起来），而且数字看起来完全合理。
 #   端点/指标口径/陷阱 → docs/reference/omlx-inference-metrics.md（唯一真相源）
 #   exporter 清单     → k8s/helm/manifests/monitoring/json-exporter/
@@ -35,7 +35,7 @@ data:
       "annotations": {
         "list": []
       },
-      "description": "Mac OMLX 本地推理（顶部 nodename 选机器：mbp-m2-pro / mac-studio）：模型驻留/换入换出、pool 天花板、请求队列与 token 吞吐。指标来自两条互补链路 —— 集群内 json-exporter 翻译两个 JSON 端点（实时状态），加 Mac 上 node_exporter 的 textfile 快照（omlx_alltime_*，带秒数分母与 per-model 账本）。OMLX 本身没有 /metrics。",
+      "description": "Mac OMLX 本地推理（顶部 nodename 选机器）：模型驻留/换入换出、pool 天花板、请求队列与 token 吞吐。指标来自两条互补链路 —— 集群内 json-exporter 翻译两个 JSON 端点（实时状态），加 Mac 上 node_exporter 的 textfile 快照（omlx_alltime_*，带秒数分母与 per-model 账本）。OMLX 本身没有 /metrics。",
       "editable": true,
       "graphTooltip": 1,
       "links": [
@@ -88,8 +88,8 @@ data:
             "multi": false,
             "sort": 1,
             "current": {
-              "text": "macbook-pro",
-              "value": "macbook-pro"
+              "text": "mac-studio",
+              "value": "mac-studio"
             }
           },
           {
@@ -967,7 +967,7 @@ data:
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "description": "各模型的 estimated_size（磁盘/常驻估算）。mbp-m2-pro 上两个 35B/26B 的 VLM 各 16–21G，**同时驻留两个就顶穿它的 30G 天花板** —— 换入换出的物理原因。",
+          "description": "各模型的 estimated_size（磁盘/常驻估算）。同时驻留的模型之和顶穿该节点的 pool 天花板就会换入换出（M2 时代两个 35B/26B 的 VLM 各 16–21G 对 30G 天花板就是这样）。",
           "fieldConfig": {
             "defaults": {
               "color": {

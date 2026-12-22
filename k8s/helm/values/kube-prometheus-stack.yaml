@@ -595,15 +595,10 @@ prometheus:
       - job_name: 'node-exporter-macbook'
         scrape_interval: 15s
         static_configs:
-          - targets:
-              - 100.89.15.120:9100   # Matthews-MacBook-Pro (Tailscale)
-            labels:
-              cluster: macbook
-              nodename: macbook-pro
-          # M3 Pro / 18G（2026-12-22，inventory 主机 mbp-m3-pro）顶替坏掉的 M2：同是合盖/无头跑的 MacBook，
-          # 所以并进本 job（面板按 nodename 变量选机器，不用改）。**不同 nodename**，别套 macbook-pro。
-          # ☠️ 先要 tailscale ACL 放行 k8s-node/worker → m3:9100/:9090（tailscale/terraform，`just apply`），
-          #    否则上线即抓取超时、TargetDown。M2 的 target 等确认彻底下线后再删。
+          # M3 Pro / 18G（2026-12-22，inventory 主机 mbp-m3-pro）顶替损坏下线的 M2（M2 的 target 已删）。
+          # nodename 用 inventory 主机名；面板按 nodename 变量选机器，不用改。
+          # ☠️ 要 tailscale ACL 放行 k8s-node/worker → m3:9100/:9090（tailscale/terraform，`just apply`），
+          #    否则上线即抓取超时、TargetDown。
           - targets:
               - 100.97.3.5:9100   # mbp-m3-pro (Tailscale)
             labels:
@@ -678,8 +673,8 @@ prometheus:
       #    （M5 Max 与 M2 Pro 都这样，所以跟系统有关、不是芯片）。留着它们，面板会把
       #    「读不到」显示成「空闲」，所以对所有 Mac 丢掉；all_power = cpu+gpu+ane，此时就等于
       #    GPU，一并丢。升级 macOS/macmon 后按 playbook 文件头的方法复测，有数了再撤。
-      # ☠️ M2 的 CPU 温度是坏的：P 核探头断电时读 0–8°C，macmon 拿它们一起取平均，空闲时
-      #    在 13↔29°C 之间跳（真实 35–43°C）。只丢 macbook-pro 的，Studio 与 mbp-m3-pro 的没问题。
+      # 新上线的 Mac 先压测再决定丢哪些指标：M2（已损坏下线，target 与专属规则已删）的 CPU 温度曾是坏读数
+      #    （P 核探头断电时读 0–8°C，被取平均后空闲时 13↔29°C 乱跳），同类问题别想当然地假设没有。
       # M3 Pro 压测过（2026-12-22）：CPU 温度、整机功耗是真的；CPU 功耗其实也是真的，但上面那条按指标名一刀切
       #    对它也丢（面板不用这几个指标，要用时再按 nodename 放开）。GPU 温度探头只在 GPU 醒着时才有值，
       #    空闲时 macmon_gpu_temp_celsius 整个系列消失（不是 0），面板的 GPU 温度线空闲时断开是正常的。
@@ -695,11 +690,6 @@ prometheus:
               cluster: mac-studio
               nodename: mac-studio
           - targets:
-              - 100.89.15.120:9090   # mbp-m2-pro (Tailscale)
-            labels:
-              cluster: macbook
-              nodename: macbook-pro
-          - targets:
               - 100.97.3.5:9090   # mbp-m3-pro (Tailscale)
             labels:
               cluster: macbook
@@ -707,9 +697,6 @@ prometheus:
         metric_relabel_configs:
           - source_labels: [__name__]
             regex: 'macmon_(cpu|ane|ram|gpu_ram|all)_power_watts|macmon_.*_usage_ratio'
-            action: drop
-          - source_labels: [nodename, __name__]
-            regex: 'macbook-pro;macmon_cpu_temp_celsius'
             action: drop
 
       # Mac 上的 OMLX 本地推理服务（每台 Mac 的 :8000）—— **OMLX 自己没有 /metrics**，
@@ -737,14 +724,14 @@ prometheus:
         params:
           module: ['omlx_status']
         static_configs:
-          - targets: ['http://100.89.15.120:8000/api/status']   # mbp-m2-pro
-            labels:
-              cluster: macbook
-              nodename: macbook-pro
           - targets: ['http://100.98.220.75:8000/api/status']   # mac-studio
             labels:
               cluster: mac-studio
               nodename: mac-studio
+          - targets: ['http://100.97.3.5:8000/api/status']   # mbp-m3-pro（2026-12-22 接手损坏下线的 M2；要 ACL 放行 k8s-node/worker → m3:8000）
+            labels:
+              cluster: macbook
+              nodename: mbp-m3-pro
         relabel_configs: &omlx_probe_relabel
           - source_labels: [__address__]
             target_label: __param_target
@@ -760,14 +747,14 @@ prometheus:
         params:
           module: ['omlx_models']
         static_configs:
-          - targets: ['http://100.89.15.120:8000/v1/models/status']   # mbp-m2-pro
-            labels:
-              cluster: macbook
-              nodename: macbook-pro
           - targets: ['http://100.98.220.75:8000/v1/models/status']   # mac-studio
             labels:
               cluster: mac-studio
               nodename: mac-studio
+          - targets: ['http://100.97.3.5:8000/v1/models/status']   # mbp-m3-pro
+            labels:
+              cluster: macbook
+              nodename: mbp-m3-pro
         relabel_configs: *omlx_probe_relabel
 
       # oracle-k3s 指标均为 push 模式（OTel Collector → prometheusremotewrite）
