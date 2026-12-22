@@ -15,8 +15,8 @@
 #   - admin UI (/ui): LiteLLM 自带登录 (UI_USERNAME/UI_PASSWORD, Vault→ESO)
 # Config: config.yaml in git (model_list); keys/spend live in Postgres —— oracle 的 CNPG 共享实例
 #   `databases/apps-pg` 的 litellm 租户（Vault 动态凭据，cloud/oracle/manifests/databases/litellm-tenant.yaml）。
-# 自托管上游: DGX（dgx/main 不降级；homelab/dgx-first 两级；2026-12-19 起实际跑 DeepSeek-V4.1-Flash-1214）+ Mac Studio OMLX（指名别名 studio/main，2026-12-05 起跑 Qwen4-35B-A3B）+ MacPro M2 OMLX（2026-12-07 起只剩 embedding / TTS / ASR，没有对话模型）
-#   + M2 mlx-serve（文生图 m2/qwen-image-2.1-turbo，2026-12-09）+ M2 ltx-serve（文生视频 m2/ltx-2.5-22b-q8，2026-12-09）。
+# 自托管上游: DGX（dgx/main 不降级；homelab/dgx-first 两级；2026-12-19 起实际跑 DeepSeek-V4.1-Flash-1214）+ Mac Studio OMLX（指名别名 studio/main，2026-12-05 起跑 Qwen4-35B-A3B）+ MacBook Pro M3 OMLX（2026-12-22 接手损坏下线的 M2；2026-12-07 起只剩 embedding / TTS / ASR，没有对话模型）
+#   + M2 mlx-serve（文生图 m2/qwen-image-2.1-turbo，2026-12-09）+ M2 ltx-serve（文生视频 m2/ltx-2.5-22b-q8，2026-12-09）；这两条的上游 M2 已下线、没有可用后端（见各自注释）。
 #   homelab/dgx-first = 同组两级 DGX → Studio（12-19 前叫 qwen3.8-flash-next-tp2），按 order 降级 + 健康检查剔除（2026-11-15 起，
 #   见 docs/reference/litellm-gateway.md「自动降级」）；各上游另有指名别名。
 #   homelab 内部的 key 经 key 级 aliases（在 Postgres）改道 homelab/studio-first = Studio → DGX（2026-11-15 起；12-05 前组名是 homelab/qwen3.8-27b）。
@@ -138,24 +138,27 @@ data:
       # 现有的名字逐字建别名，open-notebook 那边一个模型都不用动。
       # ⚠️ TTS / ASR / embedding 的用法与限制见 docs/decisions/omlx-speech-model-selection.md。
       #    TTS 的音色白名单（/v1/audio/voices）是 OMLX 自己的端点，网关不代理。
+      # ☠️ 2026-12-22 后端由损坏下线的 M2 换成 M3（100.97.3.5:8000，同名模型），别名与模型 ID 一字不改，客户端、白名单、
+      #    open-notebook 都不用动。M3 是 18G 笔记本：内存上限与并发见 docs/reference/mac-fleet.md；要保持常开（`just power`），
+      #    它一睡，这四条同时断。
       - model_name: mlx-community__Qwen3-Embedding-4B-4bit-DWQ
         litellm_params:
           model: openai/mlx-community__Qwen3-Embedding-4B-4bit-DWQ
-          api_base: http://100.89.15.120:8000/v1
+          api_base: http://100.97.3.5:8000/v1
           api_key: dummy
         model_info:
           mode: embedding
       - model_name: mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
         litellm_params:
           model: openai/mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
-          api_base: http://100.89.15.120:8000/v1
+          api_base: http://100.97.3.5:8000/v1
           api_key: dummy
         model_info:
           mode: audio_speech
       - model_name: mlx-community__Qwen3-ASR-1.7B-8bit
         litellm_params:
           model: openai/mlx-community__Qwen3-ASR-1.7B-8bit
-          api_base: http://100.89.15.120:8000/v1
+          api_base: http://100.97.3.5:8000/v1
           api_key: dummy
         model_info:
           mode: audio_transcription
@@ -167,7 +170,7 @@ data:
       - model_name: mlx-community__Ming-3.0-tts-0.5B-8bit
         litellm_params:
           model: openai/mlx-community__Ming-3.0-tts-0.5B-8bit
-          api_base: http://100.89.15.120:8000/v1
+          api_base: http://100.97.3.5:8000/v1
           api_key: dummy
         model_info:
           mode: audio_speech
@@ -182,8 +185,8 @@ data:
       #    外发 key 的流量在 DGX 挂掉时也降到这里，全部挤同一个 OMLX 进程（Qwen3.8 时 N=2 总吞吐不涨、每路减半）。
       #    内部 key 指名 studio/main 也会被 aliases 改道到 homelab/studio-first（多了 DGX 兜底）。
       # 和 M2 的 embedding / TTS / ASR 一样，靠 Studio 上的 allow_unauthenticated_inference 才能用 dummy（omlx.yaml 管着）。
-      # ⚠️ 未量化权重 111G，超过 Studio 的内存天花板（~102G）：OMLX 把 PLE 部分留在 SSD 上 mmap 读，实占约 68G，
-      #    冷装载约 12s。2026-12-16 起 Studio 只有这一个模型（Qwen3.8-27B 当天删除），开着 DFlash2。
+      # ⚠️ 实际是 oQ4e 混合精度 4-bit 包（权重约 35G、常驻约 36G，2026-12-22 核对；此前这里写的「未量化 111G、PLE 走 SSD」
+      #    是更早的状态）。2026-12-16 起 Studio 只有这一个模型（Qwen3.8-27B 当天删除），开着 DFlash2。
       # ☠️ 指名调用要进虚拟 key 的白名单（坑 A）；兜底跳转不看白名单，窄 key 不必为兜底加它。
       # 2026-12-05 起指名别名叫 studio/main：名字不带模型，Studio 换模型时只改这里的 `model:`，客户端和白名单都不动。
       #   实际是哪个模型：响应头 x-litellm-model-name，或用自己的 key 查 /v1/model/info 的 litellm_params.model。
@@ -195,6 +198,9 @@ data:
         model_info:
           supports_reasoning: true
       # ── M2 文生图：mlx-serve（2026-12-07）──
+      # ☠️ 2026-12-22 M2 损坏下线，这条与下面的 ltx 路由**没有可用后端**：M3 的 18G 装不下 Qwen-Image-2.1 与 LTX，M3 上的
+      #    mlx-serve 只跑 FLUX.2 klein、网关没接。egress 策略也不再放行 M2 的 IP，请求会立刻被拒而不是超时。
+      #    保留是因为 OpenMAIC 的配置还引用这两个名字；是退役还是换后端，是产品决定。
       # 不是 OMLX（它没有 /v1/images/*），是 M2 上的 mlx-serve :11234：只听回环，tailnet 经 `tailscale serve` 的 TCP 转发进来。
       # 主机侧 macbook/ansible `just mlx-serve`。M2 不跑对话模型，出图不跟对话抢 GPU（10 月 Studio 出图当天撤下就是因为抢，
       # 见 docs/decisions/studio-image-generation.md）。
@@ -335,7 +341,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 M2 的别名后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "dbdf75c6c5f458ef"
+        checksum/config: "5b85bb5d0e7b1fd0"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"
