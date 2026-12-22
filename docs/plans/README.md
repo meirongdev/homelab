@@ -11,6 +11,7 @@ plan 文件，不再归档。旧方案在 git 历史里：
 
 | 日期 | 方案 | 状态 |
 |------|------|------|
+| 2026-12-20 | [多国节点出口代理池：客户端可切换与链路感知选路](2026-12-20-multi-country-egress-proxy-pool.md) | 📐 设计（待讨论：GOST 出口 + Mihomo 网关/本机内核 + WireGuard/Headscale；Rota 可选） |
 | 2026-12-19 | [agent-sandbox 试点：在 homelab 给 coding agent 开一次性沙箱](2026-12-19-agent-sandbox-pilot.md) | 📐 设计（场景 A：免确认跑完只交出 patch；前置 homelab enforce 已完成；4 个拍板点；ROADMAP #32） |
 | 2026-12-17 | [音乐入库与离线播放：本机整理 → 推到 106 → Navidrome → 离线客户端](2026-12-17-music-ingest-and-offline-playback.md) | 🚧 本机 P1、`106` worker `rw` export、P0 与集群内 Telegram `music-bot` 代码/清单已备妥（单测+渲染绿）；待写 Vault、push 建镜像开 `replicas: 1` 及手机验收（ROADMAP #30） |
 | 2026-12-07 | [K3s 身份与权限：OIDC 人员访问、agent 只读身份、审计与准入](2026-12-07-k8s-identity-and-access.md) | 🚧 P0 ①–④、P1 ②③、P2 ①②及 ③ 的 apiserver 侧完成，P3 的 kind 演练通过（ROADMAP #29） |
