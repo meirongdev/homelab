@@ -1,10 +1,10 @@
 ---
 # Install and configure OrbStack on Apple Silicon Macs.
-# Target: base (m5, mbp-m2-pro, mac-studio)
+# Target: base (m5, mbp-m3-pro, mac-studio)
 #
 # Runs as the login user (Homebrew cannot run as root, so NO become).
 # Idempotent:
-#   - If /Applications/OrbStack.app already exists (m5 and M2), cask install is skipped
+#   - If /Applications/OrbStack.app already exists (m5), cask install is skipped
 #     to avoid Homebrew prompting for sudo to adopt existing app files.
 #   - On machines missing OrbStack (e.g. mac-studio), Homebrew cask installs it.
 #   - Every orb call has a timeout: the failure mode seen here is a silent hang, not an error.

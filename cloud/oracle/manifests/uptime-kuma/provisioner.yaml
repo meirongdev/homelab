@@ -53,7 +53,7 @@ data:
         # 改探 /api/config：它穿过 frontend 的 runtime proxy 打到 backend，
         # 一条探测同时验前后端两半（原先探 `/` 时 backend 挂了压根发现不了）。
         # 状态码因此收紧到 200-299 —— 这条路径上冒出 3xx 就是路由被改坏了，本来就该红。
-        # ⚠️ 这条仍然只证明 service 端活着。执行任务的 daemon 在 M2 MacBook 上，
+        # ⚠️ 这条仍然只证明 service 端活着。执行任务的 daemon 在 Mac Studio 上，
         # 它挂了这个探测**依然全绿** —— daemon 的存活得看 `multica daemon status`。
         {"name": "Multica",        "url": "https://multica.meirong.dev/api/config", "accepted_statuscodes": ["200-299"], "maxredirects": 0},
         # Nakama：探客户端 API 的 /healthcheck（2026-08-25 实测 200）。

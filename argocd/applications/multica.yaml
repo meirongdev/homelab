@@ -5,7 +5,7 @@
 # 2026-08-18: 落 homelab。选 homelab 而非 oracle 的理由：自带有状态 Postgres(pgvector)，
 #   且 oracle 是 arm64 而这套镜像的主战场是 amd64；oracle 也只剩 ~2.6G available。
 #
-# ⚠️ 只部署 service 端。执行 agent 的 daemon 在 M2 MacBook 上，
+# ⚠️ 只部署 service 端。执行 agent 的 daemon 在 Mac Studio 上，
 #   见 macbook/ansible/playbooks/multica-daemon.yaml。
 apiVersion: argoproj.io/v1alpha1
 kind: Application

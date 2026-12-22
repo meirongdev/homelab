@@ -3,7 +3,7 @@
 #
 # 架构：service 端（web/API/Postgres）跑在 homelab k3s 上
 #   （k8s/helm/values/multica.yaml + argocd/applications/multica.yaml），
-#   daemon 跑在这里（组 `multica`：M2 + Studio，各以登录用户身份）。daemon 对 service
+#   daemon 跑在这里（组 `multica`：目前只有 Studio，以登录用户身份；M2 原先也在，2026-12-22 损坏下线）。daemon 对 service
 #   **只做 outbound 连接**，不需要入站放行，所以它在 NAT/Tailscale 后面完全没问题。
 #   它只在 127.0.0.1 上开一个本地健康检查/API 端口，给任务里的 `multica` CLI 用。
 #   —— 这也是它不该进 k3s 的原因：它要的是一台装好并登录了 AI CLI 的真实机器。
@@ -12,17 +12,17 @@
 #   （默认 profile 固定 19514，命名 profile = 19514 + 1 + 名字字节和 % 1000，
 #   源码 cmd_daemon.go 的 healthPortForProfile），没有单独改端口的参数。Studio 上
 #   专用用户 multica 的受限 daemon 已占着 19514，所以这里给 Studio 用 profile `full`
-#   （19950），见 inventory 的 multica_profile。M2 只有一份，用默认 profile。
+#   （19950），见 inventory 的 multica_profile。一台机器只有一份全权限 daemon 时用默认 profile（M2 当年即是）。
 #
 # ⚠️ 安全边界（上游文档原话："Tasks run with the full permissions of the user
 #   running the daemon — they can read and write everything that user can."）：
-#   本 playbook 跑在登录用户（M2 的 matthew、Studio 的 matstudio）下，这是**明确接受**
+#   本 playbook 跑在登录用户（Studio 的 matstudio；M2 的 matthew 是同样的取舍）下，这是**明确接受**
 #   的取舍（M2 2026-08-18、Studio 2026-10-27 决定），不是疏忽。代价是被派发的任务能读写
 #   该用户能读写的一切，包括 ~/.ssh、各 AI CLI 的凭据、以及本仓库。所以接 Telegram /
 #   告警这类不可信输入的 agent 绑在 Studio 的受限 daemon 上
 #   （multica-daemon-restricted.yaml），不绑在这里注册的 runtime 上。
 #
-# 前置：AI CLI 已装好并登录（daemon 靠探测 PATH 发现它们）。M2 的 claude/qwen/codex 来自
+# 前置：AI CLI 已装好并登录（daemon 靠探测 PATH 发现它们）。非 Studio 主机的 claude/qwen/codex 来自
 #   ai-clis.yaml；Studio 的 claude 是 matstudio 自己的原生安装（~/.local/bin，钥匙串登录，
 #   LaunchAgent 在 GUI 域里读得到），qwen 来自 ai-clis.yaml 的 qwen 组，没有 codex。
 # hermes 2026-10-11 起不再安装（三台都已卸载），下面 08-18 的实测记录里那一行仅作历史。
@@ -68,7 +68,7 @@
     md_server_url: https://multica.meirong.dev
     md_app_url: https://multica.meirong.dev
     # 主机差异只有这两项，在 inventory 的 macs 主机变量里（没设就用默认）：
-    #   multica_device_name  默认 inventory 主机名（M2 = mbp-m2-pro，与 2026-08-18 起的一致）
+    #   multica_device_name  默认 inventory 主机名（已下线的 M2 当年用 mbp-m2-pro，与 2026-08-18 起的一致）
     #   multica_profile      默认空 = 默认 profile；Studio 是 `full`（见文件头 ☠️）
     md_device_name: "{{ multica_device_name | default(inventory_hostname) }}"
     md_profile: "{{ multica_profile | default('') }}"

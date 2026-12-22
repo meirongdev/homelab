@@ -1,5 +1,5 @@
 ---
-# 三台（base 组：M5 + M2 + Studio）同时跑 brew update + brew upgrade，无人值守、不卡住。
+# 三台（base 组：M5 + M3 + Studio）同时跑 brew update + brew upgrade，无人值守、不卡住。
 # 入口：just brew-upgrade [target] [dry]（dry=1 只列出会升什么，不升）。无需 sudo。
 #
 # 不卡住靠这几条（细节在 files/brew-upgrade/brew-upgrade.sh 文件头）：

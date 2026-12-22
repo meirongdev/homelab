@@ -10,7 +10,7 @@ export VAULT_ADDR := env_var_or_default("VAULT_ADDR", "https://vault.meirong.dev
 # 人员登录（ZITADEL OIDC，role = admin | operator），token 存进 ~/.vault-token，8h 有效。
 # ☠️ 回调固定是「跑 CLI 的那台机器」的 http://localhost:8250：浏览器必须打得到它，而且 CLI 只等 2 分钟。
 #   · 浏览器就在本机：直接跑，CLI 自己开浏览器。
-#   · ssh 到别的机器上跑（Studio / M2）：配方检测到 ssh 会话就不开浏览器、只打印 URL。先在有浏览器的那台
+#   · ssh 到别的机器上跑（Studio）：配方检测到 ssh 会话就不开浏览器、只打印 URL。先在有浏览器的那台
 #     另开 `ssh -N -L 8250:localhost:8250 <这台>`，再打开 URL，回调经隧道回到这里。
 #   · 都不方便（或 2 分钟不够）：浏览器登 https://vault.meirong.dev/ui → 用户菜单 Copy token → `just vault login-token`。
 # token 本身不打印（-no-print），只显示身份、policy 和剩余时间。

@@ -1,6 +1,6 @@
 ---
 # multica CLI（= daemon）的版本，两个 playbook 共用：
-#   playbooks/multica-daemon.yaml             M2，登录用户 matthew，LaunchAgent
+#   playbooks/multica-daemon.yaml             登录用户（Studio 的 matstudio），LaunchAgent
 #   playbooks/multica-daemon-restricted.yaml  Studio，专用用户 multica，LaunchDaemon
 #
 # 预编译 darwin-arm64 二进制，固定版本 + sha256 校验，**不走 Homebrew**

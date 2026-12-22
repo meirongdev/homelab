@@ -2,7 +2,7 @@
 # 新 Mac 初始化工具 (mac-sync) 部署与配置
 #
 # 架构：
-#   所有 Mac（base 组：M5 工作站 + M2 + Mac Studio + 未来新加入的 Mac）
+#   所有 Mac（base 组：M5 工作站 + M3 + Mac Studio + 未来新加入的 Mac）
 #   通过本 playbook 统一建立全网状免密 SSH 互信、分发 mac-sync、以及全局过滤规则。
 #   mac-sync 只负责把目录整份复制到新机器；日常跨机同步走 git push/pull。
 #
@@ -28,11 +28,6 @@
         tailscale_ip: "100.98.220.75"
         user: matstudio
         ssh_alias: studio
-      mbp-m2-pro:
-        host_name: mbp-m2-pro
-        tailscale_ip: "100.89.15.120"
-        user: matthew
-        ssh_alias: m2
       mbp-m3-pro:
         host_name: mbp-m3-pro
         tailscale_ip: "100.97.3.5"
