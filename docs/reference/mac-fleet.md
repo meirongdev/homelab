@@ -9,7 +9,7 @@
 
 | inventory 主机 | 机器 | 连接 | Prometheus job | 角色 |
 |---|---|---|---|---|
-| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Qwen4-35B-A3B）· mlx-serve（LTX-2.5 文生视频，只在本机）· 全权限 + 受限 Multica daemon · herdr 远端 |
+| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Qwen4-35B-A3B）· mlx-serve（LTX-2.5 文生视频，tailnet 内仅个人设备可调、不进网关）· 全权限 + 受限 Multica daemon · herdr 远端 |
 | `mbp-m3-pro` | MacBook Pro M3 Pro / 18G，顶替坏掉的 M2（2026-12-22） | `matthew@100.97.3.5` | `node-exporter-macbook`（`cluster=macbook`，`nodename=mbp-m3-pro`） | 软件环境 · agent CLI · herdr 远端 · OMLX（embedding / ASR / TTS）；multica 尚未接入（见下） |
 | `m5` | MacBook Pro M5，日常工作机 | 本地连接 | 无 | 控制端与日常开发（`base`/`dev`/`ops`/`workstation`） |
 | `mba-m1` | MacBook Air M1 / 8G（家人日用，电池/睡眠） | `100.66.141.0`（用户在 gitignored `host_vars/mba-m1.yaml`） | 无 | 精简 brew 包 + `qwen` + `herdr`（不碰 homelab 凭据） |
@@ -42,8 +42,10 @@
   - **M3 上的 FLUX.2 klein 4B 4-bit（2026-12-22 实测）**：`mlx-community/FLUX.2-Klein-4B-4bit`，权重约 4.3G，1024² 一张约 38 秒（Metal 上限 14.7G 的机器上，OMLX 不驻留时零换页）。画质：写实场景好；**中文招牌文字是乱码**（要求写「春节快乐」得到的是形似汉字的笔画），需要画中文字的场景它不合适。tailscale serve 的 tailnet 转发由 `just mlx-serve` 建（先在回环上验过「无 key 401」才建，Tailscale 自己持久化），再经 tailnet 验一次无 key 401；ACL 放行 node0 → m3 `tcp:11234`，网关路由 `m3/flux.2-klein-4b`。不想对 tailnet 暴露的主机在 inventory 里写 `mlxs_tailnet_forward: false`。
 - **Studio 上的 LTX-2.5 4-bit 文生视频（2026-12-22 试装后保留）**：`ddalcu/LTX-2.5-MLX-Serve-4bit`（磁盘约 36G），走 mlx-serve 自带的 `/v1/video/generations`（不是 ltx-serve），上限 60G、闲置 900s 卸载。
   - **实测**：1280×704、121 帧（约 5 秒、24 fps）约 2–2.5 分钟，mlx-serve 内存峰值约 12 GB、无换页；同时解码的 Qwen4 降到基线的约 70%，出完立刻恢复（只测了一个提示词）。画质：画面干净、全程稳定，镜头偏平；4-bit 包没有 Diffusion 解码器（只有 8-bit 带）。
-  - **只在本机用，没进网关**：响应是未封装的 rgb8 帧 + PCM（5 秒约 440MB 的 JSON），要自己用 ffmpeg 封装（`-f rawvideo -pix_fmt rgb24 -video_size WxH -framerate 24` + `-f s16le -ar 16000 -ac 2`）；经 Cloudflare 必然 524。要进网关得先有一个 `/v1/videos` 形态的异步包装层（ltx-serve 的活）。
-  - ☠️ **key 是本机随机值，不是 Vault 那把**：Studio 上有全权限 agent，读得到这个用户目录。`just mlx-serve` 的默认目标是整个组，会把 Vault 的 key 也写进 Studio 并重启它，只动 M3 请 `just mlx-serve mbp-m3-pro`。tailnet 转发没建（`mlxs_tailnet_forward: false`）。
+  - **tailnet 内直连 `http://100.98.220.75:11234`（2026-12-23 起），没进网关**：响应是未封装的 rgb8 帧 + PCM（5 秒约 440MB 的 JSON），要自己用 ffmpeg 封装（`-f rawvideo -pix_fmt rgb24 -video_size WxH -framerate 24` + `-f s16le -ar 16000 -ac 2`）；经 Cloudflare 必然 524。要进网关得先有一个 `/v1/videos` 形态的异步包装层（ltx-serve 的活）。
+  - **谁够得着**：只有 `mbpm5`、`phone`（ACL 里 `*:*` 那条）；node0 / k8s-node / worker / m3 刻意不通，tests 里有 deny。要让别的机器调，先在 `tailscale/terraform/main.tf` 加 grant 与 test，别靠 key 单兜。验证：M5 经 tailnet 带 key 生成 512×320、25 帧约 21 秒（16.5 MB JSON），无 key 返回 401；5 秒 1280×704 的 440MB 整包没走过 tailnet。
+  - **调用方取 key**：`ssh matthew@100.98.220.75 'cat ~/.mlx-serve/api-key'` 经管道交给调用方，别放进命令行参数（Tetragon 会把 argv 送进 Loki）。出 mp4 的最小客户端写法见 `macbook/ansible/files/mlx-serve/ltx_client.py`。
+  - ☠️ **key 是本机随机值，不是 Vault 那把**：Studio 上有全权限 agent，读得到这个用户目录。`just mlx-serve` 的默认目标是整个组，会把 Vault 的 key 也写进 Studio 并重启它，只动 M3 请 `just mlx-serve mbp-m3-pro`。tailnet 转发由 `just mlx-serve mac-studio` 建（那样跑时 Vault 的 key 不会被写进来，Studio 沿用它自己那把；整组默认目标才有这个坑）。
   - **评估过 MiniMax-H3（4-bit，2026-12-23）后撤下**：同尺寸同提示词 Turbo 约 5 分钟、内存峰值约 28 GB、同时解码的 Qwen4 降到约 27%；画面更有电影感、狐狸毛发细节丰富得多，音频也更有起伏，但许可证默认不授权美国 / 欧盟 / 英国 / 韩国，对共用对话主机的代价太大。包已删（模型目录要手工删，剧本不管删除，删后要重启 mlx-serve 才会让它从模型列表消失）。
 - **`ltx-serve`**（原仅 M2；`ltx_serve` 组目前无主机）：把 `mlx-learning` 的 `ltx-2-mlx` CLI（`--low-ram` 流式读 22B，权重约 75G）包成异步 OpenAI `/v1/videos` 形态，听 `127.0.0.1:11235` + `tailscale serve`（`make ltxs-tailnet`）。串行执行，开跑前等 `mlx-serve` 卸载（120s），队列满 3 回 429。☠️ 生成 2s 约 4 分钟、6s 约 10 分钟，经 `llm.meirong.dev` 受 Cloudflare 100s 源站超时限制，调用方必须走异步轮询。上游接线见 [litellm-upstreams.md](litellm-upstreams.md)。
 

@@ -285,6 +285,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-22 | **网关的 OMLX 四个别名切到 M3**：`api_base`、oracle egress、ACL（node0、k8s-node、worker → m3:8000）、Prometheus `omlx-*` 抓取都改指 M3，别名与模型 ID 不变；`m2/*` 文生图 / 视频仍无后端。上线依赖 M3 的防火墙放行、禁睡眠、ACL apply ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
 | 2026-12-22 | **网关加 `m3/flux.2-klein-4b`**：M3 的 mlx-serve 经 `tailscale serve`（由 `just mlx-serve` 建）暴露，ACL 放行 node0 → m3:11234；画不了中文字；`LITELLM_VK` 白名单要手动加 ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
 | 2026-12-23 | **Studio 装 mlx-serve 跑 LTX-2.5 4-bit 文生视频，只在本机用**：`mlx_serve` 组加 `mac-studio`（上限 60G、本机随机 key、不开 tailnet 转发）；评估 MiniMax-H3 后撤下（慢约 2 倍、对话降速更狠、许可证限地区）([mac-fleet.md](reference/mac-fleet.md)) |
+| 2026-12-23 | **Studio 的 LTX 开 tailnet 直连（:11234）**：去掉 `mlxs_tailnet_forward: false`，剧本建 `tailscale serve`；仍不进网关；只有 `mbpm5` / `phone` 够得着（`*:*`），ACL tests 新增 studio:11234 的 accept / deny 守着服务器角色；key 仍是 Studio 本机随机值；附 `ltx_client.py` 出 mp4 ([mac-fleet.md](reference/mac-fleet.md)) |
 
 ### 审计与清理（历史）
 

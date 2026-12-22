@@ -210,6 +210,7 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | node0、`10.0.0.26` | vps-1 | tcp 10250 / 4240、udp 8472、icmp | kubelet（logs / exec）、cilium-health、VXLAN 外层 |
 | k8s-node、worker（含两者 LAN IP） | vps-1 | tcp 4240、udp 8472、icmp | 只有 Cilium 的健康探测与 ClusterMesh 隧道；**刻意没有 vps-1 → homelab**（公网 VPS 不碰家里内网） |
 | node0 | studio | tcp 8000 | oracle 的 LiteLLM 调 OMLX |
+| （无新增授权） | studio | tcp 11234 | mlx-serve 的 LTX 文生视频（2026-12-23 起由 `just mlx-serve mac-studio` 建 `tailscale serve`）：只有 `mbpm5`、`phone` 经上面「全部」那条够得着；node0 / k8s-node / worker / m3 刻意不通，tests 里有 deny |
 | node0 | m3 | tcp 8000 / 11234 | oracle 的 LiteLLM 调 M3 的 OMLX（接手原 M2 的 embedding / TTS / ASR 四个别名）与 mlx-serve（FLUX.2 klein 出图） |
 | node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、Vault、ClusterMesh（2026-12-20 起不含 31400：homelab 的 LiteLLM NodePort 已删） |
 | node0、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 同上第 4 行的反方向 |

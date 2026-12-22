@@ -107,15 +107,18 @@ mlx_serve:
     mbp-m3-pro:
       mlxs_gpu_ceiling_gib: 6           # 预检要「模型 4.3G + 预热缓冲 1.5G」≈5.8G，低于这个出图直接 503；5 实测会被拒
       mlxs_models: [mlx-community/FLUX.2-Klein-4B-4bit]   # 4-bit mflux 包，约 4.6G，Apache-2.0
-    # Studio 的 LTX-2.5 4-bit 文生视频（2026-12-22 试装后保留，只在本机用）：不进网关、不做 tailnet 转发——
-    # mlx-serve 的 /v1/video/generations 回的是原始帧 + PCM（5 秒约 440MB 的 JSON），没有 /v1/videos 包装层，也过不了 Cloudflare 的 100s。
+    # Studio 的 LTX-2.5 4-bit 文生视频（2026-12-22 试装后保留）：tailnet 内可直连 :11234（2026-12-23 起，由本剧本建
+    # tailscale serve 转发），但不进网关——mlx-serve 的 /v1/video/generations 回的是原始帧 + PCM（5 秒约 440MB 的 JSON），
+    # 没有 /v1/videos 包装层，也过不了 Cloudflare 的 100s。
+    # 谁够得着由 ACL 定：mbpm5 / phone 的 `*:*` 授权覆盖到它；服务器角色（node0 / k8s-node / worker / m3）一律不通，
+    # tests 里有 deny 守着（tailscale/terraform/main.tf）。要让别的机器调，先加 grant 与 test，别靠 key 单兜。
     # 上限 60G：Qwen4 常驻 ~36G + 60G ≈ 96G，给系统留 ~30G。
-    # ☠️ 这台的 key 是本机生成的随机值，不是 Vault 那把（Studio 上有全权限 agent，读得到这个用户目录）。
+    # ☠️ 这台的 key 是本机生成的随机值，不是 Vault 那把（Studio 上有全权限 agent，读得到这个用户目录）：调用方用
+    #    `ssh matthew@100.98.220.75 'cat ~/.mlx-serve/api-key'` 取（别把它放进命令行参数）。
     #    `just mlx-serve` 的默认目标是整个 mlx_serve 组，会把 Vault 的 key 写进 Studio 并重启它；只动 M3 请 `just mlx-serve mbp-m3-pro`。
     mac-studio:
       mlxs_gpu_ceiling_gib: 60
       mlxs_models: [ddalcu/LTX-2.5-MLX-Serve-4bit]   # 4-bit 包，磁盘约 36G（HF 标 38.8G）
-      mlxs_tailnet_forward: false
 
 # LTX-2.5 文生视频的 HTTP 包装（:11235，网关 m2/ltx-* 的上游）。栈本身（权重、CLI、服务代码）在
 # 原 M2 的 mlx-learning 仓里，这里只管 LaunchAgent。与 mlx_serve 分开：两者共用 27G wired 上限，
