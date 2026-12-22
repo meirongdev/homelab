@@ -1,4 +1,4 @@
-# Mac 舰队 Ansible 配置（M2 · Studio · M5 · Air）
+# Mac 舰队 Ansible 配置（M2 · M3 · Studio · M5 · Air）
 
 > 本目录只作**操作入口与剧本速查**。四台 Mac 的架构角色、OMLX/DFlash2 模型配置与实测数据、`herdr` 派活、开发环境边界、系统更新策略及无头 GUI 手动基线已迁入唯一真相源：**[docs/reference/mac-fleet.md](../../docs/reference/mac-fleet.md)**；局部变更红线见 **[../AGENTS.md](../AGENTS.md)**。
 
@@ -7,6 +7,7 @@
 | 主机 | 机器 | 连接 | 关键分组 |
 |---|---|---|---|
 | `mbp-m2-pro` | MacBook Pro M2（合盖） | `matthew@100.89.15.120` | `macs` · `macbook` · `omlx` · `mlx_serve` · `ltx_serve` · `herdr` · `qwen` · `base/dev/ops` |
+| `mbp-m3-pro` | MacBook Pro M3 Pro / 18G（顶替 M2） | `matthew@100.97.3.5` | `macs` · `macbook` · `herdr` · `qwen` · `macmon` · `base/dev/ops`（☠️ 18G：不在 `mlx_serve` / `ltx_serve`；`omlx` / `multica` / `k8s_agents` 待定） |
 | `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `macs` · `omlx` · `multica` · `multica_restricted` · `herdr` · `qwen` · `base/dev/ops` |
 | `m5` | MacBook Pro M5（控制端） | 本地 | `base/dev/ops` · `workstation`（☠️ 刻意不在 `macs`） |
 | `mba-m1` | MacBook Air M1 / 8G（家人） | `100.66.141.0`（`host_vars/mba-m1.yaml`） | `family` · `qwen` · `herdr`（☠️ 不在 `macs`/`base`） |

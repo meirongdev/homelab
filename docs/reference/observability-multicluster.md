@@ -1,6 +1,6 @@
 # Multi-Cluster Observability Architecture
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 > Status: 生效事实
 >
 > 遥测的**采集与汇聚侧**：三条管线怎么跨集群流动、应用怎么接日志/追踪、坏了怎么查。
@@ -251,10 +251,10 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 |-----|--------|---------------|
 | `node-exporter-metal-nodes` | `192.168.50.106:9100`（storage-106）· `192.168.50.4:9100`（pve） | `cluster=homelab` |
 | `node-exporter-dgx-spark` | `100.97.87.120:9100` / `100.67.164.92:9100` | `cluster=dgx-spark` |
-| `node-exporter-macbook` | `100.89.15.120:9100` | `cluster=macbook` / `nodename=macbook-pro`；`metric_relabel_configs` 把 `omlx_*` 改名 `omlx_alltime_*` |
+| `node-exporter-macbook` | `100.89.15.120:9100`（M2）· `100.97.3.5:9100`（M3） | `cluster=macbook` / `nodename=macbook-pro`（M2）· `mbp-m3-pro`（M3）；`metric_relabel_configs` 把 `omlx_*` 改名 `omlx_alltime_*` |
 | `node-exporter-mac-studio` | `100.98.220.75:9100` | `cluster=mac-studio` / `nodename=mac-studio`；YAML 锚点共用同一条改名规则 |
 | `node-exporter-vps-1` | `100.127.205.116:9100`，30s | `cluster=vps-1` / `nodename=vps-1`；`node_uname_info` 自带的系统主机名被改名为 `exported_nodename`。只并进 `MetalNodeFilesystemLow/Critical` 两条规则，其余靠 `TargetDown` 兜底 |
-| `macmon` | 两台 Mac 的 `:9090` | 同上；`metric_relabel_configs` 丢掉坏读数（见下） |
+| `macmon` | 每台 Mac 的 `:9090` | 同上；`metric_relabel_configs` 丢掉坏读数（见下） |
 | `omlx-status` / `omlx-models` | 每台 Mac 的 `:8000` 一个 target，relabel 进 `?target=`，实际抓 `json-exporter.monitoring.svc:7979/probe` | 同上，`instance` = Mac 的 URL |
 | `smartctl-storage-106` / `smartctl-proxmox-pve` / `smartctl-dgx-spark` | `:9633`，120s | `nodename` 与 node-exporter job 对齐 |
 | `dgx-inference` | DGX 推理引擎 `/metrics`；target、端口、引擎以 values 里该 job 的注释为准 | `cluster=dgx-spark`。☠️ 端口与指标前缀（`vllm:*` / `sglang:*`）随上游换栈而变，过期不报错，只是 target 掉线、规则恒空；告警/面板对两个前缀取 `or` 并集。job 名刻意中性（原 `vllm-dgx-spark`），换引擎不用改 |
@@ -283,16 +283,17 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 - **mac-studio**（M5 Max / 128G 台式机）：链路与 macbook 相同。SSH `ssh -i ~/.ssh/vgio matstudio@100.98.220.75`
   （⚠️ 用户名是 `matstudio`）。`just power` 给它加了 `pmset autorestart 1`（断电恢复后自己开机），所以它在
   `NodeRebooted` 覆盖面里，macbook 不在。看板与 macbook 共用（「Mac / Node Exporter」「Mac OMLX 推理」，顶部选机器）。
-- 两台 Mac 同一套 Ansible `macbook/ansible/`，配方带主机名只跑那台（如 `cd macbook/ansible && just node-exporter mac-studio`），
+- 各台 Mac 同一套 Ansible `macbook/ansible/`，配方带主机名只跑那台（如 `cd macbook/ansible && just node-exporter mac-studio`），
   GUI-only 步骤在其 README。
   - 功耗/温度/风扇来自 macmon（`cd macbook/ansible && just macmon`，LaunchAgent `:9090`，无 sudo）→ job `macmon`
     →「Mac / Node Exporter」的「🌡️ 功耗 / 温度」行；Darwin 版 node_exporter 没有温度/功耗指标。
     ☠️ macOS 27 上 CPU/内存/ANE 功耗恒为 0（满载也是 0，是读不到），抓取时已丢，面板只拆「整机 / GPU / 其余」；
     整机功耗是 SMC `PSTR`（SoC 侧，不是墙插功率）。☠️ macbook 的 CPU 温度是坏的（P 核断电时探头读数接近 0），
-    也已丢，看它的 GPU 温度。口径与压测数字见 `macbook/ansible/playbooks/macmon.yaml` 文件头。
+    也已丢，看它的 GPU 温度。M3 Pro 的 CPU 温度是好的、GPU 温度只在 GPU 醒着时才有（空闲时系列消失）。口径与压测数字见 `macbook/ansible/playbooks/macmon.yaml` 文件头。
   - OMLX 推理计数器经 node_exporter 的 textfile collector 吐出，抓取时改名 `omlx_alltime_*`。部署要跑两个配方，
     少一个不报错、指标静默不出现，见 [omlx-inference-metrics.md](omlx-inference-metrics.md)（唯一真相源）。
-  - ☠️ 再加一台 Mac 要改四处，漏哪处都不报错：inventory（`macbook/ansible/inventory.yaml`）· 新的
+  - ☠️ 再加一台 Mac 要改五处，漏哪处都不报错：inventory（`macbook/ansible/inventory.yaml`）· Tailscale ACL 的别名与 grant
+    （`tailscale/terraform/main.tf`，先 `just apply`，否则上线即抓取超时）· 新的
     `node-exporter-<mac>` job 挂上 `*omlx_alltime_rename` · `omlx-*` 两个 job 各加一个 target ·
     「Mac / Node Exporter」面板里写死的 job 正则（常开的台式机另把 job 加进 `NodeRebooted`）。功耗/温度再加两处：
     inventory 的 `macmon` 组 + `macmon` job 的一个 target（先在那台上压测一次，看哪些读数是坏的）。

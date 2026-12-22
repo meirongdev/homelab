@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 > Status: 生效事实
 
 ## 速览
@@ -204,6 +204,7 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | k8s-node、worker（含两者 LAN IP） | node0 的 VCN IP `10.0.0.26` | tcp 4240、udp 8472、icmp | cilium-health、VXLAN 外层 |
 | k8s-node、worker | m2 | tcp 8000 / 9090 / 9100 / 11234 / 11235 | OMLX、macmon、node_exporter、mlx-serve、ltx-serve |
 | k8s-node、worker | studio | tcp 8000 / 9090 / 9100 / 11236 | OMLX、macmon、node_exporter、mineru |
+| k8s-node、worker | m3 | tcp 9090 / 9100 | macmon、node_exporter（M3 Pro 顶替 M2，2026-12-22）。OMLX 与 k8s 只读身份上线时再各加一条并补 test |
 | k8s-node、worker | vps-1 | tcp 9100 | node_exporter（Prometheus 抓取） |
 | vps-1 | node0 | tcp 6443 / 4240、icmp | oracle 的 edge agent：API、cilium-health |
 | vps-1 | node0 的 VCN IP `10.0.0.26` | tcp 6443 / 4240、udp 8472、icmp | Cilium 写死的 API 地址（经 node0 通告的 /32 路由）、健康探测、VXLAN 外层 |

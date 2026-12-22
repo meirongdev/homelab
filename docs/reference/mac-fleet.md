@@ -1,8 +1,8 @@
 # Mac 舰队架构与运维事实 (Mac Fleet)
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-22
 > Status: 生效事实
-> Scope: 四台 Apple Silicon Mac（M2 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air）的角色分工、推理栈（OMLX / mlx-serve / ltx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
+> Scope: Apple Silicon Mac 舰队（M2 与顶替它的 M3 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air）的角色分工、推理栈（OMLX / mlx-serve / ltx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
 > Ansible 配方与操作入口见 [macbook/ansible/README.md](../../macbook/ansible/README.md)，局部红线见 [macbook/AGENTS.md](../../macbook/AGENTS.md)。
 
 ## 1. 节点角色与分组边界
@@ -11,12 +11,23 @@
 |---|---|---|---|---|
 | `mbp-m2-pro` | MacBook Pro M2，合盖运行 | `matthew@100.89.15.120` | `node-exporter-macbook`（`cluster=macbook`） | 向量/语音 OMLX · `mlx-serve` 文生图 · `ltx-serve` 文生视频 · 全权限 Multica daemon · herdr 远端 |
 | `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Qwen4-35B-A3B）· 全权限 + 受限 Multica daemon · herdr 远端 |
+| `mbp-m3-pro` | MacBook Pro M3 Pro / 18G，顶替坏掉的 M2（2026-12-22） | `matthew@100.97.3.5` | `node-exporter-macbook`（`cluster=macbook`，`nodename=mbp-m3-pro`） | 软件环境 · agent CLI · herdr 远端；推理与 multica 尚未接入（见下） |
 | `m5` | MacBook Pro M5，日常工作机 | 本地连接 | 无 | 控制端与日常开发（`base`/`dev`/`ops`/`workstation`） |
 | `mba-m1` | MacBook Air M1 / 8G（家人日用，电池/睡眠） | `100.66.141.0`（用户在 gitignored `host_vars/mba-m1.yaml`） | 无 | 精简 brew 包 + `qwen` + `herdr`（不碰 homelab 凭据） |
 
 - 全舰队 SSH 密钥 `~/.ssh/vgio`；`mba-m1` 登录用户名是真人姓名，不进公开仓库，缺 `host_vars/mba-m1.yaml` 时 Ansible 会用 `matthew` 登录报 `Permission denied`。
 - ☠️ `m5` 刻意不进 `macs` 组（避免被 `power` 禁睡眠、`os-update` 无人值守重启、`node-exporter` 影响）。
 - ☠️ `mba-m1` 刻意不进 `macs` / `base` 组：`base` 的 `mac-sync` 会赋予免密 SSH 进 Studio/M2 的能力，且 8G 内存跑不了 OMLX。
+- **`mbp-m3-pro`（M3 Pro / 18G，2026-12-22 起）**：
+  - 连接用 Tailscale IP：它的 LAN 地址是 DHCP、改过一次；`node-exporter` / `macmon` / `omlx` 也断言 `ansible_host` 是本机的 `100.x`。
+  - ☠️ 18G 不进 `mlx_serve` / `ltx_serve`（19G 上限与 27G wired 预算都是按 M2 的 32G 定的）。`omlx` 要先定好 18G 下的模型清单与内存上限才能加。
+  - 还没接入：`omlx`、`multica`、`k8s_agents`（k8s 只读身份要它自己的 ZITADEL 服务用户，别复用 M2 的）。
+    `mac-sync` 也有意没跑：M3 在 `base` 里，跑了就拿到免密 SSH 进 Studio/M2 的能力，等 `role=agent` 凭据的决定。
+    没有 chezmoi 时 `mise` 剧本末尾的 `.zshrc` 断言会失败，agent CLI 没有登录与网关 key，都是 chezmoi 的活，不是剧本坏了。
+  - ☠️ 远程首次入列的 sudo 步骤要人在自己的终端里输一次密码，Claude Code 的 `!` 没有 TTY。`brew install --cask` 装 `.pkg` 类
+    （Tailscale.app）时 sudo 过不去：brew 的 Ruby 只放行白名单环境变量，自定义的密码变量会被丢掉。改成 `brew fetch --cask` →
+    `pkgutil --check-signature`（要 Tailscale Inc. 的 Developer ID Installer）→ `sudo -S /usr/sbin/installer -pkg … -target /`，密码走 stdin。
+  - macOS 27.3 起 `sshd -T` 输出驼峰关键字（`PasswordAuthentication no`），`ssh-key-only.yaml` 的断言已先转小写再比。
 
 ## 2. 推理服务、模型配置与实测数据
 
@@ -61,6 +72,7 @@
 
 - **监听面收口**：`node_exporter`（`:9100`，仅 Tailscale + `127.0.0.1`）与 `macmon`（`:9090`，仅 Tailscale，启动前先等 Tailscale IP 出现）均不暴露局域网。
 - **`macmon` 传感器口径**：macOS 27 上 CPU/内存/ANE 功耗恒为 0、M2 CPU 温度探头坏值（0–8°C），均在 Prometheus 抓取侧丢弃；M2 看 GPU 温度，整机功耗读 SMC `PSTR`。
+  M3 Pro 反过来：CPU 温度与功耗是真的，GPU 温度探头只在 GPU 醒着时才有值（空闲时整个系列消失，不是 0），所以 inventory 里它设 `macmon_temp_probe: cpu`，部署验收看 CPU 温度；默认仍是 GPU。
 - **OMLX 指标双剧本闭环**：`node-exporter.yaml`（读端，开 `--collector.textfile.directory`）+ `omlx-metrics.yaml`（生产端，60s `StartInterval` 非 `KeepAlive`，跨仓依赖 `mlx-learning` venv 渲染器）。详查 [omlx-inference-metrics.md](omlx-inference-metrics.md)。
 - ☠️ **应用防火墙 CDHash 陷阱**：ad-hoc 签名程序按签名（CDHash）放行而非路径，`brew upgrade` 或换二进制后 `--listapps` 仍显示 Allow 但入站被静默挂起。**升级 `node_exporter` / `macmon` / `omlx` 前先跑 `just macbook firewall <host>`** 刷新记录。
 - **Multica daemon（两档权限）**：
@@ -76,13 +88,13 @@
 - **LLM 客户端走网关，codex 默认是唯一例外**（`llm-clients.yaml`）：三台 Qwen Code 默认 `studio/main`（带 aliases Studio → DGX），支持 `dgx/main`，声明 `modalities.image`；codex 默认（2026-12-19 起）**直连 DGX**（`llm_clients.py` 的 `DGX_DIRECT`，不鉴权；slug 仍叫 `dgx/main`，DGX 不看 model 名，换模型不用改），推理档位 `max`。直连是因为经网关的大请求会间歇 400，见 [litellm-upstreams.md](litellm-upstreams.md) DGX 表的「传输」行。`codex -p litellm|studio` 经网关打 `studio/main`；另下发模型清单 `~/.codex/homelab-models.json` 消掉「Model metadata … not found」（清单是全部：ChatGPT 的模型从此查不到元数据）。`just llm-clients base codex` 只改 codex、Qwen Code 原样。`ai-clis.yaml` 对 `agy`/`codex` 装完去隔离标记（带隔离标记经 SSH 启动会永久卡 `_dyld_start`），`qwen` 钉版本。
 - 新机器手工前置仅两步：`xcode-select --install`（否则 `/usr/bin/python3` 是 GUI 占位符）与交互式安装 Homebrew。完整步骤见 [guides/dev-machine-bootstrap.md](../guides/dev-machine-bootstrap.md)。
 
-## 5. 把任务派给 Studio / M2 / Air（`herdr`）
+## 5. 把任务派给 Studio / M2 / M3 / Air（`herdr`）
 
 | 模块 | 归属 | 说明 |
 |---|---|---|
 | 远端常驻 | `macbook/ansible/playbooks/herdr.yaml` | LaunchAgent + claude/codex/qwen/agy integration |
-| 凭据 | dotfiles `role=agent` | M2/Studio 持有与 M5 相近的非 admin 工具配置；Air 无 `role=agent` |
-| M5 侧 | `herdr machine add studio / m2 / air` | 对应 `~/.ssh/config` Host |
+| 凭据 | dotfiles `role=agent` | M2/Studio 持有与 M5 相近的非 admin 工具配置；Air 无 `role=agent`；M3 在 2026-12-22 还没下发，派过去的 claude / qwen 没有登录 |
+| M5 侧 | `herdr machine add studio / m2 / m3 / air` | 对应 `~/.ssh/config` Host |
 
 常用派活命令（在 M5 执行）：
 ```bash
@@ -96,7 +108,7 @@ herdr --machine studio workspace close <workspace_id>
 
 - ☠️ `herdr --machine` 不自动拉起远端 server；远端 server 必须由 `herdr remote-client-bridge </dev/null` 自行 detach 启动（`detached_server_daemon: true`），LaunchAgent 不可直接跑 `herdr server`。停服后用 `launchctl kickstart gui/$(id -u)/com.meirongdev.herdr-server` 拉起；`herdr update` 后同样需停服重启并重跑 `just macbook herdr`。
 - ☠️ codex 的 hook 要先信任才会执行：新装 integration 或 `herdr update` 改了 hook 之后，在那台机器上开一次 `codex` 选「Trust all and continue」，否则派过去的 codex 停在「Hooks need review」，herdr 也收不到它的状态（2026-12-19 M2 / Studio 都卡在这里）。
-- `--cwd` 写远端绝对路径（Studio `/Users/matstudio`、M2 `/Users/matthew`）；两台远程机的 claude 登的是个人 Pro 账号（非 M5 Team 账号）；Air 靠电池会睡眠、无 homelab 凭据，仅派非 homelab 任务。
+- `--cwd` 写远端绝对路径（Studio `/Users/matstudio`、M2 与 M3 `/Users/matthew`）；两台远程机的 claude 登的是个人 Pro 账号（非 M5 Team 账号）；Air 靠电池会睡眠、无 homelab 凭据，仅派非 homelab 任务。
 
 ## 6. 无头 macOS 系统更新与 GUI 手动基线
 
@@ -121,5 +133,5 @@ herdr --machine studio workspace close <workspace_id>
 
 ## 相关监控落点
 
-- Prometheus 抓取 job `node-exporter-macbook` / `node-exporter-mac-studio`（共用 `omlx_*` → `omlx_alltime_*` relabel）与 `macmon` 均在 `k8s/helm/values/kube-prometheus-stack.yaml`。
+- Prometheus 抓取 job `node-exporter-macbook`（M2 与 M3 各一个 target，靠 `nodename` 区分）/ `node-exporter-mac-studio`（共用 `omlx_*` → `omlx_alltime_*` relabel）与 `macmon` 均在 `k8s/helm/values/kube-prometheus-stack.yaml`。
 - Grafana 看板 `Hardware / Mac / Node Exporter`（`macbook-node-dashboard.yaml`）与 `Hardware / Mac OMLX 推理`（`omlx-dashboard.yaml`）在 `k8s/helm/manifests/monitoring/dashboards/`。
