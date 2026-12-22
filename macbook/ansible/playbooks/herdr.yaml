@@ -43,9 +43,13 @@
       codex: codex
       qwen: qwen
       antigravity-cli: agy
-    # herdr 拒绝给还没跑过的 agent 装 integration（报 config directory not found …）。agy 要先在那台
-    # 机器上跑一次（登录）才有这个目录；没有就跳过，之后重跑 `just herdr <host>` 补上。
+    # herdr 拒绝给还没跑过的 agent 装 integration（报 config directory not found …）。这些 agent 要先在那台
+    # 机器上跑一次（登录）才有配置目录；没有就跳过，之后重跑 `just herdr <host>` 补上。
+    # 新机器上 ai-clis 刚装完时三个目录都还没有（2026-12-22 的 M3 就是），不登记的话整个任务会红。
+    # codex 不需要登记：它装的时候就带了 ~/.codex。
     herdr_integration_needs_dir:
+      claude: .claude
+      qwen: .qwen
       antigravity-cli: .gemini/config
     herdr_path: "{{ ansible_facts.user_dir }}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 

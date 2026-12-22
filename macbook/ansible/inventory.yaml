@@ -5,17 +5,17 @@
 # Host vars live ONLY under `macs` / `workstation` / `family`; the role groups below just name the hosts.
 # Playbooks target a role group, so a Mac gets exactly the roles it is listed in:
 #   macs    → ping / node-exporter / power / os-update; ai-clis: codex   (remote headless fleet)
-#   macbook → ai-clis: claude                                            (M2 only)
+#   macbook → ai-clis: claude                                            (M2 + M3)
 #   multica → multica-daemon, as the login user with its full credentials (M2 + Studio)
 #   omlx    → omlx / omlx-metrics                                        (OMLX inference nodes)
-#   macmon  → macmon (power / temperature / fans, :9090)                 (both remote Macs)
+#   macmon  → macmon (power / temperature / fans, :9090)                 (every remote Mac)
 #   base    → packages: Homebrew + base CLI + AWS/GCP CLI + oh-my-zsh/plugins + TPM;
 #             ai-clis: Antigravity CLI; llm-clients: Qwen Code + codex → LiteLLM;
 #             firewall / ssh-key-only                                     (every Mac)
 #   dev     → mise: language runtimes
 #   ops     → packages: k8s / IaC CLIs
-#   herdr   → herdr server LaunchAgent + agent integrations               (Studio + M2 + Air: run M5's tasks)
-#   qwen    → ai-clis: Qwen Code, pinned version                          (Studio + M2 + Air)
+#   herdr   → herdr server LaunchAgent + agent integrations               (Studio + M2 + M3 + Air: run M5's tasks)
+#   qwen    → ai-clis: Qwen Code, pinned version                          (Studio + M2 + M3 + Air)
 #   multica_restricted → multica-daemon-restricted (dedicated user `multica`) (Studio)
 #   k8s_agents → k8s-agent-access: read-only kubeconfig, one ZITADEL service user per host (Studio + M2)
 #   family  → ping; os-update read-only (just os-updates <host>), never installs;
@@ -28,6 +28,13 @@ macs:
     mbp-m2-pro:
       ansible_host: 100.89.15.120   # Tailscale IP (stable per-node); job node-exporter-macbook
       k8s_agent_identity: svc-agent-m2   # ZITADEL service user, k8s-viewer (k8s-agent-access.yaml)
+    # MacBook Pro M3 Pro / 18G, replaces the broken M2 (2026-12-22). 18G, so NOT in mlx_serve /
+    # ltx_serve (their 19G cap / 27G wired budget were sized for the M2's 32G).
+    # Not yet in omlx / multica / k8s_agents: OMLX needs a model list + a memory cap sized for 18G,
+    # multica needs the chezmoi role=agent credentials, k8s_agents needs its own ZITADEL service user.
+    mbp-m3-pro:
+      ansible_host: 100.97.3.5      # Tailscale IP (tailnet name vgaplt044); the LAN address is DHCP and moved once
+      homebrew_extra_casks: [google-chrome]   # packages.yaml; app-only cask, self-updates
     mac-studio:
       ansible_host: 100.98.220.75   # Tailscale IP; job node-exporter-mac-studio
       ansible_user: matstudio       # NOT matthew — macOS short name on this machine
@@ -64,6 +71,7 @@ family:
 macbook:
   hosts:
     mbp-m2-pro:
+    mbp-m3-pro:
 
 # Multica executors running as the login user (all of that user's credentials). Agents fed by
 # untrusted input (Telegram, alert webhooks) belong on `multica_restricted`, not on these.
@@ -82,6 +90,11 @@ omlx:
 macmon:
   hosts:
     mbp-m2-pro:
+    mbp-m3-pro:
+      # Stress-tested on this chip (CPU / GPU load): power and CPU temperature are real, and unlike the
+      # M2 / M5 Max the CPU power is non-zero too. The GPU temperature probe only reads while the GPU is
+      # awake, so macmon.yaml verifies the CPU temperature instead (see macmon_temp_probe there).
+      macmon_temp_probe: cpu
     mac-studio:
 
 mlx_serve:
@@ -99,18 +112,21 @@ base:
   hosts:
     m5:
     mbp-m2-pro:
+    mbp-m3-pro:
     mac-studio:
 
 dev:
   hosts:
     m5:
     mbp-m2-pro:
+    mbp-m3-pro:
     mac-studio:                     # 2026-10-22: herdr runs M5's tasks here, needs the same toolchain
 
 ops:
   hosts:
     m5:
     mbp-m2-pro:
+    mbp-m3-pro:
     mac-studio:
 
 # Machines M5 hands work to through herdr (`herdr --machine studio …`). Credentials come from
@@ -119,6 +135,7 @@ herdr:
   hosts:
     mac-studio:
     mbp-m2-pro:                     # also runs multica + OMLX; herdr's hooks no-op outside herdr panes
+    mbp-m3-pro:
     # 2026-12-06. NOT an agent host in the credentials sense: no chezmoi role=agent, so a task
     # there only has the Air's own gateway key and runs as its owner. Sleeps → reachable only
     # while awake and logged in.
@@ -127,6 +144,7 @@ herdr:
 qwen:
   hosts:
     mbp-m2-pro:
+    mbp-m3-pro:
     mac-studio:
     mba-m1:                         # gateway config + its own key: just llm-clients mba-m1
 

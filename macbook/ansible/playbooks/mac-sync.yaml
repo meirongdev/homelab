@@ -33,6 +33,11 @@
         tailscale_ip: "100.89.15.120"
         user: matthew
         ssh_alias: m2
+      mbp-m3-pro:
+        host_name: mbp-m3-pro
+        tailscale_ip: "100.97.3.5"
+        user: matthew
+        ssh_alias: m3
 
   tasks:
     - name: Ensure required local directories exist

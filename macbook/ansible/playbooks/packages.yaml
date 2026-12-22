@@ -38,6 +38,11 @@
       - yq
     homebrew_casks:
       - gcloud-cli
+    # 只给个别主机加的 cask：在 inventory 里给该主机设 homebrew_extra_casks: [google-chrome]
+    # 即可，不影响其他 Mac。限定为纯 .app 的 cask——带 .pkg 的（如 tailscale-app）要 sudo，这里没有 become。
+    # ⚠️ 默认值只能写在下面任务的 `| default([])` 里，不能在这里声明 `homebrew_extra_casks: []`：
+    #    play 的 vars 优先级高于 inventory 的主机变量，会把 inventory 里的值盖掉，cask 静默不装
+    #    （2026-12-22 撞到：任务报 ok、Chrome 没装上）。
   tasks:
     - name: Check whether Homebrew is installed
       ansible.builtin.stat:
@@ -64,7 +69,7 @@
 
     - name: Ensure base casks are present (idempotent)
       community.general.homebrew_cask:
-        name: "{{ homebrew_casks }}"
+        name: "{{ homebrew_casks + (homebrew_extra_casks | default([])) }}"
         state: present
         path: "{{ homebrew_prefix }}/bin"
       environment:

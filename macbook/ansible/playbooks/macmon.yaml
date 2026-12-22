@@ -34,6 +34,13 @@
 #    （Tp*）在 P 簇断电时读 0–8°C（P 核醒着时才是真实的 35–45°C），于是空闲时均值在
 #    13↔29°C 之间每几秒跳一次，真实值是 35–43°C。Studio 没有这个问题（5h 标准差 0.12°C）。
 #    所以 M2 的 macmon_cpu_temp_celsius 在抓取时丢掉，它的芯片温度看 GPU 温度（同一块 die）。
+# M3 Pro MacBook（2026-12-22，macOS 27.3.1 / macmon 0.12.3，压过 cpu 和 gpu 两种负载）和上面两台都不一样：
+#   · CPU 功耗是真的（CPU 满载约 20W，GPU 满载时 gpu_power 同量级），**不是恒为 0**；
+#   · CPU 温度正常（空闲几度内波动、负载下平滑升高），没有 M2 的 P 簇探头问题；
+#   · ☠️ GPU 温度探头只在 GPU 醒着时才有值，空闲时 /metrics 里**整行消失**（pipe 里是 null）。
+#   所以验收改看 CPU 温度（inventory 的 macmon_temp_probe: cpu）。抓取侧（`macmon` job）按指标名对所有 Mac
+#   一刀切丢 cpu/ane/ram/gpu_ram/all 功耗，M3 的 cpu_power 也被丢了（面板不用它，要用时再按 nodename 放开）；
+#   CPU 温度的 drop 只认 macbook-pro，M3 的会保留，日报取 CPU/GPU 温度较大值，正好用上。
 #
 # ⚠️ 别用 `macmon serve --install`：它装的是另一个 label（com.macmon）、同样抢 :9090，
 #    而且不能带 --interval（采样会是 1s，15s 抓一次只看得到 1/15 的 GPU 能耗窗口）。
@@ -133,7 +140,7 @@
       ansible.builtin.shell: |
         set -o pipefail
         curl -sf --max-time 5 http://{{ macmon_host }}:{{ macmon_port }}/metrics \
-          | awk '/^macmon_(sys_power_watts|gpu_temp_celsius|gpu_power_watts)\{/{n=$0; sub(/\{.*/, "", n); print n"="$NF}'
+          | awk '/^macmon_(sys_power_watts|gpu_temp_celsius|cpu_temp_celsius|gpu_power_watts)\{/{n=$0; sub(/\{.*/, "", n); print n"="$NF}'
       args:
         executable: /bin/bash
       register: macmon_sample
@@ -142,14 +149,23 @@
       delay: 5
       until: "'macmon_sys_power_watts' in macmon_sample.stdout"
 
+    # 温度探头按主机选（inventory 的 macmon_temp_probe: gpu | cpu，缺省 gpu）。默认值写在这里、
+    # 不写进 play vars：play 级 vars 的优先级高于 inventory 主机变量，写在那里会静默盖掉 inventory。
+    # M3 Pro 要选 cpu：它的 GPU 温度探头只在 GPU 醒着时才有值，空闲时 /metrics 里整行消失
+    # （`macmon pipe` 里是 gpu_temp_avg: null），空闲验收永远过不了；CPU 温度在 M3 上是好的。
     - name: Assert power and temperature are real readings
+      vars:
+        temp_probe: "{{ macmon_temp_probe | default('gpu') }}"
       ansible.builtin.assert:
         that:
+          - temp_probe in ['gpu', 'cpu']
           - macmon_sample.stdout is search('macmon_sys_power_watts=[0-9]*[1-9]')
-          - macmon_sample.stdout is search('macmon_gpu_temp_celsius=[1-9]')
+          - macmon_sample.stdout is search('macmon_' ~ temp_probe ~ '_temp_celsius=[1-9]')
         fail_msg: >-
-          macmon 起来了，但整机功耗或 GPU 温度是 0（实际: {{ macmon_sample.stdout_lines }}）。
-          新芯片/新系统常见：先在机器上跑 `macmon debug` 看 SMC 的 PSTR 与温度探头能不能读。
+          macmon 起来了，但整机功耗或 {{ temp_probe | upper }} 温度是 0 或没有这一行
+          （实际: {{ macmon_sample.stdout_lines }}）。
+          新芯片/新系统常见：先在机器上跑 `macmon debug` 看 SMC 的 PSTR 与温度探头能不能读；
+          探头只在负载下才有值的机型，在 inventory 里把 macmon_temp_probe 改成 cpu。
         success_msg: "{{ macmon_sample.stdout_lines }}"
 
     # curl 退出码 7 = connection refused。绑定只看目的地址，打本机自己的 LAN IP 就够了。

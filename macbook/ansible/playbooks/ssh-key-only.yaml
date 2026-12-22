@@ -51,11 +51,16 @@
       register: sshd_effective
       changed_when: false
 
+    # macOS 27.3 的 `sshd -T` 把关键字打成驼峰（`PasswordAuthentication no`），27.2 及更早是全小写。
+    # 按小写比较会在 27.3 上误报「被盖住」（2026-12-22 新 M3 上撞到：服务端实际只公布 publickey），
+    # 所以先统一转小写再比。
     - name: Assert password logins are really off (catches a drop-in that is shadowed)
+      vars:
+        sshd_lines: "{{ sshd_effective.stdout_lines | map('lower') | list }}"
       ansible.builtin.assert:
         that:
-          - "'passwordauthentication no' in sshd_effective.stdout_lines"
-          - "'kbdinteractiveauthentication no' in sshd_effective.stdout_lines"
-          - "'permitrootlogin no' in sshd_effective.stdout_lines"
-          - "'pubkeyauthentication yes' in sshd_effective.stdout_lines"
+          - "'passwordauthentication no' in sshd_lines"
+          - "'kbdinteractiveauthentication no' in sshd_lines"
+          - "'permitrootlogin no' in sshd_lines"
+          - "'pubkeyauthentication yes' in sshd_lines"
         fail_msg: "sshd -T 报的有效值不对：drop-in 被别的配置文件盖住了（检查 /etc/ssh/sshd_config.d/ 里排在 050 之前的文件）"
