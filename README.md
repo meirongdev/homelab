@@ -26,7 +26,7 @@ Network note: both clusters now use Cilium for the local data plane and Gateway 
 | [zitadel/](zitadel/README.md) | 身份 / SSO（`auth.meirong.dev`） |
 | [vault/](vault/terraform/README.md) | Vault 认证方式、policy、audit 与动态数据库引擎 Terraform |
 | [backup/](backup/README.md) | restic 夜备（双集群 → 106） |
-| [macbook/](macbook/README.md) | 四台 Mac（M2 / Studio / M5 / Air）的 Ansible 配置 |
+| [macbook/](macbook/README.md) | Mac 舰队（M3 / Studio / M5 / Air）的 Ansible 配置 |
 | [aiven/](aiven/README.md) | Aiven free-tier PostgreSQL（外部托管的**额外**库，与集群内 `apps-pg` 无关） |
 | [images/](images/README.md) | 自建容器镜像（Dockerfile 源） |
 | [security/](docs/reference/security.md) | 双集群 Tetragon 策略与五台宿主安全监控共用配置（`security/tetragon/`、`security/host/`） |

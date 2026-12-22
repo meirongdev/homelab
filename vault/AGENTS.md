@@ -11,7 +11,7 @@
 
 - 地址：`export VAULT_ADDR=https://vault.meirong.dev`。
 - 人员登录跑 `just vault login`（默认 `admin`，或 `operator`）：OIDC 回调走跑 CLI 那台机器的 `localhost:8250`，CLI 只等 2 分钟，**不要放后台执行**；SSH 远端或回调打不开时改用 `just vault login-token`。
-- Studio / M2 等 agent 主机**刻意无 Vault 权限**，拿不到 token 时停止并请用户在 M5 执行（[docs/reference/credentials.md](../docs/reference/credentials.md)）。
+- Studio 等 agent 主机**刻意无 Vault 权限**，拿不到 token 时停止并请用户在 M5 执行（[docs/reference/credentials.md](../docs/reference/credentials.md)）。
 - ☠️ 任何命令中绝不把 `VAULT_TOKEN` 拼进进程 argv（Tetragon 会送入 Loki）；curl 用 `--variable` + `--expand-header`。
 
 ## 3. 应用数据库动态凭据规范（apps-pg）

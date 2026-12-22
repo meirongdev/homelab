@@ -1,6 +1,6 @@
 # 新 Mac 初始化与跨机同步 (mac-sync)
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-22
 > 
 > 面向「多台 Mac 之间切换工作、让 Agent 在不同机器上协作」的同步约定，以及新机器的初始化工具 `mac-sync`。
 > 架构自动化实现由 `macbook/ansible` 托管（[README](../../macbook/ansible/README.md)）；AI 助手上下文见仓库根 [AGENTS.md](../../AGENTS.md)。
@@ -9,7 +9,7 @@
 
 | 场景 | 用什么 |
 |---|---|
-| 已提交的代码在 M5 / M2 / Studio 之间流转 | `git push` / `git pull` |
+| 已提交的代码在 M5 / M3 / Studio 之间流转 | `git push` / `git pull` |
 | 未提交的改动要换机器继续 | 提交到 WIP 分支再 push（见第 2 节） |
 | 新 Mac 第一次拿到全部开发目录 | `mac-sync push <新机器>`（见第 3 节） |
 
@@ -27,7 +27,7 @@
 其他设计原则：
 
 1. **目录清单绝不进 Repo**：具体目录保存在各台机器本地的 `~/.config/mac-sync/dirs.list`，仓库只放机制与模板。
-2. **抹平系统用户名差异**：Mac Studio 登录名为 `matstudio`，M5 与 M2 为 `matthew`；脚本与 Ansible 生成的
+2. **抹平系统用户名差异**：Mac Studio 登录名为 `matstudio`，M5 与 M3 为 `matthew`；脚本与 Ansible 生成的
    `~/.ssh/config` 统一用 `~/<relative_path>` 寻址。
 3. **初始化复制整份工作区**：包含 `.git`、未提交改动与被 gitignore 的本地文件（如 `.env`），新机器拿到即可用。
    全局过滤列表（`~/.config/mac-sync/exclude.list`）只拦构建产物与锁文件：
@@ -92,7 +92,7 @@ cd macbook/ansible && just mac-sync
 Ansible 将自动完成：
 * 新机器的 `~/.local/bin/mac-sync` 与 `~/.config/mac-sync/exclude.list` 部署。
 * 自动在新机器上初始化 `dirs.list` 模板。
-* **全网全自动更新 `~/.ssh/config`**：老机器（M5/Studio/M2）自动获得 `Host new-mac` 配置；新机器自动获得全套老机器的别名与免密授权。
+* **全网全自动更新 `~/.ssh/config`**：老机器（M5/Studio）自动获得 `Host new-mac` 配置；新机器自动获得全套老机器的别名与免密授权。
 * 自动在各端运行 `mac-sync status` 校验全链路连通性。
 
 ### 步骤 4：把开发目录复制到新机器

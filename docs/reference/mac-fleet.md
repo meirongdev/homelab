@@ -2,27 +2,27 @@
 
 > Last updated: 2026-12-22
 > Status: 生效事实
-> Scope: Apple Silicon Mac 舰队（M2 与顶替它的 M3 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air）的角色分工、推理栈（OMLX / mlx-serve / ltx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
+> Scope: Apple Silicon Mac 舰队（M3 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air；M2 已于 2026-12-22 损坏下线）的角色分工、推理栈（OMLX / mlx-serve / ltx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
 > Ansible 配方与操作入口见 [macbook/ansible/README.md](../../macbook/ansible/README.md)，局部红线见 [macbook/AGENTS.md](../../macbook/AGENTS.md)。
 
 ## 1. 节点角色与分组边界
 
 | inventory 主机 | 机器 | 连接 | Prometheus job | 角色 |
 |---|---|---|---|---|
-| `mbp-m2-pro` | MacBook Pro M2，合盖运行 | `matthew@100.89.15.120` | `node-exporter-macbook`（`cluster=macbook`） | 向量/语音 OMLX · `mlx-serve` 文生图 · `ltx-serve` 文生视频 · 全权限 Multica daemon · herdr 远端 |
 | `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Qwen4-35B-A3B）· 全权限 + 受限 Multica daemon · herdr 远端 |
-| `mbp-m3-pro` | MacBook Pro M3 Pro / 18G，顶替坏掉的 M2（2026-12-22） | `matthew@100.97.3.5` | `node-exporter-macbook`（`cluster=macbook`，`nodename=mbp-m3-pro`） | 软件环境 · agent CLI · herdr 远端；推理与 multica 尚未接入（见下） |
+| `mbp-m3-pro` | MacBook Pro M3 Pro / 18G，顶替坏掉的 M2（2026-12-22） | `matthew@100.97.3.5` | `node-exporter-macbook`（`cluster=macbook`，`nodename=mbp-m3-pro`） | 软件环境 · agent CLI · herdr 远端 · OMLX（embedding / ASR / TTS）；multica 尚未接入（见下） |
 | `m5` | MacBook Pro M5，日常工作机 | 本地连接 | 无 | 控制端与日常开发（`base`/`dev`/`ops`/`workstation`） |
 | `mba-m1` | MacBook Air M1 / 8G（家人日用，电池/睡眠） | `100.66.141.0`（用户在 gitignored `host_vars/mba-m1.yaml`） | 无 | 精简 brew 包 + `qwen` + `herdr`（不碰 homelab 凭据） |
 
 - 全舰队 SSH 密钥 `~/.ssh/vgio`；`mba-m1` 登录用户名是真人姓名，不进公开仓库，缺 `host_vars/mba-m1.yaml` 时 Ansible 会用 `matthew` 登录报 `Permission denied`。
 - ☠️ `m5` 刻意不进 `macs` 组（避免被 `power` 禁睡眠、`os-update` 无人值守重启、`node-exporter` 影响）。
-- ☠️ `mba-m1` 刻意不进 `macs` / `base` 组：`base` 的 `mac-sync` 会赋予免密 SSH 进 Studio/M2 的能力，且 8G 内存跑不了 OMLX。
+- ☠️ `mba-m1` 刻意不进 `macs` / `base` 组：`base` 的 `mac-sync` 会赋予免密 SSH 进 Studio 的能力，且 8G 内存跑不了 OMLX。
+- **M2（`mbp-m2-pro`）2026-12-22 损坏下线**，已从 inventory、Prometheus、Tailscale ACL 移除。它的 OMLX 向量/语音（embedding / TTS / ASR）同日在 M3 上用同名模型重新部署（见下）；`ltx-serve` 文生视频、全权限 Multica daemon 现在没有主机（`mlx-serve` 文生图换到了 M3，只剩 FLUX.2 klein，见下），LiteLLM 里对应的 `m2/*` 路由还留着、上游不可用（[litellm-upstreams.md](litellm-upstreams.md)），等迁到新主机或退役。
 - **`mbp-m3-pro`（M3 Pro / 18G，2026-12-22 起）**：
   - 连接用 Tailscale IP：它的 LAN 地址是 DHCP、改过一次；`node-exporter` / `macmon` / `omlx` 也断言 `ansible_host` 是本机的 `100.x`。
-  - ☠️ 18G 不进 `mlx_serve` / `ltx_serve`（19G 上限与 27G wired 预算都是按 M2 的 32G 定的）。`omlx` 要先定好 18G 下的模型清单与内存上限才能加。
-  - 还没接入：`omlx`、`multica`、`k8s_agents`（k8s 只读身份要它自己的 ZITADEL 服务用户，别复用 M2 的）。
-    `mac-sync` 也有意没跑：M3 在 `base` 里，跑了就拿到免密 SSH 进 Studio/M2 的能力，等 `role=agent` 凭据的决定。
+  - ☠️ 18G 不进 `ltx_serve`（27G wired 预算按 M2 的 32G 定的）。在 `mlx_serve` 里，但上限单独算、且只放 FLUX.2 klein 4B 4-bit：Qwen-Image-2.1 的 8-bit 要 17.7G，4-bit 约 10.5G 按预检的算法也塞不进与 OMLX 共用的余量（没实测）。OMLX 只放 M2 当年网关里接线的四个小模型（下面「OMLX」）。
+  - 还没接入：`multica`、`k8s_agents`（k8s 只读身份要它自己的 ZITADEL 服务用户，别复用 M2 的）。
+    `mac-sync` 也有意没跑：M3 在 `base` 里，跑了就拿到免密 SSH 进 Studio 的能力，等 `role=agent` 凭据的决定。
     没有 chezmoi 时 `mise` 剧本末尾的 `.zshrc` 断言会失败，agent CLI 没有登录与网关 key，都是 chezmoi 的活，不是剧本坏了。
   - ☠️ 远程首次入列的 sudo 步骤要人在自己的终端里输一次密码，Claude Code 的 `!` 没有 TTY。`brew install --cask` 装 `.pkg` 类
     （Tailscale.app）时 sudo 过不去：brew 的 Ruby 只放行白名单环境变量，自定义的密码变量会被丢掉。改成 `brew fetch --cask` →
@@ -33,14 +33,19 @@
 
 ### OMLX / `mlx-serve` / `ltx-serve` 部署要点
 
-- **OMLX**（`omlx` 组：`mbp-m2-pro` + `mac-studio`）：formula 在 `jundot/omlx` 主仓（不带 URL 的 `brew tap` 会拉不存在的 `homebrew-omlx`）。只合并 `~/.omlx/settings.json` 四个键：`server.host=<Tailscale IP>,127.0.0.1`（☠️ Tailscale 必须排第一，排反了开机早于 Tailscale 时静默只剩回环）、`server.port=8000`、`auth.api_key`（Vault `secret/homelab/omlx`）、`auth.allow_unauthenticated_inference=true`。0.7 起无 API key 拒绝监听非回环会 crash-loop（[复盘](../records/2026-09-29-omlx-07-no-api-key-crashloop.md)）。
-- **`mlx-serve`**（仅 M2，`mlx_serve` 组）：`ddalcu/mlx-serve` tap，LaunchAgent `com.meirongdev.mlx-serve` 听 `127.0.0.1:11234`，经 `tailscale serve` 暴露。内存上限 19G（Qwen-Image-2.1-Turbo 预检 ~18.8G；M2 上 OMLX 相应压到 8G，合计 27G wired 上限，2026-12-09 起）、单模型驻留、闲置 900s 卸载。☠️ 必带 `--api-key-strict`（经 `tailscale serve` 转发进入时被视为回环，回环默认免 key）。
-- **`ltx-serve`**（仅 M2，`ltx_serve` 组）：把 `mlx-learning` 的 `ltx-2-mlx` CLI（`--low-ram` 流式读 22B，权重约 75G）包成异步 OpenAI `/v1/videos` 形态，听 `127.0.0.1:11235` + `tailscale serve`（`make ltxs-tailnet`）。串行执行，开跑前等 `mlx-serve` 卸载（120s），队列满 3 回 429。☠️ 生成 2s 约 4 分钟、6s 约 10 分钟，经 `llm.meirong.dev` 受 Cloudflare 100s 源站超时限制，调用方必须走异步轮询。上游接线见 [litellm-upstreams.md](litellm-upstreams.md)。
+- **OMLX**（`omlx` 组：`mbp-m3-pro` + `mac-studio`，两台都是 0.8.8，2026-12-22 核对为上游最新正式版；`omlx.yaml` 的 `state: present` 不升级，升级是有意识的动作）：新机器第一次装有三个坑，playbook 已处理：① Homebrew 7 拒绝加载未信任 tap 的 formula，`brew trust --formula` 只信 omlx 一个；② 没装完整 Xcode 时 formula 交互问「不带自定义内核安装吗」，非交互读到 EOF 就取消（brew 只报 `SystemExit: exit`），playbook 替它答 `y`，自定义内核只加速 GLM / MiniMax / Qwen3.5+ 这类对话 LLM（两台现在都没编译出内核二进制）；③ 装完要先 `just firewall <host>` 放行 Python.app，否则 Tailscale 进来的连接挂起超时。
+- **模型与运行时设置由 IaC 管**（2026-12-22 起）：`macbook/ansible/vars/omlx-models.yaml` 声明每台该有哪些模型（来源仓库、对外 ID）、每模型设置与全局的内存档位 / 并发，`just omlx-models <host>` 同步（`--check` 只看差异）。走 OMLX 自己的 admin API，改动立即生效、不重启服务。**只增不删**：磁盘上多出来的模型只报告为 unmanaged；**只比声明了的键**，没写的仍归 admin 面板；☠️ 写了的键在面板里改了会在下次同步时被改回来。同步脚本 `files/omlx-models/omlx_models_sync.py` 的坑都已处理：下载器固定落两层目录 `<org>/<name>/`、对外 ID 变成裸名，脚本下完改成平铺的 `org__name` 再 `POST /admin/api/reload`（0.8.8 上不用重启）；下载任务按 `task_id` 轮询（已完成的旧任务一直留在列表里，按仓库名找会误判）；`PUT /admin/api/models/<id>/settings` 是合并语义但请求体严格校验，只发有差异的键，别把 `GET` 回来的整份送回去。没有 API 的部分：DFlash 草稿模型只校验目录在不在，要手工放。
+- **M3 上的模型（2026-12-22，M2 原先网关里接线的那四个）**：`mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（2560 维）、`mlx-community__Qwen3-ASR-1.7B-8bit`、`mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（9 个音色）、`mlx-community__Ming-3.0-tts-0.5B-8bit`（36 个音色），合计约 8.5 GiB。内存 `memory_guard_tier=custom` + `memory_guard_custom_ceiling_gb=6`、`max_concurrent_requests=2`、四个模型 `ttl_seconds=900`。上限从 10 压到 6 是为了和 mlx-serve 同机：OMLX 单独跑时 10G 能让四个同时驻留且无换页，但此时再出图，系统会把约 10 GB 压进换页；压到 6G 后 OMLX 自己更勤地换出模型（重新载入约 1–2 秒，实测），同驻出图的换页降到 1–2 GB 量级，OMLX 没有驻留时出图零换页。网关这四条（`litellm.yaml` 的 `api_base`）、oracle `litellm` 的 egress、ACL（node0 与 k8s-node / worker → m3 `tcp:8000`）与 Prometheus 的 `omlx-*` 抓取都指向 M3。☠️ 作为网关上游要先过三关，缺一关就是静默不通：`just firewall mbp-m3-pro`（放行 OMLX 的 Python.app）、`just power mbp-m3-pro`（禁睡眠，新机默认空闲 1 分钟就睡，睡了 tailnet 就断）、`just tailscale apply`。累计计数器（`omlx_alltime_*`）另需 `just omlx-metrics mbp-m3-pro`：它依赖 `mlx-learning` 仓 venv 里的渲染器（M3 上没有，playbook 会明确报错、不装半截），不装也不影响 `omlx-status` / `omlx-models` 两个抓取。
+- **OMLX 通用**：formula 在 `jundot/omlx` 主仓（不带 URL 的 `brew tap` 会拉不存在的 `homebrew-omlx`）。`omlx.yaml` 只合并 `~/.omlx/settings.json` 四个键：`server.host=<Tailscale IP>,127.0.0.1`（☠️ Tailscale 必须排第一，排反了开机早于 Tailscale 时静默只剩回环）、`server.port=8000`、`auth.api_key`（Vault `secret/homelab/omlx`）、`auth.allow_unauthenticated_inference=true`。0.7 起无 API key 拒绝监听非回环会 crash-loop（[复盘](../records/2026-09-29-omlx-07-no-api-key-crashloop.md)）。
+- **`mlx-serve`**（`mlx_serve` 组：M3；原先在 M2）：`ddalcu/mlx-serve` tap（formula 只做 rpath 修补与重签名，只信这一个），LaunchAgent `com.meirongdev.mlx-serve` 听 `127.0.0.1:11234`。内存上限**按主机在 inventory 里给**（`mlxs_gpu_ceiling_gib`，没写剧本断言失败）：M2 当年 19G（Qwen-Image-2.1-Turbo 预检 ~18.8G，OMLX 压到 8G，合计 27G wired 上限）；M3 是 6G（FLUX.2 klein 预检 = 模型 4.3G + 预热缓冲 1.5G ≈ 5.8G，给 5 实测被 503 拒绝），单模型驻留、闲置 900s 卸载。☠️ 必带 `--api-key-strict`（经 `tailscale serve` 转发进入时被视为回环，回环默认免 key）。
+  - **模型走 IaC**：`mlxs_models`（HF 的 org/name）→ `files/mlx-serve/hf_fetch.py`，逐文件下载、可续传、校验 LFS 的 sha256，下完让服务重扫、不重启。不用 `mlx-serve pull`：它只认权重在根目录的仓库，mflux 布局（FLUX.2 klein）会报 `has no weights this pull can fetch`。
+  - **M3 上的 FLUX.2 klein 4B 4-bit（2026-12-22 实测）**：`mlx-community/FLUX.2-Klein-4B-4bit`，权重约 4.3G，1024² 一张约 38 秒（Metal 上限 14.7G 的机器上，OMLX 不驻留时零换页）。画质：写实场景好；**中文招牌文字是乱码**（要求写「春节快乐」得到的是形似汉字的笔画），需要画中文字的场景它不合适。M3 的 tailscale serve 转发**没建**（网关没切过来，不对 tailnet 暴露），所以 inventory 里 `mlxs_tailnet_forward: false`，剧本跳过 tailnet 验收；切网关时先建转发再删这个开关。
+- **`ltx-serve`**（原仅 M2；`ltx_serve` 组目前无主机）：把 `mlx-learning` 的 `ltx-2-mlx` CLI（`--low-ram` 流式读 22B，权重约 75G）包成异步 OpenAI `/v1/videos` 形态，听 `127.0.0.1:11235` + `tailscale serve`（`make ltxs-tailnet`）。串行执行，开跑前等 `mlx-serve` 卸载（120s），队列满 3 回 429。☠️ 生成 2s 约 4 分钟、6s 约 10 分钟，经 `llm.meirong.dev` 受 Cloudflare 100s 源站超时限制，调用方必须走异步轮询。上游接线见 [litellm-upstreams.md](litellm-upstreams.md)。
 
-### Mac Studio 主对话模型与 DFlash2 实测（2026-12-16 核）
+### Mac Studio 主对话模型与 DFlash2 实测（2026-12-16 测，实际状态 2026-12-22 重新核对）
 
-- Studio 当前唯一模型：`Qwen__Qwen4-35B-A3B`（目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`，未量化 111 GB，`is_default: true`，`model_fallback` 关闭；`Qwen3.8-27B-MLX-4bit` 已于 2026-12-16 下线删除）。受限 multica 同日起经网关 `homelab/studio-first` 调用，本机无直连固定消费方。
-- `~/.omlx/model_settings.json` 关键配置（归 admin 面板管理）：
+- Studio 当前唯一模型：`Qwen__Qwen4-35B-A3B`（目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`，来源 [mlx-community/Qwen4-35B-A3B-oQ4e-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp)：oQ 混合精度 4-bit 包、带 MTP 头，权重 35.2 GB、`/v1/models/status` 报常驻约 36 GB，**不是**未量化原版；`is_default: true`，`model_fallback` 关闭；`Qwen3.8-27B-MLX-4bit` 已于 2026-12-16 下线删除）。受限 multica 同日起经网关 `homelab/studio-first` 调用，本机无直连固定消费方。
+- `~/.omlx/model_settings.json` 关键配置（2026-12-22 起由 `vars/omlx-models.yaml` 声明并同步，实测与下面一致）：
   ```json
   "Qwen__Qwen4-35B-A3B": {
     "temperature": 1.0, "top_p": 0.95, "top_k": 20, "mtp_enabled": false,
@@ -63,22 +68,22 @@
 | 写代码 | 228 tok/s（+64%） | 189 tok/s（+36%） |
 | 中文长文 | 166 tok/s（+19%） | 152 tok/s（+9%） |
 
-- ⚠️ 模型大于 Metal 上限（107.5 GB），OMLX 自动将 PLE 留在 SSD mmap 读（实占 ~68 GB，冷装 ~12s）。
-- **加新模型**：OMLX 0.7+ 布局 `~/.omlx/models/<org>/<name>/`（ID 不带 org），仅启动时扫描，下完需 `launchctl kickstart -k gui/$(id -u)/sh.brew.omlx`。
+- 内存：全局用自动档（`memory_guard_tier=balanced`、上限 0=自动，池上限实测约 105 GB 且随可用内存浮动）、并发 8、不设闲置卸载。Qwen4 的 n-gram 表（12.8 GB）默认常驻内存，`qwen4_ple_ssd_offload`（SSD n-gram 卸载，可把常驻降到约 21 GiB）没开；此前文档写的「未量化 111 GB、PLE 走 SSD、实占 68 GB」是换成 oQ4e 包之前的状态（目录里文件时间 12-06 / 12-09）。
+- **加新模型**：写进 `vars/omlx-models.yaml` 再 `just omlx-models <host>`（见上）。手工放目录时：放 `~/.omlx/models/<org>/<name>/` 的 ID 不带 org，平铺的 `<org>__<name>` 才带；0.8.8 上放好后 `POST /admin/api/reload` 即可，不必重启（旧版本只在启动时扫描，要 `launchctl kickstart -k gui/$(id -u)/sh.brew.omlx`）。
 - **DFlash 通用经验**：代码命中率高提速最大，中文散文收益最小；`temp=0` 与基线存在批量验证数值差异，不代表质量退化。
 - **自定义 Metal 内核未装**：默认安装 `custom_kernels` 为 `import_error`；`brew reinstall jundot/omlx/omlx --with-custom-kernel` 需要完整 Xcode 的 `metal` 编译器（CLT 不够）。
 
 ## 3. 指标采集、防火墙与 Multica 隔离
 
 - **监听面收口**：`node_exporter`（`:9100`，仅 Tailscale + `127.0.0.1`）与 `macmon`（`:9090`，仅 Tailscale，启动前先等 Tailscale IP 出现）均不暴露局域网。
-- **`macmon` 传感器口径**：macOS 27 上 CPU/内存/ANE 功耗恒为 0、M2 CPU 温度探头坏值（0–8°C），均在 Prometheus 抓取侧丢弃；M2 看 GPU 温度，整机功耗读 SMC `PSTR`。
+- **`macmon` 传感器口径**：macOS 27 上 M5 Max / M2 的 CPU/内存/ANE 功耗恒为 0，在 Prometheus 抓取侧一律丢弃（M2 当年还有 CPU 温度探头坏值 0–8°C，随 M2 下线其专属规则已删）；整机功耗读 SMC `PSTR`。
   M3 Pro 反过来：CPU 温度与功耗是真的，GPU 温度探头只在 GPU 醒着时才有值（空闲时整个系列消失，不是 0），所以 inventory 里它设 `macmon_temp_probe: cpu`，部署验收看 CPU 温度；默认仍是 GPU。
 - **OMLX 指标双剧本闭环**：`node-exporter.yaml`（读端，开 `--collector.textfile.directory`）+ `omlx-metrics.yaml`（生产端，60s `StartInterval` 非 `KeepAlive`，跨仓依赖 `mlx-learning` venv 渲染器）。详查 [omlx-inference-metrics.md](omlx-inference-metrics.md)。
 - ☠️ **应用防火墙 CDHash 陷阱**：ad-hoc 签名程序按签名（CDHash）放行而非路径，`brew upgrade` 或换二进制后 `--listapps` 仍显示 Allow 但入站被静默挂起。**升级 `node_exporter` / `macmon` / `omlx` 前先跑 `just macbook firewall <host>`** 刷新记录。
 - **Multica daemon（两档权限）**：
-  - 全权限（M2 `matthew`、Studio `matstudio`）：`multica` CLI 钉版本+sha256，关自动更新（`MULTICA_DAEMON_AUTO_UPDATE=false`），LaunchAgent 经 `/bin/sh` 注入 `~/.secrets.sh` 的 `LITELLM_VK`。Studio 第二份 daemon 用 `--profile full`（端口 19950）避开受限 daemon 的默认端口 19514。
+  - 全权限（Studio `matstudio`；M2 的那份随它下线）：`multica` CLI 钉版本+sha256，关自动更新（`MULTICA_DAEMON_AUTO_UPDATE=false`），LaunchAgent 经 `/bin/sh` 注入 `~/.secrets.sh` 的 `LITELLM_VK`。Studio 第二份 daemon 用 `--profile full`（端口 19950）避开受限 daemon 的默认端口 19514。
   - 受限（仅 Studio，`multica` 专用用户）：独立主组 `multica`（非 `staff`），home 0700 且登录用户 home 收紧为 0700（防读 `vault-keys.json`）；仅配窄网关 key `multica-restricted`（`homelab/studio-first`）与 ZITADEL 只读 kubeconfig（`svc-agent-triage`），无 gh/ssh/Vault/git 写权限。安装流程见 [runbooks/multica-install.md](../runbooks/multica-install.md)。
-- **Agent 主机集群只读身份**：`k8s-agent-access.yaml` 给 Studio/M2 登录用户配置各自的 ZITADEL 服务用户（`k8s-viewer`）与 12h JWT exec 插件 `~/.local/bin/kube-zitadel-token`，增量覆盖同名 context，不留 admin 证书（[credentials.md](credentials.md)）。
+- **Agent 主机集群只读身份**：`k8s-agent-access.yaml` 给 agent 主机（`k8s_agents` 组，目前 Studio）的登录用户配置各自的 ZITADEL 服务用户（`k8s-viewer`）与 12h JWT exec 插件 `~/.local/bin/kube-zitadel-token`，增量覆盖同名 context，不留 admin 证书（[credentials.md](credentials.md)）。
 
 ## 4. 开发环境边界（`base` / `dev` / `ops`）
 
@@ -88,13 +93,13 @@
 - **LLM 客户端走网关，codex 默认是唯一例外**（`llm-clients.yaml`）：三台 Qwen Code 默认 `studio/main`（带 aliases Studio → DGX），支持 `dgx/main`，声明 `modalities.image`；codex 默认（2026-12-19 起）**直连 DGX**（`llm_clients.py` 的 `DGX_DIRECT`，不鉴权；slug 仍叫 `dgx/main`，DGX 不看 model 名，换模型不用改），推理档位 `max`。直连是因为经网关的大请求会间歇 400，见 [litellm-upstreams.md](litellm-upstreams.md) DGX 表的「传输」行。`codex -p litellm|studio` 经网关打 `studio/main`；另下发模型清单 `~/.codex/homelab-models.json` 消掉「Model metadata … not found」（清单是全部：ChatGPT 的模型从此查不到元数据）。`just llm-clients base codex` 只改 codex、Qwen Code 原样。`ai-clis.yaml` 对 `agy`/`codex` 装完去隔离标记（带隔离标记经 SSH 启动会永久卡 `_dyld_start`），`qwen` 钉版本。
 - 新机器手工前置仅两步：`xcode-select --install`（否则 `/usr/bin/python3` 是 GUI 占位符）与交互式安装 Homebrew。完整步骤见 [guides/dev-machine-bootstrap.md](../guides/dev-machine-bootstrap.md)。
 
-## 5. 把任务派给 Studio / M2 / M3 / Air（`herdr`）
+## 5. 把任务派给 Studio / M3 / Air（`herdr`）
 
 | 模块 | 归属 | 说明 |
 |---|---|---|
 | 远端常驻 | `macbook/ansible/playbooks/herdr.yaml` | LaunchAgent + claude/codex/qwen/agy integration |
-| 凭据 | dotfiles `role=agent` | M2/Studio 持有与 M5 相近的非 admin 工具配置；Air 无 `role=agent`；M3 在 2026-12-22 还没下发，派过去的 claude / qwen 没有登录 |
-| M5 侧 | `herdr machine add studio / m2 / m3 / air` | 对应 `~/.ssh/config` Host |
+| 凭据 | dotfiles `role=agent` | Studio 持有与 M5 相近的非 admin 工具配置；Air 无 `role=agent`；M3 在 2026-12-22 还没下发，派过去的 claude / qwen 没有登录 |
+| M5 侧 | `herdr machine add studio / m3 / air` | 对应 `~/.ssh/config` Host |
 
 常用派活命令（在 M5 执行）：
 ```bash
@@ -108,7 +113,7 @@ herdr --machine studio workspace close <workspace_id>
 
 - ☠️ `herdr --machine` 不自动拉起远端 server；远端 server 必须由 `herdr remote-client-bridge </dev/null` 自行 detach 启动（`detached_server_daemon: true`），LaunchAgent 不可直接跑 `herdr server`。停服后用 `launchctl kickstart gui/$(id -u)/com.meirongdev.herdr-server` 拉起；`herdr update` 后同样需停服重启并重跑 `just macbook herdr`。
 - ☠️ codex 的 hook 要先信任才会执行：新装 integration 或 `herdr update` 改了 hook 之后，在那台机器上开一次 `codex` 选「Trust all and continue」，否则派过去的 codex 停在「Hooks need review」，herdr 也收不到它的状态（2026-12-19 M2 / Studio 都卡在这里）。
-- `--cwd` 写远端绝对路径（Studio `/Users/matstudio`、M2 与 M3 `/Users/matthew`）；两台远程机的 claude 登的是个人 Pro 账号（非 M5 Team 账号）；Air 靠电池会睡眠、无 homelab 凭据，仅派非 homelab 任务。
+- `--cwd` 写远端绝对路径（Studio `/Users/matstudio`、M3 `/Users/matthew`）；两台远程机的 claude 登的是个人 Pro 账号（非 M5 Team 账号）；Air 靠电池会睡眠、无 homelab 凭据，仅派非 homelab 任务。
 
 ## 6. 无头 macOS 系统更新与 GUI 手动基线
 
@@ -120,18 +125,18 @@ herdr --machine studio workspace close <workspace_id>
 - ☠️ `os-upgrade-major` 可能触发 Tailscale 系统扩展重新审批或设置助手，仅在有人可现场接触机器时执行。
 
 ### Homebrew 升级（`brew-upgrade.yaml`）
-- `just macbook brew-upgrade` 让 base 三台（M5 / M2 / Studio）同时 `brew update` + `brew upgrade`，各跑各的（`strategy: free`），每台限时 1 小时（async，到点整组杀掉）；`dry=1` 只列出会升什么。结果按台列出 `UPGRADED` / `HELD` / `LEFT`，完整日志在各台 `~/.cache/homelab/brew-upgrade.log`。
+- `just macbook brew-upgrade` 让 base 三台（M5 / M3 / Studio）同时 `brew update` + `brew upgrade`，各跑各的（`strategy: free`），每台限时 1 小时（async，到点整组杀掉）；`dry=1` 只列出会升什么。结果按台列出 `UPGRADED` / `HELD` / `LEFT`，完整日志在各台 `~/.cache/homelab/brew-upgrade.log`。
 - **不卡住**：stdin 接 `/dev/null`；`SUDO_ASKPASS=/usr/bin/false` 让 brew 改用 `sudo -A`，要密码的 cask 当场失败、留在 `LEFT`；`HOMEBREW_CURLRC` 让 curl 低于 50KB/s 持续 60s 就断开重试续传（防 ghcr 那种单连接卡死）；控制端 M5 用 `caffeinate -i` 防睡眠。
 - ☠️ **常驻服务扣着不升**：omlx、macmon、mlx-serve 以及 omlx 依赖的 `python@3.x` 在升级期间临时 `brew pin`，结束（含超时被杀）后解开，有新版的列在 `HELD`。它们要单独升：`brew upgrade <包>` → `just macbook firewall <host>`（应用防火墙按签名放行）→ 跑各自 playbook 把进程重启到新版本。
 - 升完自动去掉 codex / agy 的 Gatekeeper 隔离标记（带着它经 SSH 启动会永远卡在 `_dyld_start`）。
 
 ### 无头 GUI 手动基线（Ansible 无法可靠代劳）
 1. **远程登录（SSH）+ Tailscale「Run when logged out」**：所有后续自动化的前提（须先经 Screen Sharing 或接显示器开一次）。
-2. **M2 显示器空闲休眠（Amphetamine）**：出厂 `Allow Display Sleep = 0` 会让合盖后航拍壁纸 24h 解码（整机中位功耗 8.2W → 关屏 ~4W）。沙盒偏好已改为 `Allow Display Sleep = 1`（`SleepDisabled = 1` 保系统不睡，与显示器无关）；Studio 未装 Amphetamine，默认 10 分钟关屏。
+2. **显示器空闲休眠**：Studio 与 M3 未装 Amphetamine，默认 10 分钟关屏，`SleepDisabled = 1` 只保系统不睡、与显示器无关。（M2 当年装了 Amphetamine，出厂 `Allow Display Sleep = 0` 会让合盖后航拍壁纸 24h 解码、整机功耗翻倍，所以新装这类常开软件时先确认它不挡显示器休眠。）
 3. **自动登录 + 立即锁屏**（FileVault 必须关闭）：`sysadminctl -autologin set` + `sysadminctl -screenLock immediate`。
 4. **Studio 核对备忘**（2026-10-03）：SSH 与自动登录 `matstudio` 正常；`mlx-learning` 渲染器 venv 已就位；若曾通过 brew 额外装过 `tailscale` formula 导致出现第二个 Logged-out `tailscaled`，应卸载保留 Tailscale.app。
 
 ## 相关监控落点
 
-- Prometheus 抓取 job `node-exporter-macbook`（M2 与 M3 各一个 target，靠 `nodename` 区分）/ `node-exporter-mac-studio`（共用 `omlx_*` → `omlx_alltime_*` relabel）与 `macmon` 均在 `k8s/helm/values/kube-prometheus-stack.yaml`。
+- Prometheus 抓取 job `node-exporter-macbook`（M3 一个 target，`nodename=mbp-m3-pro`）/ `node-exporter-mac-studio`（共用 `omlx_*` → `omlx_alltime_*` relabel）与 `macmon` 均在 `k8s/helm/values/kube-prometheus-stack.yaml`。
 - Grafana 看板 `Hardware / Mac / Node Exporter`（`macbook-node-dashboard.yaml`）与 `Hardware / Mac OMLX 推理`（`omlx-dashboard.yaml`）在 `k8s/helm/manifests/monitoring/dashboards/`。

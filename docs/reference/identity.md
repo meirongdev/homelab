@@ -1,6 +1,6 @@
 # Identity — ZITADEL / OIDC 接入
 
-> Last updated: 2026-12-09
+> Last updated: 2026-12-22
 > Status: 生效事实
 >
 > 身份面的部署形态与各应用接入细节。安全视角的摘要在 [security.md §3](security.md)；
@@ -106,7 +106,7 @@ Vault 侧配置全在 `vault/terraform/`（`oidc.tf`、`policies/`），入口 `
   ZITADEL 的角色 claim 是嵌套对象，不能当 `groups_claim` 用。
 - **怎么登录**：UI 走 `https://vault.meirong.dev/ui` → Method 选 OIDC → Role 填 `admin` 或 `operator`；
   CLI 用 `just vault login`（默认 `admin`，可写 `operator`）。☠️ 回调是**跑 CLI 那台机器**的 `http://localhost:8250`，
-  这是 Vault CLI 的设计，不是 ZITADEL 配错：浏览器在另一台机器上（ssh 到 Studio / M2 跑）就打不开回调页。配方在 ssh 会话里
+  这是 Vault CLI 的设计，不是 ZITADEL 配错：浏览器在另一台机器上（ssh 到 Studio 等 agent 主机跑）就打不开回调页。配方在 ssh 会话里
   会提示先开 `ssh -N -L 8250:localhost:8250 <那台机器>`；CLI 只等 2 分钟，来不及就在 UI 登录后 Copy token，
   跑 `just vault login-token` 粘贴。
   Tailscale NodePort 上的 UI 不在回调白名单里，只能用 token 登录。
@@ -148,7 +148,7 @@ apiserver 用原生结构化认证，配置在 `k8s/ansible/files/apiserver/auth
 
   | 执行端 | 服务用户 | 角色 | 范围 |
   |---|---|---|---|
-  | Studio、M2 登录用户（全权限 profile） | `svc-agent-studio` / `svc-agent-m2` | `k8s-viewer` | 两个集群只读，看不到 Secret |
+  | Studio 登录用户（全权限 profile） | `svc-agent-studio`（M2 的 `svc-agent-m2` 随机器下线退役，待在 ZITADEL 清理） | `k8s-viewer` | 两个集群只读，看不到 Secret |
   | Studio 受限用户 `multica`（接 Telegram / 告警 webhook） | `svc-agent-triage` | `k8s-viewer-homelab` | 只在 homelab 绑定，oracle 上没有任何权限 |
 
   建 / 对齐 / 换 secret：`AGENT=<名> [ROLE=…] [ROTATE=1] ./zitadel/scripts/configure-k8s-agent.sh`（secret 只进 Vault

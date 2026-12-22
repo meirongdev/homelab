@@ -53,7 +53,7 @@
 ### 硬件与功耗
 
 - [homelab-host-power-thermal.md](homelab-host-power-thermal.md) — homelab 宿主功耗/散热事实 + 降温度抓手（AGENTS/security 硬约束唯一真相源）
-- [mac-fleet.md](mac-fleet.md) — 四台 Apple Silicon Mac（M2 / Studio / M5 / Air）的分组边界、OMLX/DFlash2 模型配置与实测、`herdr` 派活、开发环境边界、无头系统更新与防火墙 CDHash 机制
+- [mac-fleet.md](mac-fleet.md) — Apple Silicon Mac 舰队（M3 / Studio / M5 / Air）的分组边界、OMLX/DFlash2 模型配置与实测、`herdr` 派活、开发环境边界、无头系统更新与防火墙 CDHash 机制
 
 ### 安全与身份
 

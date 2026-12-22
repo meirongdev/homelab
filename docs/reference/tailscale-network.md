@@ -199,19 +199,17 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | 源 | 目的 | 端口 | 用途 |
 |---|---|---|---|
 | 运维终端 `mbpm5`、`phone` | 全部（含 pve 通告的两段 LAN） | 全部 | ssh、kubectl、pve UI、terraform / ansible |
-| agent 主机 `m2`、`studio` | k8s-node、node0 | tcp 6443 | OIDC 只读 kubectl |
+| agent 主机 `studio` | k8s-node、node0 | tcp 6443 | OIDC 只读 kubectl |
 | k8s-node、worker | node0 | tcp 32379 / 31080 / 31317 / 31320 / 4240、icmp | ClusterMesh、Loki、Tempo 写入与查询、健康探测（2026-12-20 起不含 31400：LiteLLM 走 ClusterMesh 全局 Service，不再经 NodePort） |
 | k8s-node、worker（含两者 LAN IP） | node0 的 VCN IP `10.0.0.26` | tcp 4240、udp 8472、icmp | cilium-health、VXLAN 外层 |
-| k8s-node、worker | m2 | tcp 8000 / 9090 / 9100 / 11234 / 11235 | OMLX、macmon、node_exporter、mlx-serve、ltx-serve |
 | k8s-node、worker | studio | tcp 8000 / 9090 / 9100 / 11236 | OMLX、macmon、node_exporter、mineru |
-| k8s-node、worker | m3 | tcp 9090 / 9100 | macmon、node_exporter（M3 Pro 顶替 M2，2026-12-22）。OMLX 与 k8s 只读身份上线时再各加一条并补 test |
+| k8s-node、worker | m3 | tcp 8000 / 9090 / 9100 | OMLX（json-exporter 抓状态）、macmon、node_exporter（M3 Pro 顶替 M2，2026-12-22；M2 的别名与全部授权同日删除，LiteLLM 里指向它的 `m2/*` 文生图、文生视频上游因此已不通）；k8s 只读身份上线时再加一条 |
 | k8s-node、worker | vps-1 | tcp 9100 | node_exporter（Prometheus 抓取） |
 | vps-1 | node0 | tcp 6443 / 4240、icmp | oracle 的 edge agent：API、cilium-health |
 | vps-1 | node0 的 VCN IP `10.0.0.26` | tcp 6443 / 4240、udp 8472、icmp | Cilium 写死的 API 地址（经 node0 通告的 /32 路由）、健康探测、VXLAN 外层 |
 | node0、`10.0.0.26` | vps-1 | tcp 10250 / 4240、udp 8472、icmp | kubelet（logs / exec）、cilium-health、VXLAN 外层 |
 | k8s-node、worker（含两者 LAN IP） | vps-1 | tcp 4240、udp 8472、icmp | 只有 Cilium 的健康探测与 ClusterMesh 隧道；**刻意没有 vps-1 → homelab**（公网 VPS 不碰家里内网） |
-| node0 | m2 | tcp 8000 / 11234 / 11235 | oracle 的 LiteLLM 调 OMLX、mlx-serve、ltx-serve |
-| node0 | studio | tcp 8000 | oracle 的 LiteLLM 调 OMLX |
+| node0 | studio、m3 | tcp 8000 | oracle 的 LiteLLM 调 OMLX（M3 接手原 M2 的 embedding / TTS / ASR 四个别名） |
 | node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、Vault、ClusterMesh（2026-12-20 起不含 31400：homelab 的 LiteLLM NodePort 已删） |
 | node0、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 同上第 4 行的反方向 |
 | node0 | storage | tcp 22 | oracle 夜备 restic sftp |

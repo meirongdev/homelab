@@ -199,7 +199,7 @@ node-exporter mixin 规则（`NodeMemoryHighUtilization` / `NodeFilesystemAlmost
   首 token 与整请求延迟（p50 / p95）、并发与 KV 占用峰值；每台 Mac 的 OMLX 按模型列请求、token、缓存命中与
   解码速度，embedding / ASR / TTS 这类没有 token 产出的只数请求。DGX 有失败或被引擎拒绝的请求、OMLX 用量快照
   超过 30 分钟没渲染、某个引擎一个指标都没有，才进「需要注意」。**不在这一节里的**：LiteLLM 网关（没有
-  Prometheus 指标，用量只在 `LiteLLM_SpendLogs`，见 [litellm-gateway.md](litellm-gateway.md)）与 M2 的 mlx-serve（无指标）。
+  Prometheus 指标，用量只在 `LiteLLM_SpendLogs`，见 [litellm-gateway.md](litellm-gateway.md)）与 mlx-serve（无指标；原在 M2，现在 M3）。
 - 各子域名的疑似真人访客 IP（`cf_analytics_daily_client_ips_human`，口径见
   [public-traffic-analysis.md](public-traffic-analysis.md)），与前 7 天均值比。
 - Cloudflare 流量（2026-12-20 起，「📡 流量」一节）：全站回给访客的字节与请求数（与前 7 天均值比）、

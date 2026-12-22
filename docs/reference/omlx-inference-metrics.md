@@ -1,12 +1,12 @@
 # Mac OMLX 推理指标（采集口径与陷阱）
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-22
 > Status: 生效事实
 
 ## 速览
 
-- **两个 OMLX 节点**：`mbp-m2-pro`（M2 笔记本，`100.89.15.120`）与 `mac-studio`（M5 Max / 128G 台式机，
-  `100.98.220.75`，登录用户 `matstudio`）。同一套 Ansible（`macbook/ansible`，inventory 组 `omlx`）、
+- **OMLX 节点**：`mac-studio`（M5 Max / 128G 台式机，`100.98.220.75`，登录用户 `matstudio`）与 `mbp-m3-pro`（M3 Pro / 18G，`100.97.3.5`，
+  登录用户 `matthew`）；原来的 `mbp-m2-pro`（M2）2026-12-22 损坏下线。M3 的 `omlx-*` 抓取 target 用 `cluster=macbook` / `nodename=mbp-m3-pro`，要 ACL（k8s-node / worker → m3 `tcp:8000`）放行才抓得到。同一套 Ansible（`macbook/ansible`，inventory 组 `omlx`）、
   同一个 json-exporter、同一把 key、同一张面板，面板顶部 `nodename` **单选**切机器。
 - **OMLX 自己没有 `/metrics`**（0.6.3rc2 实测）。指标靠两条互补链路拼出来，都不改 OMLX 本身：
 
@@ -208,10 +208,10 @@ rate(omlx_alltime_cached_prompt_tokens_total[30m]) / rate(omlx_alltime_prompt_to
 
 ## 物理约束（读面板要知道的）
 
-**mac-studio**：OMLX 设置全用默认，内存天花板是自动档（约 106 GiB，随可用内存小幅浮动）。2026-12-16 起只有一个模型：
-`Qwen__Qwen4-35B-A3B`（2026-12-05 起网关用它；未量化，PLE 走 SSD mmap，实占约 68 GB）。`Qwen3.8-27B-MLX-4bit`
-当天下线并删除（见 `macbook/ansible/README.md`）。
-下表**只是 mbp-m2-pro 的**（取自其 `~/.omlx/settings.json` 与 `model_settings.json`，归 admin 面板管）：
+**mac-studio**（2026-12-22 逐键读自线上，OMLX 0.8.8）：内存天花板是自动档（`balanced`，池上限实测约 105 GB，随可用内存浮动）、并发 8、不设闲置卸载。
+2026-12-16 起只有一个模型：`Qwen__Qwen4-35B-A3B`（2026-12-05 起网关用它），实际是 mlx-community 的 oQ4e 混合精度 4-bit 包（权重 35.2 GB、常驻约 36 GB），
+不是未量化原版。`Qwen3.8-27B-MLX-4bit` 当天下线并删除（见 `macbook/ansible/README.md`）。这些设置现在由 `vars/omlx-models.yaml` 声明，见 [mac-fleet.md](mac-fleet.md)。
+下表是**已下线的 mbp-m2-pro 最后的配置**（取自其 `~/.omlx/settings.json` 与 `model_settings.json`），M3 接手后按 18G 重算过（上限 6 GiB、并发 2、TTL 900，见 [mac-fleet.md](mac-fleet.md)）：
 
 | 设置 | 值 | 对面板的含义 |
 |---|---|---|
@@ -239,8 +239,8 @@ rate(omlx_alltime_cached_prompt_tokens_total[30m]) / rate(omlx_alltime_prompt_to
 python3 -c "import yaml;print(yaml.safe_load(open('k8s/helm/manifests/monitoring/json-exporter/json-exporter-cm.yaml'))['data']['config.yml'])" > /tmp/omlx-jx.yml
 docker run --rm -d --name jx -p 7979:7979 -v /tmp/omlx-jx.yml:/config.yml:ro \
   quay.io/prometheuscommunity/json-exporter:v0.8.0 --config.file=/config.yml
-curl -s "http://127.0.0.1:7979/probe?module=omlx_status&target=http://100.89.15.120:8000/api/status"
-curl -s "http://127.0.0.1:7979/probe?module=omlx_models&target=http://100.89.15.120:8000/v1/models/status"
+curl -s "http://127.0.0.1:7979/probe?module=omlx_status&target=http://100.98.220.75:8000/api/status"
+curl -s "http://127.0.0.1:7979/probe?module=omlx_models&target=http://100.98.220.75:8000/v1/models/status"
 docker logs jx 2>&1 | grep -c ERROR    # 必须是 0；非 0 说明又有字段变成了 null
 docker rm -f jx
 ```
@@ -249,18 +249,18 @@ docker rm -f jx
 
 ## 验收（链路 B）
 
-`cd macbook/ansible && just omlx-metrics` 会跑完下面这套并打印结论。单独看某一段（以 M2 为例，Studio 换成
-`matstudio@100.98.220.75`）：
+`cd macbook/ansible && just omlx-metrics` 会跑完下面这套并打印结论。单独看某一段（以 Studio 为例；M3 上线后换成
+`matthew@100.97.3.5`）：
 
 ```bash
 # 1. node_exporter 在读那个目录吗（缺 flag 时这条指标根本不存在，不是 0）
-ssh -i ~/.ssh/vgio matthew@100.89.15.120 \
+ssh -i ~/.ssh/vgio matstudio@100.98.220.75 \
   'curl -s localhost:9100/metrics | grep -E "^node_textfile_(scrape_error|mtime_seconds)"'
 # 2. 快照本身（条数 >0）
-ssh -i ~/.ssh/vgio matthew@100.89.15.120 \
+ssh -i ~/.ssh/vgio matstudio@100.98.220.75 \
   'grep -c "^omlx_" ~/.local/var/lib/node_exporter/textfile_collector/omlx.prom'
 # 3. LaunchAgent 在按 60s 转吗（☠️ 是 StartInterval 不是 KeepAlive，state=not running 正常）
-ssh -i ~/.ssh/vgio matthew@100.89.15.120 \
+ssh -i ~/.ssh/vgio matstudio@100.98.220.75 \
   'launchctl print gui/$(id -u)/com.meirongdev.omlx-textfile-collector | head -5;
    stat -f "%Sm %N" ~/.local/var/lib/node_exporter/textfile_collector/omlx.prom'
 ```

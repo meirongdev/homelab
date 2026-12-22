@@ -1,10 +1,15 @@
 # LiteLLM 网关的上游与兼容层
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 > Status: 生效事实
 > Scope: 网关背后各上游的生效事实（DGX 主力栈、Mac Studio、思维链模型的共性陷阱、OpenRouter 免费档），
 > 以及两个兼容 hook（坑 D `codex_compat`、坑 E `upstream_compat`）。2026-11-25 从
 > [litellm-gateway.md](litellm-gateway.md) 拆出；网关本身的配置生效路径、key 白名单（坑 A–C）、路由与消费方仍在那篇。
+
+> ⚠️ **2026-12-22 M2 损坏下线**：下面「M2 文生图」「M2 文生视频」两节，以及 OMLX 的 embedding / TTS / ASR 别名（见 [litellm-gateway.md](litellm-gateway.md)），上游都指着 M2（`100.89.15.120`），
+> 下面写 M2 的几节里，**embedding / TTS / ASR 四个别名的上游已换成 M3**（`100.97.3.5:8000`，同名模型，别名与模型 ID 不变）：`litellm.yaml` 的 `api_base`、oracle `litellm` 的 egress 策略、Tailscale ACL（node0 与 k8s-node / worker → m3 `tcp:8000`）、Prometheus 的 `omlx-*` 抓取都已指向 M3。☠️ 上线顺序有依赖，缺一个就是静默不通：M3 上 `just firewall mbp-m3-pro`（放行 OMLX 的 Python.app，否则 Tailscale 进来的连接挂起超时）、`just power mbp-m3-pro`（禁睡眠，否则它一睡四条同时断）、`just tailscale apply`（ACL），再 push 让 ArgoCD 同步 LiteLLM。
+>
+> 文生图、文生视频两节**没有可用上游**：Tailscale ACL 里 node0 → M2 的授权已删，egress 也不再放行 M2 的 IP（请求立刻被拒），M3 的 18G 装不下 Qwen-Image-2.1 与 LTX；路由保留是因为 OpenMAIC 的配置还引用它们，等迁到新主机或整体退役，两节正文保留作为参考。
 
 ## DGX 主力栈：DeepSeek-V4.1-Flash-1214（TensorFold Zig 双机 TP=2，2026-12-19 起）
 
@@ -59,7 +64,7 @@ DeepSeek-V4.1-Flash-1017 / TensorFold 那三天（11-15 ~ 11-17）的实测表�
 |---|---|
 | 别名 → 上游 | `studio/main` → `openai/Qwen__Qwen4-35B-A3B` @ `100.98.220.75:8000/v1`（2026-12-05 起；此前是 `Qwen3.8-27B-MLX-4bit`）。名字不带模型（用户决定）：Studio 换模型只改指向 Studio 的三条 deployment 的 `model:`，白名单、`aliases`、客户端都不动。旧名 `studio/qwen3.8-27b` 是兼容别名，上游一致，spend log 连续两周无调用再删 |
 | 机器 | Mac Studio M5 Max / 128G，OMLX 0.8.7（2026-12-19 核）；内存守卫 `balanced`，进程天花板约 102G |
-| 模型 | Qwen4-35B-A3B（MoE，VLM，`/v1/models` 报 1M ctx），未量化，目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`（平铺目录，所以 ID 带 `org__`；放在 `<org>/<name>/` 下的 ID 是裸名，换模型前先看 `/v1/models` 原文）。思维链分离到 `reasoning_content`。⚠️ 全量 111G 装不下：OMLX 把 PLE 留在 SSD 上 mmap 读，实占约 68G（日志 `PLE forced to SSD`）。2026-12-16 起 Studio 只剩这一个模型：`Qwen3.8-27B-MLX-4bit`（约 19.5G）当天下线（最后一个固定消费方受限 multica 改走网关 `homelab/studio-first`；权重已删），此前两者同时常驻约 92G、余量只有约 10G |
+| 模型 | Qwen4-35B-A3B（MoE，VLM，`/v1/models` 报 1M ctx；实际是 mlx-community 的 oQ4e 混合精度 4-bit 包，权重 35.2 GB，2026-12-22 核对），目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`（平铺目录，所以 ID 带 `org__`；放在 `<org>/<name>/` 下的 ID 是裸名，换模型前先看 `/v1/models` 原文）。思维链分离到 `reasoning_content`。常驻约 36G（`/v1/models/status`），池上限自动档约 105G，余量充足；此前这里写的「未量化 111G、PLE 留 SSD、实占约 68G」是换成 oQ4e 包之前的状态。2026-12-16 起 Studio 只剩这一个模型：`Qwen3.8-27B-MLX-4bit`（约 19.5G）当天下线（最后一个固定消费方受限 multica 改走网关 `homelab/studio-first`；权重已删），此前两者同时常驻约 92G、余量只有约 10G |
 | 降级 | 2026-11-15 起是 DGX 首选降级组（现名 `homelab/dgx-first`，12-19 前叫 `qwen3.8-flash-next-tp2`）的第 2 级（[litellm-gateway.md](litellm-gateway.md)「自动降级」）、内部改道组 `homelab/studio-first` 的第 1 级（同篇「按 key 分首选」）。换 Qwen4 前直连实测（2026-12-05，短提示）：`reasoning_effort` none…max 七档和 `bogus` 全 200；对话中间的 system 在 chat 与 `/v1/responses` 都 200；工具调用 `finish_reason=tool_calls`；图片输入 200 |
 | key 白名单 | 有 `studio/main` 的（2026-12-05 起；calibre 同日加；旧名 `studio/qwen3.8-27b` 2026-12-16 从网关、各 key 白名单与 `aliases` 删掉，只剩已过期的 `ext-mint` 和没动的 `ext-team-1` 账户层还写着它）：`LITELLM_VK`（sha256 前缀 2c15baf776…）、三把 magpie、`key_alias=xiaogpt`（只有这一个模型及改道组）、`key_alias=open-notebook`（第二备选）、4 把 `ext-*`、`ext-team-1` 账户层。其余窄 key 刻意没加，谁要用按 [litellm-gateway.md](litellm-gateway.md) 坑 A 单独加 |
 

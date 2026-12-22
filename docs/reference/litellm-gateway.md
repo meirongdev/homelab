@@ -1,10 +1,12 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
 > [decisions/litellm-llm-gateway.md](../decisions/litellm-llm-gateway.md)（决策与实测数据）。
+
+> ⚠️ **2026-12-22 M2 损坏下线**：文中 `m2/*`（文生图、文生视频）与 OMLX 的 embedding / TTS / ASR 别名，上游都是 M2，目前没有可用上游（详见 [litellm-upstreams.md](litellm-upstreams.md) 文首）；其中 OMLX 的四个别名，上游已换成 M3（同名模型，别名不变），`m2/*` 两条仍没有后端。
 
 > ✅ **已迁到 oracle（node0），2026-12-20 收尾**：网关本体、公网入口（路由 + DNS）、数据库都在 oracle；homelab 的 `litellm` ns 只剩 Namespace 与一个无 selector 的
 > 全局影子 Service，老实例、nginx 转发器、NodePort、老库与 Vault 里 homelab 的 `litellm` 角色都已退役，没有回退路径（见坑 D）。

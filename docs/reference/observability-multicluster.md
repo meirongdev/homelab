@@ -251,7 +251,7 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 |-----|--------|---------------|
 | `node-exporter-metal-nodes` | `192.168.50.106:9100`（storage-106）· `192.168.50.4:9100`（pve） | `cluster=homelab` |
 | `node-exporter-dgx-spark` | `100.97.87.120:9100` / `100.67.164.92:9100` | `cluster=dgx-spark` |
-| `node-exporter-macbook` | `100.89.15.120:9100`（M2）· `100.97.3.5:9100`（M3） | `cluster=macbook` / `nodename=macbook-pro`（M2）· `mbp-m3-pro`（M3）；`metric_relabel_configs` 把 `omlx_*` 改名 `omlx_alltime_*` |
+| `node-exporter-macbook` | `100.97.3.5:9100`（M3） | `cluster=macbook` / `nodename=mbp-m3-pro`（原 M2 的 target 于 2026-12-22 随机器下线删除）；`metric_relabel_configs` 把 `omlx_*` 改名 `omlx_alltime_*` |
 | `node-exporter-mac-studio` | `100.98.220.75:9100` | `cluster=mac-studio` / `nodename=mac-studio`；YAML 锚点共用同一条改名规则 |
 | `node-exporter-vps-1` | `100.127.205.116:9100`，30s | `cluster=vps-1` / `nodename=vps-1`；`node_uname_info` 自带的系统主机名被改名为 `exported_nodename`。只并进 `MetalNodeFilesystemLow/Critical` 两条规则，其余靠 `TargetDown` 兜底 |
 | `macmon` | 每台 Mac 的 `:9090` | 同上；`metric_relabel_configs` 丢掉坏读数（见下） |
@@ -277,7 +277,7 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
   `--net=host --pid=host`）。看板「DGX Spark / Node Exporter」。DGX 是共享进来的节点，不归本仓 Tailnet ACL 管（策略在对方 tailnet）。
 - **macbook**（Apple Silicon 笔记本）：node_exporter 是预编译 `darwin-arm64` 二进制 `~/.local/bin/node_exporter`
   （不是 Homebrew：那台 Mac 出不了 GitHub，tarball 是 `scp` 进去的），LaunchAgent `com.prometheus.node_exporter.plist`
-  拉起（`:9100`，无 sudo）。SSH `ssh -i ~/.ssh/vgio matthew@100.89.15.120`。⚠️ 它无头常开（`pmset disablesleep`），
+  拉起（`:9100`，无 sudo）。SSH `ssh -i ~/.ssh/vgio matthew@100.97.3.5`。⚠️ 它无头常开（`pmset disablesleep`），
   `TargetDown` 响了就是真故障，别当睡眠抖动 silence；`omlx-*` 挂而 `node-exporter-macbook` 活 = Mac 在、OMLX 不在
   （排查见 [omlx-inference-metrics.md](omlx-inference-metrics.md) 陷阱第 4 条）。
 - **mac-studio**（M5 Max / 128G 台式机）：链路与 macbook 相同。SSH `ssh -i ~/.ssh/vgio matstudio@100.98.220.75`

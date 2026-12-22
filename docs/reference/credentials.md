@@ -1,6 +1,6 @@
 # 凭据地图 — 每把钥匙在哪、谁能拿、怎么拿
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 > Status: 生效事实
 >
 > 回答三件事：做某件事要哪把凭据、它的真相源在哪、**你这个执行端能不能拿**。凭据的值永远不进 git。
@@ -12,14 +12,14 @@
 | 执行端 | kubectl | Vault | provider token | 改集群的路 |
 |---|---|---|---|---|
 | **M5 上的人员会话**（含在 M5 上跑的 agent 会话） | OIDC context `k3s-homelab-oidc` / `oracle-k3s-oidc`；过渡期还有 admin 证书的 `k3s-homelab` / `oracle-k3s` | 用户自己 `just vault login` 拿的 8h token（`~/.vault-token`），过期就没了 | 都在这台的 gitignored 文件里（[§3.2](#32-基础设施-provider)） | `git push`、manual-helm、`just tf` |
-| **Studio / M2 登录用户**（agent 主机的全权限 profile） | 同名的 `k3s-homelab` / `oracle-k3s`，背后是只读服务用户 `svc-agent-studio` / `svc-agent-m2` | 无 | 无 | 改 Git、开 PR |
+| **Studio 登录用户**（agent 主机的全权限 profile） | 同名的 `k3s-homelab` / `oracle-k3s`，背后是只读服务用户 `svc-agent-studio`（M2 的 `svc-agent-m2` 随机器下线退役，ZITADEL 侧待清理） | 无 | 无 | 改 Git、开 PR |
 | **Studio 受限用户 `multica`**（接 Telegram / 告警 webhook） | 只有 homelab：`svc-agent-triage` | 无 | 无 | 无 |
 | **家人的 Air**（herdr `air`） | 无 | 无 | 无 | 无 |
 | **CI**（GitHub Actions） | 无 | 无 | 只有 `GITHUB_TOKEN` | 无；terraform 只用 `init -backend=false` 做 validate |
 
 - 只读身份（`k8s-viewer`）能看 pod、日志、CRD、RBAC，能经 `services/proxy` 查 homelab 的 Prometheus；
   **看不到 Secret，不能 exec、port-forward、写**。三档权限见 [identity.md](identity.md#kubernetes-apikubectl)。
-- 在 Studio / M2 上撞到 `Forbidden`，说明你是只读身份。这是设计如此，不是故障。
+- 在 Studio 等 agent 主机上撞到 `Forbidden`，说明你是只读身份。这是设计如此，不是故障。
 - M5 上的 agent 会话继承人的权限（含过渡期的 admin 证书），§2 的规矩在这里同样适用；admin 证书退场见 [ROADMAP](../ROADMAP.md) #29。
 - 上表是规定的权限边界。本机上找得到表外的凭据，不等于可以用，见 §2 第 2 条。
 

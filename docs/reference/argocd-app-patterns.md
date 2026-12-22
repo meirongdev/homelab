@@ -1,6 +1,6 @@
 # ArgoCD Application Patterns
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 > Status: 生效事实
 >
 > GitOps 现状：App 结构与源写法、控制面形态、Application 清单、新增 App 的坑；文末是未采用的备选 pattern。
@@ -133,7 +133,7 @@ Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[�
 - **`external-dns` ×2** 的配置事实在 [networking-ingress.md](networking-ingress.md)；oracle 侧 `helm.releaseName` 见坑 2。
 - **`multica`**: OCI chart（坑 1）。库在共享的 `databases/apps-pg`（`postgres.external.enabled: true`）；
   chart 生成的 `multica-backend-uploads` PVC，CI 的 H4 看不见（备份见 [storage.md](storage.md)）。执行任务的
-  daemon 在 M2 MacBook 上，离线时集群侧一切正常（[runbook](../runbooks/multica-install.md)）。
+  daemon 在 Mac Studio 上，离线时集群侧一切正常（[runbook](../runbooks/multica-install.md)）。
 - 镜像不会自动进集群：没有任何自动更新，升级或跟进厂商重建的 digest 都是手动改清单、push 后经 ArgoCD 同步。
   `argocd-image-updater` 已退役（[存档](../decisions/argocd-image-updater.md)），自托管 Renovate 2026-11-25 撤销
   （没在用，[决策](../decisions/trivy-cve-automation.md)）。

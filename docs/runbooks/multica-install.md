@@ -1,6 +1,6 @@
 # Runbook — Multica 安装与配置
 
-> Last updated: 2026-10-27
+> Last updated: 2026-12-22
 >
 > **触发条件**：首次部署 Multica，或 homelab 重建后恢复它、或把它迁到另一个集群。
 > **成功判定**：五条同时成立：
@@ -41,7 +41,7 @@ chart 自己的文档。
 | 组件 | 内容 | 跑在哪 |
 |------|------|--------|
 | **service** | Next.js frontend + Go backend(API/WS) + Postgres 17 (pgvector) | homelab k3s |
-| **daemon**（`multica computer`） | 探测本机 AI CLI、注册为 runtime、实际执行任务 | 三份，**都不在 k8s 里**：M2（登录用户 matthew）· Studio（登录用户 matstudio，profile `full`）· Studio（专用用户 `multica`，只读） |
+| **daemon**（`multica computer`） | 探测本机 AI CLI、注册为 runtime、实际执行任务 | 两份，**都不在 k8s 里**：Studio（登录用户 matstudio，profile `full`）· Studio（专用用户 `multica`，只读）；M2 那份（登录用户 matthew）2026-12-22 随机器下线 |
 
 daemon 对 service 只做 outbound 连接、不需要入站放行（本机只在 127.0.0.1 开一个健康检查端口）：所以它在 NAT/Tailscale
 后面完全没问题。它不进 k8s 的原因是：它需要一台装好并登录了 AI CLI 的真实机器。
@@ -233,7 +233,7 @@ kubectl --context k3s-homelab -n personal-services annotate httproute multica re
 | env / ConfigMap | `DISABLE_WORKSPACE_CREATION` |
 | `/api/config` | `workspace_creation_disabled` ← **词序是反的** |
 
-## 步骤 6 — daemon（M2 MacBook）
+## 步骤 6 — daemon（登录用户那份；下面以 M2 当年的步骤为例，换主机时把 `mbp-m2-pro` 换成目标主机）
 
 ⚠️ **daemon 二进制是 `darwin-arm64` 预编译包**（GitHub release，固定版本 + sha256 校验，
 **不走 Homebrew**）。也就是说这一步要求一台 Apple Silicon 机器；Intel Mac 或 Linux

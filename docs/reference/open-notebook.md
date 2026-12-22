@@ -1,10 +1,12 @@
 # Open Notebook — AI 研读知识库（架构事实）
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-22
 > Status: 生效事实
 > Scope: Open Notebook（NotebookLM 自托管替代）在 homelab 集群的部署形态、模型接线、
 > 配置真相源地图、备份口径，本文是 source of truth。
 > 批量摄取操作见 [../runbooks/open-notebook-ingest.md](../runbooks/open-notebook-ingest.md)；
+
+> ⚠️ **2026-12-22 M2 损坏下线**：下表 Embedding / STT / TTS 四行的上游原来是 M2 上的 OMLX，现在由 M3 的 OMLX 提供：网关的别名与模型名不变，只是 `api_base` 指向 M3，Open Notebook 一侧不用动。依赖 M3 常开与防火墙放行（见 [litellm-upstreams.md](litellm-upstreams.md) 文首的上线顺序）。
 
 ## 部署形态
 
@@ -90,7 +92,7 @@ provisioner 所在 ns 碰不到 tailnet，而音色表是 OMLX 自己的端点�
 机器现取，更新 `TTS_VOICES`：
 
 ```bash
-curl -s "http://100.89.15.120:8000/v1/audio/voices?model=mlx-community__Ming-3.0-tts-0.5B-8bit"
+curl -s "http://<OMLX 节点 Tailscale IP>:8000/v1/audio/voices?model=mlx-community__Ming-3.0-tts-0.5B-8bit"
 ```
 
 现由同一个 provisioner 的 `EPISODE_PROFILE_LLMS` / `SPEAKER_VOICES` / `PODCAST_LANGUAGE` 纳管。

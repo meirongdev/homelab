@@ -278,6 +278,11 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-20 | **Cloudflare 流量进每日概览**：cf-analytics-exporter 新增全站字节 / 请求 / 缓存命中与各域名字节（两问独立容错，不连累访客数），日报多一节「📡 流量」；12-19 实测 5.1 GB、缓存字节命中 87%（请求仅 26%）。全站字节超前 7 天均值 3× 且多出 5 GB 才进「需要注意」 |
 | 2026-12-21 | **Trivy 扫描调度不上（oracle）**：节点按 requests 只剩 ~748Mi，多容器负载扫描 pod（容器/init 各一个 Trivy 容器）3–4 × 256Mi 全 Pending 到 20m DeadlineExceeded，四个负载反复触发 `TrivyScanJobFailed`；requests 降到 128Mi（[trivy-cve-ops ⑥](reference/trivy-cve-ops.md)）。另记 node-collector 的 `excludeNodes` 只在 operator 启动时读，改完要重启才生效 |
 | 2026-12-22 | **MacBook Pro M3 Pro / 18G 顶替坏掉的 M2**：inventory 新主机 `mbp-m3-pro`（经 Tailscale IP 连）；软件环境、agent CLI、herdr 远端、node-exporter、macmon 在 M3 上跑通。18G 不进 mlx / ltx；macmon 压测后验收改看 CPU 温度，`ssh-key-only` 适配 macOS 27.3 的 `sshd -T` ([mac-fleet.md](reference/mac-fleet.md)) |
+| 2026-12-22 | **清理损坏的 M2**：inventory 13 个组、Prometheus 四个 target 与它专属的丢弃规则、Tailscale ACL（别名、三条授权、tests）、各文档与脚本注释里的 M2 现状陈述都已移除；LiteLLM 的 `m2/*` 路由与 Vault / ESO 项留着待决，ZITADEL `svc-agent-m2` 与 Tailscale 设备要在 IaC 之外手工清 ([mac-fleet.md](reference/mac-fleet.md)) |
+| 2026-12-22 | **M3 上的 OMLX 接手 M2 的语音/向量模型**：装 OMLX 并下载网关里接线的四个模型（Embedding-4B、ASR-1.7B、两个 TTS，约 8.5 GiB），上限 10 GiB；embedding 2560 维、TTS→ASR 中英回环一字不差。playbook 补 `brew trust`、替 formula 答 `y`；网关与 ACL 还没切 ([mac-fleet.md](reference/mac-fleet.md)) |
+| 2026-12-22 | **OMLX 的模型与设置纳入 IaC，并核对 Studio 实际状态**：新增 `vars/omlx-models.yaml` + `just omlx-models`（只增不删，`--check` 看差异，走 admin API 不重启），Studio 零差异、M3 下载 / 平铺 / 纠偏全跑通；Studio 的 Qwen4 实为 oQ4e 4-bit 包（35GB），文档里的「未量化 111GB」已更正；两台 OMLX 均为最新 0.8.8 ([mac-fleet.md](reference/mac-fleet.md)) |
+| 2026-12-22 | **M3 上 mlx-serve 跑 FLUX.2 klein 4B 4-bit**：`mlx_serve` 组接入 M3，内存上限按主机给（6G）；新增 `hf_fetch.py` 声明式下载（`mlx-serve pull` 认不了 mflux 布局）；OMLX 上限 10→6G 以免同驻出图大量换页；中文画字实测是乱码，网关未切 ([mac-fleet.md](reference/mac-fleet.md)) |
+| 2026-12-22 | **网关的 OMLX 四个别名切到 M3**：`api_base`、oracle egress、ACL（node0、k8s-node、worker → m3:8000）、Prometheus `omlx-*` 抓取都改指 M3，别名与模型 ID 不变；`m2/*` 文生图 / 视频仍无后端。上线依赖 M3 的防火墙放行、禁睡眠、ACL apply ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
 
 ### 审计与清理（历史）
 

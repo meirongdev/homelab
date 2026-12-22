@@ -13,7 +13,7 @@
 | 改 `k8s/`、`argocd/`、homelab 清单/Helm/Cilium | [k8s/AGENTS.md](k8s/AGENTS.md)（含 H1–H6 / E1、加服务要求、worker 路由坑） |
 | 改 `cloud/oracle/`、oracle 清单/值/网络/重建 | [cloud/oracle/AGENTS.md](cloud/oracle/AGENTS.md)（含 ARM64、分拆 App 边界、IMDS 陷阱） |
 | 改 `vault/`、Vault CLI 登录或应用库动态凭据 | [vault/AGENTS.md](vault/AGENTS.md)（含 OIDC 回调、Terraform/KV 边界、token TTL 红线） |
-| 改 `macbook/`（M2 / Studio / M5 / Air Ansible） | [macbook/AGENTS.md](macbook/AGENTS.md) · [docs/reference/mac-fleet.md](docs/reference/mac-fleet.md) |
+| 改 `macbook/`（M3 / Studio / M5 / Air Ansible） | [macbook/AGENTS.md](macbook/AGENTS.md) · [docs/reference/mac-fleet.md](docs/reference/mac-fleet.md) |
 | 改 `docs/` 或任意 `README.md` | [docs/AGENTS.md](docs/AGENTS.md) · [docs/RULES.md](docs/RULES.md) · [docs/reference/terminology.md](docs/reference/terminology.md) |
 | 新增一个集群服务 | [docs/runbooks/add-service.md](docs/runbooks/add-service.md) · [选落点 ADR](docs/decisions/cluster-placement-for-new-services.md) |
 | 改 LiteLLM 模型/别名/虚拟 key | [docs/reference/litellm-gateway.md](docs/reference/litellm-gateway.md)（☠️ 虚拟 key 白名单在 Postgres 不在 Git） |
@@ -43,6 +43,6 @@
 
 - **工具与约定**：`just` 为任务入口（根 `just <mod> <recipe>` 等价于切子目录执行）；Helm 配置全部写进 `values/*.yaml` 不用 `--set`；全舰队 SSH 用 `~/.ssh/vgio`；Terraform 走 `just tf`（state 在 R2）。
 - **kubectl 一律显式带 `--context`**：homelab 为 `k3s-homelab`、oracle 为 `oracle-k3s`。查 ArgoCD 状态：`kubectl --context oracle-k3s -n argocd get applications`。节点地址与命名正典见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/reference/terminology.md](docs/reference/terminology.md)。
-- **凭据与权限边界**（[credentials.md](docs/reference/credentials.md)）：同名 context 权限因机器而异，Studio / M2 上是只读 agent 身份、无 Vault。遇到 `Forbidden` 或缺 token 是设计如此：改 Git 或请用户执行（如 `! just vault login`）。☠️ 严禁拿本机其他凭据绕过分配身份；break-glass 只能由人发起。
+- **凭据与权限边界**（[credentials.md](docs/reference/credentials.md)）：同名 context 权限因机器而异，Studio 等 agent 主机上是只读 agent 身份、无 Vault。遇到 `Forbidden` 或缺 token 是设计如此：改 Git 或请用户执行（如 `! just vault login`）。☠️ 严禁拿本机其他凭据绕过分配身份；break-glass 只能由人发起。
 - **逐层验收**：`just check`（pre-push 同款；查文档/术语/清单/版本对/公网 IP/内嵌脚本/告警单测/`terraform fmt`/gitleaks）→ CI（另跑 shellcheck、全量渲染）→ ArgoCD 同步到新 revision → 线上实测。☠️ 带时效的改动（token / 租约 / 证书 / 刷新间隔）必须跨过第一个过期边界再验一次。
 - **提交规范**：Conventional Commits，正文写为什么，不加 `Co-Authored-By`；未明确要求不 `git push`，不用 `--no-verify` 绕钩子。
