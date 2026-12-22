@@ -600,6 +600,15 @@ prometheus:
             labels:
               cluster: macbook
               nodename: macbook-pro
+          # M3 Pro / 18G（2026-12-22，inventory 主机 mbp-m3-pro）顶替坏掉的 M2：同是合盖/无头跑的 MacBook，
+          # 所以并进本 job（面板按 nodename 变量选机器，不用改）。**不同 nodename**，别套 macbook-pro。
+          # ☠️ 先要 tailscale ACL 放行 k8s-node/worker → m3:9100/:9090（tailscale/terraform，`just apply`），
+          #    否则上线即抓取超时、TargetDown。M2 的 target 等确认彻底下线后再删。
+          - targets:
+              - 100.97.3.5:9100   # mbp-m3-pro (Tailscale)
+            labels:
+              cluster: macbook
+              nodename: mbp-m3-pro
         # 这个 job 顺带驮着 **OMLX 的累计计数器**：Mac 上一个 LaunchAgent 每 60s 把
         # ~/.omlx/stats.json 渲染成 .prom 快照，node_exporter 用 textfile collector 吐出来
         # （生产端 macbook/ansible/playbooks/omlx-metrics.yaml，读取端 node-exporter.yaml）。
@@ -670,7 +679,10 @@ prometheus:
       #    「读不到」显示成「空闲」，所以对所有 Mac 丢掉；all_power = cpu+gpu+ane，此时就等于
       #    GPU，一并丢。升级 macOS/macmon 后按 playbook 文件头的方法复测，有数了再撤。
       # ☠️ M2 的 CPU 温度是坏的：P 核探头断电时读 0–8°C，macmon 拿它们一起取平均，空闲时
-      #    在 13↔29°C 之间跳（真实 35–43°C）。只丢 macbook-pro 的，Studio 的没问题。
+      #    在 13↔29°C 之间跳（真实 35–43°C）。只丢 macbook-pro 的，Studio 与 mbp-m3-pro 的没问题。
+      # M3 Pro 压测过（2026-12-22）：CPU 温度、整机功耗是真的；CPU 功耗其实也是真的，但上面那条按指标名一刀切
+      #    对它也丢（面板不用这几个指标，要用时再按 nodename 放开）。GPU 温度探头只在 GPU 醒着时才有值，
+      #    空闲时 macmon_gpu_temp_celsius 整个系列消失（不是 0），面板的 GPU 温度线空闲时断开是正常的。
       # *_usage_ratio 是 macmon 自己标了 DEPRECATED 的重复指标（= *_scaled_ratio）。
       # ⚠️ sys_power 是 SMC PSTR（SoC 侧），不是墙插功率，不含电源损耗。
       # 口径与压测数字: macbook/ansible/playbooks/macmon.yaml 文件头
@@ -687,6 +699,11 @@ prometheus:
             labels:
               cluster: macbook
               nodename: macbook-pro
+          - targets:
+              - 100.97.3.5:9090   # mbp-m3-pro (Tailscale)
+            labels:
+              cluster: macbook
+              nodename: mbp-m3-pro
         metric_relabel_configs:
           - source_labels: [__name__]
             regex: 'macmon_(cpu|ane|ram|gpu_ram|all)_power_watts|macmon_.*_usage_ratio'
