@@ -79,6 +79,9 @@
 >   换模型只改 deployment，白名单、`aliases`、客户端都不动。没选：让外发 key 请求 `dgx/main` 再用 key 级 `aliases` 改道到两级组
 >   （名字更短，但每把外发 key 多一份 git 管不到的改道状态，新发 key 漏带就静默没有兜底）。代价：仍在用旧名的外发客户端
 >   在改配置前会报错。
+> 修订: 2026-12-22：M3 的 FLUX.2 klein 4B 4-bit 接进网关（`m3/flux.2-klein-4b`，用户决定），撤销 12-09 对 klein 的撤出。
+>   起因：M2 损坏下线，M3 的 18G 装不下 Qwen-Image-2.1，网关的文生图没了后端；klein 4.3G 装得下。代价：画不了中文字（实测乱码），
+>   M3 上与 OMLX 共用内存（各 6G 上限）。白名单仍在 Postgres，只进 `LITELLM_VK`，要手动加。
 
 ## Context
 

@@ -6,7 +6,7 @@
 #
 # 网络与鉴权：
 #   - 只听 127.0.0.1。tailnet 经 `tailscale serve --tcp=11234 tcp://127.0.0.1:11234` 进来（Tailscale 自己持久化，
-#     局域网用不了这条转发）；转发由 mlx-learning 的 `make mlxserve-tailnet` 建，这里只验收。
+#     局域网用不了这条转发）；转发由本 playbook 建（M2 时代是 mlx-learning 的 `make mlxserve-tailnet`）。
 #   - ☠️ 必须带 --api-key-strict：经 tailscale serve 转发进来的连接在 mlx-serve 看来来自回环，而它默认对回环免 key，
 #     只配 key 不配 strict = 整个 tailnet 照样免 key（ACL 是 *:*）。验收在本机回环上断言「无 key 401」就是为了这个。
 #   - key = Vault secret/homelab/mlx-serve → api_key，网关经 ESO 拿同一把（litellm-mlx-serve-secret）。
@@ -50,6 +50,7 @@
     mlxs_label: com.meirongdev.mlx-serve
     mlxs_bin: "{{ homebrew_prefix }}/bin/mlx-serve"
     mlxs_port: 11234              # LiteLLM 的 api_base 与 tailscale serve 的转发都写死了这个端口
+    mlxs_tailscale_bin: /Applications/Tailscale.app/Contents/MacOS/Tailscale   # 独立安装版 Tailscale 的命令行
     # mlxs_gpu_ceiling_gib 由 inventory 按主机给（M2 当年是 19：Qwen-Image-2.1-Turbo 预检要 ~18.8G，与 OMLX 的 8G 合计 27G）。
     mlxs_idle_evict_secs: 900
     mlxs_home: "{{ ansible_facts.user_dir }}/.mlx-serve"
@@ -231,9 +232,21 @@
       changed_when: false
       failed_when: mlxs_auth.stdout != 'nokey=401 key=200'
 
+    # 先在上面的回环验收里确认「无 key 401」，再开转发：转发进来的连接在 mlx-serve 看来就是回环，strict 没生效就不该暴露。
+    # `serve --bg` 的配置由 Tailscale 自己持久化（重启后还在），所以只在没有时才建。
+    # 不想对 tailnet 暴露的主机在 inventory 里写 `mlxs_tailnet_forward: false`，建转发与下面的验收一起跳过。
+    - name: Forward the tailnet port to the loopback listener (tailscale serve)
+      ansible.builtin.shell: |
+        TS="{{ mlxs_tailscale_bin }}"
+        if "$TS" serve status 2>/dev/null | grep -Eq '(127\.0\.0\.1|localhost):{{ mlxs_port }}'; then exit 0; fi
+        "$TS" serve --bg --tcp={{ mlxs_port }} tcp://127.0.0.1:{{ mlxs_port }} >/dev/null
+        echo SERVE_CREATED
+      register: mlxs_serve
+      changed_when: "'SERVE_CREATED' in mlxs_serve.stdout"
+      when: mlxs_tailnet_forward | default(true)
+
     # 从跑 playbook 的机器经 tailnet 打一次：既证明 tailscale serve 的转发在，也证明转发进来的照样要 key。
-    # 000 = 连不上，多半是转发没建（mlx-learning 的 `make mlxserve-tailnet`）。
-    # 还没建转发的主机（M3：网关没切过去，不对 tailnet 暴露）在 inventory 里写 `mlxs_tailnet_forward: false` 跳过这一步。
+    # 000 = 连不上：转发没建，或 ACL 没放行（node0 / 运维机 → 这台的 :11234）。
     - name: Verify tailnet peers reach it and still need the key
       ansible.builtin.command: >-
         /usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 http://{{ ansible_host }}:{{ mlxs_port }}/v1/models

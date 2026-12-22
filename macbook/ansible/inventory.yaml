@@ -107,7 +107,6 @@ mlx_serve:
     mbp-m3-pro:
       mlxs_gpu_ceiling_gib: 6           # 预检要「模型 4.3G + 预热缓冲 1.5G」≈5.8G，低于这个出图直接 503；5 实测会被拒
       mlxs_models: [mlx-community/FLUX.2-Klein-4B-4bit]   # 4-bit mflux 包，约 4.6G，Apache-2.0
-      mlxs_tailnet_forward: false       # 网关没有指向 M3 mlx-serve 的路由，不建 tailscale serve 转发，验收跳过 tailnet 那一步
 
 # LTX-2.5 文生视频的 HTTP 包装（:11235，网关 m2/ltx-* 的上游）。栈本身（权重、CLI、服务代码）在
 # 原 M2 的 mlx-learning 仓里，这里只管 LaunchAgent。与 mlx_serve 分开：两者共用 27G wired 上限，

@@ -1,6 +1,6 @@
 # LiteLLM 网关的上游与兼容层
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-23
 > Status: 生效事实
 > Scope: 网关背后各上游的生效事实（DGX 主力栈、Mac Studio、思维链模型的共性陷阱、OpenRouter 免费档），
 > 以及两个兼容 hook（坑 D `codex_compat`、坑 E `upstream_compat`）。2026-11-25 从
@@ -9,7 +9,7 @@
 > ⚠️ **2026-12-22 M2 损坏下线**：下面「M2 文生图」「M2 文生视频」两节，以及 OMLX 的 embedding / TTS / ASR 别名（见 [litellm-gateway.md](litellm-gateway.md)），上游都指着 M2（`100.89.15.120`），
 > 下面写 M2 的几节里，**embedding / TTS / ASR 四个别名的上游已换成 M3**（`100.97.3.5:8000`，同名模型，别名与模型 ID 不变）：`litellm.yaml` 的 `api_base`、oracle `litellm` 的 egress 策略、Tailscale ACL（node0 与 k8s-node / worker → m3 `tcp:8000`）、Prometheus 的 `omlx-*` 抓取都已指向 M3。☠️ 上线顺序有依赖，缺一个就是静默不通：M3 上 `just firewall mbp-m3-pro`（放行 OMLX 的 Python.app，否则 Tailscale 进来的连接挂起超时）、`just power mbp-m3-pro`（禁睡眠，否则它一睡四条同时断）、`just tailscale apply`（ACL），再 push 让 ArgoCD 同步 LiteLLM。
 >
-> 文生图、文生视频两节**没有可用上游**：Tailscale ACL 里 node0 → M2 的授权已删，egress 也不再放行 M2 的 IP（请求立刻被拒），M3 的 18G 装不下 Qwen-Image-2.1 与 LTX；路由保留是因为 OpenMAIC 的配置还引用它们，等迁到新主机或整体退役，两节正文保留作为参考。
+> 文生图的可用上游现在是 M3 的 FLUX.2 klein（见「M3 文生图」一节）；下面 M2 的文生图、文生视频两节**没有可用上游**：Tailscale ACL 里 node0 → M2 的授权已删，egress 也不再放行 M2 的 IP（请求立刻被拒），M3 的 18G 装不下 Qwen-Image-2.1 与 LTX；路由保留是因为 OpenMAIC 的配置还引用它们，等迁到新主机或整体退役，两节正文保留作为参考。
 
 ## DGX 主力栈：DeepSeek-V4.1-Flash-1214（TensorFold Zig 双机 TP=2，2026-12-19 起）
 
@@ -84,8 +84,24 @@ DeepSeek-V4.1-Flash-1017 / TensorFold 那三天（11-15 ~ 11-17）的实测表�
 - ☠️ **`mac/*` 与 `studio/*` 的 `api_key: dummy` 能用，是 Mac 上一个开关的结果**：OMLX 0.7 起非回环监听必须配 key，
   现行配法是 key + `allow_unauthenticated_inference: true`。开关一丢就全部 401，而网关清单正确、ArgoCD Synced。
   → [omlx-inference-metrics.md 的「鉴权」](omlx-inference-metrics.md#鉴权omlx-07-起)
-- 文生图只有 M2 一个上游，见下节。Studio 上的 `studio/qwen-image-2.1` 2026-10-03 同日上线同日撤下（抢对话的 GPU）→
+- 文生图现在只有 M3 的 FLUX.2 klein 一个可用上游（M2 已下线），见下两节。Studio 上的 `studio/qwen-image-2.1` 2026-10-03 同日上线同日撤下（抢对话的 GPU）→
   [decisions/studio-image-generation.md](../decisions/studio-image-generation.md)。
+
+## M3 文生图：`m3/flux.2-klein-4b`（2026-12-22 起），在 mlx-serve
+
+M2 下线后网关里唯一有后端的出图别名。2026-12-09 它曾被撤出网关（当时 M2 上有能画中文字的 Qwen-Image）；M2 没了、
+M3 的 18G 装不下 Qwen-Image，所以回来（[决策修订](../decisions/litellm-llm-gateway.md)）。上游同样是 mlx-serve（`:11234`，
+`just mlx-serve` 管；M3 的内存账与模型下载见 [mac-fleet.md](mac-fleet.md)）。
+
+| 项 | 现状 |
+|---|---|
+| 调用 | 同 M2：`POST /v1/images/generations`，`model: m3/flux.2-klein-4b`、`prompt`、`size`；`seed` / `steps` 放请求体顶层。只回 `b64_json` |
+| 速度 | 1024² 约 38s（OMLX 模型不驻留时），1536² 约 102s（2026-12-22 在 M3 上实测）。☠️ 超过 Cloudflare 的 100s，经 `llm.meirong.dev` 会 524。上游串行出图 |
+| 画字 | ☠️ 画不了中文字：要求写「春节快乐」得到形似汉字的乱码。要字的图别用它 |
+| 内存 | M3 上 mlx-serve 上限 6G（预检要模型 4.3G + 预热缓冲 1.5G ≈ 5.8G，给 5 会 503）、OMLX 6G。两边模型同时驻留时出图把 1–2 GB 压进换页；OMLX 不驻留时零换页 |
+| 谁能调 | ☠️ 白名单在 Postgres（坑 A）：要让 `LITELLM_VK` 能用，得用管理员权限 `/key/update` 把本别名加进它的 `models`（先读回现有 `models` 与 `aliases` 再改，别覆盖）。git 管不到，不加就是 403 `key_model_access_denied`。外发 key 不给 |
+| 网络 | 同 M2：只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11234` 转发进来（M3 上由 `just mlx-serve` 建，先在回环验过无 key 401 再建），ACL 放行 node0 → m3 `tcp:11234` |
+| 鉴权 | 同 M2：`--api-key-strict`，Vault `secret/homelab/mlx-serve` → `api_key`，网关经 ESO（`litellm-mlx-serve-secret`）拿同一把 |
 
 ## M2 文生图：`m2/qwen-image-2.1-turbo`（2026-12-09 起），在 mlx-serve
 

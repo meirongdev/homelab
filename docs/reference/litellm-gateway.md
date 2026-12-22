@@ -1,6 +1,6 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-23
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
@@ -45,7 +45,8 @@
 | `dgx/main` | DGX（2026-12-05 起，名字不带模型，DGX 换模型只改 deployment；12-19 起是 DeepSeek-V4.1-Flash-1214）| 刻意不降级：给「就要打 DGX」的消费方，静默换成别的模型反而有害（DGX 不通时如实报连接错误）|
 | `studio/main` | Mac Studio 的 OMLX，当前是 Qwen4-35B-A3B（见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）。名字不带模型（2026-12-05 起）：Studio 换模型只改 deployment，白名单、aliases、客户端都不动 | 外发 key：无（同一份权重是 `homelab/dgx-first` 的第 2 级）。内部 key：被改道到 `homelab/studio-first`，多了 DGX 兜底 |
 | OMLX 模型 ID 原文 ×4：`mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（embedding）、`mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（TTS 备选）、`mlx-community__Ming-3.0-tts-0.5B-8bit`（TTS 默认，2026-12-08 接入）、`mlx-community__Qwen3-ASR-1.7B-8bit`（ASR）| M2 的 OMLX | 给 open-notebook：它的模型按名字绑在凭据上、改名要删了重建，所以网关按原名建别名（2026-11-11）。M2 上 2026-12-07 起只有这几个，没有对话模型 |
-| `m2/qwen-image-2.1-turbo` | 文生图（`/v1/images/generations`，2026-12-09 起，网关唯一的出图别名）：M2 上的 mlx-serve，自托管上游里唯一要真 key 的；能画中文字（不是逐字准确）。☠️ 1024² 约 120s，经 Cloudflare 必 524，走 tailnet NodePort；它驻留的 900s 里出片必失败。只进三台 Mac 共用的 `LITELLM_VK` 的白名单。用法、鉴权与没接的模型见 [litellm-upstreams.md](litellm-upstreams.md)「M2 文生图」 | 无（只有一个上游）|
+| `m3/flux.2-klein-4b` | 文生图（2026-12-22 起，目前网关唯一有后端的出图别名）：M3 上的 mlx-serve + FLUX.2 klein 4B 4-bit；☠️ 画不了中文字；1024² 约 38s，更大会撞 Cloudflare 的 100s。白名单在 Postgres，要手动加进 `LITELLM_VK`（坑 A）。见 [litellm-upstreams.md](litellm-upstreams.md)「M3 文生图」 | 无 |
+| `m2/qwen-image-2.1-turbo` | 文生图（`/v1/images/generations`，2026-12-09 起；M2 下线后无后端）：M2 上的 mlx-serve，自托管上游里唯一要真 key 的；能画中文字（不是逐字准确）。☠️ 1024² 约 120s，经 Cloudflare 必 524，走 tailnet NodePort；它驻留的 900s 里出片必失败。只进三台 Mac 共用的 `LITELLM_VK` 的白名单。用法、鉴权与没接的模型见 [litellm-upstreams.md](litellm-upstreams.md)「M2 文生图」 | 无（只有一个上游）|
 | `m2/ltx-2.5-22b-q8` | 文生视频（`/v1/videos`，2026-12-09 起）：M2 上的 ltx-serve（`:11235`，把只有 CLI 的 ltx-2-mlx 包成 OpenAI 视频接口）。☠️ 只有异步形状，2s 的片子约 216s，经 Cloudflare 会被 100s 源站超时掐掉；同时只跑一个、且要和出图让内存。只进 `LITELLM_VK` 的白名单。见 [litellm-upstreams.md](litellm-upstreams.md)「M2 文生视频」 | 无（只有一个上游）|
 | `openrouter/*` | OpenRouter 全量透传 | 免费档不能当兜底（见 [litellm-upstreams.md](litellm-upstreams.md)「哪些模型能免费用」）|
 
@@ -322,7 +323,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | 消费方 | 用哪个别名 | 配置在哪 |
 |---|---|---|
 | 三台 Mac 的 Qwen Code 与 codex | 默认 `studio/main`（`LITELLM_VK` 带 `aliases`，Studio 首选、DGX 兜底），可指名 `dgx/main`。codex 默认（2026-12-19 起）**直连 DGX、不经网关**（经网关的大请求间歇 400，见 [litellm-upstreams.md](litellm-upstreams.md) DGX 表「传输」行），档位 `max`；`codex -p litellm\|studio` 经网关打 `studio/main`、档位 `high`（档位原样发到上游，见 [litellm-upstreams.md](litellm-upstreams.md)「推理档位经网关」）| `cd macbook/ansible && just llm-clients` 统一下发（2026-11-15 起；直连上游的旧 profile 已清掉，指名 M2 的 `mac` profile 2026-12-07 退役）|
-| 本机任意 OpenAI 兼容客户端 | `studio/main`；出图 `m2/qwen-image-2.1-turbo`（2026-12-09 起）；出片 `m2/ltx-2.5-22b-q8`（2026-12-09 起）| 读 `LITELLM_VK`；目前没有固定消费方，也还没有给 agent 配出图/出片 |
+| 本机任意 OpenAI 兼容客户端 | `studio/main`；出图 `m3/flux.2-klein-4b`（2026-12-22 起，要先加白名单）；出片 `m2/ltx-2.5-22b-q8`（无后端）| 读 `LITELLM_VK`；目前没有固定消费方，也还没有给 agent 配出图/出片 |
 | 家人的 MacBook Air（`mba-m1`）的 Qwen Code | 只有 `studio/main`，专用 key `key_alias=mba-m1`（带 `aliases`，Studio 首选、DGX 兜底；rpm 60、并发 8，不过期），2026-12-05 起。并发 12-06 从 2 提到 8：机主同时开几个 Qwen Code 会话，2 路时大部分请求 429。不拿三台共用的 `LITELLM_VK` | key 原文在 Vault `secret/homelab/llm-clients`（字段 `mba-m1`）；`cd macbook/ansible && just llm-clients mba-m1` 写进那台的 `~/.secrets.sh` |
 | Studio 受限 multica daemon（专用用户 `multica`，接 Telegram / 告警等不可信输入）的 Qwen Code | 直接请求 `homelab/studio-first`（Studio → DGX，不写具体模型），专用 key `key_alias=multica-restricted`（白名单只有这一组，另带同样的 `aliases`，好让上面的回读判据照旧成立；rpm 60、并发 4，不过期），2026-12-16 起。此前直连 Studio OMLX 的 Qwen3.8-27B、刻意不给网关 key；任务读得到这把 key，所以只给一组 | key 原文在 Vault `secret/homelab/multica`（字段 `studio_litellm_key`）；`cd macbook/ansible && just multica-studio` 写进该用户 `~/.qwen/settings.json` 的 `env`（0600）|
 | k8sgpt（默认 `--backend openai`，唯一的后端）| `studio/main`（`LITELLM_VK`，改道 Studio → DGX）| `~/Library/Application Support/k8sgpt/k8sgpt.yaml`（本机）。⚠️ k8sgpt 实际按 2048 token 截断（无视 `maxtokens: 4096`），思维链模型想太久就 explain 为空（网关记 `success`、`completion_tokens=2048`，10 月 DGX 那次就是）。网关上没有关思考的别名可退：Studio 的 Qwen4-35B-A3B 实测一条 explain 连思考约 400 token，够用；换模型后 explain 变空，先查 spend log 是不是顶到 2048 |

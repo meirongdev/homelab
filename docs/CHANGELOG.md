@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-23
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -283,6 +283,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-22 | **OMLX 的模型与设置纳入 IaC，并核对 Studio 实际状态**：新增 `vars/omlx-models.yaml` + `just omlx-models`（只增不删，`--check` 看差异，走 admin API 不重启），Studio 零差异、M3 下载 / 平铺 / 纠偏全跑通；Studio 的 Qwen4 实为 oQ4e 4-bit 包（35GB），文档里的「未量化 111GB」已更正；两台 OMLX 均为最新 0.8.8 ([mac-fleet.md](reference/mac-fleet.md)) |
 | 2026-12-22 | **M3 上 mlx-serve 跑 FLUX.2 klein 4B 4-bit**：`mlx_serve` 组接入 M3，内存上限按主机给（6G）；新增 `hf_fetch.py` 声明式下载（`mlx-serve pull` 认不了 mflux 布局）；OMLX 上限 10→6G 以免同驻出图大量换页；中文画字实测是乱码，网关未切 ([mac-fleet.md](reference/mac-fleet.md)) |
 | 2026-12-22 | **网关的 OMLX 四个别名切到 M3**：`api_base`、oracle egress、ACL（node0、k8s-node、worker → m3:8000）、Prometheus `omlx-*` 抓取都改指 M3，别名与模型 ID 不变；`m2/*` 文生图 / 视频仍无后端。上线依赖 M3 的防火墙放行、禁睡眠、ACL apply ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
+| 2026-12-22 | **网关加 `m3/flux.2-klein-4b`**：M3 的 mlx-serve 经 `tailscale serve`（由 `just mlx-serve` 建）暴露，ACL 放行 node0 → m3:11234；画不了中文字；`LITELLM_VK` 白名单要手动加 ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
 
 ### 审计与清理（历史）
 

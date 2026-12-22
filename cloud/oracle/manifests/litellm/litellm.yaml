@@ -17,6 +17,7 @@
 #   `databases/apps-pg` 的 litellm 租户（Vault 动态凭据，cloud/oracle/manifests/databases/litellm-tenant.yaml）。
 # 自托管上游: DGX（dgx/main 不降级；homelab/dgx-first 两级；2026-12-19 起实际跑 DeepSeek-V4.1-Flash-1214）+ Mac Studio OMLX（指名别名 studio/main，2026-12-05 起跑 Qwen4-35B-A3B）+ MacBook Pro M3 OMLX（2026-12-22 接手损坏下线的 M2；2026-12-07 起只剩 embedding / TTS / ASR，没有对话模型）
 #   + M2 mlx-serve（文生图 m2/qwen-image-2.1-turbo，2026-12-09）+ M2 ltx-serve（文生视频 m2/ltx-2.5-22b-q8，2026-12-09）；这两条的上游 M2 已下线、没有可用后端（见各自注释）。
+#   + M3 mlx-serve（文生图 m3/flux.2-klein-4b，2026-12-22）。
 #   homelab/dgx-first = 同组两级 DGX → Studio（12-19 前叫 qwen3.8-flash-next-tp2），按 order 降级 + 健康检查剔除（2026-11-15 起，
 #   见 docs/reference/litellm-gateway.md「自动降级」）；各上游另有指名别名。
 #   homelab 内部的 key 经 key 级 aliases（在 Postgres）改道 homelab/studio-first = Studio → DGX（2026-11-15 起；12-05 前组名是 homelab/qwen3.8-27b）。
@@ -197,6 +198,27 @@ data:
           api_key: dummy
         model_info:
           supports_reasoning: true
+      # ── M3 文生图：mlx-serve + FLUX.2 klein 4B 4-bit（2026-12-22）──
+      # M2 下线后网关里唯一有后端的出图别名。2026-12-09 用户曾把 klein 撤出网关（当时 M2 上有能画中文字的 Qwen-Image）；
+      # M2 没了、M3 的 18G 装不下 Qwen-Image，所以回来（decisions/litellm-llm-gateway.md 的 2026-12-22 修订）。
+      # ☠️ 画不了中文字：要求写「春节快乐」得到的是形似汉字的乱码（2026-12-22 实测）。要字的图别用它。
+      # 上游是 M3 上的 mlx-serve :11234：只听回环，tailnet 经 `tailscale serve --tcp` 转发（macbook/ansible `just mlx-serve` 建，
+      #   ACL 放行 node0 → m3:11234）；key 与 m2/* 时代是同一把（Vault secret/homelab/mlx-serve → ESO → MLX_SERVE_API_KEY）。
+      #   drop_params 不能删，理由同下面 m2/qwen-image。seed / steps 用 extra_body 传。
+      # 速度：1024² 约 38s（OMLX 模型不驻留时），1536² 约 102s——经 llm.meirong.dev 有 Cloudflare 的 100s 源站超时，超过就 524。
+      # ⚠️ M3 只有 18G：mlx-serve 上限 6G、OMLX 上限 6G；两边的模型同时驻留时，出图会把 1-2G 压进换页（不崩，只是慢）。
+      #    mlx-serve 开跑前预检要 ~5.8G 可用，不够直接 503。上游串行出图。
+      # ☠️ 白名单在 Postgres（坑 A）：要让 LITELLM_VK 能用，得用管理员权限 /key/update 把本别名加进它的 models，git 管不到；
+      #    不加就是 403 key_model_access_denied。外发 key 不给。
+      - model_name: m3/flux.2-klein-4b
+        litellm_params:
+          model: openai/mlx-community/FLUX.2-Klein-4B-4bit
+          api_base: http://100.97.3.5:11234/v1
+          api_key: os.environ/MLX_SERVE_API_KEY
+          timeout: 600
+          drop_params: true
+        model_info:
+          mode: image_generation
       # ── M2 文生图：mlx-serve（2026-12-07）──
       # ☠️ 2026-12-22 M2 损坏下线，这条与下面的 ltx 路由**没有可用后端**：M3 的 18G 装不下 Qwen-Image-2.1 与 LTX，M3 上的
       #    mlx-serve 只跑 FLUX.2 klein、网关没接。egress 策略也不再放行 M2 的 IP，请求会立刻被拒而不是超时。
@@ -341,7 +363,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 M2 的别名后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "5b85bb5d0e7b1fd0"
+        checksum/config: "dbc104828d096a18"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"
@@ -385,7 +407,7 @@ spec:
             - name: OPENROUTER_API_KEY
               valueFrom:
                 secretKeyRef: { name: litellm-openrouter-secret, key: openrouter-api-key }
-            # M2 mlx-serve（文生图 m2/*）的 key（Vault secret/homelab/mlx-serve → ESO → 此处 env）。
+            # mlx-serve（M3 文生图 m3/*；原 M2 的 m2/*）的 key（Vault secret/homelab/mlx-serve → ESO → 此处 env）。
             # 不写 optional：Secret 没同步出来时新 pod 等它（旧 pod 照跑），而不是带着空 key 起来、出图全 401。
             - name: MLX_SERVE_API_KEY
               valueFrom:

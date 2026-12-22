@@ -47,7 +47,9 @@ locals {
       # K oracle 的 LiteLLM → Mac 上的模型后端（2026-12-20 迁入 oracle）。DGX 不在这里：它是别人 tailnet 共享进来的，
       #   node0 去 tag 后已经能连，策略在对方 tailnet。Studio、M3：OMLX 8000（M3 接手原 M2 的 embedding / TTS / ASR 四个别名）。
       #   M2 的 mlx-serve / ltx-serve 两条随 M2 删除，对应的 m2/* 路由没有后端。
-      { src = ["node0"], dst = ["studio", "m3"], ip = ["tcp:8000"] },
+      #   M3 另加 mlx-serve :11234（FLUX.2 klein 出图，m3/flux.2-klein-4b）。
+      { src = ["node0"], dst = ["studio"], ip = ["tcp:8000"] },
+      { src = ["node0"], dst = ["m3"], ip = ["tcp:8000", "tcp:11234"] },
       # E oracle → homelab 的 API 与 NodePort（ArgoCD、otel 远程写、Alertmanager、LiteLLM、Vault、ClusterMesh）
       { src = ["node0"], dst = ["k8s-node"], ip = ["tcp:6443", "tcp:31090", "tcp:31093", "tcp:31952", "tcp:32379"] },
       # F oracle → homelab 节点的 LAN IP（经 pve 的路由）
@@ -79,9 +81,9 @@ locals {
       { src = "node0",
         accept = ["k8s-node:6443", "k8s-node:31090", "k8s-node:31093", "k8s-node:31952",
           "k8s-node:32379", "storage:22", "k8s-node-lan:4240", "worker-lan:4240",
-        "studio:8000", "m3:8000", "vps-1:10250", "vps-1:4240"],
+        "studio:8000", "m3:8000", "m3:11234", "vps-1:10250", "vps-1:4240"],
         deny = ["k8s-node:22", "k8s-node:10250", "k8s-node:31400", "k8s-node:31505", "storage:9100",
-      "m3:11234", "m3:9100", "studio:22", "studio:11236", "192.168.50.4:8006", "k8s-node-lan:22", "vps-1:9100", "vps-1:22"] },
+      "m3:9100", "studio:22", "studio:11236", "192.168.50.4:8006", "k8s-node-lan:22", "vps-1:9100", "vps-1:22"] },
       { src = "node0", proto = "udp", accept = ["k8s-node-lan:8472", "vps-1:8472"], deny = ["k8s-node-lan:53", "vps-1:53"] },
       { src = "studio", accept = ["k8s-node:6443", "node0:6443"],
       deny = ["node0:31080", "k8s-node:31952", "k8s-node:22", "node0:22", "storage:22", "pve:8006", "192.168.50.4:8006"] },

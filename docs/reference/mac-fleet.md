@@ -1,6 +1,6 @@
 # Mac 舰队架构与运维事实 (Mac Fleet)
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-23
 > Status: 生效事实
 > Scope: Apple Silicon Mac 舰队（M3 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air；M2 已于 2026-12-22 损坏下线）的角色分工、推理栈（OMLX / mlx-serve / ltx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
 > Ansible 配方与操作入口见 [macbook/ansible/README.md](../../macbook/ansible/README.md)，局部红线见 [macbook/AGENTS.md](../../macbook/AGENTS.md)。
@@ -39,7 +39,7 @@
 - **OMLX 通用**：formula 在 `jundot/omlx` 主仓（不带 URL 的 `brew tap` 会拉不存在的 `homebrew-omlx`）。`omlx.yaml` 只合并 `~/.omlx/settings.json` 四个键：`server.host=<Tailscale IP>,127.0.0.1`（☠️ Tailscale 必须排第一，排反了开机早于 Tailscale 时静默只剩回环）、`server.port=8000`、`auth.api_key`（Vault `secret/homelab/omlx`）、`auth.allow_unauthenticated_inference=true`。0.7 起无 API key 拒绝监听非回环会 crash-loop（[复盘](../records/2026-09-29-omlx-07-no-api-key-crashloop.md)）。
 - **`mlx-serve`**（`mlx_serve` 组：M3；原先在 M2）：`ddalcu/mlx-serve` tap（formula 只做 rpath 修补与重签名，只信这一个），LaunchAgent `com.meirongdev.mlx-serve` 听 `127.0.0.1:11234`。内存上限**按主机在 inventory 里给**（`mlxs_gpu_ceiling_gib`，没写剧本断言失败）：M2 当年 19G（Qwen-Image-2.1-Turbo 预检 ~18.8G，OMLX 压到 8G，合计 27G wired 上限）；M3 是 6G（FLUX.2 klein 预检 = 模型 4.3G + 预热缓冲 1.5G ≈ 5.8G，给 5 实测被 503 拒绝），单模型驻留、闲置 900s 卸载。☠️ 必带 `--api-key-strict`（经 `tailscale serve` 转发进入时被视为回环，回环默认免 key）。
   - **模型走 IaC**：`mlxs_models`（HF 的 org/name）→ `files/mlx-serve/hf_fetch.py`，逐文件下载、可续传、校验 LFS 的 sha256，下完让服务重扫、不重启。不用 `mlx-serve pull`：它只认权重在根目录的仓库，mflux 布局（FLUX.2 klein）会报 `has no weights this pull can fetch`。
-  - **M3 上的 FLUX.2 klein 4B 4-bit（2026-12-22 实测）**：`mlx-community/FLUX.2-Klein-4B-4bit`，权重约 4.3G，1024² 一张约 38 秒（Metal 上限 14.7G 的机器上，OMLX 不驻留时零换页）。画质：写实场景好；**中文招牌文字是乱码**（要求写「春节快乐」得到的是形似汉字的笔画），需要画中文字的场景它不合适。M3 的 tailscale serve 转发**没建**（网关没切过来，不对 tailnet 暴露），所以 inventory 里 `mlxs_tailnet_forward: false`，剧本跳过 tailnet 验收；切网关时先建转发再删这个开关。
+  - **M3 上的 FLUX.2 klein 4B 4-bit（2026-12-22 实测）**：`mlx-community/FLUX.2-Klein-4B-4bit`，权重约 4.3G，1024² 一张约 38 秒（Metal 上限 14.7G 的机器上，OMLX 不驻留时零换页）。画质：写实场景好；**中文招牌文字是乱码**（要求写「春节快乐」得到的是形似汉字的笔画），需要画中文字的场景它不合适。tailscale serve 的 tailnet 转发由 `just mlx-serve` 建（先在回环上验过「无 key 401」才建，Tailscale 自己持久化），再经 tailnet 验一次无 key 401；ACL 放行 node0 → m3 `tcp:11234`，网关路由 `m3/flux.2-klein-4b`。不想对 tailnet 暴露的主机在 inventory 里写 `mlxs_tailnet_forward: false`。
 - **`ltx-serve`**（原仅 M2；`ltx_serve` 组目前无主机）：把 `mlx-learning` 的 `ltx-2-mlx` CLI（`--low-ram` 流式读 22B，权重约 75G）包成异步 OpenAI `/v1/videos` 形态，听 `127.0.0.1:11235` + `tailscale serve`（`make ltxs-tailnet`）。串行执行，开跑前等 `mlx-serve` 卸载（120s），队列满 3 回 429。☠️ 生成 2s 约 4 分钟、6s 约 10 分钟，经 `llm.meirong.dev` 受 Cloudflare 100s 源站超时限制，调用方必须走异步轮询。上游接线见 [litellm-upstreams.md](litellm-upstreams.md)。
 
 ### Mac Studio 主对话模型与 DFlash2 实测（2026-12-16 测，实际状态 2026-12-22 重新核对）
