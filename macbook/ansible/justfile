@@ -1,4 +1,4 @@
-# 管两台远程 Mac：M2 MacBook（mbp-m2-pro）与 Mac Studio（mac-studio），外加本机 M5（m5，
+# 管远程 Mac：M3 Pro MacBook（mbp-m3-pro，顶替 2026-12-22 损坏的 M2）与 Mac Studio（mac-studio），外加本机 M5（m5，
 # 本地连接，只进开发环境的 base/dev/ops 组），以及家人的 MacBook Air（mba-m1，family 组：
 # 只有 ping 和只读的 os-updates，都要显式传 mba-m1），见 inventory.yaml。
 # 带 `target` 参数的配方默认作用于该 playbook 的整个主机组，也可以传主机名或组名
@@ -25,13 +25,13 @@ packages target="base":
 mise target="dev":
     ansible-playbook playbooks/mise.yaml --limit '{{target}}'
 
-# claude 只装 M2（macbook 组），qwen 装 M2 + Studio + Air（钉版本），codex 装 M2 + Studio（macs 组），
+# claude 只装 M3（macbook 组），qwen 装 M3 + Studio + Air（钉版本），codex 装 M3 + Studio（macs 组），
 # Antigravity CLI（agy）装每台（base 组）外加家人的 Air（family 组）。连哪个模型归 llm-clients。
 # 安装/确认 AI CLI 工具（无需 sudo，幂等）
 ai-clis target="all":
     ansible-playbook playbooks/ai-clis.yaml --limit '{{target}}'
 
-# base 三台（M5 / M2 / Studio）同时跑，无人值守：要密码的 cask 当场失败、下载卡住自动重连、每台限时 1 小时。
+# base 三台（M5 / M3 / Studio）同时跑，无人值守：要密码的 cask 当场失败、下载卡住自动重连、每台限时 1 小时。
 # omlx / macmon / mlx-serve 与 omlx 的 python 扣着不升（要先 just firewall，再跑各自的 playbook）。
 # M5 是控制端，caffeinate 防它中途睡眠。dry=1 只列出会升什么。
 # 并行 brew update + upgrade（无需 sudo）
@@ -83,6 +83,12 @@ omlx target="omlx":
     export OMLX_API_KEY
     ansible-playbook playbooks/omlx.yaml --limit '{{target}}'
 
+# 走 OMLX 自己的 admin API，改动立即生效、不重启服务；要先有服务（先 `just omlx`）。
+# 只看差异不写：just omlx-models mac-studio --check
+# OMLX 的模型与运行时设置同步成 vars/omlx-models.yaml 的声明（只增不删，多出来的模型只报告）
+omlx-models target="omlx" *args:
+    ansible-playbook playbooks/omlx-models.yaml --limit '{{target}}' {{args}}
+
 # OMLX 指标的**生产端**，读取端在 `just node-exporter`（那边加 textfile flag）。
 # 两个都跑过才有指标；只跑一个不报错，指标静默不出现。
 # ⚠️ 渲染器是 mlx-learning 仓 venv 里的 console script（跨仓依赖），缺了会明确失败。
@@ -90,14 +96,15 @@ omlx target="omlx":
 omlx-metrics target="omlx":
     ansible-playbook playbooks/omlx-metrics.yaml --limit '{{target}}'
 
-# macOS 27 上 CPU/内存/ANE 功耗读 0、M2 的 CPU 温度是坏的，都在 Prometheus 侧丢掉；口径见 playbook 文件头。
+# macOS 27 上 CPU/内存/ANE 功耗在 M5 Max 上读 0（M3 Pro 例外），Prometheus 侧一律丢掉；口径与各机型的差别见 playbook 文件头。
 # 部署/升级 macmon 功耗/温度/风扇 exporter LaunchAgent（:9090，无需 sudo）
 macmon target="macmon":
     ansible-playbook playbooks/macmon.yaml --limit '{{target}}'
 
 # key 从 Vault 现取（secret/homelab/mlx-serve → api_key），经环境变量传给 playbook，不上命令行；
 # 网关经 ESO 拿同一把。取不到时：已有 key 文件照常，没有就在启动前失败（不带 key = 整个 tailnet 免 key）。
-# M2 的图像 / 音乐生成 mlx-serve（:11234，LaunchAgent + key + 回环也要 key；网关 m2/* 的上游）
+# 图像 / 音乐生成 mlx-serve（:11234，LaunchAgent + key + 回环也要 key；网关 m2/* 的上游）。
+# 内存上限按主机在 inventory 里给；组里目前只有 M3（FLUX.2 klein，原来的 M2 2026-12-22 损坏下线）。没拿到 Vault key 而主机上已有 key 文件时照常跑。
 mlx-serve target="mlx_serve":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -108,9 +115,9 @@ mlx-serve target="mlx_serve":
     ansible-playbook playbooks/mlx-serve.yaml --limit '{{target}}'
 
 # key 与 mlx-serve 同一套做法（Vault secret/homelab/ltx-serve → api_key，经环境变量传入，网关经 ESO 拿同一把）。
-# 前置：M2 上的 mlx-learning 仓要有视频栈（`make ltx-install` + `make ltx-model-download`，约 75G 权重），
+# 前置：目标机上的 mlx-learning 仓要有视频栈（`make ltx-install` + `make ltx-model-download`，约 75G 权重），
 # tailnet 转发由那边的 `make ltxs-tailnet` 建、这里只验收。重跑会重启服务，正在跑的生成会被掐掉。
-# M2 的 LTX-2.5 文生视频包装（:11235，OpenAI /v1/videos 形状；网关 m2/ltx-* 的上游）
+# LTX-2.5 文生视频包装（:11235，OpenAI /v1/videos 形状；网关 m2/ltx-* 的上游）。ltx_serve 组目前同样没有主机。
 ltx-serve target="ltx_serve":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -120,9 +127,9 @@ ltx-serve target="ltx_serve":
     export LTX_SERVE_API_KEY
     ansible-playbook playbooks/ltx-serve.yaml --limit '{{target}}'
 
-# M5 把任务派给 Studio / M2 / 家人的 Air 的那一端：开机拉起 herdr server 的 LaunchAgent + 已装 agent 的 integration。
+# M5 把任务派给 Studio / M3 / 家人的 Air 的那一端：开机拉起 herdr server 的 LaunchAgent + 已装 agent 的 integration。
 # LaunchAgent 只是一次性启动器，重跑/改 plist 不会结束 Studio 上正在跑的 pane。
-# 部署/确认 herdr server 开机即在（herdr 组 = Studio + M2 + Air；Air 会睡眠，睡着时这台报 unreachable；无需 sudo，幂等）
+# 部署/确认 herdr server 开机即在（herdr 组 = Studio + M3 + Air；Air 会睡眠，睡着时这台报 unreachable；无需 sudo，幂等）
 # 2026-11-25 恢复：1ab7113（mac-sync）在旧版本文件上改完整份写回，把本配方连同 site.yaml 的 import、
 # packages.yaml 的 glab 一起回退掉了，README 却一直写着 `just herdr`。
 herdr target="herdr":
@@ -147,7 +154,7 @@ mac-sync target="base":
 #
 # PAT 轮换：web UI 生成新的 → `vault kv patch secret/homelab/multica daemon_pat=mul_...`
 #
-# 部署/升级 Multica daemon LaunchAgent（M2 + Studio 的登录用户，全权限；无需 sudo，幂等，认证全自动）
+# 部署/升级 Multica daemon LaunchAgent（multica 组 = Studio 的登录用户，全权限；无需 sudo，幂等，认证全自动）
 multica-daemon:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -161,7 +168,7 @@ multica-daemon:
       ansible-playbook playbooks/multica-daemon.yaml -e "md_pat=$pat"
     fi
 
-# agent 主机（Studio、M2 的登录用户）的 K8s 只读身份：每台一个 ZITADEL 服务用户，写进 ~/.kube/config 的
+# agent 主机（k8s_agents 组，现在只有 Studio 的登录用户）的 K8s 只读身份：每台一个 ZITADEL 服务用户，写进 ~/.kube/config 的
 # k3s-homelab / oracle-k3s context（增量，不动别的集群）。服务用户由 zitadel/scripts/configure-k8s-agent.sh 建，
 # client secret 在 Vault secret/homelab/k8s-agent/<agent>；这里现取，经 0600 临时 vars 文件交给 playbook（不上命令行）。
 # 部署/更新 agent 主机的只读 kubeconfig（幂等，结尾实测身份与只读边界）
@@ -237,7 +244,7 @@ firewall target="base":
       ansible-playbook playbooks/firewall.yaml --limit "$h" --ask-become-pass
     done
 
-# 先对一台试：`just ssh-key-only mbp-m2-pro`，另开窗口用 key 登录确认能进，再跑别的。
+# 先对一台试：`just ssh-key-only mbp-m3-pro`，另开窗口用 key 登录确认能进，再跑别的。
 # SSH 只允许公钥登录（关密码/键盘交互/root；逐台问 sudo 密码）
 ssh-key-only target="base":
     #!/usr/bin/env bash
@@ -276,7 +283,7 @@ os-updates target="macs":
 
 # ⚠️ 需要重启时会**自动重启**并等它回来验收，正在跑的 multica 任务 / OMLX 推理会被中断。
 # 大版本（如 macOS 27）一律跳过。确认计划并输入登录密码后才动手。一次只能一台。
-# 装 macOS 小版本/安全更新 + Safari/CLT 等（交互输入登录密码；host 必填，如 mbp-m2-pro）
+# 装 macOS 小版本/安全更新 + Safari/CLT 等（交互输入登录密码；host 必填，如 mbp-m3-pro）
 os-update host:
     ansible-playbook playbooks/os-update.yaml --limit '{{host}}'
 

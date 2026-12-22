@@ -12,6 +12,8 @@
 - import_playbook: multica-daemon.yaml
 # 在 omlx-metrics 之前：stats.json 是 OMLX 写的，服务没起来那边只能空等。
 - import_playbook: omlx.yaml
+# 紧跟 omlx：模型与设置是经服务自己的 admin API 写的，服务没起来这条没法跑。
+- import_playbook: omlx-models.yaml
 - import_playbook: mlx-serve.yaml
 - import_playbook: ltx-serve.yaml
 - import_playbook: node-exporter.yaml

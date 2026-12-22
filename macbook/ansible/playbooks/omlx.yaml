@@ -2,8 +2,8 @@
 # OMLX 推理服务本体：brew formula + `brew services` 的 LaunchAgent + settings.json 里
 # 「起得来、连得上」的那几个键。
 #
-# 只**合并**下面四个键，从不重写整个文件。其余设置（内存天花板、并发、模型目录、TTL…）
-# 归 OMLX admin 面板管，每台机器各不相同：
+# 只**合并**下面四个键，从不重写整个文件。其余设置里，模型清单、每模型设置、内存档位与并发
+# 归 playbooks/omlx-models.yaml（声明在 vars/omlx-models.yaml）；再其余的归 OMLX admin 面板，每台机器各不相同：
 #   server.host = <Tailscale IP>,127.0.0.1
 #                             只听 Tailscale 与回环，局域网连 TCP 都连不上（2026-10-28 前是 0.0.0.0，
 #                             推理又免 key，同一局域网的任何设备都能直接调模型）。json-exporter / LiteLLM /
@@ -40,7 +40,7 @@
 #     ⚠️ 同日 ghcr 的 CDN 让 brew 的 curl 卡在个位数 KB/s 不动（新开连接却有几十 MB/s）：停掉 brew，用
 #     `curl -C - --speed-limit 1000000 --speed-time 10` 循环把 bottle 续传进 brew 的 downloads 缓存，校验 sha256 后再升。若 python@3.11 也被升了，先 `just firewall <host>`：
 #     从 Tailscale 进来的连接由应用防火墙按 Python.app 的签名放行，换了版本旧条目就对不上（见 firewall.yaml）。
-#   - 下载模型：admin 面板（http://<host>:8000/admin）。
+#   - 下载模型、改模型设置：`just omlx-models`（vars/omlx-models.yaml 声明）；临时试一个模型也可用 admin 面板（http://<host>:8000/admin）。
 #
 # NO sudo。幂等：四个键都对、运行版本 = 已装版本时什么都不改、不重启。
 - name: OMLX inference server
@@ -87,16 +87,38 @@
       environment:
         PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
+    # Homebrew 7 起拒绝加载未信任第三方 tap 的 formula（"Refusing to load formula … from untrusted tap"）。
+    # 只信任 omlx 这一个 formula，不信任整个 tap；记在 ~/.homebrew/trust.json，重复执行输出 "Already trusted"。
+    # Studio 的 tap 早于这个机制，装过的机器不受影响；全新机器（2026-12-22 的 M3）第一次装才会撞上。
+    - name: Trust the OMLX formula (Homebrew 7 refuses untrusted third-party taps)
+      ansible.builtin.command: "{{ homebrew_prefix }}/bin/brew trust --formula {{ omlx_formula }}"
+      environment:
+        PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+      register: omlx_trust
+      changed_when: "'Already trusted' not in omlx_trust.stdout"
+
     # 首次安装要编译 rust 扩展 + 建 python venv，十几分钟，给足超时。
+    # 没装完整 Xcode（Metal 编译器）的机器上，formula 会交互询问「不带自定义内核安装吗 [y/N]」，
+    # 非交互读到 EOF 就取消，brew 只报一句 `SystemExit: exit`（2026-12-22 新 M3 撞上，只装了命令行工具）。
+    # 自定义内核只加速 GLM / MiniMax / Qwen3.5+ 这类对话 LLM，embedding / ASR / TTS 用不到，
+    # 所以这里替 formula 答 y（它自己的提示里写的就是脚本用 `echo y |`）。要内核：装完整 Xcode +
+    # `xcodebuild -downloadComponent MetalToolchain` 后手动 `brew reinstall jundot/omlx/omlx --with-custom-kernel`。
+    # 已装就什么都不做（所以这里不是 community.general.homebrew：它没法给 stdin）。
     - name: Install OMLX (present only — never upgrades)
-      community.general.homebrew:
-        name: "{{ omlx_formula }}"
-        state: present
-        path: "{{ homebrew_prefix }}/bin"
-        update_homebrew: false
+      ansible.builtin.shell: |
+        set -o pipefail
+        if {{ homebrew_prefix }}/bin/brew list --formula --versions omlx | grep -q .; then
+          exit 0
+        fi
+        echo y | {{ homebrew_prefix }}/bin/brew install {{ omlx_formula }}
+        echo OMLX_INSTALLED
+      args:
+        executable: /bin/bash
       environment:
         PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         HOMEBREW_NO_AUTO_UPDATE: "1"
+      register: omlx_install
+      changed_when: "'OMLX_INSTALLED' in omlx_install.stdout"
       async: 3600
       poll: 15
 

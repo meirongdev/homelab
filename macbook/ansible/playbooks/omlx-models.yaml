@@ -1,0 +1,76 @@
+---
+# OMLX 的模型清单与运行时设置（声明式，只增不删）：vars/omlx-models.yaml 写什么，线上就变成什么。
+#
+# 和 omlx.yaml 的分工：
+#   omlx.yaml         装服务、四个「起得来、连得上」的键（host / port / key / 免 key 推理）、LaunchAgent。
+#   omlx-models.yaml  （本文件）模型文件、每模型设置、全局的内存档位 / 并发。需要服务已经在跑，所以排在它后面。
+# 两边写 settings.json 的键不重叠；本文件走 OMLX 自己的 admin API（POST /admin/api/global-settings、
+# PUT /admin/api/models/<id>/settings），改动立刻生效、不用重启服务，也就不会打断在跑的推理。
+#
+# 做什么、不做什么、怎么算「不一致」都写在 files/omlx-models/omlx_models_sync.py 的文件头。要点：
+#   - 只比声明了的键，没声明的不碰；写回后再读一遍确认，对不上就整个 play 失败。
+#   - 绝不删模型；磁盘上有而声明里没有的只在输出里列成 unmanaged。
+#   - --check 不写任何东西，只打印会改什么（`just omlx-models <host> --check`）。
+#
+# API key 在目标机本地从 ~/.omlx/settings.json 现读，不经 Vault、不上命令行、不打印；
+# 声明本身（模型名、设置）不含密钥，所以可以放在 --desired 的参数里。
+#
+# NO sudo。幂等：线上已经一致时什么都不改。
+# 首次下载大模型要几分钟到几十分钟（HF 直连）。script 模块不支持 async，所以是一条同步的 SSH 命令：
+# 脚本自己的下载上限是 90 分钟；真要下载几十 GB 的新模型，建议在终端里直接跑，别放在容易断线的环境里。
+- name: OMLX models and runtime settings
+  hosts: omlx
+  gather_facts: true            # 需要 ansible_facts.user_dir
+  vars_files:
+    - ../vars/omlx-models.yaml
+  vars:
+    omlx_home: "{{ ansible_facts.user_dir }}/.omlx"
+  tasks:
+    - name: Refuse to run for a host that has no declaration
+      ansible.builtin.assert:
+        that: inventory_hostname in omlx_fleet
+        fail_msg: >-
+          {{ inventory_hostname }} 在 inventory 的 omlx 组里，但 vars/omlx-models.yaml 的 omlx_fleet 里没有它。
+          没有声明就不知道该有哪些模型：先补声明（哪怕 models: []），避免以为被管着、其实没人管。
+        quiet: true
+
+    # script 模块在 --check 下默认会被跳过，所以显式 check_mode: false 让它照跑，再由脚本自己的 --check
+    # 决定写不写。这样 `--check` 才真的能看到差异，而不是一片「skipped」。
+    - name: Sync models and settings
+      ansible.builtin.script:
+        cmd: >-
+          ../files/omlx-models/omlx_models_sync.py
+          --desired {{ omlx_fleet[inventory_hostname] | to_json | quote }}
+          {{ '--check' if ansible_check_mode else '' }}
+        executable: /usr/bin/python3
+        chdir: "{{ ansible_facts.user_dir }}"
+      environment:
+        PYTHONDONTWRITEBYTECODE: "1"
+      register: omlx_sync
+      check_mode: false
+      failed_when: false          # 失败由下面带着原因一起报，脚本的 stdout 里才有「哪个模型为什么」
+      changed_when: false
+
+    - name: Read the sync result
+      ansible.builtin.set_fact:
+        omlx_result: >-
+          {{ (omlx_sync.stdout_lines | default([]) | select('match', '^RESULT ') | list | last | default('RESULT {}')
+              | regex_replace('^RESULT ', '')) | from_json }}
+      changed_when: omlx_result.changed | default([]) | length > 0
+      check_mode: false
+
+    - name: Show what changed
+      ansible.builtin.debug:
+        msg: "{{ omlx_result.changed if omlx_result.changed | length > 0 else ['线上已经与声明一致'] }}"
+
+    - name: Report models that exist but are not declared
+      ansible.builtin.debug:
+        msg: >-
+          未纳管的模型（不会被删）：{{ omlx_result.unmanaged | join(', ') }}。
+          要纳管就加进 vars/omlx-models.yaml，不要了请手工删。
+      when: omlx_result.unmanaged | default([]) | length > 0
+
+    - name: Fail with the reasons
+      ansible.builtin.fail:
+        msg: "{{ omlx_result.errors | default(['脚本没有给出 RESULT：' ~ (omlx_sync.stderr | default('') ~ omlx_sync.msg | default(''))]) | join('；') }}"
+      when: (omlx_result.errors | default([])) | length > 0 or omlx_sync.rc | default(1) != 0

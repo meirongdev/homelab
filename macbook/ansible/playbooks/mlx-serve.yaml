@@ -1,5 +1,6 @@
 ---
-# mlx-serve（ddalcu/mlx-serve）：M2 上的图像 / 音乐生成服务，:11234，是 LiteLLM 网关 `m2/*` 文生图别名的上游。
+# mlx-serve（ddalcu/mlx-serve）：图像 / 音乐生成服务，:11234。原先在 M2 上（LiteLLM 网关 `m2/*` 文生图别名的上游），
+# 2026-12-22 M2 损坏后换到 18G 的 M3，跑 FLUX.2 klein 4B 4-bit（见文件头「内存」的 M3 一段）。
 # 2026-12-06 由 mlx-learning 仓的 `make mlxserve-start` 手工起（nohup，重启不回来、无 key）；
 # 2026-12-07 接进网关时改由这里管成 LaunchAgent，并加上 key。
 #
@@ -13,12 +14,19 @@
 #     mlx-serve 要求属主是自己、权限 0600，否则拒绝启动）。没拿到 key 而文件已在：照常；文件也没有：启动前失败。
 #   本机的 Qwen Code 等要直连它也得带 key（strict 不放过回环），一般应经网关调。
 #
+# 内存上限按主机定：inventory 里每台 `mlxs_gpu_ceiling_gib`（必填，没写就在最前面断言失败），不再有全局默认。
+# 下面这一大段是 M2 的账，留作历史与算法参考；M3 的账在它后面。
+#
 # 内存（M2 Pro 32G，GPU wired 上限 27G = iogpu.wired_limit_mb 27648，与 OMLX 共用）：这里
 # --gpu-ceiling-gib 19、同时只驻留 1 个模型、闲置 900s 卸载；OMLX 压到 8G（~/.omlx/settings.json 的
 # memory_guard_custom_ceiling_gb，不归本仓库管，改完要在 M2 的 mlx-learning 里 `make omlx-restart`）。
 # 19 是 Qwen-Image-2.1-Turbo 定的：驻留 15.8G，但预检要「模型 + 预热缓冲」约 18.8G，17 时日志报
 # `needs ~18.8 GB free … only 17.0 GB is available` 并 InsufficientMemory（2026-12-09 核）。
 # 两边加起来别超过 27：要再往上调，只能从 OMLX 那 8G 里挪（它的 4 个小模型合计约 8.4G，再压就频繁换入换出）。
+#
+# M3 Pro 18G：Metal 上限约 14.7G，与 OMLX（custom 档 10G）共用。FLUX.2 klein 4B 4-bit 权重约 4.6G，所以上限给得很小，
+# 数值与实测见 inventory 里该主机的注释与 docs/reference/mac-fleet.md。两边的模型都有闲置卸载（OMLX 的 ttl 900s、
+# 这里 --idle-evict-secs），只有同时驻留才会挤；挤到了的症状是出图时 503 / InsufficientMemory，不是崩溃。
 # 来源与实测：mlx-learning 仓的 serving 文档
 #   https://github.com/meirongdev/mlx-learning/blob/main/docs/serving.md#mlx-serve-image-video-music
 #
@@ -42,7 +50,7 @@
     mlxs_label: com.meirongdev.mlx-serve
     mlxs_bin: "{{ homebrew_prefix }}/bin/mlx-serve"
     mlxs_port: 11234              # LiteLLM 的 api_base 与 tailscale serve 的转发都写死了这个端口
-    mlxs_gpu_ceiling_gib: 19       # Qwen-Image-2.1-Turbo 预检要 ~18.8G；与 OMLX 的 8G 合计 27G，见文件头
+    # mlxs_gpu_ceiling_gib 由 inventory 按主机给（M2 当年是 19：Qwen-Image-2.1-Turbo 预检要 ~18.8G，与 OMLX 的 8G 合计 27G）。
     mlxs_idle_evict_secs: 900
     mlxs_home: "{{ ansible_facts.user_dir }}/.mlx-serve"
     mlxs_model_dir: "{{ mlxs_home }}/models"
@@ -52,6 +60,14 @@
     mlxs_api_key: "{{ lookup('ansible.builtin.env', 'MLX_SERVE_API_KEY') }}"
 
   tasks:
+    - name: Require a per-host GPU ceiling (see inventory)
+      ansible.builtin.assert:
+        that: mlxs_gpu_ceiling_gib is defined
+        fail_msg: >-
+          {{ inventory_hostname }} 没有 mlxs_gpu_ceiling_gib。内存上限要按这台的 Metal 上限与 OMLX 的份额算，
+          在 inventory 的 mlx_serve 组里给这台写上，别写全局默认。
+        quiet: true
+
     - name: Tap mlx-serve
       community.general.homebrew_tap:
         name: "{{ mlxs_tap }}"
@@ -59,6 +75,15 @@
         state: present
       environment:
         PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+    # Homebrew 7 起拒绝加载未信任第三方 tap 的 formula；只信这一个 formula（2026-12-22 审过：预编译包从 GitHub release
+    # 下载并按 sha256 钉死，只做 rpath 修补与重新签名）。已信任时输出 "Already trusted"。
+    - name: Trust the mlx-serve formula (Homebrew 7 refuses untrusted third-party taps)
+      ansible.builtin.command: "{{ homebrew_prefix }}/bin/brew trust --formula {{ mlxs_formula }}"
+      environment:
+        PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+      register: mlxs_trust
+      changed_when: "'Already trusted' not in mlxs_trust.stdout"
 
     - name: Install mlx-serve (present only — never upgrades)
       community.general.homebrew:
@@ -80,6 +105,17 @@
         - { path: "{{ mlxs_model_dir }}", mode: "0750" }
         - { path: "{{ mlxs_log_dir }}", mode: "0755" }
         - { path: "{{ ansible_facts.user_dir }}/Library/LaunchAgents", mode: "0755" }
+
+    # 模型：inventory 里每台的 `mlxs_models`（HF 的 org/name），落到 ~/.mlx-serve/models/<org>/<name>/。
+    # 不用 `mlx-serve pull`：它只认权重在根目录的仓库，mflux 布局（FLUX.2 klein）报 "has no weights this pull can fetch"。
+    # 只增不删。已有的文件不重下；下完让运行中的服务重扫目录，不必重启。
+    - name: Fetch the declared models (skips files already complete)
+      ansible.builtin.script:
+        cmd: "../files/mlx-serve/hf_fetch.py --repo {{ item }} --dest {{ mlxs_model_dir }}/{{ item }}"
+        executable: /usr/bin/python3
+      loop: "{{ mlxs_models | default([]) }}"
+      register: mlxs_fetch
+      changed_when: "'FETCHED' in mlxs_fetch.stdout"
 
     - name: Check for an existing key file
       ansible.builtin.stat:
@@ -160,6 +196,20 @@
     - name: Apply pending mlx-serve restarts before verifying
       ansible.builtin.meta: flush_handlers
 
+    # 新下的模型要让服务重扫（刚重启过的会自己扫，这一步重复无害）。key 从文件读进 curl 变量，不进 argv。
+    - name: Rescan the model directory after a fetch
+      ansible.builtin.shell: |
+        /usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 10 -X POST \
+          --variable 'K@{{ mlxs_key_file }}' --expand-header {% raw %}'Authorization: Bearer {{K:trim}}'{% endraw %} \
+          http://127.0.0.1:{{ mlxs_port }}/v1/models/rescan
+      register: mlxs_rescan
+      changed_when: false
+      failed_when: mlxs_rescan.stdout != '200'
+      retries: 12
+      delay: 5
+      until: mlxs_rescan.stdout == '200'
+      when: mlxs_fetch.changed
+
     - name: Wait for /health
       ansible.builtin.command: >-
         /usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:{{ mlxs_port }}/health
@@ -183,10 +233,12 @@
 
     # 从跑 playbook 的机器经 tailnet 打一次：既证明 tailscale serve 的转发在，也证明转发进来的照样要 key。
     # 000 = 连不上，多半是转发没建（mlx-learning 的 `make mlxserve-tailnet`）。
+    # 还没建转发的主机（M3：网关没切过去，不对 tailnet 暴露）在 inventory 里写 `mlxs_tailnet_forward: false` 跳过这一步。
     - name: Verify tailnet peers reach it and still need the key
       ansible.builtin.command: >-
         /usr/bin/curl -s -o /dev/null -w '%{http_code}' -m 5 http://{{ ansible_host }}:{{ mlxs_port }}/v1/models
       delegate_to: localhost
+      when: mlxs_tailnet_forward | default(true)
       register: mlxs_tailnet
       changed_when: false
       failed_when: mlxs_tailnet.stdout != '401'

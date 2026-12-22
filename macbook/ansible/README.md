@@ -1,4 +1,4 @@
-# Mac 舰队 Ansible 配置（M2 · M3 · Studio · M5 · Air）
+# Mac 舰队 Ansible 配置（M3 · Studio · M5 · Air）
 
 > 本目录只作**操作入口与剧本速查**。四台 Mac 的架构角色、OMLX/DFlash2 模型配置与实测数据、`herdr` 派活、开发环境边界、系统更新策略及无头 GUI 手动基线已迁入唯一真相源：**[docs/reference/mac-fleet.md](../../docs/reference/mac-fleet.md)**；局部变更红线见 **[../AGENTS.md](../AGENTS.md)**。
 
@@ -6,8 +6,7 @@
 
 | 主机 | 机器 | 连接 | 关键分组 |
 |---|---|---|---|
-| `mbp-m2-pro` | MacBook Pro M2（合盖） | `matthew@100.89.15.120` | `macs` · `macbook` · `omlx` · `mlx_serve` · `ltx_serve` · `herdr` · `qwen` · `base/dev/ops` |
-| `mbp-m3-pro` | MacBook Pro M3 Pro / 18G（顶替 M2） | `matthew@100.97.3.5` | `macs` · `macbook` · `herdr` · `qwen` · `macmon` · `base/dev/ops`（☠️ 18G：不在 `mlx_serve` / `ltx_serve`；`omlx` / `multica` / `k8s_agents` 待定） |
+| `mbp-m3-pro` | MacBook Pro M3 Pro / 18G（顶替损坏下线的 M2） | `matthew@100.97.3.5` | `macs` · `macbook` · `omlx` · `herdr` · `qwen` · `macmon` · `base/dev/ops`（☠️ 18G：不在 `ltx_serve`，在 `mlx_serve` 里但上限单独算；`multica` / `k8s_agents` 待定） |
 | `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `macs` · `omlx` · `multica` · `multica_restricted` · `herdr` · `qwen` · `base/dev/ops` |
 | `m5` | MacBook Pro M5（控制端） | 本地 | `base/dev/ops` · `workstation`（☠️ 刻意不在 `macs`） |
 | `mba-m1` | MacBook Air M1 / 8G（家人） | `100.66.141.0`（`host_vars/mba-m1.yaml`） | `family` · `qwen` · `herdr`（☠️ 不在 `macs`/`base`） |
@@ -27,15 +26,16 @@ just ai-clis [host]                 # AI CLI（agy / claude / codex / qwen）
 just llm-clients [host] [scope]     # Qwen Code + codex 统一接入 LiteLLM 网关（scope=codex 只改 codex）
 just magpie [host]                  # Magpie + homelab 网关 provider（key 取自 Vault）
 just omlx [host]                    # OMLX 本体 + settings.json 关键四键（key 取自 Vault）
-just mlx-serve [host]               # M2 文生图/音乐 mlx-serve（key 取自 Vault）
-just ltx-serve [host]               # M2 文生视频包装 ltx-serve（key 取自 Vault）
+just omlx-models [host] [--check]   # 模型清单 + 每模型/全局设置 → vars/omlx-models.yaml 的声明（只增不删）
+just mlx-serve [host]               # 文生图/音乐 mlx-serve + 声明的模型（key 取自 Vault；`mlx_serve` 组目前只有 M3）
+just ltx-serve [host]               # 文生视频包装 ltx-serve（key 取自 Vault；`ltx_serve` 组目前没有主机）
 just node-exporter [host]           # node_exporter LaunchAgent（仅 Tailscale + 回环）
 just omlx-metrics [host]            # OMLX 指标 textfile 采集器（依赖 node-exporter）
 just macmon [host]                  # 功耗/温度/风扇 exporter（:9090，仅 Tailscale）
 just orbstack [host]                # OrbStack 容器环境（三台）
-just multica-daemon                 # 全权限 Multica daemon（M2 + Studio --profile full）
+just multica-daemon                 # 全权限 Multica daemon（Studio --profile full）
 just multica-studio                 # Studio 受限 Multica daemon（专用 multica 用户，需 sudo）
-just k8s-agent-access [host]        # Studio / M2 的 ZITADEL 集群只读 kubeconfig
+just k8s-agent-access [host]        # agent 主机（目前只有 Studio）的 ZITADEL 集群只读 kubeconfig
 just herdr [host]                   # herdr 远端 server LaunchAgent + agent integrations
 just mac-sync [host]                # 新 Mac 整份初始化同步脚本与 SSH 互信
 just power [host]                   # 无头电源策略（逐台 sudo）
@@ -59,8 +59,9 @@ just os-upgrade-major <host>        # 大版本升级（需有人可现场处理
 | `ai-clis.yaml` | base · macbook · macs · qwen · family | `agy` / `claude` / `codex`（去隔离标记）/ `qwen`（钉版本） | 否 |
 | `llm-clients.yaml` | base · family | 配置 Qwen Code 与 codex 经 LiteLLM 网关并验收 | 否 |
 | `omlx.yaml` | omlx | 装 OMLX、合并 4 个关键设置、配 LaunchAgent | 否 |
-| `mlx-serve.yaml` | mlx_serve | M2 `mlx-serve` LaunchAgent（19G 上限 + `--api-key-strict`） | 否 |
-| `ltx-serve.yaml` | ltx_serve | M2 `ltx-serve` 异步 `/v1/videos` 包装 LaunchAgent | 否 |
+| `omlx-models.yaml` | omlx | 模型与运行时设置同步成 `vars/omlx-models.yaml`（下载缺的、改有差异的键、只报告多出来的；走 admin API、不重启） | 否 |
+| `mlx-serve.yaml` | mlx_serve | `mlx-serve` LaunchAgent（按主机的内存上限 + `--api-key-strict`）+ 声明的模型（`files/mlx-serve/hf_fetch.py`）；组内目前只有 M3 | 否 |
+| `ltx-serve.yaml` | ltx_serve | `ltx-serve` 异步 `/v1/videos` 包装 LaunchAgent（组内目前无主机） | 否 |
 | `node-exporter.yaml` | macs | 装 `darwin-arm64` 二进制与 LaunchAgent（开 textfile） | 否 |
 | `omlx-metrics.yaml` | omlx | 60s `StartInterval` 渲染 `omlx.prom`（跨仓 `mlx-learning` venv） | 否 |
 | `macmon.yaml` | macmon | 装 `macmon` 与等待 Tailscale IP 的 LaunchAgent | 否 |
@@ -78,6 +79,6 @@ just os-upgrade-major <host>        # 大版本升级（需有人可现场处理
 
 ## 必避的 3 个坑（其余详见 [mac-fleet.md](../../docs/reference/mac-fleet.md)）
 
-1. **sudo 配方必须逐台跑**：M2 与 Studio 密码不同，`--ask-become-pass` 只问一次。
+1. **sudo 配方必须逐台跑**：各台密码不同，`--ask-become-pass` 只问一次。
 2. ☠️ **升级放行清单内程序前先跑 `just firewall <host>`**：ad-hoc 签名升级后 CDHash 变化，入站会被无头静默挂起。
 3. **OMLX 指标靠 `node-exporter` + `omlx-metrics` 两条链合体**：单跑一个不会报错但指标静默缺失（详查 [omlx-inference-metrics.md](../../docs/reference/omlx-inference-metrics.md)）。

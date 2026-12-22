@@ -58,9 +58,11 @@
       # Also install the Command Line Tools first (`xcode-select --install`): until they exist,
       # /usr/bin/python3 is a stub that pops a GUI install dialog, so no Ansible module can run.
 
+    # 只给个别主机加的 brew 包：在 inventory 里给该主机设 homebrew_extra_packages: [smartmontools]。
+    # 默认值同样只能写在这里的 `| default([])`，不能在 play vars 里声明（原因见上面 cask 那条）。
     - name: Ensure base CLI packages are present (idempotent)
       community.general.homebrew:
-        name: "{{ homebrew_packages }}"
+        name: "{{ homebrew_packages + (homebrew_extra_packages | default([])) }}"
         state: present
         path: "{{ homebrew_prefix }}/bin"
         update_homebrew: false

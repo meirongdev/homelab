@@ -1,0 +1,67 @@
+---
+# 每台 OMLX 主机上该有哪些模型、以及一小撮运行时设置。playbooks/omlx-models.yaml 读它，
+# `just omlx-models [host]` 应用，`just omlx-models <host> --check --diff` 只看差异。
+#
+# 管什么（只写这里声明的键，没写的键一概不碰）：
+#   models[]    repo  模型来源（Hugging Face 仓库）。磁盘上没有对应目录时经 OMLX 的 admin API 下载。
+#               id    对外的模型 ID = 目录名 = 网关 / Open Notebook 里写的名字。默认 repo 里的 `/` 换成 `__`；
+#                     来源与对外名字对不上时才写（如 Studio：来源是 oQ4e 包，对外名一直叫 Qwen__Qwen4-35B-A3B）。
+#               settings  该模型在 OMLX 里的设置（= model_settings.json 里那一段，键名照抄）。
+#   global      OMLX 全局设置里的 {分区: {键: 值}}，分区与键名取自 GET /admin/api/global-settings。
+#
+# 不管什么：
+#   - 删模型。磁盘上有、这里没声明的只会被报告成 unmanaged，删是人的决定。
+#   - 升级 OMLX（omlx.yaml 的事）、DFlash 草稿模型的下载（OMLX 没有这个 API，只校验目录存在）。
+#   - 这里没写的任何设置（采样默认值、缓存、SSD n-gram 卸载 …），照旧归 admin 面板。
+# ☠️ 这里写了的键，在 admin 面板里改了、下次 `just omlx-models` 会被改回来。想改就改这个文件。
+#
+# 加一个模型：在对应主机的 models 下加一项 → `just omlx-models <host>`。新增的 ID 要让别处用上
+# （网关别名、key 白名单）是另外的事，不在这里。
+# 路径里的 {{ omlx_home }} 由 playbook 定义为目标机的 ~/.omlx。
+omlx_fleet:
+
+  mac-studio:
+    # 2026-12-22 逐键读自线上（OMLX 0.8.8）：自动内存档（当时池上限约 105 GB，随可用内存浮动）、并发 8。
+    global:
+      memory:
+        memory_guard_tier: balanced
+        memory_guard_custom_ceiling_gb: 0.0
+      scheduler:
+        max_concurrent_requests: 8
+    models:
+      # 主对话模型。来源是 jundot 的 oQ4e 混合精度 4-bit 包（带 MTP 头；权重 35.2 GB，默认 n-gram 表常驻内存，
+      # 常驻约 36 GB），不是未量化原版。目录名保持 Qwen__Qwen4-35B-A3B：网关的 `openai/Qwen__Qwen4-35B-A3B` 写死了它。
+      - id: Qwen__Qwen4-35B-A3B
+        repo: mlx-community/Qwen4-35B-A3B-oQ4e-mtp
+        settings:
+          temperature: 1.0
+          top_p: 0.95
+          top_k: 20
+          mtp_enabled: false
+          trust_remote_code: true          # 包里的 tokenizer / chat 渲染是仓库自带的 Python，必须开
+          chat_template_kwargs: {reasoning_effort: xhigh}
+          is_default: true
+          dflash_enabled: true
+          # 草稿模型来自 RadixArk/Qwen4-35B-A3B-Dflash2（约 0.75 GB），手工放在这里，playbook 只校验目录在不在。
+          dflash_draft_model: "{{ omlx_home }}/drafts/RadixArk/Qwen4-35B-A3B-Dflash2"
+
+  mbp-m3-pro:
+    # 18G：四个模型合计约 8.5 GiB，但与 mlx-serve（FLUX.2 klein，上限 6）共用一台。上限给 10 时四个能同时驻留，
+    # 此时再出图，系统会把约 10 GB 压进换页；给 6 后 OMLX 自己更勤地换出模型（重新载入约 1–2 秒），同驻出图的换页
+    # 降到 1–2 GB 量级（2026-12-22 实测）。两边的上限要一起算，别只改一边。并发 2、空闲 900s 卸载，沿用 M2 的口径。
+    global:
+      memory:
+        memory_guard_tier: custom
+        memory_guard_custom_ceiling_gb: 6.0
+      scheduler:
+        max_concurrent_requests: 2
+    # M2 损坏下线（2026-12-22）前在网关里接线的那四个，名字与 M2 一致，所以网关与 Open Notebook 一侧不用改名。
+    models:
+      - repo: mlx-community/Qwen3-Embedding-4B-4bit-DWQ        # 2560 维
+        settings: {ttl_seconds: 900}
+      - repo: mlx-community/Qwen3-ASR-1.7B-8bit
+        settings: {ttl_seconds: 900}
+      - repo: mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit   # 9 个音色
+        settings: {ttl_seconds: 900}
+      - repo: mlx-community/Ming-3.0-tts-0.5B-8bit                  # 36 个音色
+        settings: {ttl_seconds: 900}

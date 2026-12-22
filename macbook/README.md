@@ -1,10 +1,9 @@
 # MacBook — 本地 macOS 自动化
 
-管理 Apple Silicon Mac 舰队：**远程无头推理/agent 主机**（M2 MacBook Pro 与顶替它的 M3、Mac Studio）、本机 **M5 工作站**（仅软件环境与工具链），以及一台**家人 Air**（精简包 + `qwen`/`herdr`）：
+管理 Apple Silicon Mac 舰队：**远程无头推理/agent 主机**（M3 MacBook Pro、Mac Studio；M2 已于 2026-12-22 损坏下线）、本机 **M5 工作站**（仅软件环境与工具链），以及一台**家人 Air**（精简包 + `qwen`/`herdr`）：
 
 | inventory 主机 | 机器 | Tailscale | 登录用户 | Prometheus |
 |---|---|---|---|---|
-| `mbp-m2-pro` | MacBook Pro M2（合盖运行） | `100.89.15.120` | `matthew` | `cluster=macbook` |
 | `mbp-m3-pro` | MacBook Pro M3 Pro / 18G（2026-12-22 顶替损坏的 M2） | `100.97.3.5` | `matthew` | `cluster=macbook`（`nodename=mbp-m3-pro`） |
 | `mac-studio` | Mac Studio M5 Max / 128G（2026-10-03 入列） | `100.98.220.75` | **`matstudio`** | `cluster=mac-studio` |
 | `m5` | MacBook Pro M5（控制端/工作站） | 本地 | `matthew` | 无 |

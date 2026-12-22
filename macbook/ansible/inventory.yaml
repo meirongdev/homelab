@@ -5,8 +5,8 @@
 # Host vars live ONLY under `macs` / `workstation` / `family`; the role groups below just name the hosts.
 # Playbooks target a role group, so a Mac gets exactly the roles it is listed in:
 #   macs    → ping / node-exporter / power / os-update; ai-clis: codex   (remote headless fleet)
-#   macbook → ai-clis: claude                                            (M2 + M3)
-#   multica → multica-daemon, as the login user with its full credentials (M2 + Studio)
+#   macbook → ai-clis: claude                                            (M3)
+#   multica → multica-daemon, as the login user with its full credentials (Studio)
 #   omlx    → omlx / omlx-metrics                                        (OMLX inference nodes)
 #   macmon  → macmon (power / temperature / fans, :9090)                 (every remote Mac)
 #   base    → packages: Homebrew + base CLI + AWS/GCP CLI + oh-my-zsh/plugins + TPM;
@@ -14,27 +14,30 @@
 #             firewall / ssh-key-only                                     (every Mac)
 #   dev     → mise: language runtimes
 #   ops     → packages: k8s / IaC CLIs
-#   herdr   → herdr server LaunchAgent + agent integrations               (Studio + M2 + M3 + Air: run M5's tasks)
-#   qwen    → ai-clis: Qwen Code, pinned version                          (Studio + M2 + M3 + Air)
+#   herdr   → herdr server LaunchAgent + agent integrations               (Studio + M3 + Air: run M5's tasks)
+#   qwen    → ai-clis: Qwen Code, pinned version                          (Studio + M3 + Air)
 #   multica_restricted → multica-daemon-restricted (dedicated user `multica`) (Studio)
-#   k8s_agents → k8s-agent-access: read-only kubeconfig, one ZITADEL service user per host (Studio + M2)
+#   k8s_agents → k8s-agent-access: read-only kubeconfig, one ZITADEL service user per host (Studio)
 #   family  → ping; os-update read-only (just os-updates <host>), never installs;
 #             llm-clients: Qwen Code → LiteLLM with its own key (no chezmoi there);
 #             ai-clis: Antigravity CLI (agy)                                  (the Air)
-# Prometheus side: one node-exporter job per Mac in `macs` + both OMLX Macs as targets of the
+# Prometheus side: one node-exporter job per Mac in `macs` + every OMLX Mac as a target of the
 # omlx-* jobs, + the macmon job (k8s/helm/values/kube-prometheus-stack.yaml).
+#
+# The MacBook Pro M2 (mbp-m2-pro) broke on 2026-12-22 and was removed from every group; the M3 Pro replaces it.
+# What only it ran (OMLX embedding / TTS / ASR, mlx-serve, ltx-serve) has no host now: see mlx_serve / ltx_serve
+# below and docs/reference/mac-fleet.md before re-adding any of it.
 macs:
   hosts:
-    mbp-m2-pro:
-      ansible_host: 100.89.15.120   # Tailscale IP (stable per-node); job node-exporter-macbook
-      k8s_agent_identity: svc-agent-m2   # ZITADEL service user, k8s-viewer (k8s-agent-access.yaml)
-    # MacBook Pro M3 Pro / 18G, replaces the broken M2 (2026-12-22). 18G, so NOT in mlx_serve /
-    # ltx_serve (their 19G cap / 27G wired budget were sized for the M2's 32G).
-    # Not yet in omlx / multica / k8s_agents: OMLX needs a model list + a memory cap sized for 18G,
-    # multica needs the chezmoi role=agent credentials, k8s_agents needs its own ZITADEL service user.
+    # MacBook Pro M3 Pro / 18G, replaces the broken M2 (2026-12-22). 18G, so NOT in ltx_serve (its 27G wired
+    # budget was sized for the M2's 32G). In mlx_serve with its own small cap: FLUX.2 klein 4B 4-bit only.
+    # In omlx (embedding / ASR / TTS, the set the M2 used to serve; memory cap sized for 18G in mac-fleet.md).
+    # Not yet in multica / k8s_agents: multica needs the chezmoi role=agent credentials,
+    # k8s_agents needs its own ZITADEL service user.
     mbp-m3-pro:
       ansible_host: 100.97.3.5      # Tailscale IP (tailnet name vgaplt044); the LAN address is DHCP and moved once
       homebrew_extra_casks: [google-chrome]   # packages.yaml; app-only cask, self-updates
+      homebrew_extra_packages: [smartmontools]   # packages.yaml; `sudo smartctl -a disk0` for NAND wear (Apple's SMART flag has no percentage)
     mac-studio:
       ansible_host: 100.98.220.75   # Tailscale IP; job node-exporter-mac-studio
       ansible_user: matstudio       # NOT matthew — macOS short name on this machine
@@ -58,7 +61,7 @@ workstation:
 # A family member's everyday laptop (MacBook Air M1 / 8GB, on battery, sleeps), added 2026-12-05
 # so it can be reached and checked remotely; also in `qwen` (Qwen Code, 2026-12-05) and `herdr`
 # (M5 dispatches Qwen Code / agy tasks to it, 2026-12-06). On purpose in no other group: `macs` would disable sleep and reboot it unattended; `base` would run
-# mac-sync, which gives it passwordless SSH into Studio / M2 (they hold every credential);
+# mac-sync, which gives it passwordless SSH into Studio (it holds every credential);
 # 8GB can't run OMLX. Its gateway key is its own, not the shared LITELLM_VK of the other three.
 # Its login user is a person's name, and this repo is public, so ansible_user lives in the
 # gitignored host_vars/mba-m1.yaml on the M5 only. Without that file Ansible logs in as matthew
@@ -70,26 +73,23 @@ family:
 
 macbook:
   hosts:
-    mbp-m2-pro:
     mbp-m3-pro:
 
 # Multica executors running as the login user (all of that user's credentials). Agents fed by
 # untrusted input (Telegram, alert webhooks) belong on `multica_restricted`, not on these.
 multica:
   hosts:
-    mbp-m2-pro:
     mac-studio:
 
 omlx:
   hosts:
-    mbp-m2-pro:
+    mbp-m3-pro:
     mac-studio:
 
 # A new Mac here also needs a target in the `macmon` scrape job, and a stress test to see
 # which of its readings are broken (the M2's CPU temperature is — see macmon.yaml).
 macmon:
   hosts:
-    mbp-m2-pro:
     mbp-m3-pro:
       # Stress-tested on this chip (CPU / GPU load): power and CPU temperature are real, and unlike the
       # M2 / M5 Max the CPU power is non-zero too. The GPU temperature probe only reads while the GPU is
@@ -97,35 +97,39 @@ macmon:
       macmon_temp_probe: cpu
     mac-studio:
 
+# 这两组原本只有 M2（32G，mlx-serve 19G 上限 + ltx-serve 27G wired 预算都是按它定的），2026-12-22 M2 损坏下线。
+# mlx_serve 现在是 M3（18G）跑 FLUX.2 klein 4B 4-bit，上限按它单独算；Qwen-Image-2.1 与 LTX 装不下（见 mac-fleet.md），
+# 网关里 m2/* 的路由仍指着已下线的 M2，切换是另一步。ltx_serve 仍**没有任何主机**；Studio 出过图但因抢 GPU 撤下过
+# （见 docs/decisions/studio-image-generation.md），要不要往它们里塞主机是产品决定。
+# mlx-serve：图像 / 音乐生成（:11234）。
 mlx_serve:
   hosts:
-    mbp-m2-pro:                     # 只有 M2：不跑对话模型，图像 / 音乐生成放这里（网关 m2/* 的上游）
+    mbp-m3-pro:
+      mlxs_gpu_ceiling_gib: 6           # 预检要「模型 4.3G + 预热缓冲 1.5G」≈5.8G，低于这个出图直接 503；5 实测会被拒
+      mlxs_models: [mlx-community/FLUX.2-Klein-4B-4bit]   # 4-bit mflux 包，约 4.6G，Apache-2.0
+      mlxs_tailnet_forward: false       # 网关没有指向 M3 mlx-serve 的路由，不建 tailscale serve 转发，验收跳过 tailnet 那一步
 
 # LTX-2.5 文生视频的 HTTP 包装（:11235，网关 m2/ltx-* 的上游）。栈本身（权重、CLI、服务代码）在
-# M2 的 mlx-learning 仓里，这里只管 LaunchAgent。与 mlx_serve 分开：两者共用 27G wired 上限，
+# 原 M2 的 mlx-learning 仓里，这里只管 LaunchAgent。与 mlx_serve 分开：两者共用 27G wired 上限，
 # 服务自己守「开跑前 mlx-serve 必须没有模型驻留」，不是靠这两个组互斥。
 ltx_serve:
-  hosts:
-    mbp-m2-pro:
+  hosts: {}
 
 base:
   hosts:
     m5:
-    mbp-m2-pro:
     mbp-m3-pro:
     mac-studio:
 
 dev:
   hosts:
     m5:
-    mbp-m2-pro:
     mbp-m3-pro:
     mac-studio:                     # 2026-10-22: herdr runs M5's tasks here, needs the same toolchain
 
 ops:
   hosts:
     m5:
-    mbp-m2-pro:
     mbp-m3-pro:
     mac-studio:
 
@@ -134,7 +138,6 @@ ops:
 herdr:
   hosts:
     mac-studio:
-    mbp-m2-pro:                     # also runs multica + OMLX; herdr's hooks no-op outside herdr panes
     mbp-m3-pro:
     # 2026-12-06. NOT an agent host in the credentials sense: no chezmoi role=agent, so a task
     # there only has the Air's own gateway key and runs as its owner. Sleeps → reachable only
@@ -143,7 +146,6 @@ herdr:
 
 qwen:
   hosts:
-    mbp-m2-pro:
     mbp-m3-pro:
     mac-studio:
     mba-m1:                         # gateway config + its own key: just llm-clients mba-m1
@@ -153,7 +155,6 @@ qwen:
 k8s_agents:
   hosts:
     mac-studio:
-    mbp-m2-pro:
 
 # Multica executor running as a dedicated, credential-poor macOS user (read-only kubeconfig,
 # no git/ssh/Vault). Not the `macbook` group: that one runs as the login user with everything.
