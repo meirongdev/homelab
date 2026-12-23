@@ -33,8 +33,8 @@ macs:
     # MacBook Pro M3 Pro / 18G, replaces the broken M2 (2026-12-22). In mlx_serve with its own small cap (18G):
     # FLUX.2 klein 4B 4-bit only.
     # In omlx (embedding / ASR / TTS, the set the M2 used to serve; memory cap sized for 18G in mac-fleet.md).
-    # Not yet in multica / k8s_agents: multica needs the chezmoi role=agent credentials,
-    # k8s_agents needs its own ZITADEL service user.
+    # chezmoi role=agent applied 2026-12-23. Not yet in multica / k8s_agents: multica is simply not
+    # enrolled yet, k8s_agents needs its own ZITADEL service user.
     mbp-m3-pro:
       ansible_host: 100.97.3.5      # Tailscale IP (tailnet name vgaplt044); the LAN address is DHCP and moved once
       homebrew_extra_casks: [google-chrome]   # packages.yaml; app-only cask, self-updates

@@ -22,8 +22,9 @@
   - 连接用 Tailscale IP：它的 LAN 地址是 DHCP、改过一次；`node-exporter` / `macmon` / `omlx` 也断言 `ansible_host` 是本机的 `100.x`。
   - 在 `mlx_serve` 里，上限单独算（18G）、且只放 FLUX.2 klein 4B 4-bit：Qwen-Image-2.1 的 8-bit 要 17.7G，4-bit 约 10.5G 按预检的算法也塞不进与 OMLX 共用的余量（没实测）。OMLX 只放 M2 当年网关里接线的四个小模型（下面「OMLX」）。
   - 还没接入：`multica`、`k8s_agents`（k8s 只读身份要它自己的 ZITADEL 服务用户，别复用 M2 的）。
-    `mac-sync` 也有意没跑：M3 在 `base` 里，跑了就拿到免密 SSH 进 Studio 的能力，等 `role=agent` 凭据的决定。
-    没有 chezmoi 时 `mise` 剧本末尾的 `.zshrc` 断言会失败，agent CLI 没有登录与网关 key，都是 chezmoi 的活，不是剧本坏了。
+    `mac-sync` 仍有意没跑：`~/projects` 已于 2026-12-23 从 Studio 一次性复制过去，之后两边只走 git。
+  - dotfiles 于 2026-12-23 按 `role=agent` 下发。claude / codex 的登录不随 chezmoi 走，要在本机各登录一次。
+    新机器没跑 chezmoi 之前，`mise` 剧本末尾的 `.zshrc` 断言会失败，不是剧本坏了。
   - ☠️ 远程首次入列的 sudo 步骤要人在自己的终端里输一次密码，Claude Code 的 `!` 没有 TTY。`brew install --cask` 装 `.pkg` 类
     （Tailscale.app）时 sudo 过不去：brew 的 Ruby 只放行白名单环境变量，自定义的密码变量会被丢掉。改成 `brew fetch --cask` →
     `pkgutil --check-signature`（要 Tailscale Inc. 的 Developer ID Installer）→ `sudo -S /usr/sbin/installer -pkg … -target /`，密码走 stdin。
@@ -146,7 +147,7 @@
 | 模块 | 归属 | 说明 |
 |---|---|---|
 | 远端常驻 | `macbook/ansible/playbooks/herdr.yaml` | LaunchAgent + claude/codex/qwen/agy integration |
-| 凭据 | dotfiles `role=agent` | Studio 持有与 M5 相近的非 admin 工具配置；Air 无 `role=agent`；M3 在 2026-12-22 还没下发，派过去的 claude / qwen 没有登录 |
+| 凭据 | dotfiles `role=agent` | Studio 持有与 M5 相近的非 admin 工具配置；Air 无 `role=agent`；M3 于 2026-12-23 下发，claude / codex 要先在本机登录，否则派过去的任务跑不起来 |
 | M5 侧 | `herdr machine add studio / m3 / air` | 对应 `~/.ssh/config` Host |
 
 常用派活命令（在 M5 执行）：
