@@ -200,6 +200,7 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 |---|---|---|---|
 | 运维终端 `mbpm5`、`phone` | 全部（含 pve 通告的两段 LAN） | 全部 | ssh、kubectl、pve UI、terraform / ansible |
 | agent 主机 `studio` | k8s-node、node0 | tcp 6443 | OIDC 只读 kubectl |
+| agent 主机 `studio` | m3 | tcp 22 | Studio 经 SSH 连 M3（2026-12-23，只开 22；OMLX / 指标 / mlx-serve 仍不通；反向 m3 → studio 仍全拒，tests 里有 deny） |
 | k8s-node、worker | node0 | tcp 32379 / 31080 / 31317 / 31320 / 4240、icmp | ClusterMesh、Loki、Tempo 写入与查询、健康探测（2026-12-20 起不含 31400：LiteLLM 走 ClusterMesh 全局 Service，不再经 NodePort） |
 | k8s-node、worker（含两者 LAN IP） | node0 的 VCN IP `10.0.0.26` | tcp 4240、udp 8472、icmp | cilium-health、VXLAN 外层 |
 | k8s-node、worker | studio | tcp 8000 / 9090 / 9100 / 11236 | OMLX、macmon、node_exporter、mineru |

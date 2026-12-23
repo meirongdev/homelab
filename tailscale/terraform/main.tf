@@ -35,6 +35,9 @@ locals {
       { src = ["mbpm5", "phone"], dst = ["*"], ip = ["*"] },
       # agent 主机 → 两个集群的 API（OIDC 只读身份）。只给 6443，不给 22 与 NodePort。
       { src = ["studio"], dst = ["k8s-node", "node0"], ip = ["tcp:6443"] },
+      # agent 主机 Studio → M3 的 SSH（2026-12-23）：只开 22，不开 OMLX / 指标 / mlx-serve。方向刻意单向：
+      #   m3 → studio 仍然什么都不通（tests 里有 deny）。M3 上没有 role=agent 凭据，Studio 带去的只是舰队通用的那把 SSH key。
+      { src = ["studio"], dst = ["m3"], ip = ["tcp:22"] },
       # A B homelab → oracle 的 NodePort（ClusterMesh、Loki、Tempo 写入与查询）与 cilium-health
       { src = ["k8s-node", "worker"], dst = ["node0"], ip = ["tcp:32379", "tcp:31080", "tcp:31317", "tcp:31320", "tcp:4240", "icmp:*"] },
       # C homelab → node0 的 VCN IP：健康探测与 VXLAN
@@ -85,8 +88,9 @@ locals {
         deny = ["k8s-node:22", "k8s-node:10250", "k8s-node:31400", "k8s-node:31505", "storage:9100",
       "m3:9100", "studio:22", "studio:11236", "studio:11234", "192.168.50.4:8006", "k8s-node-lan:22", "vps-1:9100", "vps-1:22"] },
       { src = "node0", proto = "udp", accept = ["k8s-node-lan:8472", "vps-1:8472"], deny = ["k8s-node-lan:53", "vps-1:53"] },
-      { src = "studio", accept = ["k8s-node:6443", "node0:6443"],
-      deny = ["node0:31080", "k8s-node:31952", "k8s-node:22", "node0:22", "storage:22", "pve:8006", "192.168.50.4:8006"] },
+      { src = "studio", accept = ["k8s-node:6443", "node0:6443", "m3:22"],
+        deny = ["node0:31080", "k8s-node:31952", "k8s-node:22", "node0:22", "storage:22", "pve:8006", "192.168.50.4:8006",
+      "m3:8000", "m3:9100", "m3:11234"] },
       # m3 目前什么都连不上：没有 k8s 只读身份，不该有 6443。加 k8s_agents 时把这条改成 accept。
       { src = "m3", deny = ["k8s-node:6443", "node0:6443", "k8s-node:22", "node0:31080", "studio:8000", "studio:11234"] },
       { src = "pve", accept = ["node0:31080"], deny = ["node0:22", "k8s-node:6443"] },
