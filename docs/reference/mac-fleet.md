@@ -182,7 +182,7 @@ herdr --machine studio workspace close <workspace_id>
 1. **远程登录（SSH）+ Tailscale「Run when logged out」**：所有后续自动化的前提（须先经 Screen Sharing 或接显示器开一次）。
 2. **显示器空闲休眠**：Studio 与 M3 未装 Amphetamine，默认 10 分钟关屏，`SleepDisabled = 1` 只保系统不睡、与显示器无关。（M2 当年装了 Amphetamine，出厂 `Allow Display Sleep = 0` 会让合盖后航拍壁纸 24h 解码、整机功耗翻倍，所以新装这类常开软件时先确认它不挡显示器休眠。）
 3. **自动登录 + 立即锁屏**（FileVault 必须关闭）：`sysadminctl -autologin set` + `sysadminctl -screenLock immediate`。
-4. **Studio 核对备忘**（2026-10-03）：SSH 与自动登录 `matstudio` 正常；`mlx-learning` 渲染器 venv 已就位；若曾通过 brew 额外装过 `tailscale` formula 导致出现第二个 Logged-out `tailscaled`，应卸载保留 Tailscale.app。
+4. **Studio 核对备忘**（2026-10-03）：SSH 与自动登录 `matstudio` 正常；开机后 Tailscale 连上由 `just macbook tailscale-autoconnect` 兜底（2026-12-22）；`mlx-learning` 渲染器 venv 已就位；若曾通过 brew 额外装过 `tailscale` formula 导致出现第二个 Logged-out `tailscaled`，应卸载保留 Tailscale.app。
 
 ## 相关监控落点
 

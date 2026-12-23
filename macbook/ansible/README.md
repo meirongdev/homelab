@@ -33,6 +33,7 @@ just node-exporter [host]           # node_exporter LaunchAgent（仅 Tailscale 
 just omlx-metrics [host]            # OMLX 指标 textfile 采集器（依赖 node-exporter）
 just macmon [host]                  # 功耗/温度/风扇 exporter（:9090，仅 Tailscale）
 just orbstack [host]                # OrbStack 容器环境（三台）
+just tailscale-autoconnect          # 重启后 Tailscale 自动连上（登录时补连一次的 LaunchAgent；Studio，幂等）
 just multica-daemon                 # 全权限 Multica daemon（Studio --profile full）
 just multica-studio                 # Studio 受限 Multica daemon（专用 multica 用户，需 sudo）
 just k8s-agent-access [host]        # agent 主机（目前只有 Studio）的 ZITADEL 集群只读 kubeconfig
@@ -71,6 +72,7 @@ just os-upgrade-major <host>        # 大版本升级（需有人可现场处理
 | `k8s-agent-access.yaml` | k8s_agents | 下发 ZITADEL 只读服务用户 exec 插件与 kubeconfig | 否 |
 | `herdr.yaml` | herdr | 配 `herdr remote-client-bridge` 启动器与 agent hooks | 否 |
 | `mac-sync.yaml` | base | 下发新机初始化脚本 `mac-sync`（指南见 [mac-sync-setup.md](../../docs/guides/mac-sync-setup.md)） | 否 |
+| `tailscale-autoconnect.yaml` | tailscale_autoconnect | LaunchAgent `com.meirongdev.tailscale-autoconnect`：登录时跑一次，等 20s 后隧道还没连就 `scutil --nc start`，后端停着就 `tailscale up`。☠️ Tailscale.app「登录时启动」只管打开 App，连上靠的是 VPN On Demand，而 App 自动更新会把它丢掉且看不出来（2026-12-22 Studio 三次重启都没连上）。前提是自动登录；登录态丢了只记日志。平时手动 Disconnect 不受影响，下次登录才连回来 | 否 |
 | `power.yaml` | macs | `pmset -c disablesleep 1`（Studio 另开 `autorestart`） | 是 |
 | `ssh-key-only.yaml` | base | 禁用密码/root SSH 登录（前置核对 `authorized_keys`） | 是 |
 | `firewall.yaml` | base | 开启应用防火墙并按 CDHash 放行常驻二进制 | 是 |

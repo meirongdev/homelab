@@ -228,6 +228,11 @@ multica-studio:
             mr_kube_issuer: env.MR_KUBE_ISSUER, mr_kube_project_id: env.MR_KUBE_PROJECT}' > "$vars"
     ansible-playbook playbooks/multica-daemon-restricted.yaml --ask-become-pass -e "@$vars"
 
+# App 登录时会自己打开，但不一定连上（自动更新会丢掉 VPN On Demand）；这个 LaunchAgent 登录时补连一次。
+# 重启后 Tailscale 自动连上（tailscale_autoconnect 组 = Studio，无需 sudo，幂等）
+tailscale-autoconnect target="tailscale_autoconnect":
+    ansible-playbook playbooks/tailscale-autoconnect.yaml --limit '{{target}}'
+
 # 应用 headless 电源策略（disablesleep；Studio 另加断电恢复自动开机；逐台问 sudo 密码）
 power target="macs":
     #!/usr/bin/env bash

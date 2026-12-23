@@ -1,0 +1,88 @@
+---
+# 重启后 Tailscale 自动连上：LaunchAgent 在登录时跑一次 files/tailscale-autoconnect.sh，没连就连。
+#
+# 为什么不能只靠 App 自己：「登录时启动」（TailscaleStartOnLogin）只负责打开 App，真正把隧道连上的是
+# macOS 的 VPN On Demand，它由 App 在每次连接 / 断开时开关。
+# ☠️ App 自动更新会把它丢掉：2026-12-22 Studio 11:18 自动更新到 1.106.7，更新后隧道照常连着、
+#    On Demand 却没再打开，看不出异常；当天之后三次重启，App 每次都起来了，隧道一次都没连，
+#    直到有人在菜单里点了连接。查 On Demand：`scutil --nc show Tailscale | grep OnDemandEnabled`。
+#
+# 前提：自动登录开着（LaunchAgent 登录后才跑，README 手动步骤 3）、节点 key 不过期（tailnet 后台
+# 关掉 key expiry）。登录态丢了（NeedsLogin）脚本只记日志，得人去 App 里登录。
+#
+# NO sudo。幂等；重跑不会断开已有连接。日志：~/.local/var/log/tailscale-autoconnect.log
+- name: Tailscale connects by itself after a reboot
+  hosts: tailscale_autoconnect
+  gather_facts: true            # 需要 ansible_facts.user_dir
+  vars:
+    tsac_label: com.meirongdev.tailscale-autoconnect
+    tsac_script: "{{ ansible_facts.user_dir }}/.local/bin/tailscale-autoconnect.sh"
+    tsac_log: "{{ ansible_facts.user_dir }}/.local/var/log/tailscale-autoconnect.log"
+    tsac_plist: "{{ ansible_facts.user_dir }}/Library/LaunchAgents/{{ tsac_label }}.plist"
+
+  tasks:
+    - name: Check the Tailscale VPN configuration exists
+      ansible.builtin.command: /usr/sbin/scutil --nc status Tailscale
+      register: tsac_vpn
+      changed_when: false
+      failed_when: "'No service' in tsac_vpn.stdout or tsac_vpn.rc != 0"
+
+    - name: Ensure script / log / LaunchAgents directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ ansible_facts.user_dir }}/.local/bin"
+        - "{{ ansible_facts.user_dir }}/.local/var/log"
+        - "{{ ansible_facts.user_dir }}/Library/LaunchAgents"
+
+    - name: Install the script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/tailscale-autoconnect.sh"
+        dest: "{{ tsac_script }}"
+        mode: "0755"
+      notify: reload tailscale-autoconnect
+
+    - name: Install LaunchAgent plist
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/com.meirongdev.tailscale-autoconnect.plist.j2"
+        dest: "{{ tsac_plist }}"
+        mode: "0644"
+      notify: reload tailscale-autoconnect
+
+    - name: Ensure LaunchAgent is loaded (bootstrap into the GUI domain)
+      ansible.builtin.shell: |
+        uid=$(id -u)
+        if ! launchctl print "gui/${uid}/{{ tsac_label }}" >/dev/null 2>&1; then
+          launchctl bootstrap "gui/${uid}" "{{ tsac_plist }}"
+          echo BOOTSTRAPPED
+        fi
+      register: tsac_load
+      changed_when: "'BOOTSTRAPPED' in tsac_load.stdout"
+
+    - name: Apply pending reload before verifying
+      ansible.builtin.meta: flush_handlers
+
+    # 脚本自己先等 20s 再检查，所以这里要等得比它久。
+    - name: Wait for the job to finish with exit code 0
+      ansible.builtin.shell: |
+        launchctl print "gui/$(id -u)/{{ tsac_label }}" | grep -E 'last exit code'
+      register: tsac_exit
+      changed_when: false
+      retries: 15
+      delay: 5
+      until: tsac_exit.stdout is search('last exit code = 0')
+
+  handlers:
+    # bootout 是异步的，没退干净就 bootstrap 会报 "Bootstrap failed: 5: Input/output error"。
+    - name: reload tailscale-autoconnect
+      ansible.builtin.shell: |
+        uid=$(id -u)
+        label="{{ tsac_label }}"
+        launchctl bootout "gui/${uid}/${label}" 2>/dev/null || true
+        for _ in 1 2 3 4 5; do
+          launchctl print "gui/${uid}/${label}" >/dev/null 2>&1 || break
+          sleep 1
+        done
+        launchctl bootstrap "gui/${uid}" "{{ tsac_plist }}"

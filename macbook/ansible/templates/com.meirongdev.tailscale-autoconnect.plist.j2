@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Managed by Ansible (macbook/ansible/playbooks/tailscale-autoconnect.yaml). Do not edit by hand. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{{ tsac_label }}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>{{ tsac_script }}</string>
+    </array>
+    <!-- 只在登录时跑一次，没有 KeepAlive：平时手动 Disconnect 不该被它连回去。 -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>{{ tsac_log }}</string>
+    <key>StandardErrorPath</key>
+    <string>{{ tsac_log }}</string>
+</dict>
+</plist>

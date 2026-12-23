@@ -9,6 +9,7 @@
 #   multica → multica-daemon, as the login user with its full credentials (Studio)
 #   omlx    → omlx / omlx-metrics                                        (OMLX inference nodes)
 #   macmon  → macmon (power / temperature / fans, :9090)                 (every remote Mac)
+#   tailscale_autoconnect → Tailscale connects by itself after a reboot   (Studio)
 #   base    → packages: Homebrew + base CLI + AWS/GCP CLI + oh-my-zsh/plugins + TPM;
 #             ai-clis: Antigravity CLI; llm-clients: Qwen Code + codex → LiteLLM;
 #             firewall / ssh-key-only                                     (every Mac)
@@ -95,6 +96,11 @@ macmon:
       # M2 / M5 Max the CPU power is non-zero too. The GPU temperature probe only reads while the GPU is
       # awake, so macmon.yaml verifies the CPU temperature instead (see macmon_temp_probe there).
       macmon_temp_probe: cpu
+    mac-studio:
+
+# Studio only so far: it lost VPN On Demand in an app auto-update (2026-12-22).
+tailscale_autoconnect:
+  hosts:
     mac-studio:
 
 # mlx_serve 原本只有 M2（32G，19G 上限按它定的），2026-12-22 M2 损坏下线；现在 M3（18G）跑 FLUX.2 klein 4B 4-bit，

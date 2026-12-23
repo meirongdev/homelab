@@ -1,6 +1,6 @@
 ---
 # Everything Ansible can configure on the Macs, in order. Each play targets its own
-# group (macs / macbook / omlx / mlx_serve / macmon / base / dev / ops / herdr, see inventory.yaml); plays with no matching host are skipped.
+# group (macs / macbook / omlx / mlx_serve / macmon / tailscale_autoconnect / base / dev / ops / herdr, see inventory.yaml); plays with no matching host are skipped.
 # Run with: just site [host]   (one host at a time, prompts for its sudo password — power.yaml)
 - import_playbook: packages.yaml
 # 紧跟 packages：mise 本体是 packages 的 base 层装的，缺了这里直接失败。
@@ -23,6 +23,7 @@
 # 在 packages / ai-clis 之后：integration 只给已经装上的 agent 装。
 - import_playbook: herdr.yaml
 - import_playbook: mac-sync.yaml
+- import_playbook: tailscale-autoconnect.yaml
 - import_playbook: power.yaml
 - import_playbook: ssh-key-only.yaml
 # 放在 node-exporter / macmon / omlx 之后：放行名单里的路径要先存在才会被加进去，
