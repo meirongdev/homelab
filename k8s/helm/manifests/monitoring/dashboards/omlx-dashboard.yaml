@@ -83,6 +83,7 @@ data:
               "uid": "${datasource}"
             },
             "query": "label_values(up{job=\"omlx-status\"}, nodename)",
+            "regex": "/^(?!macbook-pro$).*$/",
             "refresh": 2,
             "includeAll": false,
             "multi": false,
@@ -967,7 +968,7 @@ data:
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "description": "各模型的 estimated_size（磁盘/常驻估算）。同时驻留的模型之和顶穿该节点的 pool 天花板就会换入换出（M2 时代两个 35B/26B 的 VLM 各 16–21G 对 30G 天花板就是这样）。",
+          "description": "各模型的 estimated_size（磁盘/常驻估算）。同时驻留的模型之和顶穿该节点的 pool 天花板就会换入换出（曾有两个 35B/26B 的 VLM 各 16–21G，对 30G 天花板就是这样）。",
           "fieldConfig": {
             "defaults": {
               "color": {

@@ -1,11 +1,14 @@
 # Grafana Dashboard: Mac / Node Exporter
 # Host metrics for the Apple Silicon Macs, scraped over Tailscale by homelab Prometheus,
 # one job per Mac (inventory: macbook/ansible/inventory.yaml):
-#   node-exporter-macbook     cluster=macbook     nodename=mbp-m3-pro   (M3 Pro MacBook; replaced the M2, 2026-12-22)
+#   node-exporter-macbook     cluster=macbook     nodename=mbp-m3-pro   (M3 Pro MacBook, 2026-12-22)
 #   node-exporter-mac-studio  cluster=mac-studio  nodename=mac-studio   (M5 Max Mac Studio, 2026-10-03)
 # ⚠️ Every query lists BOTH jobs explicitly. A third Mac = add its job to the regex below
 #    (every query + the nodename variable), otherwise it silently never shows up here.
 #    ConfigMap / uid keep the old "macbook" names on purpose: renaming them breaks saved links.
+# ⚠️ The Node variable hides the retired M2 (nodename=macbook-pro) with a `regex`, and has no
+#    allValue so "All" expands to the listed nodes only (otherwise `.*` would still draw the M2's
+#    old series). Prometheus keeps the M2's history; it simply never shows up here.
 # node_exporter is the prebuilt darwin-arm64 binary run by a LaunchAgent (:9100), no Homebrew.
 # NOTE: Darwin node_exporter exposes a DIFFERENT, smaller metric set than Linux —
 #   memory uses node_memory_{active,wired,compressed,inactive,free,total,swap_*}_bytes
@@ -13,8 +16,8 @@
 # Power / temperature / fans therefore come from a SECOND exporter, macmon (job `macmon`,
 #   :9090, macbook/ansible `just macmon`), on both Macs. On macOS 27 its CPU/RAM/ANE power
 #   reads a constant 0 and is dropped at scrape time, so the power panel splits system power
-#   into GPU + "the rest". The M2's CPU temperature is garbage and also dropped — its CPU
-#   temperature tile is empty by design; read the GPU temperature (same die) instead.
+#   into GPU + "the rest". GPU temperature probes only report while the GPU is awake, so the
+#   GPU temperature line breaks when idle (the series disappears, it is not 0) — that is normal.
 #   Readings and caveats: macbook/ansible/playbooks/macmon.yaml header.
 # Auto-loaded via the kube-prometheus-stack grafana-sc-dashboard sidecar
 # (label grafana_dashboard: "1") and synced by the ArgoCD monitoring-dashboards App.
@@ -245,7 +248,7 @@ data:
         },
         {
           "datasource": {"type": "prometheus", "uid": "${datasource}"},
-          "description": "SMC PSTR：SoC 侧整机功耗，采样时刻的点值。不是墙插功率（不含电源损耗，墙插更高）。实测 Studio 空闲 ~4W、CPU 满载 ~74W、GPU 满载 ~104W；M2 空闲 3–5W（关屏；屏亮时 7–9W）、CPU 满载 ~37W。",
+          "description": "SMC PSTR：SoC 侧整机功耗，采样时刻的点值。不是墙插功率（不含电源损耗，墙插更高）。实测 Studio 空闲 ~4W、CPU 满载 ~74W、GPU 满载 ~104W。",
           "fieldConfig": {
             "defaults": {
               "color": {"mode": "thresholds"},
@@ -321,7 +324,7 @@ data:
         },
         {
           "datasource": {"type": "prometheus", "uid": "${datasource}"},
-          "description": "CPU 区 SMC 温度探头的均值。Studio 空闲 ~25°C 是真的（4W 下几乎不升温）。M2 上这个值是坏的（P 核断电时探头读 0–8°C，均值乱跳），已在抓取时丢掉，M2 看 GPU 温度。",
+          "description": "CPU 区 SMC 温度探头的均值。Studio 空闲 ~25°C 是真的（4W 下几乎不升温）。",
           "fieldConfig": {
             "defaults": {
               "color": {"mode": "thresholds"},
@@ -359,7 +362,7 @@ data:
         },
         {
           "datasource": {"type": "prometheus", "uid": "${datasource}"},
-          "description": "GPU 区 SMC 温度探头的均值。M2 上它也是芯片温度的唯一可靠读数（与 CPU 同一块 die）。",
+          "description": "GPU 区 SMC 温度探头的均值。探头只在 GPU 醒着时才有读数，空闲时整条线会断开（序列消失、不是 0），属正常。",
           "fieldConfig": {
             "defaults": {
               "color": {"mode": "thresholds"},
@@ -511,7 +514,7 @@ data:
         },
         {
           "datasource": {"type": "prometheus", "uid": "${datasource}"},
-          "description": "SMC 温度探头均值。Apple Silicon 在 ~100°C 以上才会因温度降频。M2 没有 CPU 曲线（读数是坏的，已丢掉），看它的 GPU 曲线。",
+          "description": "SMC 温度探头均值。Apple Silicon 在 ~100°C 以上才会因温度降频。",
           "fieldConfig": {
             "defaults": {
               "color": {"mode": "palette-classic"},
@@ -988,7 +991,7 @@ data:
             "definition": "label_values(up{job=~\"node-exporter-macbook|node-exporter-mac-studio\"}, nodename)",
             "hide": 0,
             "includeAll": true,
-            "allValue": ".*",
+            "regex": "/^(?!macbook-pro$).*$/",
             "label": "Node",
             "multi": true,
             "name": "nodename",

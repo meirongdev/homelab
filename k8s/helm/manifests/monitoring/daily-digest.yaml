@@ -35,7 +35,7 @@ spec:
             # 由 `just gen-embedded-scripts` 写入 daily-digest.py 的 sha256 前 16 位。
             # CronJob 每轮都新建 pod，必然读到当前 ConfigMap；留着是让「脚本改了」在
             # git diff 与 ArgoCD 上可见（同 krr.yaml 的说明），CI 的 E1 校验它。
-            checksum/daily-digest-py: "6d586e6b9f8b265e"
+            checksum/daily-digest-py: "36a276b40d9b7a18"
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false

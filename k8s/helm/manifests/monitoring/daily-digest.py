@@ -10,7 +10,7 @@
       cf_analytics_daily_zone_* 与 cf_analytics_daily_host_bytes（2026-12-20 起）。
     · 推理引擎用量：DGX（job=dgx-inference，TensorFold 或 vLLM）的请求 / token / 缓存命中 / 延迟，
       两台 Mac 的 OMLX 按模型的累计计数器（omlx_alltime_*，口径见 omlx-inference-metrics.md）。
-      网关（LiteLLM）没有 Prometheus 指标，M2 的 mlx-serve 也没有，这两处不在这一节里。
+      网关（LiteLLM）没有 Prometheus 指标，Mac 上的 mlx-serve 也没有，这两处不在这一节里。
 零新增采集器、零新增抓取目标；再加一台机器只要它进了 Prometheus，日报自动带上。
 
 ☠️ 写这类报告最容易静默说谎的几处（每条都在线上实测过）：
@@ -91,6 +91,10 @@ GROUP_ORDER = ["homelab", "oracle", "dgx", "mac"]
 GROUP_K8S = {"homelab": "homelab", "oracle": "oracle-k3s"}
 # uname 主机名与 K8s 节点名不一致的（worker VM 的主机名还是旧名）
 ALIASES = {"k3s-exp": "k8s-worker-106"}
+# 已下线的主机（uname 主机名）：日报不再列。主机清单取自 `up` 的 7 天窗口（见下 ☠️1），
+# 下线后它还会「离线」满 7 天，OMLX 一节也还留着它 24h 内的计数器；这里是有意让它提前消失。
+# 这是显式摘除、不是静默消失：别拿它去藏真故障。窗口滚过之后（M2：2026-12-29 起）这行可以删。
+RETIRED_NODES = {"macbook-pro"}   # M2 Pro MacBook，2026-12-22 损坏下线，M3 Pro 顶替
 
 # 「需要注意」的阈值。依据都是 7 天实测分布，改之前先回放一遍。
 CPU_AVG_WARN = 0.60          # 24h 平均 CPU
@@ -252,6 +256,8 @@ def collect_hosts(now: float) -> list[dict]:
     out = []
     for inst, h in hosts.items():
         nodename = names.get(inst) or inst.split(":")[0]
+        if nodename in RETIRED_NODES:
+            continue
         h["nodename"] = nodename
         h["name"] = ALIASES.get(nodename, nodename)
         h["group"], _ = GROUPS.get(h["cluster"], (h["cluster"] or "other", ""))
@@ -528,7 +534,7 @@ def collect_omlx() -> dict:
     gen = per("omlx_alltime_model_completion_tokens_total")
     gen_s = per("omlx_alltime_model_generation_seconds_total")
     nodes: dict[str, list[dict]] = {}
-    for node in sorted(node_reqs):
+    for node in sorted(set(node_reqs) - RETIRED_NODES):
         rows = [{"model": model.rsplit("__", 1)[-1], "requests": r,
                  "prompt": prompt.get((n, model)), "cached": cached.get((n, model)),
                  "gen": gen.get((n, model)) or 0, "gen_s": gen_s.get((n, model))}
