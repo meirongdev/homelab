@@ -46,8 +46,8 @@ locals {
       { src = ["k8s-node", "worker"], dst = ["m3"], ip = ["tcp:8000", "tcp:9090", "tcp:9100"] },
       # K oracle 的 LiteLLM → Mac 上的模型后端（2026-12-20 迁入 oracle）。DGX 不在这里：它是别人 tailnet 共享进来的，
       #   node0 去 tag 后已经能连，策略在对方 tailnet。Studio、M3：OMLX 8000（M3 接手原 M2 的 embedding / TTS / ASR 四个别名）。
-      #   M2 的 mlx-serve / ltx-serve 两条随 M2 删除，对应的 m2/* 路由没有后端。
-      #   M3 另加 mlx-serve :11234（FLUX.2 klein 出图，m3/flux.2-klein-4b）。
+      #   M2 的 mlx-serve / ltx-serve 两条随 M2 删除（对应的 m2/* 路由 2026-12-23 已从网关删除）。
+      #   M3 另加 mlx-serve :11234（FLUX.2 klein 出图，macpro/flux.2-klein-4b）。
       { src = ["node0"], dst = ["studio"], ip = ["tcp:8000"] },
       { src = ["node0"], dst = ["m3"], ip = ["tcp:8000", "tcp:11234"] },
       # E oracle → homelab 的 API 与 NodePort（ArgoCD、otel 远程写、Alertmanager、LiteLLM、Vault、ClusterMesh）

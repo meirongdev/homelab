@@ -118,7 +118,7 @@ data:
         baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
         apiKey: ${LITELLM_API_KEY}
         models: [homelab/dgx-first]
-      # TTS：M2 上 OMLX 的 Qwen3-TTS CustomVoice，默认 serena（2026-12-13 用户试听后定）。
+      # TTS：M3 上 OMLX 的 Qwen3-TTS CustomVoice，默认 serena（2026-12-13 用户试听后定）。
       # 先用的是 Ming-3.0（open-notebook 的默认）：首门课实测它在句中乱停顿，14 段旁白 50 处停顿而句中标点只有
       # 44 个，且逗号处也停 0.65–0.75s；同 4 句对比 serena 只停 6 处、基本落在句号冒号上。代价是慢：一句 ~4s
       # （Ming ~2.7s），旁白多的场景更容易撞 v1.6.1 写死的 30s 配音单步上限，重试会接着往下配，最终能配完。
@@ -141,20 +141,15 @@ data:
         baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
         apiKey: ${LITELLM_API_KEY}
         models: [mlx-community__Qwen3-ASR-1.7B-8bit]
-      # 出图：M2 的 mlx-serve，1024² 约 120s、串行，与出视频互斥（litellm-upstreams.md「M2 文生图」）。
+      # 出图：MacBook Pro 上的 mlx-serve（FLUX.2 klein 4B），1024² 约 38s、串行；画不了中文字（litellm-upstreams.md「MacBook Pro 文生图」）。
+      # 2026-12-23 前是 M2 的 Qwen-Image（能画中文字），M2 下线后换到这里。
       gateway-image:
         preset: openai-image
         baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
         apiKey: ${LITELLM_API_KEY}
-        models: [m2/qwen-image-2.1-turbo]
-      # 出视频：借 openrouter-video 的适配器——它的 POST /videos → GET /videos/{id} → /content 形状与网关的
-      # OpenAI 视频接口相同（2026-12-13 按它的请求形状实测出片）。⚠️ 它发的 duration / aspect_ratio 网关不认，
-      # 片长固定为 ltx-serve 默认的 1.7s、768×512；设置页的「测试连接」打 OpenRouter 专有的 /key，会显示失败，不影响生成。
-      gateway-video:
-        preset: openrouter-video
-        baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
-        apiKey: ${LITELLM_API_KEY}
-        models: [m2/ltx-2.5-22b-q8]
+        models: [macpro/flux.2-klein-4b]
+      # 出视频：2026-12-23 去掉。原来借 openrouter-video 适配器接 M2 的 ltx-serve，M2 下线后网关里没有出片后端；
+      # video 槽位不设 = 出视频能力不可用，不影响启动（上游 lib/server/generation-capabilities.ts：槽位未分配即不可用）。
       # 集群内 SearXNG，无认证、不上公网（services.md）；不经网关的搜索接口，OpenMAIC 有原生 preset。
       searxng:
         preset: searxng
@@ -175,8 +170,7 @@ data:
         thinking: { enabled: false }
       tts: gateway-tts:mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
       asr: gateway-asr:mlx-community__Qwen3-ASR-1.7B-8bit
-      image: gateway-image:m2/qwen-image-2.1-turbo
-      video: gateway-video:m2/ltx-2.5-22b-q8
+      image: gateway-image:macpro/flux.2-klein-4b
       webSearch: searxng
       document: mineru
       # webFetch 不写 = 内置读取器（Readability，无需 key）。
@@ -224,7 +218,7 @@ spec:
         app: openmaic
       annotations:
         # 改上面的 openmaic-config 时加 1（openmaic.yml 只在启动时读）。
-        openmaic.meirong.dev/config-rev: "4"
+        openmaic.meirong.dev/config-rev: "5"
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false

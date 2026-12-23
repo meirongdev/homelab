@@ -25,12 +25,12 @@
 # omlx-* jobs, + the macmon job (k8s/helm/values/kube-prometheus-stack.yaml).
 #
 # The MacBook Pro M2 (mbp-m2-pro) broke on 2026-12-22 and was removed from every group; the M3 Pro replaces it.
-# What only it ran (OMLX embedding / TTS / ASR, mlx-serve, ltx-serve) has no host now: see mlx_serve / ltx_serve
-# below and docs/reference/mac-fleet.md before re-adding any of it.
+# What only it ran (OMLX embedding / TTS / ASR, mlx-serve) now runs on the M3 (see mlx_serve below and docs/reference/mac-fleet.md);
+# its ltx-serve (and the ltx_serve group, playbook and gateway routes) was deleted on 2026-12-23.
 macs:
   hosts:
-    # MacBook Pro M3 Pro / 18G, replaces the broken M2 (2026-12-22). 18G, so NOT in ltx_serve (its 27G wired
-    # budget was sized for the M2's 32G). In mlx_serve with its own small cap: FLUX.2 klein 4B 4-bit only.
+    # MacBook Pro M3 Pro / 18G, replaces the broken M2 (2026-12-22). In mlx_serve with its own small cap (18G):
+    # FLUX.2 klein 4B 4-bit only.
     # In omlx (embedding / ASR / TTS, the set the M2 used to serve; memory cap sized for 18G in mac-fleet.md).
     # Not yet in multica / k8s_agents: multica needs the chezmoi role=agent credentials,
     # k8s_agents needs its own ZITADEL service user.
@@ -97,10 +97,9 @@ macmon:
       macmon_temp_probe: cpu
     mac-studio:
 
-# 这两组原本只有 M2（32G，mlx-serve 19G 上限 + ltx-serve 27G wired 预算都是按它定的），2026-12-22 M2 损坏下线。
-# mlx_serve 现在是 M3（18G）跑 FLUX.2 klein 4B 4-bit，上限按它单独算；Qwen-Image-2.1 与 LTX 装不下（见 mac-fleet.md），
-# 网关里 m2/* 的路由仍指着已下线的 M2，切换是另一步。ltx_serve 仍**没有任何主机**；Studio 出过图但因抢 GPU 撤下过
-# （见 docs/decisions/studio-image-generation.md），要不要往它们里塞主机是产品决定。
+# mlx_serve 原本只有 M2（32G，19G 上限按它定的），2026-12-22 M2 损坏下线；现在 M3（18G）跑 FLUX.2 klein 4B 4-bit，
+# 上限按它单独算，Qwen-Image-2.1 装不下（见 mac-fleet.md），网关别名 macpro/flux.2-klein-4b 指向它。M2 的 ltx-serve 与 ltx_serve
+# 组 2026-12-23 随 M2 删除（Studio 上的 LTX 走 mlx-serve 自带的视频接口，见下面 mac-studio 的注释）。
 # mlx-serve：图像 / 音乐生成（:11234）。
 mlx_serve:
   hosts:
@@ -119,12 +118,6 @@ mlx_serve:
     mac-studio:
       mlxs_gpu_ceiling_gib: 60
       mlxs_models: [ddalcu/LTX-2.5-MLX-Serve-4bit]   # 4-bit 包，磁盘约 36G（HF 标 38.8G）
-
-# LTX-2.5 文生视频的 HTTP 包装（:11235，网关 m2/ltx-* 的上游）。栈本身（权重、CLI、服务代码）在
-# 原 M2 的 mlx-learning 仓里，这里只管 LaunchAgent。与 mlx_serve 分开：两者共用 27G wired 上限，
-# 服务自己守「开跑前 mlx-serve 必须没有模型驻留」，不是靠这两个组互斥。
-ltx_serve:
-  hosts: {}
 
 base:
   hosts:

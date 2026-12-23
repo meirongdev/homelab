@@ -103,7 +103,7 @@ macmon target="macmon":
 
 # key 从 Vault 现取（secret/homelab/mlx-serve → api_key），经环境变量传给 playbook，不上命令行；
 # 网关经 ESO 拿同一把。取不到时：已有 key 文件照常，没有就在启动前失败（不带 key = 整个 tailnet 免 key）。
-# 图像 / 音乐生成 mlx-serve（:11234，LaunchAgent + key + 回环也要 key；网关 m2/* 的上游）。
+# 图像 / 音乐生成 mlx-serve（:11234，LaunchAgent + key + 回环也要 key；网关 macpro/* 的上游）。
 # 内存上限按主机在 inventory 里给；组里目前只有 M3（FLUX.2 klein，原来的 M2 2026-12-22 损坏下线）。没拿到 Vault key 而主机上已有 key 文件时照常跑。
 mlx-serve target="mlx_serve":
     #!/usr/bin/env bash
@@ -113,19 +113,6 @@ mlx-serve target="mlx_serve":
     [ -n "$MLX_SERVE_API_KEY" ] || echo "⚠️  Vault 里取不到 secret/homelab/mlx-serve → api_key（vault token 过期？）" >&2
     export MLX_SERVE_API_KEY
     ansible-playbook playbooks/mlx-serve.yaml --limit '{{target}}'
-
-# key 与 mlx-serve 同一套做法（Vault secret/homelab/ltx-serve → api_key，经环境变量传入，网关经 ESO 拿同一把）。
-# 前置：目标机上的 mlx-learning 仓要有视频栈（`make ltx-install` + `make ltx-model-download`，约 75G 权重），
-# tailnet 转发由那边的 `make ltxs-tailnet` 建、这里只验收。重跑会重启服务，正在跑的生成会被掐掉。
-# LTX-2.5 文生视频包装（:11235，OpenAI /v1/videos 形状；网关 m2/ltx-* 的上游）。ltx_serve 组目前同样没有主机。
-ltx-serve target="ltx_serve":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    export VAULT_ADDR="${VAULT_ADDR:-https://vault.meirong.dev}"
-    LTX_SERVE_API_KEY="$(vault kv get -field=api_key secret/homelab/ltx-serve 2>/dev/null || true)"
-    [ -n "$LTX_SERVE_API_KEY" ] || echo "⚠️  Vault 里取不到 secret/homelab/ltx-serve → api_key（vault token 过期？）" >&2
-    export LTX_SERVE_API_KEY
-    ansible-playbook playbooks/ltx-serve.yaml --limit '{{target}}'
 
 # M5 把任务派给 Studio / M3 / 家人的 Air 的那一端：开机拉起 herdr server 的 LaunchAgent + 已装 agent 的 integration。
 # LaunchAgent 只是一次性启动器，重跑/改 plist 不会结束 Studio 上正在跑的 pane。
@@ -254,9 +241,10 @@ ssh-key-only target="base":
       ansible-playbook playbooks/ssh-key-only.yaml --limit "$h" --ask-become-pass
     done
 
-# site 会跑 omlx.yaml、mlx-serve.yaml 与 ltx-serve.yaml，所以同样从 Vault 取这三把 key
-# （见 omlx / mlx-serve / ltx-serve 配方）。
-# 一次跑全部 Ansible 能做的（包/运行时/AI CLI/multica/OMLX/mlx-serve/ltx-serve/node_exporter/OMLX 指标/macmon/电源；逐台问密码）
+# site 会跑 omlx.yaml 与 mlx-serve.yaml，所以同样从 Vault 取这两把 key（见 omlx / mlx-serve 配方）。
+# ☠️ target 含 mac-studio（默认的 macs 就含）时，mlx-serve 那一出会把 Vault 的 key 写进 Studio 并重启它——Studio 的 key 刻意是本机随机值
+#    （inventory 的 mlx_serve 组注释）；只想动一台就写主机名：`just site mbp-m3-pro`。
+# 一次跑全部 Ansible 能做的（包/运行时/AI CLI/multica/OMLX/mlx-serve/node_exporter/OMLX 指标/macmon/电源；逐台问密码）
 site target="macs":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -267,9 +255,6 @@ site target="macs":
     MLX_SERVE_API_KEY="$(vault kv get -field=api_key secret/homelab/mlx-serve 2>/dev/null || true)"
     [ -n "$MLX_SERVE_API_KEY" ] || echo "⚠️  Vault 里取不到 secret/homelab/mlx-serve → api_key（vault token 过期？）" >&2
     export MLX_SERVE_API_KEY
-    LTX_SERVE_API_KEY="$(vault kv get -field=api_key secret/homelab/ltx-serve 2>/dev/null || true)"
-    [ -n "$LTX_SERVE_API_KEY" ] || echo "⚠️  Vault 里取不到 secret/homelab/ltx-serve → api_key（vault token 过期？）" >&2
-    export LTX_SERVE_API_KEY
     for h in $(ansible '{{target}}' --list-hosts | awk 'NR>1{print $1}'); do
       echo "── ${h}：输入它的登录密码"
       ansible-playbook playbooks/site.yaml --limit "$h" --ask-become-pass

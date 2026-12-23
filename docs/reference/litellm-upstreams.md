@@ -6,10 +6,9 @@
 > 以及两个兼容 hook（坑 D `codex_compat`、坑 E `upstream_compat`）。2026-11-25 从
 > [litellm-gateway.md](litellm-gateway.md) 拆出；网关本身的配置生效路径、key 白名单（坑 A–C）、路由与消费方仍在那篇。
 
-> ⚠️ **2026-12-22 M2 损坏下线**：下面「M2 文生图」「M2 文生视频」两节，以及 OMLX 的 embedding / TTS / ASR 别名（见 [litellm-gateway.md](litellm-gateway.md)），上游都指着 M2（`100.89.15.120`），
-> 下面写 M2 的几节里，**embedding / TTS / ASR 四个别名的上游已换成 M3**（`100.97.3.5:8000`，同名模型，别名与模型 ID 不变）：`litellm.yaml` 的 `api_base`、oracle `litellm` 的 egress 策略、Tailscale ACL（node0 与 k8s-node / worker → m3 `tcp:8000`）、Prometheus 的 `omlx-*` 抓取都已指向 M3。☠️ 上线顺序有依赖，缺一个就是静默不通：M3 上 `just firewall mbp-m3-pro`（放行 OMLX 的 Python.app，否则 Tailscale 进来的连接挂起超时）、`just power mbp-m3-pro`（禁睡眠，否则它一睡四条同时断）、`just tailscale apply`（ACL），再 push 让 ArgoCD 同步 LiteLLM。
+> ⚠️ **2026-12-22 M2 损坏下线**：OMLX 的 embedding / TTS / ASR 四个别名（见 [litellm-gateway.md](litellm-gateway.md)）的上游已换成 M3（`100.97.3.5:8000`，同名模型，别名与模型 ID 不变）：`litellm.yaml` 的 `api_base`、oracle `litellm` 的 egress 策略、Tailscale ACL（node0 与 k8s-node / worker → m3 `tcp:8000`）、Prometheus 的 `omlx-*` 抓取都已指向 M3。☠️ 上线顺序有依赖，缺一个就是静默不通：M3 上 `just firewall mbp-m3-pro`（放行 OMLX 的 Python.app，否则 Tailscale 进来的连接挂起超时）、`just power mbp-m3-pro`（禁睡眠，否则它一睡四条同时断）、`just tailscale apply`（ACL），再 push 让 ArgoCD 同步 LiteLLM。
 >
-> 文生图的可用上游现在是 M3 的 FLUX.2 klein（见「M3 文生图」一节）；下面 M2 的文生图、文生视频两节**没有可用上游**：Tailscale ACL 里 node0 → M2 的授权已删，egress 也不再放行 M2 的 IP（请求立刻被拒），M3 的 18G 装不下 Qwen-Image-2.1 与 LTX；路由保留是因为 OpenMAIC 的配置还引用它们，等迁到新主机或整体退役，两节正文保留作为参考。
+> M2 的文生图、文生视频两条路由（`m2/qwen-image-2.1-turbo`、`m2/ltx-2.5-22b-q8`）2026-12-23 随 M2 从网关删除，对应两节一并删去（历史见 [CHANGELOG](../CHANGELOG.md) 与[决策修订](../decisions/litellm-llm-gateway.md)）。文生图现在只有「MacBook Pro 文生图」一节；文生视频网关里没有（Studio 上的 LTX 只在 tailnet 内直连，见 [mac-fleet.md](mac-fleet.md)）。
 
 ## DGX 主力栈：DeepSeek-V4.1-Flash-1214（TensorFold Zig 双机 TP=2，2026-12-19 起）
 
@@ -87,104 +86,21 @@ DeepSeek-V4.1-Flash-1017 / TensorFold 那三天（11-15 ~ 11-17）的实测表�
 - 文生图现在只有 M3 的 FLUX.2 klein 一个可用上游（M2 已下线），见下两节。Studio 上的 `studio/qwen-image-2.1` 2026-10-03 同日上线同日撤下（抢对话的 GPU）→
   [decisions/studio-image-generation.md](../decisions/studio-image-generation.md)。
 
-## M3 文生图：`m3/flux.2-klein-4b`（2026-12-22 起），在 mlx-serve
+## MacBook Pro 文生图：`macpro/flux.2-klein-4b`（2026-12-22 起），在 mlx-serve
 
-M2 下线后网关里唯一有后端的出图别名。2026-12-09 它曾被撤出网关（当时 M2 上有能画中文字的 Qwen-Image）；M2 没了、
+网关里唯一的出图别名（2026-12-23 前叫 `m3/flux.2-klein-4b`，按机器角色改名、不带芯片代数）。2026-12-09 它曾被撤出网关（当时 M2 上有能画中文字的 Qwen-Image）；M2 没了、
 M3 的 18G 装不下 Qwen-Image，所以回来（[决策修订](../decisions/litellm-llm-gateway.md)）。上游同样是 mlx-serve（`:11234`，
 `just mlx-serve` 管；M3 的内存账与模型下载见 [mac-fleet.md](mac-fleet.md)）。
 
 | 项 | 现状 |
 |---|---|
-| 调用 | 同 M2：`POST /v1/images/generations`，`model: m3/flux.2-klein-4b`、`prompt`、`size`；`seed` / `steps` 放请求体顶层。只回 `b64_json` |
+| 调用 | `POST /v1/images/generations`，`model: macpro/flux.2-klein-4b`、`prompt`、`size`；`seed` / `steps` 放请求体顶层。只回 `b64_json` |
 | 速度 | 1024² 约 38s（OMLX 模型不驻留时），1536² 约 102s（2026-12-22 在 M3 上实测）。☠️ 超过 Cloudflare 的 100s，经 `llm.meirong.dev` 会 524。上游串行出图 |
 | 画字 | ☠️ 画不了中文字：要求写「春节快乐」得到形似汉字的乱码。要字的图别用它 |
 | 内存 | M3 上 mlx-serve 上限 6G（预检要模型 4.3G + 预热缓冲 1.5G ≈ 5.8G，给 5 会 503）、OMLX 6G。两边模型同时驻留时出图把 1–2 GB 压进换页；OMLX 不驻留时零换页 |
-| 谁能调 | ☠️ 白名单在 Postgres（坑 A）：要让 `LITELLM_VK` 能用，得用管理员权限 `/key/update` 把本别名加进它的 `models`（先读回现有 `models` 与 `aliases` 再改，别覆盖）。git 管不到，不加就是 403 `key_model_access_denied`。外发 key 不给 |
-| 网络 | 同 M2：只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11234` 转发进来（M3 上由 `just mlx-serve` 建，先在回环验过无 key 401 再建），ACL 放行 node0 → m3 `tcp:11234` |
-| 鉴权 | 同 M2：`--api-key-strict`，Vault `secret/homelab/mlx-serve` → `api_key`，网关经 ESO（`litellm-mlx-serve-secret`）拿同一把 |
-
-## M2 文生图：`m2/qwen-image-2.1-turbo`（2026-12-09 起），在 mlx-serve
-
-M2 不跑对话模型，出图不跟任何对话抢 GPU，这正是 10 月 Studio 那次缺的前提。上游是 M2 上的
-[mlx-serve](https://github.com/ddalcu/mlx-serve)（`:11234`，第三方 brew tap），由 `cd macbook/ansible && just mlx-serve`
-管成 LaunchAgent `com.meirongdev.mlx-serve`；模型、内存账与基准在 [mlx-learning 仓的 serving 文档](https://github.com/meirongdev/mlx-learning/blob/main/docs/serving.md#mlx-serve-image-video-music)。
-
-| 项 | 现状 |
-|---|---|
-| 调用 | `POST /v1/images/generations`，`model: m2/qwen-image-2.1-turbo`、`prompt`、`size`；`seed` / `steps` 直接写在请求体顶层（OpenAI SDK 里放 `extra_body`），同 seed 出图逐字节相同。只回 `b64_json` |
-| 速度 | 1024² 约 120s（8 步写死在权重里；2026-12-09 在 M2 回环上实测，含冷装载 121s），☠️ 超过 Cloudflare 的 100s，经 `llm.meirong.dev` 必 524。上游串行出图 |
-| 画字 | 能画中文字，但不是逐字准确（12-09 一张黑板图 12 个字错 1 个）|
-| 内存 | Qwen-Image 驻留 15.8G，预检要「模型 + 预热缓冲」约 18.8G。M2 的 27G GPU wired 上限分成 mlx-serve 19G + OMLX 8G 才装得下（12-09 从 17G + 10G 调过来；17G 时日志报 `InsufficientMemory`）。⚠️ 但预检的「可用」按整机算（总内存 − wired − 压缩区 − 系统预留），不看这份分配：M2 的 OMLX 不设闲置卸载，装着几个向量 / 语音模型时可用就跌破 18.8G，出图直接 503 `Not enough free memory`，重启 OMLX 清空后恢复（2026-12-19 核，26.12.2 与 26.12.6 的预检代码相同）。分配写在 `macbook/ansible/playbooks/mlx-serve.yaml` 文件头，OMLX 那半在 M2 的 `~/.omlx/settings.json`，不归本仓库管 |
-| 谁能调 | 只有三台 Mac 共用的 `LITELLM_VK`（白名单显式加的，坑 A）。外发 key 不给：内容风险，且排队会超 Cloudflare 的 100s |
-| 网络 | mlx-serve 只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11234` 转发进来（mlx-learning 的 `make mlxserve-tailnet` 建，Tailscale 自己持久化），局域网用不了 |
-| 鉴权 | 自托管上游里唯一要真 key 的。Vault `secret/homelab/mlx-serve` → `api_key`，M2 上写进 `~/.mlx-serve/api-key`，网关经 ESO（`litellm-mlx-serve-secret`）拿同一把 |
-
-- ☠️ **mlx-serve 必须带 `--api-key-strict`**：它默认对回环免 key，而经 `tailscale serve` 转发进来的连接在它看来就是回环。
-  只配 key 不配 strict，整个 tailnet（ACL `*:*`）照样免 key。`just mlx-serve` 的验收在回环和 tailnet 上都断言无 key 401。
-- ☠️ **这条 deployment 的 `drop_params: true` 不能删**（12-07 在 pod 内用 1.103.1 复测）：LiteLLM 不认识这个模型名，
-  把 `response_format` 当成不支持的参数直接 400，连显式写 `b64_json` 也拒，而 OpenAI SDK 常这么写。代价是要 `url` 的客户端静默拿到 `b64_json`。
-- ⚠️ **轮换 key 两边要一起动**：改 Vault → ESO 刷新（≤1h）并重启 LiteLLM，同时在 M2 上重跑 `just mlx-serve`。只动一边就出图全 401。
-  ☠️ 写进 Vault 的值要字节精确（别把换行带进去），怎么回读、怎么让 ESO 立刻重取见下方「M2 文生视频」。
-- ⚠️ 别再用 mlx-learning 的 `make mlxserve-start/stop`：start 会因端口被占退出，stop 只认它自己的 pid 文件，停不掉 LaunchAgent 的进程。
-- ☠️ **Qwen-Image 驻留时出片必失败**：它出完图要闲置 900s 才卸载，而 ltx-serve 开跑前只等 mlx-serve 卸载 120s（见下方「M2 文生视频」的内存行）。
-  出图和出片排在同一段时间里，先出片。
-- **M2 上有、网关没接的**：ACE-Step 1.5 作曲（`/v1/audio/music-generations` 不是 OpenAI 接口，LiteLLM 没有对应路由；
-  pass-through 路由能转发，但用虚拟 key 鉴权（`auth: true`）在 LiteLLM 文档里标的是 Enterprise，不鉴权就是公网网关上一条谁都能调的路由）。
-  OMLX 上的 Ming-3.0-tts-0.5B-8bit 已于 2026-12-08 评估并接入为 open-notebook 的默认 / 播客 TTS（CustomVoice 降为备选、仍在网关）→
-  [omlx-speech-model-selection.md](../decisions/omlx-speech-model-selection.md)。
-
-```bash
-# 经 tailnet NodePort 出一张图（不经 Cloudflare，没有 100s 限制；约 2 分钟）；key 不进 argv
-curl -s http://100.107.166.37:31400/v1/images/generations \
-  --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}' \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"m2/qwen-image-2.1-turbo","prompt":"a red fox in snow, watercolor","size":"1024x1024","seed":7}' \
-  | python3 -c 'import sys,json,base64; open("out.png","wb").write(base64.b64decode(json.load(sys.stdin)["data"][0]["b64_json"]))'
-```
-
-## M2 文生视频：`m2/ltx-2.5-22b-q8`（ltx-serve，2026-12-09 起）
-
-上游不是 mlx-serve：LTX 的 pack 要 ~25.6 GB 常驻，32 GB 的 M2 装不下，视频在这台机器上只有 CLI（`ltx-2-mlx`，
-`--low-ram` 从 SSD 流式读 22B transformer，峰值 ~15 GB Metal）。CLI 没有端口，网关无从指向，所以
-mlx-learning 仓的 `src/mlx_learning/ltx_serve.py` 把它包成 OpenAI 的 `/v1/videos` 形状，由
-`cd macbook/ansible && just ltx-serve` 管成 LaunchAgent `com.meirongdev.ltx-serve`（`:11235`）。
-LiteLLM 1.108.x 本来就实现了 OpenAI 的视频接口，网关侧只是多一条 deployment。
-
-| 项 | 现状 |
-|---|---|
-| 调用 | ☠️ **只有异步形状**：`POST /v1/videos` 拿 `{id, status:"queued"}` → 轮询 `GET /v1/videos/{id}` → `GET /v1/videos/{id}/content` 取 mp4（H.264+AAC）。上游收 multipart / urlencoded / JSON，字段 `prompt`（必填）、`seconds`、`size`、`seed`、`audio`；网关按 `openai/…` 前缀发 multipart，LiteLLM 会把 provider+model 编进返回的 id 再解出来 |
-| 尺寸与时长 | `size` 默认 768×512，宽高都要是 32 的倍数、256–1280 之间；帧数上限 145（约 6.0s @24fps），超了 400。这条别名的实测点就是 768×512 |
-| 速度 | 2s 约 216s、5.7s 约 618s（约 107s 计算 / 每秒视频）。☠️ 经 `llm.meirong.dev` 走 Cloudflare 有 **100s 源站超时**，同步等就是 524 —— 异步形状正是为绕开它（12-09 经公网实测：POST 0.19s 就回 `queued`，约 204s 后 completed，content 取回 560KB 的 h264+aac）|
-| 谁能调 | 只有 `LITELLM_VK`（白名单显式加的，坑 A）。外发 key 不给：排队 + 分钟级时长 + 内容风险 |
-| 内存 | ☠️ **同时只跑一个**（队满 3 就 429），且开跑前等 mlx-serve 闲置卸载驻留模型（最多 120s），等不到就如实失败不抢内存 —— 一次生成 ~15 GB，和 Qwen-Image-2.1（15.8 GB）同框会爆 27 GB wired 上限。也就是说**出图和出片在这台机器上互斥**，没有降级路径。判据是 mlx-serve 报的 `loaded`/`state`，**不看驻留多大**：12-09 实测 FLUX.2 只驻 4.6 GB 也照样让路，等到 120s 后任务 `failed`，error 里点名是哪个模型 |
-| 网络 | 同 mlx-serve：只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11235` 转发（mlx-learning 的 `make ltxs-tailnet` 建），局域网用不了 |
-| 鉴权 | Vault `secret/homelab/ltx-serve` → `api_key`，M2 上写进 `~/.ltx-serve/api-key`（0600），网关经 ESO（`litellm-ltx-serve-secret`）拿同一把。**对回环也要 key**：转发进来的连接在它看来就是回环 |
-
-- ☠️ **改 mlx-learning 的 `ltx_serve.py` 之后要重跑 `just ltx-serve`**：plist 里写死的是仓里的路径，LaunchAgent
-  不会自己捡新代码；而手工 `make ltxs-start` 起的那份会占住端口，playbook 会拒绝启动并提示先停掉它（它手上可能有正在跑的生成）。
-- **上游自己守的两条**（网关侧看不到，出问题先看上游日志 `~/.local/var/log/ltx-serve.{out,err}.log` 与
-  `artifacts/ltx/served/<id>.log`）：子进程带 `AGX_RELAX_CDM_CTXSTORE_TIMEOUT=1`，否则 macOS 的 GPU watchdog 会在屏幕
-  亮着时杀掉持续 Metal 负载（macOS 26.x + MLX 0.31.x 回归，mlx#3267）；子进程 PATH 补上 Homebrew 前缀，否则最后一步
-  ffmpeg 混流失败（LaunchAgent 的 PATH 是极简的）。mp4 留 24h / 20 个，取更早的 410。
-- ⚠️ **轮换 key 两边一起动**：改 Vault → ESO 刷新（≤1h）并重启 LiteLLM，同时在 M2 上重跑 `just ltx-serve`。
-  ☠️ **Vault 里的值要字节精确**：`vault kv put … api_key=-` 会把 stdin 里的换行一起存进去，而 ESO 原样写进 Secret、
-  ansible 那边经命令替换又把它去掉，于是网关多一个 `\n`、两边对不上（12-09 首次接线就中了：网关 65 字节 / M2 64 字节）。
-  写完回读 `vault kv get -field=… \| wc -c`；改完不用等 1h，删掉那份 Secret ESO 会立刻按新值重建，再重启 LiteLLM 即可。
-- 网关这边记两行 spend log：`avideo_generation`（POST）与 `avideo_status`（轮询），`model_group` 是别名、
-  `model_id` 是 deployment 哈希。查法同坑 A 里的 psql（表 `LiteLLM_SpendLogs`）。
-
-```bash
-# 经 tailnet NodePort 下一条片子（key 从环境取、不进 argv；也不走 Cloudflare，那条路 100s 就断）
-ID="$(curl -s http://100.107.166.37:31400/v1/videos \
-  --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}' \
-  -F model=m2/ltx-2.5-22b-q8 -F prompt='a red fox crossing snow, watercolor' -F seconds=2 \
-  | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')"
-# 2s 的片子约 216s；status 从 queued → in_progress → completed，failed 时 error 里有原因
-curl -s "http://100.107.166.37:31400/v1/videos/$ID" \
-  --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}'
-curl -s "http://100.107.166.37:31400/v1/videos/$ID/content" \
-  --variable %LITELLM_VK --expand-header 'Authorization: Bearer {{LITELLM_VK}}' -o out.mp4
-```
+| 谁能调 | ☠️ 白名单在 Postgres（坑 A）：要让 `LITELLM_VK` 与 `openmaic` 那把用，得用管理员权限 `/key/update` 把本别名加进它们的 `models`（先读回现有 `models` 与 `aliases` 再改，别覆盖）。git 管不到，不加就是 403 `key_model_access_denied`。外发 key 不给 |
+| 网络 | 只听 127.0.0.1，tailnet 经 `tailscale serve --tcp=11234` 转发进来（M3 上由 `just mlx-serve` 建，先在回环验过无 key 401 再建），ACL 放行 node0 → m3 `tcp:11234` |
+| 鉴权 | `--api-key-strict`，Vault `secret/homelab/mlx-serve` → `api_key`，网关经 ESO（`litellm-mlx-serve-secret`）拿同一把 |
 
 ## 看图：哪些上游认 image 输入（2026-12-06 实测）
 

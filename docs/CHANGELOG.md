@@ -286,6 +286,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-22 | **网关加 `m3/flux.2-klein-4b`**：M3 的 mlx-serve 经 `tailscale serve`（由 `just mlx-serve` 建）暴露，ACL 放行 node0 → m3:11234；画不了中文字；`LITELLM_VK` 白名单要手动加 ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
 | 2026-12-23 | **Studio 装 mlx-serve 跑 LTX-2.5 4-bit 文生视频，只在本机用**：`mlx_serve` 组加 `mac-studio`（上限 60G、本机随机 key、不开 tailnet 转发）；评估 MiniMax-H3 后撤下（慢约 2 倍、对话降速更狠、许可证限地区）([mac-fleet.md](reference/mac-fleet.md)) |
 | 2026-12-23 | **Studio 的 LTX 开 tailnet 直连（:11234）**：去掉 `mlxs_tailnet_forward: false`，剧本建 `tailscale serve`；仍不进网关；只有 `mbpm5` / `phone` 够得着（`*:*`），ACL tests 新增 studio:11234 的 accept / deny 守着服务器角色；key 仍是 Studio 本机随机值；附 `ltx_client.py` 出 mp4 ([mac-fleet.md](reference/mac-fleet.md)) |
+| 2026-12-23 | **清掉 M2 的网关残留，出图别名改叫 `macpro/flux.2-klein-4b`**：删 `m2/*` 两条路由、`ltx-serve` 剧本与 `ltx_serve` 组；OpenMAIC 出图改指 klein、不再配出片。☠️ 新别名要手动加进 `LITELLM_VK` 与 `openmaic` 的白名单 ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
 
 ### 审计与清理（历史）
 

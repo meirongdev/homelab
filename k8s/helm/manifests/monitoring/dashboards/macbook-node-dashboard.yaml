@@ -32,7 +32,7 @@ data:
   macbook-node.json: |-
     {
       "annotations": {"list": []},
-      "description": "Apple Silicon Mac（M2 MacBook Pro / M5 Max Mac Studio，顶部 Node 选机器）主机指标：功耗/温度/风扇（macmon）、CPU/负载、内存（active/wired/compressed）、Swap、磁盘、网络（含 Tailscale utun）。Darwin node_exporter 指标集与 Linux 不同，自身无温度/功耗，那一行来自 macmon。",
+      "description": "Apple Silicon Mac（M3 Pro MacBook / M5 Max Mac Studio，顶部 Node 选机器）主机指标：功耗/温度/风扇（macmon）、CPU/负载、内存（active/wired/compressed）、Swap、磁盘、网络（含 Tailscale utun）。Darwin node_exporter 指标集与 Linux 不同，自身无温度/功耗，那一行来自 macmon。",
       "editable": true,
       "graphTooltip": 1,
       "links": [],

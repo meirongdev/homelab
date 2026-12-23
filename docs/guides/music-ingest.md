@@ -1,6 +1,6 @@
 # 音乐入库、YouTube 对话下载与离线播放指南
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-23
 >
 > 完整流程覆盖三段：① 两条入库通道（集群内 Telegram `music-bot` 与本机 `sync-music.sh`）从 YouTube 查找/下载原生 M4A；② `ffmpeg`/`flac` 校验 → `beets` 打标签 → 写入 `106:/storage/music` → 触发 Navidrome 扫库；③ iOS / Android 离线缓存客户端设置。
 > 服务清单见 [services.md](../reference/services.md)，存储与 `k8s-worker-106` 写权限边界见 [multimedia-repository-nfs-readonly.md](../decisions/multimedia-repository-nfs-readonly.md)。
@@ -97,7 +97,7 @@ just helm music-status              # 看 homelab 上 Navidrome Pod 与日志
 
 ## 本机工具链与已知陷阱
 
-M5 工具链声明在 [`macbook/ansible/playbooks/packages.yaml`](../../macbook/ansible/playbooks/packages.yaml) 的 `workstation` 组（只装到 M5，不装到 M2/Studio）：`beets`、`ffmpeg`、`flac`、`rsync`、`yt-dlp`（重跑 `just macbook packages m5` 可补齐）。
+M5 工具链声明在 [`macbook/ansible/playbooks/packages.yaml`](../../macbook/ansible/playbooks/packages.yaml) 的 `workstation` 组（只装到 M5，不装到 M3/Studio）：`beets`、`ffmpeg`、`flac`、`rsync`、`yt-dlp`（重跑 `just macbook packages m5` 可补齐）。
 
 | 陷阱 | 为什么会踩 | 脚本怎么避开 |
 |---|---|---|

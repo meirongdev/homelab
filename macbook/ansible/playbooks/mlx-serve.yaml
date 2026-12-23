@@ -1,6 +1,6 @@
 ---
-# mlx-serve（ddalcu/mlx-serve）：图像 / 音乐生成服务，:11234。原先在 M2 上（LiteLLM 网关 `m2/*` 文生图别名的上游），
-# 2026-12-22 M2 损坏后换到 18G 的 M3，跑 FLUX.2 klein 4B 4-bit（见文件头「内存」的 M3 一段）。
+# mlx-serve（ddalcu/mlx-serve）：图像 / 音乐生成服务，:11234。现在是 M3 上 LiteLLM 网关 `macpro/*` 文生图别名的上游（原先在 M2 上，
+# 2026-12-22 M2 损坏后换到 18G 的 M3），跑 FLUX.2 klein 4B 4-bit（见文件头「内存」的 M3 一段）。
 # 2026-12-06 由 mlx-learning 仓的 `make mlxserve-start` 手工起（nohup，重启不回来、无 key）；
 # 2026-12-07 接进网关时改由这里管成 LaunchAgent，并加上 key。
 #

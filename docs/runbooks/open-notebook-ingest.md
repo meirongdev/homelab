@@ -82,7 +82,7 @@ kubectl --context k3s-homelab -n personal-services exec deploy/open-notebook -- 
 | 每本 `FAILED (401)` | Bearer 口令不对：secret 卷权限（曾因 0400 + uid 100 读不到，已改 0444）或 Vault 里换了口令没 rollout restart | `kubectl --context oracle-k3s -n personal-services get secret open-notebook-ingest-secret`；对照 [reference/open-notebook.md 运维备忘](../reference/open-notebook.md) |
 | 每本 `FAILED (404)` | API 路径没带 `/api` 前缀（router 全挂在 `/api` 下，只有 `/health` 在根） | 脚本已修，别改回去 |
 | `FAILED (413)` | 单文件超上游 100MB 上限 | find 的 95MB 过滤本应挡住；确认没人改小 `OPEN_NOTEBOOK_MAX_UPLOAD_SIZE_MB` |
-| 上传 200 但 `embedded` 一直 False | Mac OMLX 不可达/在忙（embedding 全走它） | `curl http://<OMLX 节点 Tailscale IP>:8000/v1/models`（⚠️ 原来的 M2 已下线，embedding 暂无上游）；曾有旧进程假死先例：重启 omlx 服务（`macbook/ansible/`，Homebrew 服务 `homebrew.mxcl.omlx`） |
+| 上传 200 但 `embedded` 一直 False | Mac OMLX 不可达/在忙（embedding 全走它） | `curl http://<OMLX 节点 Tailscale IP>:8000/v1/models`（embedding 的上游是 M3 的 OMLX，`100.97.3.5:8000`；原来的 M2 已下线）；曾有旧进程假死先例：重启 omlx 服务（`macbook/ansible/`，Homebrew 服务 `homebrew.mxcl.omlx`） |
 
 已知行为（非 bug）：**不去重**：同一 pattern 跑两次会重复建 source，靠 `MAX_BOOKS` 和人工触发兜底。
 

@@ -82,6 +82,9 @@
 > 修订: 2026-12-22：M3 的 FLUX.2 klein 4B 4-bit 接进网关（`m3/flux.2-klein-4b`，用户决定），撤销 12-09 对 klein 的撤出。
 >   起因：M2 损坏下线，M3 的 18G 装不下 Qwen-Image-2.1，网关的文生图没了后端；klein 4.3G 装得下。代价：画不了中文字（实测乱码），
 >   M3 上与 OMLX 共用内存（各 6G 上限）。白名单仍在 Postgres，只进 `LITELLM_VK`，要手动加。
+> 修订: 2026-12-23：别名由 `m3/flux.2-klein-4b` 改叫 `macpro/flux.2-klein-4b`（按机器角色命名、不带芯片代数，用户决定；做法同 `studio/main`）。
+>   M2 的两条路由 `m2/qwen-image-2.1-turbo`、`m2/ltx-2.5-22b-q8` 随 M2 删除（上游已不存在）；OpenMAIC 出图改指 klein、不再配出片。
+>   代价：中文字画不出来（Qwen-Image 那条路没了）；视频生成在网关里没有后端。
 
 ## Context
 

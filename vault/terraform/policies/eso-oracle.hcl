@@ -31,9 +31,6 @@ path "secret/data/homelab/litellm-openrouter" {
 path "secret/data/homelab/mlx-serve" {
   capabilities = ["read"]
 }
-path "secret/data/homelab/ltx-serve" {
-  capabilities = ["read"]
-}
 path "secret/data/homelab/restic" {
   capabilities = ["read"]
 }

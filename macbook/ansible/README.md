@@ -28,7 +28,6 @@ just magpie [host]                  # Magpie + homelab 网关 provider（key 取
 just omlx [host]                    # OMLX 本体 + settings.json 关键四键（key 取自 Vault）
 just omlx-models [host] [--check]   # 模型清单 + 每模型/全局设置 → vars/omlx-models.yaml 的声明（只增不删）
 just mlx-serve [host]               # 文生图/音乐 mlx-serve + 声明的模型（key 取自 Vault；`mlx_serve` 组目前只有 M3）
-just ltx-serve [host]               # 文生视频包装 ltx-serve（key 取自 Vault；`ltx_serve` 组目前没有主机）
 just node-exporter [host]           # node_exporter LaunchAgent（仅 Tailscale + 回环）
 just omlx-metrics [host]            # OMLX 指标 textfile 采集器（依赖 node-exporter）
 just macmon [host]                  # 功耗/温度/风扇 exporter（:9090，仅 Tailscale）
@@ -61,7 +60,6 @@ just os-upgrade-major <host>        # 大版本升级（需有人可现场处理
 | `omlx.yaml` | omlx | 装 OMLX、合并 4 个关键设置、配 LaunchAgent | 否 |
 | `omlx-models.yaml` | omlx | 模型与运行时设置同步成 `vars/omlx-models.yaml`（下载缺的、改有差异的键、只报告多出来的；走 admin API、不重启） | 否 |
 | `mlx-serve.yaml` | mlx_serve | `mlx-serve` LaunchAgent（按主机的内存上限 + `--api-key-strict`）+ 声明的模型（`files/mlx-serve/hf_fetch.py`）；组内目前只有 M3 | 否 |
-| `ltx-serve.yaml` | ltx_serve | `ltx-serve` 异步 `/v1/videos` 包装 LaunchAgent（组内目前无主机） | 否 |
 | `node-exporter.yaml` | macs | 装 `darwin-arm64` 二进制与 LaunchAgent（开 textfile） | 否 |
 | `omlx-metrics.yaml` | omlx | 60s `StartInterval` 渲染 `omlx.prom`（跨仓 `mlx-learning` venv） | 否 |
 | `macmon.yaml` | macmon | 装 `macmon` 与等待 Tailscale IP 的 LaunchAgent | 否 |

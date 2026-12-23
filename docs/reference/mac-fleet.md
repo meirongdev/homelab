@@ -2,7 +2,7 @@
 
 > Last updated: 2026-12-23
 > Status: 生效事实
-> Scope: Apple Silicon Mac 舰队（M3 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air；M2 已于 2026-12-22 损坏下线）的角色分工、推理栈（OMLX / mlx-serve / ltx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
+> Scope: Apple Silicon Mac 舰队（M3 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air；M2 已于 2026-12-22 损坏下线）的角色分工、推理栈（OMLX / mlx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
 > Ansible 配方与操作入口见 [macbook/ansible/README.md](../../macbook/ansible/README.md)，局部红线见 [macbook/AGENTS.md](../../macbook/AGENTS.md)。
 
 ## 1. 节点角色与分组边界
@@ -17,10 +17,10 @@
 - 全舰队 SSH 密钥 `~/.ssh/vgio`；`mba-m1` 登录用户名是真人姓名，不进公开仓库，缺 `host_vars/mba-m1.yaml` 时 Ansible 会用 `matthew` 登录报 `Permission denied`。
 - ☠️ `m5` 刻意不进 `macs` 组（避免被 `power` 禁睡眠、`os-update` 无人值守重启、`node-exporter` 影响）。
 - ☠️ `mba-m1` 刻意不进 `macs` / `base` 组：`base` 的 `mac-sync` 会赋予免密 SSH 进 Studio 的能力，且 8G 内存跑不了 OMLX。
-- **M2（`mbp-m2-pro`）2026-12-22 损坏下线**，已从 inventory、Prometheus、Tailscale ACL 移除。它的 OMLX 向量/语音（embedding / TTS / ASR）同日在 M3 上用同名模型重新部署（见下）；`ltx-serve` 文生视频、全权限 Multica daemon 现在没有主机（`mlx-serve` 文生图换到了 M3，只剩 FLUX.2 klein，见下），LiteLLM 里对应的 `m2/*` 路由还留着、上游不可用（[litellm-upstreams.md](litellm-upstreams.md)），等迁到新主机或退役。
+- **M2（`mbp-m2-pro`）2026-12-22 损坏下线**，已从 inventory、Prometheus、Tailscale ACL 移除；它在 LiteLLM 里的 `m2/*` 两条路由、`ltx-serve` 剧本与 `ltx_serve` 组 2026-12-23 也一并删除（OpenMAIC 出图改指 M3 的 klein、不再配出片）。它的 OMLX 向量/语音（embedding / TTS / ASR）同日在 M3 上用同名模型重新部署（见下）；`mlx-serve` 文生图换到了 M3，只剩 FLUX.2 klein（见下）；全权限 Multica daemon 现在没有主机。
 - **`mbp-m3-pro`（M3 Pro / 18G，2026-12-22 起）**：
   - 连接用 Tailscale IP：它的 LAN 地址是 DHCP、改过一次；`node-exporter` / `macmon` / `omlx` 也断言 `ansible_host` 是本机的 `100.x`。
-  - ☠️ 18G 不进 `ltx_serve`（27G wired 预算按 M2 的 32G 定的）。在 `mlx_serve` 里，但上限单独算、且只放 FLUX.2 klein 4B 4-bit：Qwen-Image-2.1 的 8-bit 要 17.7G，4-bit 约 10.5G 按预检的算法也塞不进与 OMLX 共用的余量（没实测）。OMLX 只放 M2 当年网关里接线的四个小模型（下面「OMLX」）。
+  - 在 `mlx_serve` 里，上限单独算（18G）、且只放 FLUX.2 klein 4B 4-bit：Qwen-Image-2.1 的 8-bit 要 17.7G，4-bit 约 10.5G 按预检的算法也塞不进与 OMLX 共用的余量（没实测）。OMLX 只放 M2 当年网关里接线的四个小模型（下面「OMLX」）。
   - 还没接入：`multica`、`k8s_agents`（k8s 只读身份要它自己的 ZITADEL 服务用户，别复用 M2 的）。
     `mac-sync` 也有意没跑：M3 在 `base` 里，跑了就拿到免密 SSH 进 Studio 的能力，等 `role=agent` 凭据的决定。
     没有 chezmoi 时 `mise` 剧本末尾的 `.zshrc` 断言会失败，agent CLI 没有登录与网关 key，都是 chezmoi 的活，不是剧本坏了。
@@ -31,7 +31,7 @@
 
 ## 2. 推理服务、模型配置与实测数据
 
-### OMLX / `mlx-serve` / `ltx-serve` 部署要点
+### OMLX / `mlx-serve` 部署要点
 
 - **OMLX**（`omlx` 组：`mbp-m3-pro` + `mac-studio`，两台都是 0.8.8，2026-12-22 核对为上游最新正式版；`omlx.yaml` 的 `state: present` 不升级，升级是有意识的动作）：新机器第一次装有三个坑，playbook 已处理：① Homebrew 7 拒绝加载未信任 tap 的 formula，`brew trust --formula` 只信 omlx 一个；② 没装完整 Xcode 时 formula 交互问「不带自定义内核安装吗」，非交互读到 EOF 就取消（brew 只报 `SystemExit: exit`），playbook 替它答 `y`，自定义内核只加速 GLM / MiniMax / Qwen3.5+ 这类对话 LLM（两台现在都没编译出内核二进制）；③ 装完要先 `just firewall <host>` 放行 Python.app，否则 Tailscale 进来的连接挂起超时。
 - **模型与运行时设置由 IaC 管**（2026-12-22 起）：`macbook/ansible/vars/omlx-models.yaml` 声明每台该有哪些模型（来源仓库、对外 ID）、每模型设置与全局的内存档位 / 并发，`just omlx-models <host>` 同步（`--check` 只看差异）。走 OMLX 自己的 admin API，改动立即生效、不重启服务。**只增不删**：磁盘上多出来的模型只报告为 unmanaged；**只比声明了的键**，没写的仍归 admin 面板；☠️ 写了的键在面板里改了会在下次同步时被改回来。同步脚本 `files/omlx-models/omlx_models_sync.py` 的坑都已处理：下载器固定落两层目录 `<org>/<name>/`、对外 ID 变成裸名，脚本下完改成平铺的 `org__name` 再 `POST /admin/api/reload`（0.8.8 上不用重启）；下载任务按 `task_id` 轮询（已完成的旧任务一直留在列表里，按仓库名找会误判）；`PUT /admin/api/models/<id>/settings` 是合并语义但请求体严格校验，只发有差异的键，别把 `GET` 回来的整份送回去。没有 API 的部分：DFlash 草稿模型只校验目录在不在，要手工放。
@@ -39,15 +39,14 @@
 - **OMLX 通用**：formula 在 `jundot/omlx` 主仓（不带 URL 的 `brew tap` 会拉不存在的 `homebrew-omlx`）。`omlx.yaml` 只合并 `~/.omlx/settings.json` 四个键：`server.host=<Tailscale IP>,127.0.0.1`（☠️ Tailscale 必须排第一，排反了开机早于 Tailscale 时静默只剩回环）、`server.port=8000`、`auth.api_key`（Vault `secret/homelab/omlx`）、`auth.allow_unauthenticated_inference=true`。0.7 起无 API key 拒绝监听非回环会 crash-loop（[复盘](../records/2026-09-29-omlx-07-no-api-key-crashloop.md)）。
 - **`mlx-serve`**（`mlx_serve` 组：M3 + Studio；原先在 M2）：`ddalcu/mlx-serve` tap（formula 只做 rpath 修补与重签名，只信这一个），LaunchAgent `com.meirongdev.mlx-serve` 听 `127.0.0.1:11234`。内存上限**按主机在 inventory 里给**（`mlxs_gpu_ceiling_gib`，没写剧本断言失败）：M2 当年 19G（Qwen-Image-2.1-Turbo 预检 ~18.8G，OMLX 压到 8G，合计 27G wired 上限）；M3 是 6G（FLUX.2 klein 预检 = 模型 4.3G + 预热缓冲 1.5G ≈ 5.8G，给 5 实测被 503 拒绝），单模型驻留、闲置 900s 卸载。☠️ 必带 `--api-key-strict`（经 `tailscale serve` 转发进入时被视为回环，回环默认免 key）。
   - **模型走 IaC**：`mlxs_models`（HF 的 org/name）→ `files/mlx-serve/hf_fetch.py`，逐文件下载、可续传、校验 LFS 的 sha256，下完让服务重扫、不重启。不用 `mlx-serve pull`：它只认权重在根目录的仓库，mflux 布局（FLUX.2 klein）会报 `has no weights this pull can fetch`。
-  - **M3 上的 FLUX.2 klein 4B 4-bit（2026-12-22 实测）**：`mlx-community/FLUX.2-Klein-4B-4bit`，权重约 4.3G，1024² 一张约 38 秒（Metal 上限 14.7G 的机器上，OMLX 不驻留时零换页）。画质：写实场景好；**中文招牌文字是乱码**（要求写「春节快乐」得到的是形似汉字的笔画），需要画中文字的场景它不合适。tailscale serve 的 tailnet 转发由 `just mlx-serve` 建（先在回环上验过「无 key 401」才建，Tailscale 自己持久化），再经 tailnet 验一次无 key 401；ACL 放行 node0 → m3 `tcp:11234`，网关路由 `m3/flux.2-klein-4b`。不想对 tailnet 暴露的主机在 inventory 里写 `mlxs_tailnet_forward: false`。
-- **Studio 上的 LTX-2.5 4-bit 文生视频（2026-12-22 试装后保留）**：`ddalcu/LTX-2.5-MLX-Serve-4bit`（磁盘约 36G），走 mlx-serve 自带的 `/v1/video/generations`（不是 ltx-serve），上限 60G、闲置 900s 卸载。
+  - **M3 上的 FLUX.2 klein 4B 4-bit（2026-12-22 实测）**：`mlx-community/FLUX.2-Klein-4B-4bit`，权重约 4.3G，1024² 一张约 38 秒（Metal 上限 14.7G 的机器上，OMLX 不驻留时零换页）。画质：写实场景好；**中文招牌文字是乱码**（要求写「春节快乐」得到的是形似汉字的笔画），需要画中文字的场景它不合适。tailscale serve 的 tailnet 转发由 `just mlx-serve` 建（先在回环上验过「无 key 401」才建，Tailscale 自己持久化），再经 tailnet 验一次无 key 401；ACL 放行 node0 → m3 `tcp:11234`，网关路由 `macpro/flux.2-klein-4b`。不想对 tailnet 暴露的主机在 inventory 里写 `mlxs_tailnet_forward: false`。
+- **Studio 上的 LTX-2.5 4-bit 文生视频（2026-12-22 试装后保留）**：`ddalcu/LTX-2.5-MLX-Serve-4bit`（磁盘约 36G），走 mlx-serve 自带的 `/v1/video/generations`，上限 60G、闲置 900s 卸载。
   - **实测**：1280×704、121 帧（约 5 秒、24 fps）约 2–2.5 分钟，mlx-serve 内存峰值约 12 GB、无换页；同时解码的 Qwen4 降到基线的约 70%，出完立刻恢复（只测了一个提示词）。画质：画面干净、全程稳定，镜头偏平；4-bit 包没有 Diffusion 解码器（只有 8-bit 带）。
   - **tailnet 内直连 `http://100.98.220.75:11234`（2026-12-23 起），没进网关**：响应是未封装的 rgb8 帧 + PCM（5 秒约 440MB 的 JSON），要自己用 ffmpeg 封装（`-f rawvideo -pix_fmt rgb24 -video_size WxH -framerate 24` + `-f s16le -ar 16000 -ac 2`）；经 Cloudflare 必然 524。要进网关得先有一个 `/v1/videos` 形态的异步包装层（ltx-serve 的活）。
   - **谁够得着**：只有 `mbpm5`、`phone`（ACL 里 `*:*` 那条）；node0 / k8s-node / worker / m3 刻意不通，tests 里有 deny。要让别的机器调，先在 `tailscale/terraform/main.tf` 加 grant 与 test，别靠 key 单兜。验证：M5 经 tailnet 带 key 生成 512×320、25 帧约 21 秒（16.5 MB JSON），无 key 返回 401；5 秒 1280×704 的 440MB 整包没走过 tailnet。
   - **调用方取 key**：`ssh matthew@100.98.220.75 'cat ~/.mlx-serve/api-key'` 经管道交给调用方，别放进命令行参数（Tetragon 会把 argv 送进 Loki）。出 mp4 的最小客户端写法见 `macbook/ansible/files/mlx-serve/ltx_client.py`。
   - ☠️ **key 是本机随机值，不是 Vault 那把**：Studio 上有全权限 agent，读得到这个用户目录。`just mlx-serve` 的默认目标是整个组，会把 Vault 的 key 也写进 Studio 并重启它，只动 M3 请 `just mlx-serve mbp-m3-pro`。tailnet 转发由 `just mlx-serve mac-studio` 建（那样跑时 Vault 的 key 不会被写进来，Studio 沿用它自己那把；整组默认目标才有这个坑）。
   - **评估过 MiniMax-H3（4-bit，2026-12-23）后撤下**：同尺寸同提示词 Turbo 约 5 分钟、内存峰值约 28 GB、同时解码的 Qwen4 降到约 27%；画面更有电影感、狐狸毛发细节丰富得多，音频也更有起伏，但许可证默认不授权美国 / 欧盟 / 英国 / 韩国，对共用对话主机的代价太大。包已删（模型目录要手工删，剧本不管删除，删后要重启 mlx-serve 才会让它从模型列表消失）。
-- **`ltx-serve`**（原仅 M2；`ltx_serve` 组目前无主机）：把 `mlx-learning` 的 `ltx-2-mlx` CLI（`--low-ram` 流式读 22B，权重约 75G）包成异步 OpenAI `/v1/videos` 形态，听 `127.0.0.1:11235` + `tailscale serve`（`make ltxs-tailnet`）。串行执行，开跑前等 `mlx-serve` 卸载（120s），队列满 3 回 429。☠️ 生成 2s 约 4 分钟、6s 约 10 分钟，经 `llm.meirong.dev` 受 Cloudflare 100s 源站超时限制，调用方必须走异步轮询。上游接线见 [litellm-upstreams.md](litellm-upstreams.md)。
 
 ### Mac Studio 主对话模型与 DFlash2 实测（2026-12-16 测，实际状态 2026-12-22 重新核对）
 
