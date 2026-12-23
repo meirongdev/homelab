@@ -117,7 +117,10 @@ mlx_serve:
     #    `just mlx-serve` 的默认目标是整个 mlx_serve 组，会把 Vault 的 key 写进 Studio 并重启它；只动 M3 请 `just mlx-serve mbp-m3-pro`。
     mac-studio:
       mlxs_gpu_ceiling_gib: 60
-      mlxs_models: [ddalcu/LTX-2.5-MLX-Serve-4bit]   # 4-bit 包，磁盘约 36G（HF 标 38.8G）
+      # LTX：4-bit 包，磁盘约 36G（HF 标 38.8G）。
+      # Qwen-Image-2.1-Turbo 8-bit（2026-12-23 定）：Qwen 研究许可（非商用），磁盘约 16.5G，8 步；选 8-bit 是因为 4-bit 会丢小字。
+      # 启动参数是 --max-resident-models 1：LTX 与生图模型轮换驻留（换入多等十几秒），不会同时占内存。
+      mlxs_models: [ddalcu/LTX-2.5-MLX-Serve-4bit, ddalcu/Qwen-Image-2.1-Turbo-MLX-Serve-8bit]
 
 base:
   hosts:
