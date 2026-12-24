@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -287,6 +287,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-23 | **Studio 装 mlx-serve 跑 LTX-2.5 4-bit 文生视频，只在本机用**：`mlx_serve` 组加 `mac-studio`（上限 60G、本机随机 key、不开 tailnet 转发）；评估 MiniMax-H3 后撤下（慢约 2 倍、对话降速更狠、许可证限地区）([mac-fleet.md](reference/mac-fleet.md)) |
 | 2026-12-23 | **Studio 的 LTX 开 tailnet 直连（:11234）**：去掉 `mlxs_tailnet_forward: false`，剧本建 `tailscale serve`；仍不进网关；只有 `mbpm5` / `phone` 够得着（`*:*`），ACL tests 新增 studio:11234 的 accept / deny 守着服务器角色；key 仍是 Studio 本机随机值；附 `ltx_client.py` 出 mp4 ([mac-fleet.md](reference/mac-fleet.md)) |
 | 2026-12-23 | **清掉 M2 的网关残留，出图别名改叫 `macpro/flux.2-klein-4b`**：删 `m2/*` 两条路由、`ltx-serve` 剧本与 `ltx_serve` 组；OpenMAIC 出图改指 klein、不再配出片。☠️ 新别名要手动加进 `LITELLM_VK` 与 `openmaic` 的白名单 ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
+| 2026-12-24 | **oracle 观测链入口白名单转 enforce，NodePort 只在 tailnet 地址提供**：`cilium.yaml` 加 `nodePort.addresses`（两台节点的合法调用方都走 Tailscale 地址），观测链与 opencost 结束 audit 灰度 ([方案 §7.6](plans/2026-11-10-cilium-network-policy.md)) |
 
 ### 审计与清理（历史）
 

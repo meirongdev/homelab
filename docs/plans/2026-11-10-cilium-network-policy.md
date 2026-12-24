@@ -24,7 +24,7 @@
 >          ClusterMesh 两侧 `retrieved=true`，oracle agent 未被滚动、仍是 audit）。§7.4 正反向检查全过，结果见 §7.4 末。oracle 最早 12-26 翻。
 >       ✅ 2026-12-20 oracle 翻 enforce（用户拍板，早于原定的 12-26）：`deploy-cilium` → `connect-clustermesh` → agent 两次被滚动，两个 agent（oracle-k3s、vps-1）`PolicyAuditMode: Disabled`，
 >          ClusterMesh 两侧 `1/1 remote clusters ready`。§7.4 正反向检查全过，结果见 §7.4 末。⏳ 剩 7 天观察期与 `reserved:init` 那一项，做完回写 security.md 后删本文件。
->       ✅ 2026-12-20 oracle 入口白名单（§7.6）已写好并用 30 天调用边预检通过；第一批（观测链 + opencost）已先开 endpoint audit、再推送，灰度中；第二批（对外应用）未推。
+>       ✅ 2026-12-20 oracle 入口白名单（§7.6）已写好并用 30 天调用边预检通过；第一批（观测链 + opencost）12-24 已转 enforce；第二批（对外应用）未推。
 > 关联: [security.md §8 / §11-2](../reference/security.md) · [security-hardening 末节](../runbooks/security-hardening.md) ·
 >       [tailscale-network.md](../reference/tailscale-network.md) · [networking-ingress.md](../reference/networking-ingress.md)
 
@@ -572,6 +572,11 @@ external-secrets、external-dns、trivy-system、cnpg-system、tetragon、reload
 大约每天重连一次，所以观察窗口至少 48h，要覆盖这些重连和夜间任务。
 通过标准：窗口内 `just helm netpol-audit 48h oracle-k3s` 只剩 2026-12-20 13:17 那 7 条验证判决；然后逐个 `netpol-endpoint-audit Disabled` 转 enforce，并用 vps-1 复测。
 ⚠️ 灰度期间有 pod 重建就重跑 `Enabled`；`CiliumPolicyAuditVerdicts` 在这期间会响，是预期的。
+
+**第一批转 enforce（2026-12-24）**：观察期内的判决逐条有解释，monitoring 全部 endpoint 已 `Disabled` 回读；
+同日 oracle 的 Cilium 滚动重启，opencost 随之回到全局 enforce。转换后核过 Loki 各推送来源返回 204、homelab 的 Grafana 能查 Tempo。
+同时把 NodePort 限定在 tailnet 网段（[values/cilium.yaml](../../cloud/oracle/values/cilium.yaml) 的 `nodePort.addresses`）。
+第二批（对外应用）仍未推。
 
 外部来源一律写 tailnet 的 `/32`，不写 `100.64.0.0/10`：vps-1 自己在 tailnet 里，写整段等于没挡。
 ☠️ **loki-gateway 的 8080 推送与查询共用同一个口**，白名单不区分读写：放行谁推日志，就等于放行谁读。

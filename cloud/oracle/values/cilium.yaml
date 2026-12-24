@@ -10,6 +10,15 @@ kubeProxyReplacement: true
 k8sServiceHost: "10.0.0.26"
 k8sServicePort: 6443
 
+# --- NodePort 只在 tailnet 地址上提供（2026-12-24）---
+# NodePort 的调用方（含 ClusterMesh 32379）都走 Tailscale 地址，其它网卡上不需要提供。
+# 这个范围由 Cilium 自己控制，不要指望宿主防火墙：NodePort 在 tc/BPF 层处理，不经过 ufw。
+# ☠️ 只改 cilium-config，agent 重启后才生效。核实：vps-1 的 agent 日志里 `Node addresses updated ... device=eth0`
+#    不能再带 nodeport，`device=tailscale0` 必须仍带 nodeport（丢了它，跨集群日志、追踪和 ClusterMesh 会一起断）。
+nodePort:
+  addresses:
+    - "100.64.0.0/10"
+
 cluster:
   name: oracle-k3s
   id: 2
