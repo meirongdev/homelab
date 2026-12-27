@@ -1,9 +1,9 @@
 # 多国节点出口代理池：客户端可切换与链路感知选路
 
-> 日期: 2026-12-20（2026-12-27 修订并完成 `vps-1` US + `oracle-k3s` JP 双节点 DGX 出口上线实测）
-> 状态: 🚧 验证与推进中（`vps-1` US 主用 + `oracle-k3s` JP 备用双出口 `VLESS+Reality` + 双层防 SSRF 已在 `DGX S1/S2` 上线跑通显式主备切换；待上线 `homelab` 集群网关与 Mac 舰队本机 Mihomo）
+> 日期: 2026-12-20（2026-12-27 上线 DGX 双出口；2026-12-28 已上线部分的现状移到 [reference/egress-proxy.md](../reference/egress-proxy.md)，本文只留设计与未完成项）
+> 状态: 🚧 推进中（DGX 双出口 `vps1-us` + `oracle-jp` 已上线，见 §6.4；待做 `homelab` 集群网关、Mac 舰队本机 Mihomo，以及 §7.1 的 DGX 双出口遗留项）
 > 结论: 贴合本仓单用户威胁模型与现有 Tailscale underlay，采用“出口层（`sing-box`，独立公网 VPS 走 Ansible + `systemd`、不入 K3s）+ 双轨调度层（Tailnet 内 Mac 舰队等个人终端走本机 Mihomo 直连出口 1 跳；集群内 Pod 与非 Tailnet 受限客户端经 `homelab` 控制面单端口 Mihomo 网关按 `IN-USER` 分池）+ 客户端层（回环多端口 + ZeroOmega）”架构。直接复用现有 Tailscale（不新建 WireGuard/Headscale），不引入 Rota。选路对齐 Mihomo 原生 `proxy-providers` 单次去重探活 + `load-balance` / `url-test`；按国家严格 fail-closed；出口靠“解析后 `ip_is_private` 路由阻断 + 宿主机内核 `uid-owner` netfilter”双重封禁私网/Tailscale/IMDS（根治 DNS Rebinding）。
-> 关联: ROADMAP #33 · [plans/README.md](README.md) · [tailscale-network.md](../reference/tailscale-network.md) · [mac-fleet.md](../reference/mac-fleet.md) · [security.md](../reference/security.md) · [services.md](../reference/services.md) · [manifest-safety-checks.md](../reference/manifest-safety-checks.md) · [add-service.md](../runbooks/add-service.md) · [新服务落点 ADR](../decisions/cluster-placement-for-new-services.md) · [网络策略方案](2026-11-10-cilium-network-policy.md)
+> 关联: ROADMAP #33 · [plans/README.md](README.md) · [egress-proxy.md（已上线部分的现状）](../reference/egress-proxy.md) · [tailscale-network.md](../reference/tailscale-network.md) · [mac-fleet.md](../reference/mac-fleet.md) · [security.md](../reference/security.md) · [services.md](../reference/services.md) · [manifest-safety-checks.md](../reference/manifest-safety-checks.md) · [add-service.md](../runbooks/add-service.md) · [新服务落点 ADR](../decisions/cluster-placement-for-new-services.md) · [网络策略方案](2026-11-10-cilium-network-policy.md)
 
 ## 1. 目标、消费方与非目标
 
@@ -21,7 +21,7 @@
 核心保证：
 - **粘性与轮换物理分离**：“登录态/浏览器固定国家粘性池”与“搜索/抓取轮换池”隔离（高信誉 IP 不进抓取轮换池，防连带打黑）。
 - **按国家严格 fail-closed**：指定国家池全部不可用时立即返回连接错误 / `502`，**绝不**静默切往其他国家、`DIRECT` 或网关本机出口。
-- **凭据收口与零裸奔**：出口节点只监听 `tailscale0` 地址（或公网抗干扰 TLS/mTLS + 防火墙白名单）；远端凭据由 Vault/ESO 或 Ansible `0600` 文件下发，不进命令行 argv，不进浏览器插件，不入 Git。
+- **凭据收口与零裸奔**：出口节点的代理入站只开在 `tailscale0` 地址上，或者只开公网 Reality 这类没有有效凭据就认不出是代理的协议；远端凭据由 Vault/ESO 或 Ansible `0600` 文件下发，不进命令行 argv，不进浏览器插件，不入 Git。
 
 ### 1.2 非目标（明确不做）
 
@@ -58,9 +58,9 @@
 ### 2.1 各层职责与落点依据
 
 1. **出口层：每台跨国 VPS 一个 `sing-box` 实例（Ansible + `systemd`）**
-   - 沿用 [`cloud/vps-1`](../../cloud/vps-1/README.md) 的主机纳管基线：`sshd` 仅认 key、`ufw` 入站默认拒绝（仅放 `22/tcp`、`41641/udp`、`tailscale0`）、`fail2ban`、`unattended-upgrades`（`-security`）、`node_exporter`（仅监听本机 Tailscale IP `:9100`）。
-   - `sing-box` 以独立无特权系统用户运行，内存占用 `< 30MB`，完全不依赖 K3s 控制面存活。
-   - 若复用已在集群内的节点顺手充当某地区出口，同样优先走主机 `systemd`；若确需以 K3s Pod 运行，**禁止开 `hostNetwork: true`**（普通 Pod 出公网经 Cilium Masquerade SNAT 后同样走该节点公网出口 IP，且能完整保留 PSA `restricted` 与 Cilium NetworkPolicy `egressDeny` 保护）。
+   - 沿用 [`cloud/vps-1`](../../cloud/vps-1/README.md) 的主机纳管基线：`sshd` 仅认 key、`ufw` 入站默认拒绝（仅放 `22/tcp`、`41641/udp`、`tailscale0`；开公网 Reality 的出口另放该端口）、`fail2ban`、`unattended-upgrades`（`-security`）、`node_exporter`（仅监听本机 Tailscale IP `:9100`）。
+   - `sing-box` 以独立无特权系统用户运行，完全不依赖 K3s 控制面存活；内存随并发连接上涨，unit 用 `MemoryMax` 封顶。
+   - 若复用已在集群内的节点顺手充当某地区出口，同样优先走主机 `systemd`；若确需以 K3s Pod 运行，**禁止开 `hostNetwork: true`**（普通 Pod 出公网经 Cilium Masquerade SNAT 后同样走该节点公网出口 IP，并保留 Cilium NetworkPolicy 的出口默认拒绝）。要用 `hostPort` 承接公网入站时，命名空间 PSA 只能放到 `privileged`（容器本身仍按 `restricted` 写），`oracle-jp` 就是这样（[ADR](../decisions/oracle-egress-proxy-inbound-443.md)）。
 
 2. **集群网关层：`homelab` 控制面 `k8s-node` 上的单副本 Mihomo Deployment**
    - **为什么落 `homelab` 控制面而非 `oracle node0` 或 `k8s-worker-106`**：按 [新服务落点 ADR](../decisions/cluster-placement-for-new-services.md)，`oracle node0`（2 OCPU / 12GB ARM64）余量紧且承载 ArgoCD / ZITADEL / Loki，`k8s-worker-106` 内存天花板已满；`k8s-node`（amd64）CPU 与内存余量充足，且 `searxng`、`jobs-sg`、`open-notebook` 等主要集群内消费方本就在 `homelab`。
@@ -95,14 +95,14 @@
   - 需要本机代理的 `studio` / `m3` → `egress-*` 的 `tcp:<exit_port>`；
   - `k8s-node` → `egress-*` 的 `tcp:<exit_port>` 与 `tcp:9100`（Prometheus 抓 `node_exporter`）。
   - **刻意不放任何 `egress-* → homelab / oracle / studio / m3` 的规则**，并在 `tests` 的 `deny` 列表中显式断言。
-- **出口监听绑定**：`sing-box` 监听地址显式写成该 VPS 的 Tailscale IP（不写 `0.0.0.0`），systemd unit 声明 `After=tailscaled.service` 并校验 Tailscale IP 就绪后再起；宿主机 `ufw` 入站默认拒绝作第二道防线。
+- **出口监听绑定**：tailnet 入站的监听地址显式写成该 VPS 的 Tailscale IP（不写 `0.0.0.0`），systemd unit 声明 `After=tailscaled.service` 并校验 Tailscale IP 就绪后再起；公网 Reality 入站是唯一监听公网的入站；宿主机 `ufw` 入站默认拒绝作第二道防线。
 
 ### 4.2 出口双重 SSRF / 私网封禁（根治 DNS Rebinding）
 
 代理池对集群内抓取类服务开放后，出口节点本身就是潜在 SSRF 放大器，必须设**应用层解析后校验 + 内核 netfilter**双保险：
 
 1. **应用层（`sing-box` 路由解析后阻断）**：入站流量先执行 `action: resolve`（远端解析成目标 IP），随后匹配 `ip_is_private: true` 及显式黑名单 CIDR（`100.64.0.0/10`、`169.254.0.0/16`、`fd7a:115c:a1e0::/48`）直接 `reject`。即使攻击者传入 `169.254.169.254.nip.io` 或动态 DNS Rebinding 域名，解析出私网 IP 后也会在拨号前被拒。
-2. **内核层（宿主机 `uid-owner` 硬隔离）**：Ansible 在出口 VPS 的 `OUTPUT` 链对 `--uid-owner sing-box` 强制丢弃发往 `127.0.0.0/8`（仅放行本机受控 DNS stub 如 `127.0.0.53:53`）、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、`169.254.0.0/16` 及 IPv6 `::1/128`、`fe80::/10`、`fc00::/7` 的数据包。
+2. **内核层（宿主机 `uid-owner` 硬隔离）**：Ansible 在出口 VPS 的 `OUTPUT` 链对 `--uid-owner sing-box` 主动发起的连接，拒绝去往回环、RFC 1918 私网、`100.64.0.0/10`、`169.254.0.0/16` 与组播的包，IPv6 则全部拒绝（入站代理连接的回包放行）。`sing-box` 自己走 DoH 解析，不需要放行本机 DNS stub。规则以 [`egress-proxy.yaml`](../../cloud/vps-1/ansible/playbooks/egress-proxy.yaml) 的守卫脚本为准，剧本每次跑都以 `sing-box` 身份实连一次 IMDS 验收。
    - ☠️ **OCI 节点特例**：若某台出口跑在 Oracle Cloud 实例上，`169.254.169.254:53` 是 VCN DNS，只能封 `169.254.169.254` 的 `tcp:80`（不能整段封 `:53`），且 OCI `node0` 严禁写 firewalld direct 规则。
 3. **集群网关侧 Cilium NetworkPolicy**：`homelab` 上的 `proxy-pool` Namespace（独立 `namespace.yaml`，PSA `restricted`）配两条 CNP（遵守 [网络策略方案 §3.3](2026-11-10-cilium-network-policy.md) 显式写 `enableDefaultDeny`）：
    - `ingress`：只放行本集群允许消费代理的白名单 Pod（如 `personal-services/searxng`、`media/music-bot`）及必要的受限客户端入口；
@@ -147,80 +147,22 @@
 ### 5.3 可观测性与出口身份漂移告警
 
 1. **主机与进程指标**：每台出口 VPS 部署仅监听 Tailscale `:9100` 的 `node_exporter`（并入 `homelab` Prometheus 抓取与 `MetalNodeFilesystem*` / 存活告警）；网关与出口的流量、连接数、错误数接入 Prometheus。
+   - 已落地：`vps-1` 的 `sing-box` 进程告警与 `node0` 出站额度告警（[egress-proxy.md §5](../reference/egress-proxy.md#5-监控与告警)）。⚠️ 通用的 `NodeSystemd*` 只认 `job="node-exporter"`，新出口要照 `egress-proxy-alerts.yaml` 单独写，并把 unit 列进 node_exporter 的 unit-include。
 2. **出口身份与漂移巡检**（低频旁路，不阻塞数据面）：云厂商换宿主机、NAT 网关切换或 IPv6 抢跑都可能让“节点实际出口 IP / 国家 / ASN”与库存标签漂移。在 `homelab` 部署一个低频探测（如每 10–15 分钟经网关各池请求一次 IP/ASN 回显接口），将实测 `egress_country` 与池期望国家比对：
    - 国家不符（出口漂移）→ 立即触发 Telegram 告警；
    - 指定国家池健康节点数 = 0 持续超过 5 分钟 → 触发池不可用告警。
 
 ## 6. 参考配置
 
-### 6.1 出口节点：`sing-box` 配置与内核 `uid-owner` 防护（独立 VPS，Ansible 下发）
+### 6.1 出口节点：以 `vps-1` 的剧本为模板
 
-`/etc/sing-box/config.json`（`0600`，属主 `sing-box:sing-box`，密码由 Ansible 从 Vault 读取渲染，`no_log: true`）：
+出口节点的配置以 [`cloud/vps-1/ansible/playbooks/egress-proxy.yaml`](../../cloud/vps-1/ansible/playbooks/egress-proxy.yaml) 为准，新出口照它复制一份 inventory 即可。这份剧本：
 
-```json
-{
-  "log": { "level": "warn" },
-  "dns": {
-    "servers": [
-      { "type": "https", "tag": "dns-remote", "server": "1.1.1.1" }
-    ],
-    "strategy": "ipv4_only"
-  },
-  "inbounds": [
-    {
-      "type": "mixed",
-      "tag": "tailnet-in",
-      "listen": "100.64.0.21",
-      "listen_port": 18080,
-      "users": [
-        { "username": "homelab-gw", "password": "REPLACE_ME" },
-        { "username": "mbpm5",      "password": "REPLACE_ME" }
-      ]
-    }
-  ],
-  "outbounds": [
-    { "type": "direct", "tag": "egress-direct" }
-  ],
-  "route": {
-    "default_domain_resolver": "dns-remote",
-    "rules": [
-      { "action": "resolve" },
-      { "network": ["udp"], "action": "reject" },
-      { "ip_is_private": true, "action": "reject" },
-      {
-        "ip_cidr": [
-          "100.64.0.0/10",
-          "169.254.0.0/16",
-          "fd7a:115c:a1e0::/48"
-        ],
-        "action": "reject"
-      }
-    ],
-    "final": "egress-direct"
-  }
-}
-```
+- 渲染 `sing-box` 配置：tailnet `mixed` 入站（账密）+ 可选公网 Reality 入站；路由先 `resolve`，再拒 UDP、私网与 Tailscale / IMDS 网段；DNS 走 DoH 并 `ipv4_only`；
+- 下发 §4.2 的内核守卫脚本与 systemd unit（无特权用户、`MemoryMax` 封顶），凭据经 `-e @文件` 传入、`no_log`；
+- 末尾实测：监听地址、守卫规则在位，并以 `sing-box` 身份直连 IMDS 必须立即被拒。
 
-宿主机内核 `OUTPUT` 链硬兜底（防任何应用层解析绕过，Ansible 持久化）：
-
-```bash
-# 放行入站代理连接的回包（--ctdir REPLY），拒绝 sing-box 主动向私网 / Tailscale / link-local / IMDS 发起出站连接
-iptables -N SINGBOX_EGRESS_GUARD 2>/dev/null || true
-iptables -F SINGBOX_EGRESS_GUARD
-iptables -A SINGBOX_EGRESS_GUARD -m conntrack --ctdir REPLY -j RETURN
-iptables -A SINGBOX_EGRESS_GUARD -d 127.0.0.53/32 -p udp --dport 53 -j ACCEPT
-iptables -A SINGBOX_EGRESS_GUARD -d 127.0.0.53/32 -p tcp --dport 53 -j ACCEPT
-for cidr in 0.0.0.0/8 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 224.0.0.0/4; do
-  iptables -A SINGBOX_EGRESS_GUARD -d "$cidr" -j REJECT --reject-with icmp-port-unreachable
-done
-iptables -I OUTPUT 1 -m owner --uid-owner sing-box -j SINGBOX_EGRESS_GUARD
-
-ip6tables -N SINGBOX_EGRESS_GUARD 2>/dev/null || true
-ip6tables -F SINGBOX_EGRESS_GUARD
-ip6tables -A SINGBOX_EGRESS_GUARD -m conntrack --ctdir REPLY -j RETURN
-ip6tables -A SINGBOX_EGRESS_GUARD -j REJECT --reject-with icmp6-port-unreachable
-ip6tables -I OUTPUT 1 -m owner --uid-owner sing-box -j SINGBOX_EGRESS_GUARD
-```
+这里不贴配置副本，免得和剧本走样。
 
 ### 6.2 集群内 Mihomo 网关（`homelab` 控制面 `k8s-node`）
 
@@ -376,15 +318,13 @@ rules:
   export NO_PROXY="localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,.meirong.dev"
   ```
 
-### 6.4 外部共享节点（DGX）双出口接入、启用与关闭方式（2026-12-27 已实测上线）
+### 6.4 已上线：DGX 双出口（2026-12-27）
 
-- **双出口交付链路**：
-  - **美国洛杉矶 `vps1-us`**：[`cloud/vps-1/ansible/playbooks/egress-proxy.yaml`](../../cloud/vps-1/ansible/playbooks/egress-proxy.yaml) 部署 `sing-box`（Tailscale `:18080` + 公网 `:443` `VLESS+Reality` + 内核 `SINGBOX_EGRESS_GUARD`），[`tailscale/terraform/main.tf`](../../tailscale/terraform/main.tf) 放行 `autogroup:shared → vps-1 tcp:18080`。
-  - **日本大阪 `oracle-jp`**：GitOps 应用 `oracle-egress-proxy`（`cloud/oracle/manifests/egress-proxy/`，非 `hostNetwork`，`hostPort: 443` 仅绑 `10.0.0.26`，`bulk` 优先级，Cilium `egress-proxy-lockdown` 默认拒绝非公网 IPv4 TCP + 原生 `firewalld` policy `egress-proxy-fwd` 零 direct 规则，凭据在 Vault `secret/oracle-k3s/egress-proxy` → ESO；详见 [ADR](../decisions/oracle-egress-proxy-inbound-443.md)）。
-- **实测结论与速度基线（2026-12-27 晚高峰）**：
-  - **隔离与安全**：两条出口均通过 7 项 SSRF / DNS Rebinding / Tailscale / IMDS 拦截实测（`169.254.169.254`、`169.254.169.254.nip.io`、`10.0.0.26:6443`、`100.94.186.7:6443`、`100.97.87.120:8001`、`10.53.0.1:443`、`127.0.0.1:8443` 均在 `<1s` 内回 `502`/断开）；`oracle-k3s` 上 `sing-box` 25 MiB 测速后实占 `7m CPU / 54Mi 内存`，`just oracle verify-node` 37/37 通过。
-  - **出口信誉与吞吐**：`oracle-jp`（大阪 `KIX`）Google `200` 无验证码（`0.93s`）、HF 1.3 MB `2.21–2.36s`、CF 25 MiB **`3.21 MB/s`（`25.6 Mbps`）**；`vps1-us`（洛杉矶 `LAX`）Google `200` 无验证码（`1.36s`）、CF 25 MiB **`6.04 MiB/s`（`50.7 Mbps`）**（对比旧 Tailscale `DERP(lax)` 9–18 KB/s 提速 300 倍以上；另测一台国内腾讯云节点到美西仅 `350 KB/s`，确认无需绕国内中转）；经 `:18080` 走国内直连分流达 **`24.2 MB/s`**（百度 `0.13s`、阿里云 PyPI `0.067s`）。
-- **DGX 本机双节点分流与主备切换**：已在 `DGX S1` / `DGX S2`（`aarch64`）部署本机 `sing-box v1.14.11`（仅听回环 `:18080` `selector` 默认走 `vps1-us` 不做测速切换、`:18081` 固定备用日本 `oracle-jp`、`:18082` 固定美国、`:19090` 回环切换口；实占 `15–21 MiB`），实测 `proxy_switch jp/us` 免重启秒级热切主备，配合无密 `/etc/dgx-proxy.sh` 与 `/etc/dgx-proxy.env`；启用、切换、关闭及撤权操作见唯一说明 [`cloud/vps-1/README.md`「DGX 侧如何启用与关闭代理」](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)。
+先上线的是不经网关的一个子集：两台 DGX 本机 `sing-box`，经公网 VLESS + Reality 连 `vps1-us`（`vps-1`）与 `oracle-jp`（oracle `node0`）两个出口。现状、用法与运维见 [reference/egress-proxy.md](../reference/egress-proxy.md)，`node0` 开 `443` 的取舍与上线实测见 [ADR](../decisions/oracle-egress-proxy-inbound-443.md)。与本方案的差异：
+
+- **出口走公网 Reality，不走 tailnet**：DGX 在另一个账户里，经 Tailscale 只能走 DERP 中继，吞吐不够用。
+- **`oracle-jp` 是 K3s Pod，不是 systemd**：`node0` 不能写 `firewalld` direct 规则，ADR 选了 Pod + `hostPort`。
+- **主备是显式 `selector` + 手动切换**，没有用 §5 的探活自动选路；切换不持久，DGX 重启后回到默认出口。
 
 ## 7. 分阶段实施
 
@@ -394,6 +334,16 @@ rules:
 | **P1 最小闭环（2 国出口 + Mac 直连 + 集群网关）** | ① Ansible 纳管 2 台出口 VPS（`tailscaled` + `ufw` + `sing-box` + `uid-owner` 私网封禁 + `node_exporter`）；② `tailscale/terraform/main.tf` 加单向 `grants` + `tests`；③ `M5` 起本机回环 Mihomo + ZeroOmega；④ `homelab` 上线 `proxy-pool` Mihomo 网关 + CNP + Vault/ESO Secret | `just check` 全绿；各池返回预期国家出口 IP/ASN；停掉某国出口后严格 fail-closed（不直连、不跨国）；反向测 SSRF（含 `169.254.169.254.nip.io`、`100.94.186.7`、`192.168.50.106`）与出口 VPS 反向连 `homelab` 全部被拒 |
 | **P2 业务接入与巡检告警** | ① 将指定集群内负载（如 `searxng` 的上游请求）切入 `Pool-Rotate`（同步更新对应 ns 的 CNP 放行到 `proxy-pool:18080`）；② 上线低频出口身份漂移与池全灭告警；③ 按需铺开到 `mac-studio` / `mbp-m3-pro` | 消费方走代理稳定运行 24h；人为制造出口停机与国家不匹配时告警在预期窗口内达 Telegram |
 | **P3 扩展与抗干扰备选（按需）** | 新增国家节点（只加 VPS Ansible 主机、Tailscale 单向 grant 与 Vault `nodes.yaml`，不动网关端口）；若出现无法装 Tailscale 的节点，单点启用 `VLESS + TLS/Reality` + 源 IP 白名单 | 新增国家无需重启无关组件（Reloader 自动滚动网关）；长连接与并发压测记录单节点容量基线 |
+
+### 7.1 DGX 双出口的遗留项
+
+与 P1–P3 独立，按需做：
+
+- DGX 本机客户端纳入 IaC（`nv-dgx-spark` 仓）：两台的 `/etc/sing-box/config.json` 与 `/etc/dgx-proxy.{sh,env}` 改由剧本下发，不再手工两台同改。
+- 从 DGX 侧低频主动探测两个出口（可达性 + 出口国家），补上服务端看不见的封锁与漂移（即 §5.3 第 2 条落到 DGX）。
+- 主备要不要自动切换；维持手动的话，至少让切换在重启后保留。
+- 评估两个出口的 Reality 握手目标选型。
+- `vps-1` 的月流量额度告警（额度待确认）。
 
 ## 8. 验收清单
 

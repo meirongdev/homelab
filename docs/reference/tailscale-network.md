@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-12-27
+> Last updated: 2026-12-28
 > Status: 生效事实
 
 ## 速览
@@ -210,7 +210,7 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | vps-1 | node0 的 VCN IP `10.0.0.26` | tcp 6443 / 4240、udp 8472、icmp | Cilium 写死的 API 地址（经 node0 通告的 /32 路由）、健康探测、VXLAN 外层 |
 | node0、`10.0.0.26` | vps-1 | tcp 10250 / 4240、udp 8472、icmp | kubelet（logs / exec）、cilium-health、VXLAN 外层 |
 | k8s-node、worker（含两者 LAN IP） | vps-1 | tcp 4240、udp 8472、icmp | 只有 Cilium 的健康探测与 ClusterMesh 隧道；**刻意没有 vps-1 → homelab**（公网 VPS 不碰家里内网） |
-| `autogroup:shared`（接受 `vps-1` 共享的外部账户，当前为 DGX 所属账户） | vps-1 | tcp 18080 | `sing-box` 出口代理（另带强账密 + 双重私网/Tailscale/IMDS 封禁，22/9100/10250 全拒；DGX 启用/关闭步骤见 [`cloud/vps-1/README.md`](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)） |
+| `autogroup:shared`（接受 `vps-1` 共享的外部账户，当前为 DGX 所属账户） | vps-1 | tcp 18080 | `sing-box` 出口代理（另带强账密 + 双重私网/Tailscale/IMDS 封禁，22/9100/10250 全拒；DGX 侧用法与撤权步骤见 [egress-proxy.md](egress-proxy.md)） |
 | node0 | studio | tcp 8000 | oracle 的 LiteLLM 调 OMLX |
 | （无新增授权） | studio | tcp 11234 | mlx-serve 的 LTX 文生视频（2026-12-23 起由 `just mlx-serve mac-studio` 建 `tailscale serve`）：只有 `mbpm5`、`phone` 经上面「全部」那条够得着；node0 / k8s-node / worker / m3 刻意不通，tests 里有 deny |
 | node0 | m3 | tcp 8000 / 11234 | oracle 的 LiteLLM 调 M3 的 OMLX（接手原 M2 的 embedding / TTS / ASR 四个别名）与 mlx-serve（FLUX.2 klein 出图） |

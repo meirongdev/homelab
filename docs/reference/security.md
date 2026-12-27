@@ -1,6 +1,6 @@
 # K3s 集群安全架构 (Security Architecture)
 
-> Last updated: 2026-12-27
+> Last updated: 2026-12-28
 > Status: 生效事实
 > Scope: 双集群（homelab + oracle-k3s）的纵深防御模型，本文是 source of truth。
 > 部署/验证/回滚步骤见 [../runbooks/security-hardening.md](../runbooks/security-hardening.md)；
@@ -164,7 +164,7 @@
     持 root 的攻击者能否经 VXLAN 伪造按身份写的白名单里的身份，未实测，这是 [ADR](../decisions/cilium-wireguard-not-enabled.md) 重评 WireGuard strict 的理由。
   - **节点间加密不开**：链路本来就在 Tailscale 里，且要两集群同开，见 [ADR](../decisions/cilium-wireguard-not-enabled.md)。
   - **出口代理与跨账户共享边界**（2026-12-27）：
-    - `vps-1` 运行 `sing-box`（无特权 `sing-box` 用户，仅赋 `CAP_NET_BIND_SERVICE`），提供两路入站——Tailnet 内 `tailscale0:18080`（`mixed` 账密认证，ACL 经 `autogroup:shared` 仅放 `:18080`）与公网 `:443`（`VLESS + Reality`，无有效 UUID/密钥握手回退真实 TLS 目标，`ufw` 放行 `443/tcp`）。两路入站共用路由层解析后 `ip_is_private` 阻断 + 内核 `SINGBOX_EGRESS_GUARD`（`OUTPUT -m owner --uid-owner sing-box` 放行 `REPLY`、拒 `ORIGINAL` 私网/Tailscale CGNAT/IMDS 与全 IPv6）双重防 DNS Rebinding SSRF；凭据留本地 `.private/vps-1-egress-proxy.yaml`。`vps-1` 在 tailnet 里是无 tag 的用户设备，共享进来的节点对它的可见范围由 tag 机制决定（[tailscale-network.md](tailscale-network.md#️-tagged-devices-cannot-reach-shared-nodes)）；待办：评估 `vps-1` 改为 tagged 设备，新增的纯出口 VPS 默认 tagged 入网。
+    - `vps-1` 运行 `sing-box`（无特权 `sing-box` 用户，仅赋 `CAP_NET_BIND_SERVICE`），提供两路入站——Tailnet 内 `tailscale0:18080`（`mixed` 账密认证，ACL 经 `autogroup:shared` 仅放 `:18080`）与公网 `:443`（`VLESS + Reality`，无有效 UUID/密钥握手回退真实 TLS 目标，`ufw` 放行 `443/tcp`）。两路入站共用路由层解析后 `ip_is_private` 阻断 + 内核 `SINGBOX_EGRESS_GUARD`（`OUTPUT -m owner --uid-owner sing-box` 放行 `REPLY`、拒 `ORIGINAL` 私网/Tailscale CGNAT/IMDS 与全 IPv6）双重防 DNS Rebinding SSRF；剧本每次运行末尾都以 `sing-box` 身份实连一次 IMDS，必须立即被拒才算通过；凭据留本地 `.private/vps-1-egress-proxy.yaml`。`vps-1` 在 tailnet 里是无 tag 的用户设备，共享进来的节点对它的可见范围由 tag 机制决定（[tailscale-network.md](tailscale-network.md#️-tagged-devices-cannot-reach-shared-nodes)）；待办：评估 `vps-1` 改为 tagged 设备，新增的纯出口 VPS 默认 tagged 入网。
     - `oracle-k3s`（`node0`）通过 GitOps 运行 `egress-proxy/sing-box`（非 `hostNetwork`，容器监听 `8443` 经 Cilium `hostPort: 443` 仅绑 `10.0.0.26`，`priorityClassName: bulk`，`VLESS + Reality`，凭据在 Vault `secret/oracle-k3s/egress-proxy` → ESO）：应用层解析阻断叠加 Cilium `egress-proxy-lockdown`（`enableDefaultDeny.egress: true`，只放公网 IPv4 TCP）与 `deny-oci-imds`，跨区转发走原生 nftables `firewalld` policy `egress-proxy-fwd`（仅 `public → trusted` `10.52.0.0/16:8443/tcp`，零 direct 规则）、不把 `node0` 共享给外部 Tailscale 账号（[ADR](../decisions/oracle-egress-proxy-inbound-443.md)）。
 
 ## 8. 网络安全 (Network) — Cilium + Hubble

@@ -22,7 +22,7 @@
 |---|---|---|
 | **A. 把 `node0` 通过 Tailscale Node Sharing 共享给 DGX** | ❌ 否决 | `node0` 是 ArgoCD / ZITADEL / LiteLLM 宿主机；虽然 ACL 可按端口限制，但共享主控节点给外部账号扩大了主控面信任半径，且仍受限于 Tailscale UDP 穿透稳定性 |
 | **B. 在 `node0` 宿主机直接装 systemd `sing-box` + `firewalld` direct 规则防 SSRF** | ❌ 否决 | ☠️ `node0` 上任何 `firewalld` direct 规则在 reload 时都会冲掉 Cilium iptables（[2026-10-01 事故](../records/2026-10-01-oracle-firewalld-flushes-cilium-iptables.md)）；且宿主机进程绕过 K8s QoS/驱逐优先级与 Cilium eBPF 策略 |
-| **C. K8s 非 `hostNetwork` Pod + `hostPort: 443`（仅绑 `10.0.0.26`）+ OCI Security List 放行 `443/tcp`** | ✅ 采纳 | 全 GitOps 托管、不碰 `firewalld`、不共享 `node0` 的 Tailscale、与现有 Cloudflare Tunnel（出站连接，不占 `:443`）零冲突、原生受 Cilium eBPF 默认拒绝出口策略与 `bulk` 驱逐优先级约束 |
+| **C. K8s 非 `hostNetwork` Pod + `hostPort: 443`（仅绑 `10.0.0.26`）+ OCI Security List 放行 `443/tcp`** | ✅ 采纳 | 全 GitOps 托管、不写 `firewalld` direct 规则（跨区转发只加一条原生 policy，见决策 1）、不共享 `node0` 的 Tailscale、与现有 Cloudflare Tunnel（出站连接，不占 `:443`）零冲突、原生受 Cilium eBPF 默认拒绝出口策略与 `bulk` 驱逐优先级约束 |
 
 ## 决策 (Decision)
 
