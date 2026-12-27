@@ -62,7 +62,7 @@ host-hygiene:
 node-exporter:
     ansible-playbook playbooks/node-exporter.yaml
 
-# 出口代理（sing-box）：只监听本机 Tailscale 地址:18080，带账密与双重私网/SSRF 封禁。
+# 出口代理（sing-box）：Tailscale 地址:18080（mixed，账密）+ 可选公网 :443（VLESS+Reality），两路共用双重私网/SSRF 封禁。
 # vars = 本地凭据文件（含 egress_proxy_users），☠️ 放在被 gitignore 的 .private/，不进仓库、不进 argv；格式见剧本文件头。
 egress-proxy vars *args:
     ansible-playbook playbooks/egress-proxy.yaml -e "@{{ vars }}" {{ args }}

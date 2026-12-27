@@ -1,25 +1,36 @@
 ---
-# vps-1 上的出口代理服务（sing-box）：只监听本机 Tailscale 地址:18080，带账密认证与双重私网/SSRF 封禁。
-#
-# 用途：
-#   · 供本 tailnet 设备（M5 / homelab 网关）及经 Tailscale Node Sharing（autogroup:shared -> vps-1 tcp:18080）
-#     接入的外部受信机器（如 DGX 下载依赖/模型）作为出口 HTTP/SOCKS5 代理。
+# vps-1 上的出口代理服务（sing-box）：两路入站，共用同一套双重私网/SSRF 封禁。
+#   · tailnet-in：只监听本机 Tailscale 地址:18080（mixed，HTTP/SOCKS5 账密认证），供本 tailnet 设备（M5 / homelab 网关）
+#     及经 Tailscale Node Sharing（autogroup:shared -> vps-1 tcp:18080）接入的外部受信设备使用。
+#   · reality-in（可选，`egress_proxy_reality.enabled`）：公网 0.0.0.0:443（VLESS + Reality），DGX S1/S2 的主出口
+#     （绕开跨洋 DERP，用法见 ../../README.md）。ufw 只在启用时放行这个端口，关掉时同一条规则一并删掉。
 #   · 方案设计见 docs/plans/2026-12-20-multi-country-egress-proxy-pool.md。
 #
 # ☠️ 凭据红线：
-#   · 用户名与口令放在被 gitignore 的 `.private/vps-1-egress-proxy.yaml`（0600），经 `-e @文件` 传入，绝不入库、绝不进 argv
+#   · 账密与 Reality 密钥放在被 gitignore 的 `.private/vps-1-egress-proxy.yaml`（0600），经 `-e @文件` 传入，绝不入库、绝不进 argv
 #     （vps-1 上跑着 oracle-k3s 的 Tetragon，进程 argv 会进 Loki）。
-#   · 变量文件格式：
+#   · 变量文件格式（Reality 段可整段省略；启用时每个字段都必填、由下面的断言把关，不留静默默认值）：
 #       egress_proxy_users:
 #         - username: dgx-dl
 #           password: "<32+ 位随机口令>"
+#       egress_proxy_reality:
+#         enabled: true
+#         port: 443
+#         handshake_server: <支持 TLS 1.3 + H2 的真实站点>
+#         private_key: "<sing-box generate reality-keypair 的 PrivateKey>"
+#         public_key: "<同一对的 PublicKey：给客户端用，本剧本不读>"
+#         short_id: "<2–16 位、偶数长度的 hex>"
+#         users:
+#           - name: dgx-s1-s2
+#             uuid: "<sing-box generate uuid>"
+#             flow: xtls-rprx-vision
 #
-# 双重私网 / SSRF / DNS Rebinding 防护：
+# 双重私网 / SSRF / DNS Rebinding 防护（两路入站共用）：
 #   1. 应用层（sing-box route）：先 `resolve` 目标域名（DoH 1.1.1.1，ipv4_only），再对 `ip_is_private`、
 #      `100.64.0.0/10`（Tailscale）、`169.254.0.0/16`（IMDS）直接 reject，防 `169.254.169.254.nip.io` 绕过。
 #   2. 内核层（iptables/ip6tables OUTPUT -m owner --uid-owner sing-box）：放行入站代理连接的回包（--ctdir REPLY），
 #      对 sing-box 主动发起（--ctdir ORIGINAL）去往私网 / 回环 / Tailscale CGNAT / link-local 的包直接 REJECT，
-#      并禁掉全部 IPv6 主动出站（防双栈漂移）。
+#      并禁掉全部 IPv6 主动出站（防双栈漂移）。末尾验收会绕过应用层、以 sing-box 身份直连 IMDS，必须立即被拒。
 - name: Egress proxy (sing-box) on vps-1
   hosts: vps
   become: true
@@ -30,6 +41,8 @@
     sing_box_sha256: "4ee312005becc6cdb9315508f42238d2908eac62cde895d2000aa278ec7feeec"
     sing_box_listen_ip: "{{ ansible_host }}"
     sing_box_port: 18080
+    egress_proxy_reality_enabled: "{{ (egress_proxy_reality | default({})).enabled | default(false) | bool }}"
+    egress_proxy_reality_port: "{{ (egress_proxy_reality | default({})).port | default(443) | int }}"
   tasks:
     - name: Require egress_proxy_users (passed via -e @file, never on CLI)
       ansible.builtin.assert:
@@ -42,6 +55,45 @@
         fail_msg: "缺合法的 egress_proxy_users（口令至少 20 位）—— 用 `just egress-proxy .private/vps-1-egress-proxy.yaml`"
         quiet: true
       no_log: true
+
+    # 以前这几个字段都带 default（空私钥、空 short_id、空用户列表、www.apple.com）：漏填一项不会报错，
+    # 而是静默渲染出一份谁都连不上、或 short_id 为空的配置。启用 Reality 就必须写全。
+    # 刻意不加 no_log：加了连 fail_msg 和哪一条不满足都会被隐藏，只剩一句 censored。assert 失败时只打印条件原文和
+    # fail_msg，不打印变量值（2026-12-27 用可辨认的假私钥 / uuid / short_id 跑过短 short_id、缺 uuid、私钥非字符串、
+    # users 写成字符串几种失败，输出里都没有出现这些值）。
+    - name: Require a complete egress_proxy_reality when the public inbound is enabled
+      ansible.builtin.assert:
+        that:
+          - egress_proxy_reality_port | int > 0
+          - egress_proxy_reality_port | int < 65536
+          - egress_proxy_reality.handshake_server is string
+          - egress_proxy_reality.handshake_server is match('^[A-Za-z0-9.-]+[.][A-Za-z]{2,}$')
+          - egress_proxy_reality.private_key is string
+          - egress_proxy_reality.private_key is match('^[A-Za-z0-9_-]{43}$')
+          - egress_proxy_reality.short_id is string
+          - egress_proxy_reality.short_id is match('^([0-9a-fA-F]{2}){1,8}$')
+          - egress_proxy_reality.users is sequence
+          - egress_proxy_reality.users is not string
+          - egress_proxy_reality.users | length > 0
+          - egress_proxy_reality.users | map(attribute='uuid', default='') | select('match', '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') | list | length == egress_proxy_reality.users | length
+          - egress_proxy_reality.users | map(attribute='flow', default='') | reject('in', ['', 'xtls-rprx-vision']) | list | length == 0
+        fail_msg: >-
+          egress_proxy_reality 已启用但不完整：handshake_server、private_key（43 位 base64url）、
+          short_id（2–16 位偶数长度 hex）、users（uuid；flow 只认 xtls-rprx-vision）都必填，格式见剧本文件头
+        quiet: true
+      when: egress_proxy_reality_enabled | bool
+
+    # BBR：现在的 bbr 来自服务商镜像（/etc/sysctl.conf 与 sysctl.d/99-osbuild-template.conf），不归我们管，发行版升级
+    # 换掉这些文件就静默回到 cubic —— oracle 2024 年就是这么丢的（cloud/oracle/ansible/playbooks/setup-k3s.yaml 的 BBR 那段）。
+    # 这台是 DGX 跨太平洋下载的主发送端，长路径上一丢包 cubic 就成倍降速，所以由本剧本单独落一个文件。
+    # 现网已经是 bbr，这一步不改运行值，只把归属收回来。与 oracle 一样只改拥塞控制、不碰 default_qdisc（BBR 自带发包节奏）。
+    - name: Use BBR congestion control (owned here, not by the provider image)
+      ansible.posix.sysctl:
+        name: net.ipv4.tcp_congestion_control
+        value: bbr
+        sysctl_file: /etc/sysctl.d/99-tcp-bbr.conf
+        state: present
+        reload: true
 
     - name: Create dedicated unprivileged system group sing-box
       ansible.builtin.group:
@@ -104,31 +156,34 @@
 
     - name: Render /etc/sing-box/config.json (validated by sing-box check)
       vars:
-        _reality_enabled: "{{ (egress_proxy_reality is defined) and (egress_proxy_reality.enabled | default(false) | bool) }}"
         _inbounds_base:
           - type: mixed
             tag: tailnet-in
             listen: "{{ sing_box_listen_ip }}"
             listen_port: "{{ sing_box_port | int }}"
             users: "{{ egress_proxy_users }}"
+        # 只在启用时才被引用（下面 inbounds 的条件表达式只求值选中的分支），所以这里不需要 default。
         _inbounds_reality:
           - type: vless
             tag: reality-in
             listen: "0.0.0.0"
-            listen_port: "{{ (egress_proxy_reality.port | default(443)) | int }}"
-            users: "{{ egress_proxy_reality.users | default([]) }}"
+            listen_port: "{{ egress_proxy_reality_port | int }}"
+            users: "{{ egress_proxy_reality.users }}"
             tls:
               enabled: true
-              server_name: "{{ egress_proxy_reality.handshake_server | default('www.apple.com') }}"
+              server_name: "{{ egress_proxy_reality.handshake_server }}"
               reality:
                 enabled: true
                 handshake:
-                  server: "{{ egress_proxy_reality.handshake_server | default('www.apple.com') }}"
+                  server: "{{ egress_proxy_reality.handshake_server }}"
                   server_port: 443
-                private_key: "{{ egress_proxy_reality.private_key | default('') }}"
+                private_key: "{{ egress_proxy_reality.private_key }}"
                 short_id:
-                  - "{{ egress_proxy_reality.short_id | default('') }}"
+                  - "{{ egress_proxy_reality.short_id }}"
         _sb_config:
+          # 日志带 ANSI 色码是有意保留的：sing-box 只在 output 为文件路径时才关色码，而 systemd 下 stdout 是 journald 的
+          # UNIX socket，open /dev/stdout 会 ENXIO（open(2)）。oracle-jp 那份在容器里，改成了 /dev/stdout。
+          # ☠️ 别加 disable_color：它不是配置项（unknown field），下面的 validate 会拒收、剧本失败。
           log:
             level: warn
           dns:
@@ -138,7 +193,7 @@
                 server: 1.1.1.1
                 path: /dns-query
             strategy: ipv4_only
-          inbounds: "{{ _inbounds_base + (_inbounds_reality if _reality_enabled else []) }}"
+          inbounds: "{{ _inbounds_base + (_inbounds_reality if (egress_proxy_reality_enabled | bool) else []) }}"
           outbounds:
             - type: direct
               tag: egress-direct
@@ -166,13 +221,22 @@
       no_log: true
       notify: Restart sing-box
 
-    - name: Allow public TCP port for Reality inbound in ufw (when enabled)
+    - name: Allow the public Reality port in ufw (when enabled)
       community.general.ufw:
         rule: allow
-        port: "{{ (egress_proxy_reality.port | default(443)) | string }}"
+        port: "{{ egress_proxy_reality_port | string }}"
         proto: tcp
         comment: "sing-box reality (public)"
-      when: (egress_proxy_reality is defined) and (egress_proxy_reality.enabled | default(false) | bool)
+      when: egress_proxy_reality_enabled | bool
+
+    # 关掉 Reality 时把端口一起收回。只删上一条加的那条（同端口、同协议的 allow），不碰别的规则。
+    - name: Close the public Reality port in ufw (when disabled)
+      community.general.ufw:
+        rule: allow
+        port: "{{ egress_proxy_reality_port | string }}"
+        proto: tcp
+        delete: true
+      when: not (egress_proxy_reality_enabled | bool)
 
     - name: Install kernel uid-owner egress guard script
       ansible.builtin.copy:
@@ -188,7 +252,7 @@
           CHAIN="SINGBOX_EGRESS_GUARD"
           UID_NUM="$(id -u sing-box)"
 
-          # IPv4 guard: allow reply packets to accepted inbound Tailscale proxy clients (--ctdir REPLY),
+          # IPv4 guard: allow reply packets to accepted inbound proxy clients (--ctdir REPLY),
           # reject any outbound connection initiated by sing-box (--ctdir ORIGINAL) to private/CGNAT/loopback/IMDS.
           iptables -N "$CHAIN" 2>/dev/null || true
           iptables -F "$CHAIN"
@@ -233,7 +297,12 @@
           WantedBy=multi-user.target
       notify: Apply sing-box egress guard
 
-    - name: Install sing-box.service (binds Tailscale IP only, hardened systemd sandbox)
+    # 内存封顶：这是 2G 的 edge 节点，还跑着 k3s agent / Cilium / Tetragon。2026-12-27 两台 DGX 并发测速时
+    # 本服务的 memory.peak 为 145 MiB（anon 与页缓存合计；空闲时 anon 约 12 MiB、file 约 14 MiB）。
+    # MemoryMax 是兜底，到顶时内核先回收页缓存，回收不动才 OOM（Restart=always 拉起）。
+    # GOMEMLIMIT 取 MemoryMax 的 75%（与 oracle-jp 的 96MiB / 128Mi 同比例），要高于实测峰值：设在峰值以下，
+    # 平时的突发流量里 GC 就会反复提前回收、白白吃 CPU；设在这里，只有逼近上限时 GC 才提前发力。
+    - name: Install sing-box.service (hardened systemd sandbox, memory capped)
       ansible.builtin.copy:
         dest: /etc/systemd/system/sing-box.service
         owner: root
@@ -242,7 +311,7 @@
         content: |
           # Managed by homelab cloud/vps-1/ansible/playbooks/egress-proxy.yaml — do not edit by hand.
           [Unit]
-          Description=sing-box egress proxy (Tailscale only)
+          Description=sing-box egress proxy (Tailscale :18080 + optional public Reality)
           After=network-online.target tailscaled.service sing-box-egress-guard.service
           Wants=network-online.target tailscaled.service
           Requires=sing-box-egress-guard.service
@@ -252,9 +321,11 @@
           Type=simple
           User=sing-box
           Group=sing-box
+          Environment=GOMEMLIMIT=192MiB
           ExecStart=/usr/local/bin/sing-box run -c /etc/sing-box/config.json
           Restart=always
           RestartSec=5
+          MemoryMax=256M
           NoNewPrivileges=yes
           ProtectSystem=strict
           ProtectHome=yes
@@ -290,7 +361,7 @@
         timeout: 15
       when: not ansible_check_mode
 
-    - name: Verify :{{ sing_box_port }} is bound ONLY to Tailscale IP and netfilter guard is active
+    - name: Verify :{{ sing_box_port }} is bound ONLY to Tailscale IP, netfilter guard rules exist, BBR is active
       ansible.builtin.shell: |
         set -euo pipefail
         bound="$(ss -H -ltn "sport = :{{ sing_box_port }}")"
@@ -300,6 +371,40 @@
         UID_NUM="$(id -u sing-box)"
         iptables -C OUTPUT -m owner --uid-owner "$UID_NUM" -j SINGBOX_EGRESS_GUARD
         ip6tables -C OUTPUT -m owner --uid-owner "$UID_NUM" -j SINGBOX_EGRESS_GUARD
+        cc="$(sysctl -n net.ipv4.tcp_congestion_control)"
+        echo "tcp_congestion_control=$cc"
+        [ "$cc" = bbr ]
+      changed_when: false
+      when: not ansible_check_mode
+
+    # 与 tailnet-in 同一个进程，:18080 起来时它也已经起来了（任一入站绑定失败 sing-box 会直接退出）。
+    - name: Verify the public Reality inbound is bound on 0.0.0.0:{{ egress_proxy_reality_port }} (when enabled)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        bound="$(ss -H -ltn "sport = :{{ egress_proxy_reality_port }}")"
+        echo "$bound"
+        [ "$(printf '%s\n' "$bound" | grep -c .)" -eq 1 ]
+        printf '%s\n' "$bound" | grep -Fq "0.0.0.0:{{ egress_proxy_reality_port }}"
+      changed_when: false
+      when:
+        - not ansible_check_mode
+        - egress_proxy_reality_enabled | bool
+
+    # 内核层单独验收：绕过 sing-box 的路由层，以 sing-box 身份直连 IMDS，必须被本链 REJECT、立即 refused。
+    # 超时 = 包被放出去了（规则没生效，或者前面有别人的 ACCEPT 抢先；对照：root 不受本链约束，2026-12-27 连同一地址是
+    # 5s 超时、不是 refused，所以这条能分辨守卫在不在）；连上 = 完全失守。只看「规则在不在」（上一条的
+    # iptables -C）证明不了这一点：2026-12-27 实测 Cilium / KUBE-FIREWALL 后来把自己的跳转插到了 OUTPUT 前面，
+    # 本链落在第 3 位，当时仍然有效，但这只能靠实际连一次来确认。
+    - name: Verify the kernel guard rejects sing-box-initiated private traffic (application layer bypassed)
+      ansible.builtin.shell: |
+        set -uo pipefail
+        out="$(setpriv --reuid=sing-box --regid=sing-box --clear-groups \
+                 timeout 5 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80' 2>&1)"
+        rc=$?
+        echo "rc=$rc $out"
+        [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [[ "$out" == *"Connection refused"* ]]
+      args:
+        executable: /bin/bash
       changed_when: false
       when: not ansible_check_mode
 
