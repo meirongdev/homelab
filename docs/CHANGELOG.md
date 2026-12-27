@@ -290,6 +290,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-24 | **oracle 观测链入口白名单转 enforce，NodePort 只在 tailnet 地址提供**：`cilium.yaml` 加 `nodePort.addresses`（两台节点的合法调用方都走 Tailscale 地址），观测链与 opencost 结束 audit 灰度 ([方案 §7.6](plans/2026-11-10-cilium-network-policy.md)) |
 | 2026-12-27 | **Studio 并排试用 Muse Glimmer 1.5（未进网关）**：Meta 官方 QAD INT4 原码重排的 MLX 4-bit + DFlash2 草稿，实占 19 GB；工具调用、识图、思考档全收，但稠密模型中文解码与预填充约慢 4 倍 ([mac-fleet.md](reference/mac-fleet.md)) |
 | 2026-12-27 | **代理池方案收敛并在 `vps-1` → DGX 验证跨账户共享出口**：`vps-1` 部署 `sing-box`（仅听 Tailscale `:18080` + 路由/内核 `uid-owner` 双重私网封禁），ACL 放 `autogroup:shared → vps-1:18080`；DGX 实测仅单口可达、SSRF 回 502、HF 连通（`DERP(lax)` ~25 KB/s）([方案](plans/2026-12-20-multi-country-egress-proxy-pool.md)) |
+| 2026-12-27 | **`DGX S1/S2` 部署本机 `sing-box` 白名单分流代理**：安装 `sing-box v1.14.11`（`linux-arm64`，`127.0.0.1:18080`，实占 ~12 MiB），海外白名单前置走 `vps-1`、国内与内网默认直连；配无密 `/etc/dgx-proxy.{sh,env}`，正反向实测全过 ([用法](../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)) |
 
 ### 审计与清理（历史）
 

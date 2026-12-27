@@ -380,7 +380,7 @@ rules:
 
 - **交付链路**：[`cloud/vps-1/ansible/playbooks/egress-proxy.yaml`](../../cloud/vps-1/ansible/playbooks/egress-proxy.yaml) 在 `vps-1` 部署 `sing-box`（仅绑定 `100.127.205.116:18080` + 内核 `SINGBOX_EGRESS_GUARD` 链）→ [`tailscale/terraform/main.tf`](../../tailscale/terraform/main.tf) 放行 `autogroup:shared → vps-1 tcp:18080` → Tailscale 控制台将 `vps-1` Share 给 DGX 所属账户。
 - **实测结论**：DGX 侧仅见 `vps-1` 且只通 `:18080`（`:22` / `:9100` / `:10250` 与 `homelab` 全封），无口令回 `407`，请求 `169.254.169.254` / `100.94.186.7:6443` 回 `502`，请求 HuggingFace / GitHub 返回 `200`。因美西 `vps-1` 与 DGX 走 `DERP(lax)`，持续速率约 `22–25 KB/s`（对比大阪 `node0` UDP 直连 `1.24 MiB/s`），故美西节点仅作小文件应急；大流量下载待添置亚太出口 VPS 后切换。
-- **DGX 上如何启用、如何关闭代理（以及服务端一键关停/撤权）**：唯一操作说明见 [`cloud/vps-1/README.md`「DGX 侧如何启用与关闭代理」](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)。
+- **DGX 本机分流客户端与防国内网络冲突**：已在 `DGX S1` / `DGX S2`（`aarch64`）部署本机 `sing-box v1.14.11`（仅听 `127.0.0.1:18080`，`MemoryMax=256M`，实占 `~11–12 MiB`），采用「海外 `domain_suffix` 白名单前置直发 `vps1-us`（`connect_timeout: 15s`）+ `ip_is_private` / `final: direct` 其余全直连」，配合无密 `/etc/dgx-proxy.sh` 与 `/etc/dgx-proxy.env`；启用、关闭及撤权操作见唯一说明 [`cloud/vps-1/README.md`「DGX 侧如何启用与关闭代理」](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)。
 
 ## 7. 分阶段实施
 

@@ -2,7 +2,7 @@
 
 公网 VPS（Ubuntu 26.04，2 vCPU / 2GB，amd64，美西洛杉矶），只经 tailnet 管理，在 tailnet 里是**无 tag 的用户设备**、不通告任何路由。
 2026-12-20 起是 **oracle-k3s 的 edge agent**（节点 `vps-1`，带污点，默认不调度业务 pod；约束见 [`playbooks/k3s-agent.yaml`](ansible/playbooks/k3s-agent.yaml) 文件头）。
-2026-12-27 起承载轻量 **`sing-box` 出口代理**（仅监听 Tailscale 地址 `:18080`，已通过 Tailscale Node Sharing + `autogroup:shared` 单端口白名单共享给 DGX 所属账户作小流量应急下载出口）。
+2026-12-27 起承载轻量 **`sing-box` 出口代理**（仅监听 Tailscale 地址 `:18080`，已通过 Tailscale Node Sharing + `autogroup:shared` 单端口白名单共享给 DGX 所属账户作小流量应急出口）。
 公网 IP 不进仓库（`scripts/check-public-ips.py`）：tailnet 连不上时用配方的 `addr` 参数临时给，只在命令行、不落盘。
 
 ## 主机运维操作
@@ -34,63 +34,47 @@ jail 照常启动、`fail2ban-client status` 全绿，第一次真封人才报�
 
 ## DGX 侧如何启用与关闭代理（及服务端关停）
 
-> ⚠️ **容量与场景边界**：`vps-1` 位于美西，与国内硬 NAT 后的 DGX 无法建立 UDP 直连，流量走跨太平洋公共 `DERP(lax)`，**实测持续下载吞吐约 `22–25 KB/s`**。仅用于拉取配置文件、GitHub API / 小脚本、轻量包或连通性应急，**切勿用于下载数 GB 的 HuggingFace 模型权重**。
-> ☠️ **严禁把代理变量写进 DGX 的全局 `/etc/environment` 或常驻无 `NO_PROXY` 的 `.bashrc`**：缺 `NO_PROXY` 会把本机 `:8000`/`:8001` 推理请求和双机 `192.168.200.0/24` 背靠背通信误送进代理并被 `502` 拒绝。
+> ⚠️ **带宽边界**：`vps-1` 位于美西，与国内硬 NAT 后的 DGX 走跨太平洋公共 `DERP(lax)`，**实测持续速率约 `22–25 KB/s`**。仅用于海外 API、网页/搜索、GitHub 元数据或小文件应急，**勿用于拉取数 GB 模型权重或给 `dockerd` 全局拉镜像**。
+> ✅ **2026-12-27 已在 `DGX S1`（`100.97.87.120`）与 `DGX S2`（`100.67.164.92`）本机部署 `sing-box v1.14.11`（`linux-arm64`）**：
+> - 监听 **`127.0.0.1:18080`**（`sing-box.service`，`MemoryMax=256M` / `GOMEMLIMIT=96MiB`，实占 cgroup 内存约 `11–12 MiB`）；
+> - 远端 `dgx-dl` 账密只存在 `/etc/sing-box/config.json`（`0600`，属主 `sing-box`），终端与业务容器**全程零口令**；
+> - **防国内网络冲突策略**：规则将海外域名白名单（`huggingface.co` / `hf.co` / `github.com` / `google.com` / `youtube.com` / `openai.com` / `anthropic.com` 等）排在 `ip_is_private` 之前直发 `vps1-us`（`connect_timeout: 15s`，防跨洋 DERP 冷启超时且不经本地 DNS 解析），其余所有国内站点、国内镜像源、回环、双机 `192.168.200.0/24` 与 Tailscale 网段一律走 `final: direct` 直连。
 
-### 1. 首次准备（在 DGX 上落一份 `0600` 凭据配置，避免口令进命令行 `ps`）
+### 1. DGX 交互终端启用与关闭（已预装 `/etc/dgx-proxy.sh`）
 
-凭据真值在控制机 `M5` 的 `.private/vps-1-egress-proxy.yaml`（`username: dgx-dl`）。在 DGX 登录用户下创建 `~/.config/vps1-proxy.env`（权限 `0600`）：
+不会自动写入 `.bashrc`（零侵入现有登录环境），按需开关：
 
-```bash
-install -d -m 700 ~/.config
-umask 077
-cat > ~/.config/vps1-proxy.env <<'EOF'
-# 按需 source 启用，勿自动挂进登录启动项；<PASSWORD> 填 .private/vps-1-egress-proxy.yaml 中 dgx-dl 的口令
-_VPS1_PROXY_URL="http://dgx-dl:<PASSWORD>@100.127.205.116:18080"
-
-proxy_on() {
-  export HTTP_PROXY="$_VPS1_PROXY_URL"
-  export HTTPS_PROXY="$_VPS1_PROXY_URL"
-  export http_proxy="$_VPS1_PROXY_URL"
-  export https_proxy="$_VPS1_PROXY_URL"
-  # 必须保留回环、局域网、双机背靠背网段与 Tailscale 网段直连
-  export NO_PROXY="localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
-  export no_proxy="$NO_PROXY"
-  echo "proxy enabled -> 100.127.205.116:18080"
-}
-
-proxy_off() {
-  unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
-  echo "proxy disabled (direct connection restored)"
-}
-EOF
-```
-
-### 2. 在 DGX 上启用代理
-
-- **方式 A（推荐，只在当前终端临时开启）**：
+- **当前会话启用**：
   ```bash
-  source ~/.config/vps1-proxy.env && proxy_on
+  source /etc/dgx-proxy.sh && proxy_on
   curl -I https://huggingface.co
   ```
-- **方式 B（仅对单条 `curl` 命令生效，不污染当前 shell 环境）**：
-  写一份 `0600` 的 `~/.config/vps1-proxy.curlrc`（内容两行：`proxy = "http://100.127.205.116:18080"` 与 `proxy-user = "dgx-dl:<PASSWORD>"`），按需调用：
+- **仅单条命令启用（不改环境变量）**：
   ```bash
-  curl -K ~/.config/vps1-proxy.curlrc -fsSL https://api.github.com/zen
+  curl -x http://127.0.0.1:18080 -fsSL https://api.github.com/zen
   ```
-
-### 3. 在 DGX 上关闭代理
-
-- 在启用过 `proxy_on` 的终端执行：
+- **关闭代理**：
   ```bash
   proxy_off
   ```
-  或直接关闭该 SSH 会话（环境变量不跨会话持久化）。
-- **验证已关闭**：`env | grep -i '_proxy'` 应无 `HTTP_PROXY` / `HTTPS_PROXY` 输出。
+  或直接退出当前 SSH 会话；核对 `env | grep -i '_proxy='` 无输出即已恢复纯直连。
 
-### 4. 从服务端一键停用或撤销授权（运维侧）
+### 2. DGX 上的单个业务服务对外请求（Docker 容器 / systemd）
 
-- **临时停用代理进程（保留共享关系）**：
+只给**确实需要访问海外接口**的单个服务挂载已预置的无密文件 `/etc/dgx-proxy.env`（内容为 `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:18080` + 内网/Tailscale `NO_PROXY`；**不要加给 `dsv41` 推理容器、`spark-dashboard`、`node-exporter` 或当前阶段的 `dockerd`**）：
+
+- **Docker 容器**（`network_mode: host`）：在对应 service 加 `env_file: [/etc/dgx-proxy.env]`；关闭即去掉该行重建容器。
+- **systemd 服务**：在 `/etc/systemd/system/<服务名>.service.d/proxy.conf` 写 `[Service]` + `EnvironmentFile=/etc/dgx-proxy.env` 后重载重启；关闭即删该文件重启。
+- **Node.js 服务提醒**：Python / Go / `curl` / `git` 自动读 `HTTPS_PROXY`，Node 原生 `fetch`（`undici`）需额外加 `NODE_USE_ENV_PROXY=1`。
+- **扩充海外白名单域名**：编辑 DGX 上 `/etc/sing-box/config.json` 的 `domain_suffix` → `sudo -u sing-box /usr/local/bin/sing-box check -c /etc/sing-box/config.json` → `sudo systemctl restart sing-box.service`。
+
+### 3. 停用本机服务或从服务端一键撤权
+
+- **在 DGX 上停掉本机 `sing-box` 服务**：
+  ```bash
+  sudo systemctl disable --now sing-box.service
+  ```
+- **在 `vps-1` 上临时停用出口服务（保留共享关系）**：
   ```bash
   ssh -i ~/.ssh/vgio root@100.127.205.116 'systemctl stop sing-box.service'
   # 恢复：systemctl start sing-box.service
