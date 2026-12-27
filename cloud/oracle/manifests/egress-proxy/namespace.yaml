@@ -1,0 +1,13 @@
+---
+# H1: Namespace 独占文件，刻意留在 oracle-k3s 根 kustomization.yaml，工作负载 App 用 directory.exclude 排除。
+# H5: 显式声明 PSA。privileged 仅用于豁免 sing-box 的 hostPort: 443（Pod 本身保持 hostNetwork: false 且容器遵守
+#     restricted 安全上下文：非 root 65532、只读根文件系统、drop ALL、RuntimeDefault）。warn/audit 仍记 baseline。
+# 背景与安全护栏：docs/decisions/oracle-egress-proxy-inbound-443.md
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: egress-proxy
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/audit: baseline

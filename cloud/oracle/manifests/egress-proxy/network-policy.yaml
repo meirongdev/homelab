@@ -1,0 +1,45 @@
+# egress-proxy 的 Cilium 网络策略（2026-12-27）
+#
+# 为什么用出口默认拒绝（enableDefaultDeny.egress: true）而非仅 guard-private-egress：
+#   · sing-box 的全部职责是把已鉴权代理请求转发到公网 TCP 目标（含 DoH 1.1.1.1:443 与 Reality 回退握手目标），
+#     不需要访问任何集群内 Pod/Service（连 CoreDNS 都不需要）、Tailscale 节点、OCI VCN 或 IMDS，也不需要 UDP/IPv6。
+#   · 与 sing-box 自身的路由层 resolve + reject 构成双层防 SSRF / 防横向移动：即便应用层解析或规则失效，
+#     Cilium eBPF 数据面也会在内核层直接拦截并回 ICMP 不可达（policyDenyResponse: icmp），同时产出 CiliumPolicyDrops。
+#   · 另叠加集群级 CCNP deny-oci-imds 与 OCI 实例禁用 IMDSv1。
+#
+# 入站保持 enableDefaultDeny.ingress: false：Pod 仅监听 8443/TCP（经 hostPort 443 承接公网连接 + kubelet tcpSocket 探活），
+# 无未鉴权端点（非法连接一律由 Reality 回退至外部 TLS 目标）。
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: egress-proxy-lockdown
+  namespace: egress-proxy
+spec:
+  description: sing-box 仅允许出向公网 IPv4 TCP；默认拒绝一切私网/Pod/Service/Tailscale/IMDS/UDP/IPv6
+  log:
+    value: egress-proxy-lockdown
+  endpointSelector:
+    matchLabels:
+      app: sing-box
+  enableDefaultDeny:
+    ingress: false
+    egress: true
+  egress:
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 0.0.0.0/8       # RFC 1122 本网络
+            - 10.0.0.0/8      # RFC 1918 + OCI VCN(10.0.0.0/16) + 两集群 Pod/Service CIDR(10.42/43/52/53)
+            - 100.64.0.0/10   # RFC 6598 CGNAT / Tailscale tailnet
+            - 127.0.0.0/8     # 回环
+            - 169.254.0.0/16  # 链路本地 / OCI IMDS (169.254.169.254)
+            - 172.16.0.0/12   # RFC 1918
+            - 192.168.0.0/16  # RFC 1918（含 homelab LAN 与 DGX 直连网段）
+            - 224.0.0.0/4     # 组播
+            - 240.0.0.0/4     # 保留 / 广播
+      toPorts:
+        - ports:
+            - port: "1"
+              endPort: 65535
+              protocol: TCP

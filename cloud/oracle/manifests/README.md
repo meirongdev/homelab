@@ -1,6 +1,6 @@
 # `cloud/oracle/manifests/` 所有权地图
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-27
 > Status: 生效事实
 > 本文只回答一件事：**这棵目录树里，哪个子目录由哪个 ArgoCD App 同步**。
 > 拆分的手法、实测数字与回滚见
@@ -23,6 +23,7 @@
 | `monitoring/` | **`oracle-monitoring`** | **kustomize**（本目录有 `kustomization.yaml`） | ☠️ 不能改成目录源，见下 |
 | `zitadel/` | **`oracle-zitadel`** | 目录源 | 全舰队 SSO |
 | `litellm/` | **`oracle-litellm`** | 目录源 | LiteLLM 网关（2026-12-20 起从 homelab 蓝绿迁入，[坑 D](../../../docs/reference/litellm-gateway.md)）。⚠️ `namespace.yaml` 留在根树；库租户在 `databases/litellm-tenant.yaml` |
+| `egress-proxy/` | **`oracle-egress-proxy`** | 目录源 | 日本出口代理（`sing-box` VLESS+Reality，非 `hostNetwork`，`hostPort: 443` 仅绑 `10.0.0.26`，[ADR](../../../docs/decisions/oracle-egress-proxy-inbound-443.md)）。⚠️ `namespace.yaml` 留在根树 |
 | `calibre-metadata/` | `calibre-metadata` | kustomize（目录里有 `kustomization.yaml`） | 早就是独立 App（一次性 Job 需要专门的 `ignoreDifferences`） |
 
 ## ☠️ 三条改这棵树前必须知道的

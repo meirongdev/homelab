@@ -55,23 +55,30 @@ resource "oci_core_security_list" "main" {
     }
   }
 
-  # 2026-08-10 删掉了三条 0.0.0.0/0 的 TCP 入站规则：80 / 443 / 6443。
-  # 实测依据（`ss -tulnp` on node + `firewall-cmd --get-active-zones`）：
+  # 2026-08-10 删掉了三条 0.0.0.0/0 的 TCP 入站规则：80 / 443 / 6443（80 与 6443 仍保持关闭）：
   #
-  # · 80/443 —— **节点上根本没有进程监听这两个端口**。入口是 Cloudflare Tunnel，
-  #   cloudflared 是**出站**连到 CF 边缘的；所有 DNS 记录都是
-  #   `CNAME → <tunnel_id>.cfargotunnel.com` 且 proxied=true（cloudflare/terraform/main.tf:46），
-  #   没有任何 A 记录指向本机公网 IP。这两条规则从来没被用过。
+  # · 80 —— 节点上无进程监听。应用入口是 Cloudflare Tunnel（出站连 CF 边缘），无 A 记录指向公网 IP。
   #
-  # · 6443 —— k3s-server 确实在 `*:6443` 上监听，但没有任何客户端走公网连它：
-  #   ArgoCD 控制面 2026-08-02 起在本集群内（kubernetes.default.svc），
-  #   本机 kubectl 走 Tailscale。关键是 **tailscale0 属于 firewalld 的 `trusted` zone**，
-  #   完全不经 `public` 规则，所以删掉这条云侧规则不影响经 tailnet 的 API 访问；
-  #   同批把 setup-k3s.yaml 的 tls-san 也收成只有 Tailscale IP。
+  # · 6443 —— k3s-server 在 `*:6443` 监听，但客户端全走 Tailscale（`tailscale0` 属 firewalld `trusted` zone），
+  #   绝不经公网暴露 API；setup-k3s.yaml 的 tls-san 也只含 Tailscale IP。
   #
   # 保留 22/tcp：tailnet 整个挂掉时唯一的进入手段（密钥认证，无口令登录）。
   # 想连它也关掉的话，破窗改用 OCI 控制台的 Instance Console Connection（串口）。
   #
+  # 2026-12-27 经 ADR 重新开放 443/tcp，**专供** GitOps 托管的 `egress-proxy/sing-box`（VLESS+Reality，
+  # 非 hostNetwork，经 Cilium hostPort 仅绑 10.0.0.26:443，Cilium 默认拒绝私网/Tailscale/IMDS 出口，
+  # priorityClassName: bulk）。不指向任何公网域名，不改 firewalld direct 规则。
+  # 决策依据与回滚条件：docs/decisions/oracle-egress-proxy-inbound-443.md。
+  ingress_security_rules {
+    protocol  = "6"
+    source    = "0.0.0.0/0"
+    stateless = false
+    tcp_options {
+      min = 443
+      max = 443
+    }
+  }
+
   # ⚠️ OS 层 firewalld 的规则还待收口（docs/reference/security.md §11 第 6 条）。在那之前这份 Security List
   #    只按现有几条维护，**加入站规则前先过 ADR**。
 

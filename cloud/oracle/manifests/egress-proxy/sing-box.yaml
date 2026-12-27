@@ -1,0 +1,213 @@
+---
+# oracle-k3s 日本出口代理（sing-box VLESS + Reality，2026-12-27）：
+# 作为 DGX 双机（S1/S2）本机 sing-box 的第二出口节点（jp-oracle），与 vps-1（us-vps1）组成自动选优与双节点容灾。
+#
+# 安全与资源护栏（详见 docs/decisions/oracle-egress-proxy-inbound-443.md）：
+#   1. 仅 VLESS + Reality（无明文 HTTP/SOCKS 端口），凭据存 Vault secret/oracle-k3s/egress-proxy，由 ESO 渲染 config.json；
+#      Secret 带 reloader.stakater.com/watch: "true"，轮换密钥后自动触发 Recreate 重建。
+#   2. 非 hostNetwork，容器监听非特权 8443，经 Cilium hostPort 仅映射 node0 私网口 10.0.0.26:443（不绑 tailscale0，不碰 firewalld）。
+#   3. 双层防 SSRF：sing-box 路由层先 DoH(1.1.1.1, ipv4_only) 解析再拒 UDP/私网/Tailscale/IMDS + network-policy.yaml 的
+#      CiliumNetworkPolicy 默认拒绝一切非公网 IPv4 TCP 出口。
+#   4. 固定调度到 oracle-k3s（node0），priorityClassName: bulk，strategy: Recreate（防滚动更新争抢 hostPort 443），
+#      limits 封顶 400m / 128Mi + GOMEMLIMIT=96MiB，绝不抢 ZITADEL / ArgoCD / LiteLLM。
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: sing-box-config
+  namespace: egress-proxy
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  target:
+    name: sing-box-config
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    template:
+      engineVersion: v2
+      metadata:
+        labels:
+          reloader.stakater.com/watch: "true"
+      data:
+        config.json: |
+          {
+            "log": {
+              "level": "warn"
+            },
+            "dns": {
+              "servers": [
+                {
+                  "tag": "dns-remote",
+                  "type": "https",
+                  "server": "1.1.1.1",
+                  "path": "/dns-query"
+                }
+              ],
+              "strategy": "ipv4_only"
+            },
+            "inbounds": [
+              {
+                "type": "vless",
+                "tag": "reality-in",
+                "listen": "0.0.0.0",
+                "listen_port": 8443,
+                "users": [
+                  {
+                    "name": "dgx",
+                    "uuid": "{{ .uuid }}",
+                    "flow": "xtls-rprx-vision"
+                  }
+                ],
+                "tls": {
+                  "enabled": true,
+                  "server_name": "{{ .handshake_server }}",
+                  "reality": {
+                    "enabled": true,
+                    "handshake": {
+                      "server": "{{ .handshake_server }}",
+                      "server_port": 443
+                    },
+                    "private_key": "{{ .private_key }}",
+                    "short_id": [
+                      "{{ .short_id }}"
+                    ]
+                  }
+                }
+              }
+            ],
+            "outbounds": [
+              {
+                "type": "direct",
+                "tag": "egress-direct"
+              }
+            ],
+            "route": {
+              "default_domain_resolver": "dns-remote",
+              "rules": [
+                {
+                  "action": "resolve"
+                },
+                {
+                  "network": [
+                    "udp"
+                  ],
+                  "action": "reject"
+                },
+                {
+                  "ip_is_private": true,
+                  "action": "reject"
+                },
+                {
+                  "ip_cidr": [
+                    "100.64.0.0/10",
+                    "169.254.0.0/16",
+                    "fd7a:115c:a1e0::/48"
+                  ],
+                  "action": "reject"
+                }
+              ],
+              "final": "egress-direct"
+            }
+          }
+  data:
+    - secretKey: uuid
+      remoteRef:
+        key: oracle-k3s/egress-proxy
+        property: uuid
+    - secretKey: private_key
+      remoteRef:
+        key: oracle-k3s/egress-proxy
+        property: private_key
+    - secretKey: short_id
+      remoteRef:
+        key: oracle-k3s/egress-proxy
+        property: short_id
+    - secretKey: handshake_server
+      remoteRef:
+        key: oracle-k3s/egress-proxy
+        property: handshake_server
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sing-box
+  namespace: egress-proxy
+  labels:
+    app: sing-box
+spec:
+  replicas: 1
+  # hostPort: 443 独占节点端口，必须 Recreate（RollingUpdate 会让新 Pod 永久 Pending 等待端口释放）
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sing-box
+  template:
+    metadata:
+      labels:
+        app: sing-box
+    spec:
+      priorityClassName: bulk
+      automountServiceAccountToken: false
+      hostNetwork: false
+      nodeSelector:
+        kubernetes.io/hostname: oracle-k3s
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sing-box
+          # ghcr.io/sagernet/sing-box:v1.14.11 多架构 index digest（linux/arm64 + linux/amd64 已核对）
+          image: ghcr.io/sagernet/sing-box:v1.14.11@sha256:bdb4ba8d3e1c1bd045600a68e9c87b2fb1e542b97685f7dfe477dabf3934cd01
+          args:
+            - run
+            - -c
+            - /etc/sing-box/config.json
+          env:
+            - name: GOMEMLIMIT
+              value: "96MiB"
+          ports:
+            - name: reality
+              containerPort: 8443
+              hostPort: 443
+              # 只绑 node0 的 OCI VCN 主网卡私网地址（IGW 1:1 NAT 映射到公网 IP），不绑 tailscale0
+              hostIP: "10.0.0.26"
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          # DGX 实测 sing-box 稳态 RSS ~12 MiB；此处按多并发大文件传输留足余量并硬封顶，避免抢主控面 CPU/内存
+          resources:
+            requests:
+              cpu: 20m
+              memory: 48Mi
+            limits:
+              cpu: 400m
+              memory: 128Mi
+          readinessProbe:
+            tcpSocket:
+              port: 8443
+            initialDelaySeconds: 3
+            periodSeconds: 15
+          livenessProbe:
+            tcpSocket:
+              port: 8443
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          volumeMounts:
+            - name: config
+              mountPath: /etc/sing-box
+              readOnly: true
+      volumes:
+        - name: config
+          secret:
+            secretName: sing-box-config
+            defaultMode: 0440

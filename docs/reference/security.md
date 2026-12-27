@@ -9,7 +9,7 @@
 
 - **11 层纵深防御（加第 12 行横切安全可观测）**：WAF → OIDC → Vault+ESO → PSA → Kyverno → Trivy → CIS →
   节点加固 → 网络 → 运行时 → restic。
-- **第 9 层（网络）两集群都在拦截**：22 条定向 CNP 与 oracle 拦 IMDS 的 CCNP 都在；homelab 2026-12-19、oracle 2026-12-20 翻 enforce
+- **第 9 层（网络）两集群都在拦截**：23 条定向 CNP 与 oracle 拦 IMDS 的 CCNP 都在；homelab 2026-12-19、oracle 2026-12-20 翻 enforce
   （ROADMAP #24 只剩观察期，§8）；集群级默认拒绝刻意延后。
 - **硬约束**：homelab 笔记本控制面（内存紧、靠降频控温）fail-open + 控 CPU；GitOps 优先（PSA 标签 / Vault / ESO / argocd 例外）。
 - 威胁覆盖矩阵见 § 10，已知缺口与路线图见 § 11。
@@ -44,7 +44,7 @@
 ## 2. 边缘安全 (Edge) — Cloudflare
 
 - **应用流量零暴露**：外部流量只经 Tunnel 进来（cloudflared 出站连边缘），DNS 全是 proxied 的 `CNAME → <tunnel_id>.cfargotunnel.com`，无 A 记录指向节点公网 IP。链路见 [networking-ingress.md](networking-ingress.md)。
-- ⚠️ **「零暴露」只指应用流量**。homelab 在 NAT 后无公网 IP；oracle 的 OCI Security List 现存 3 条入站：`22/tcp`（tailnet 全挂时唯一入口，密钥认证）· `41641/udp`（Tailscale 穿透，缺了全走 DERP）· `ICMP 3/4`（PMTU）。6443 不开公网（`tailscale0` 属 firewalld `trusted` zone，tailnet 访问不受影响）。依据在 `cloud/oracle/terraform/main.tf` 注释。
+- ⚠️ **「零暴露」只指应用流量**。homelab 在 NAT 后无公网 IP；oracle 的 OCI Security List 现存 4 条入站：`22/tcp`（tailnet 全挂时唯一入口，密钥认证）· `443/tcp`（2026-12-27 经 [ADR](../decisions/oracle-egress-proxy-inbound-443.md) 专供 `egress-proxy/sing-box` VLESS+Reality，非 `hostNetwork`，无公网域名指向）· `41641/udp`（Tailscale 穿透，缺了全走 DERP）· `ICMP 3/4`（PMTU）。6443 不开公网（`tailscale0` 属 firewalld `trusted` zone，tailnet 访问不受影响）。依据在 `cloud/oracle/terraform/main.tf` 注释。
 - **WAF**（zone 级，`cloudflare/zones.yaml` 里每个 zone 一套相同规则，覆盖两条隧道全部子域；`cd cloudflare/terraform && just apply`）：自定义规则 4 条（WordPress/PHP 扫描 · 敏感文件 · 漏扫 UA · 非标方法），Free 额度 5、**剩 1 槽**。新敏感路径并进「敏感文件」，term 一律套 `lower()`（`contains` 区分大小写）；刻意不拦的见行内注释。限流 1 条（Free 上限，共用计数器）：认证端点（`/login`,`/oauth2`,`/api/login`,`/signin`,`/v1/auth`）+ `draw.meirong.dev` 的 `/socket.io/`（Excalidraw 公开协作中继），30 req/10s/IP+colo → 封 10s。Managed Ruleset / OWASP CRS / 泄漏凭据检测要 Pro。
 - ☠️ **Free 档没有信誉/评分类防护**：`cf.threat_score` [恒为 0](https://developers.cloudflare.com/ruleset-engine/rules-language/fields/reference/cf.threat_score/)（基于它的规则已删），`cf.waf.score` 仅 Enterprise（Business 只有 `cf.waf.score.class`）。现存防护全是确定性规则 + Browser Integrity Check：评估 WAF 效果别算信誉类，空槽位别硬塞规则，Security Level 只剩 Under Attack 开关的作用（`medium` = 常态）。可疑访问判读见 [suspicious-traffic-investigation.md](../runbooks/suspicious-traffic-investigation.md)。
 - **Zone settings**：SSL Full、TLS 1.2+、Always HTTPS、Security Level Medium、Browser Integrity Check、Email Obfuscation、Hotlink Protection、Opportunistic Encryption。**API Token**：Zone DNS / WAF / Settings Edit + Cloudflare Tunnel Edit。
@@ -163,7 +163,9 @@
     对 oracle pod 网络的 IP 层可达：靠各 ns 的入口白名单收窄，已写好并按 [方案 §7.6](../plans/2026-11-10-cilium-network-policy.md) 先灰度再转 enforce；基础设施 ns 不在范围内（方案 §3.2）。
     持 root 的攻击者能否经 VXLAN 伪造按身份写的白名单里的身份，未实测，这是 [ADR](../decisions/cilium-wireguard-not-enabled.md) 重评 WireGuard strict 的理由。
   - **节点间加密不开**：链路本来就在 Tailscale 里，且要两集群同开，见 [ADR](../decisions/cilium-wireguard-not-enabled.md)。
-  - **出口代理与跨账户共享边界**（2026-12-27）：`vps-1` 运行 `sing-box`（无特权 `sing-box` 用户，仅赋 `CAP_NET_BIND_SERVICE`），提供两路入站——Tailnet 内 `tailscale0:18080`（`mixed` 账密认证，ACL 经 `autogroup:shared` 仅放 `:18080`）与公网 `:443`（`VLESS + Reality`，无有效 UUID/密钥握手回退真实 TLS 目标，`ufw` 放行 `443/tcp`）。两路入站共用路由层解析后 `ip_is_private` 阻断 + 内核 `SINGBOX_EGRESS_GUARD`（`OUTPUT -m owner --uid-owner sing-box` 放行 `REPLY`、拒 `ORIGINAL` 私网/Tailscale CGNAT/IMDS 与全 IPv6）双重防 DNS Rebinding SSRF；凭据留本地 `.private/vps-1-egress-proxy.yaml`。⚠️ **残余暴露面（有意接受）**：`vps-1` 保持无 tag 用户设备，netmap 内可见外部共享进来的 DGX（`:8001/:8000` 无鉴权）；后续纯出口 VPS 若不需访问 DGX，可用 Tailscale tag 在 netmap 层屏蔽共享节点（[tailscale-network.md](tailscale-network.md#️-tagged-devices-cannot-reach-shared-nodes)）。
+  - **出口代理与跨账户共享边界**（2026-12-27）：
+    - `vps-1` 运行 `sing-box`（无特权 `sing-box` 用户，仅赋 `CAP_NET_BIND_SERVICE`），提供两路入站——Tailnet 内 `tailscale0:18080`（`mixed` 账密认证，ACL 经 `autogroup:shared` 仅放 `:18080`）与公网 `:443`（`VLESS + Reality`，无有效 UUID/密钥握手回退真实 TLS 目标，`ufw` 放行 `443/tcp`）。两路入站共用路由层解析后 `ip_is_private` 阻断 + 内核 `SINGBOX_EGRESS_GUARD`（`OUTPUT -m owner --uid-owner sing-box` 放行 `REPLY`、拒 `ORIGINAL` 私网/Tailscale CGNAT/IMDS 与全 IPv6）双重防 DNS Rebinding SSRF；凭据留本地 `.private/vps-1-egress-proxy.yaml`。⚠️ **残余暴露面（有意接受）**：`vps-1` 保持无 tag 用户设备，netmap 内可见外部共享进来的 DGX（`:8001/:8000` 无鉴权）；后续纯出口 VPS 若不需访问 DGX，可用 Tailscale tag 在 netmap 层屏蔽共享节点（[tailscale-network.md](tailscale-network.md#️-tagged-devices-cannot-reach-shared-nodes)）。
+    - `oracle-k3s`（`node0`）通过 GitOps 运行 `egress-proxy/sing-box`（非 `hostNetwork`，容器监听 `8443` 经 Cilium `hostPort: 443` 仅绑 `10.0.0.26`，`priorityClassName: bulk`，`VLESS + Reality`，凭据在 Vault `secret/oracle-k3s/egress-proxy` → ESO）：应用层解析阻断叠加 Cilium `egress-proxy-lockdown`（`enableDefaultDeny.egress: true`，只放公网 IPv4 TCP）与 `deny-oci-imds`，不碰 `firewalld` direct 规则、不把 `node0` 共享给外部 Tailscale 账号（[ADR](../decisions/oracle-egress-proxy-inbound-443.md)）。
 
 ## 8. 网络安全 (Network) — Cilium + Hubble
 
@@ -172,7 +174,7 @@
 - **节点层：Tailscale ACL 按需端口**（2026-12-19）：服务器之间从 `*:*` 收到逐条 grant，运维终端全通，agent 主机只给两个集群的 6443。
   CNP 管被策略选中的 pod；ACL 管节点本身、hostNetwork 进程与没进护栏的 ns，两层互补。ACL 只认节点，同一节点上的 pod 共享该节点的授权。
   规则表与加端口的流程见 [tailscale-network.md](tailscale-network.md#tailscale-tags-and-acl)。
-- **定向收口的 CNP**（2026-11-10 上线）：homelab 10 条、oracle 12 条（私网出口护栏、Vault / Postgres 等入口白名单、抓取类出口白名单）。
+- **定向收口的 CNP**（2026-11-10 上线）：homelab 10 条、oracle 13 条（私网出口护栏、Vault / Postgres 等入口白名单、抓取类与 `egress-proxy` 默认拒绝出口白名单）。
   **两集群都在拦截**（`policy-audit-mode: false`；homelab 2026-12-19、oracle 2026-12-20）：被拒到私网 / IMDS 的出口回 ICMP 不可达、立即失败；
   ⚠️ **pod 到 pod 的默认拒绝是静默丢包**（oracle 实测 `rss-system → loki-gateway` 是 `EGRESS DENIED`、`policy-verdict:none`，客户端超时而不是立即报错）。
   丢包进 `CiliumPolicyDrops` 告警与 Loki，`just helm netpol-verdicts` 看明细，止血用 `just helm netpol-brake <context>`（秒级切回只记录，agent 重启后失效）。
@@ -201,7 +203,7 @@ Loki ruler（策略命中 / 应用起 shell / 无文件执行 / 攻击工具命�
 
 | 威胁 / 攻击面 | 缓解控制 | 覆盖 |
 |--------------|----------|------|
-| 外部漏洞利用 / 扫描 | WAF + 应用流量零暴露 + 限流；oracle 节点公网入站只剩 3 条（§2） | ✅ |
+| 外部漏洞利用 / 扫描 | WAF + 应用流量零暴露 + 限流；oracle 节点公网入站只剩 4 条（§2） | ✅ |
 | 凭据窃取 / 未授权访问 | ZITADEL OIDC（锁定注册）+ 各 app 认证 | ✅ |
 | 密钥泄漏（静态） | Vault + ESO；Trivy exposed-secret 扫镜像；gitleaks 扫公开仓库（本地 `just check`/pre-push + CI `secret-scan.yml` 扫全历史） | ✅ |
 | 密钥静默陈旧 | ESO 健康告警 → Telegram | ✅ |
@@ -225,7 +227,7 @@ Loki ruler（策略命中 / 应用起 shell / 无文件执行 / 攻击工具命�
    M5 的 kubeconfig 改用 OIDC 之前，admin 证书那条对 M5 本机是盲的（ROADMAP #29）。
 4. **Kyverno Audit→Enforce**（[admission-control.md](admission-control.md) §2）：`require-requests-limits` 已于 2026-11-18 提升，剩 `require-probes`（先按 ns 豁免批处理）与 `restrict-image-registries`（长期保持 Audit——它抓的是镜像串写法，不是来源）。提下一条之前有两个前置：① 打开并实测 PolicyException 通道（现在是关的）；② 顺手把 `disallow-latest-tag` 改成原生 ValidatingAdmissionPolicy，填上 oracle 零引擎的空子——`--generateValidatingAdmissionPolicy=true` 已开，per-rule 开关是 `rules[].validate.cel.generate: true`，两集群都 v1.35（VAP 自 1.30 GA，homelab 已有 Cilium 的一条在跑）。⚠️ Kyverno 生成的 VAP 是否真生效**尚未实测**，先拿一个 ns 试一条并 `kubectl get vap` 核对。
 5. **离站备份**：restic 仓库只有 106 本地 ZFS 单副本，未同步到云端（OCI always-free / B2）。见 [backup-recovery.md](../runbooks/backup-recovery.md)、[ROADMAP.md](../ROADMAP.md)。
-6. **oracle 节点 firewalld 规则收口**（开放项）：`public` zone 里还有早期 CNI 与 microk8s 试验留下的规则，逐条确认归属后再删。☠️ 两个坑：`enp0s3` 也在 `public` zone，误删可能切断节点到 API 的路径；有 direct 配置时 `firewall-cmd --reload` 会冲掉 Cilium iptables（[records/2026-10-01](../records/2026-10-01-oracle-firewalld-flushes-cilium-iptables.md)；现为 0 条，verify-node 断言）。`just oracle verify-node` 会查 firewalld 在不在运行（[records/2026-12-04](../records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md)）。Security List 的入站规则只按 §2 那三条维护，新增前先过 ADR。
+6. **oracle 节点 firewalld 规则收口**（开放项）：`public` zone 里还有早期 CNI 与 microk8s 试验留下的规则，逐条确认归属后再删。☠️ 两个坑：`enp0s3` 也在 `public` zone，误删可能切断节点到 API 的路径；有 direct 配置时 `firewall-cmd --reload` 会冲掉 Cilium iptables（[records/2026-10-01](../records/2026-10-01-oracle-firewalld-flushes-cilium-iptables.md)；现为 0 条，verify-node 断言）。`just oracle verify-node` 会查 firewalld 在不在运行（[records/2026-12-04](../records/2026-12-04-oracle-firewalld-boot-ordering-cycle.md)）。Security List 的入站规则只按 §2 那四条维护，新增前先过 ADR。
 7. **Nakama 管理控制台用应用自带口令**（2026-08-25 决定接受）：`nakama-console.meirong.dev` 不在 ZITADEL 后面。口令是 32 字节随机值（Vault `secret/homelab/nakama` → `console_password`），带不安全默认值的 key 全已换掉。收紧方式是在 HTTPRoute（`k8s/helm/manifests/gateway/route-nakama-console.yaml`）前加 oauth2-proxy 或 Cloudflare Access，改口令不改变这一点。
 8. **泄露处置的顺序**：先吊销或轮换，再改写历史。改写历史只是卫生，不算处置：重写前的对象在 GitHub 上仍可能被访问。流程与实例见 [records/2026-10-26](../records/2026-10-26-litellm-keys-in-public-repo.md)。
 9. **ArgoCD 在 oracle-k3s 上统管两个集群**（有意接受）：经 ESO 从 Vault 拿 homelab 的 `argocd-manager` 凭据（cluster-admin）。AppProject 按集群拆分（[决策](../decisions/argocd-project-per-cluster.md)）只收窄「误投」，不收窄凭据；真收窄要给 homelab 侧 SA 降权到实际需要的资源类型，另评。现有措施：ArgoCD 在 ZITADEL OIDC 之后；token 自 2026-12-04 起是 Vault 每 24h 现签的绑定 token（此前是不过期的旧式 SA token），怀疑泄露时重建 SA（[runbook](../runbooks/argocd-control-plane-on-oracle.md#bootstrap-依赖不进-gitops重建时要手工应用)）。

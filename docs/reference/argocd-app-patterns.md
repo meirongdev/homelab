@@ -1,6 +1,6 @@
 # ArgoCD Application Patterns
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-27
 > Status: 生效事实
 >
 > GitOps 现状：App 结构与源写法、控制面形态、Application 清单、新增 App 的坑；文末是未采用的备选 pattern。
@@ -105,13 +105,13 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
 
 **project `oracle-k3s`（destination in-cluster `kubernetes.default.svc`）**:
 `oracle-k3s` · `oracle-rss` · `oracle-uptime-kuma` · `oracle-personal-services` · `oracle-litellm` ·
-`oracle-monitoring` · `oracle-zitadel` · `calibre-metadata` · `cnpg-operator` ·
+`oracle-egress-proxy` · `oracle-monitoring` · `oracle-zitadel` · `calibre-metadata` · `cnpg-operator` ·
 `external-dns-oracle` · `tetragon-oracle` · `tetragon-policies-oracle` · `loki` · `reloader-oracle` · `tempo` ·
 `trivy-operator-oracle` · `opencost-oracle`
 
 **project `default`（元 App，只写 argocd ns）**: `root`（App-of-Apps）· `projects`（托管 `argocd/projects/`）
 
-前五个 `oracle-*` 从单体 `oracle-k3s` App 拆出（归属见 `cloud/oracle/manifests/README.md`，手法见
+前六个 `oracle-*`（含 `oracle-egress-proxy`）均独立于单体 `oracle-k3s` App（归属见 `cloud/oracle/manifests/README.md`，手法见
 [runbook](../runbooks/oracle-manifests-split-to-apps.md)）。☠️ 全部 Namespace 刻意留在 `oracle-k3s`：
 目录源 App 用 `directory.exclude: namespace.yaml` 排除，`oracle-monitoring` 不把它登记进 `resources:`。
 Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[记录](../records/2026-08-03-namespace-prune-cascade.md)）。

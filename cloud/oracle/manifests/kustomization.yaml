@@ -83,6 +83,9 @@ resources:
   # LiteLLM（2026-12-20 从 homelab 迁入）：工作负载由独立 App `oracle-litellm` 部署（目录源，
   # argocd/applications/oracle-litellm.yaml）。☠️ namespace.yaml 留在本树（ns 被 prune 会级联删光）。
   - litellm/namespace.yaml
+  # 日本出口代理（2026-12-27）：供 DGX 双机直连的高速 VLESS+Reality 出口节点。工作负载由独立目录源 App
+  # `oracle-egress-proxy` 部署（argocd/applications/oracle-egress-proxy.yaml）。☠️ namespace.yaml 留在本树。
+  - egress-proxy/namespace.yaml
   # ArgoCD 控制面（2026-08-02 从 homelab 迁入）。这里只放 ns 与两个 ESO 凭据；
   # ArgoCD 工作负载本身是 manual-helm（`cd k8s/helm && just deploy-argocd`），
   # 刻意不让 GitOps 控制器自管自己。
