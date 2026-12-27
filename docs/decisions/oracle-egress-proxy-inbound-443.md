@@ -40,7 +40,7 @@
 
 ## 后果 (Consequences)
 
-- **正面**：DGX 双机获得美西默认主用（`vps1-us`）+ 日本大阪随时热备（`oracle-jp`，~99 ms，Google 干净 IP）双节点架构，消除单一代理 VPS 故障的同时避免日常大流量长期占满 `node0` 控制面 CPU；新增配置全量 GitOps 化且不破坏 `node0` 的 `firewalld` / ClusterMesh / Tailscale 边界。
+- **正面**：DGX 双机获得美西默认主用（`vps1-us`）+ 日本大阪随时热备（`oracle-jp`，~99 ms，Google 干净 IP）双节点架构：`vps-1` 出故障时在 DGX 上手动 `proxy_switch jp` 秒级切走（不自动切换，故障由 `EgressProxyVps1NotActive` 告警发现），同时避免日常大流量长期占满 `node0` 控制面 CPU；新增配置全量 GitOps 化且不破坏 `node0` 的 `firewalld` / ClusterMesh / Tailscale 边界。
 - **代价与运维注意**：
   - `oracle-k3s` OCI Security List 公网入站从 3 条增至 4 条（新增 `443/tcp`），但后端无 Web 应用面、无静态公网域名指向。
   - `strategy: Recreate` 意味着轮换 Secret 或升镜像时 `oracle-jp` 会中断 2–5 秒（日常默认走 `vps1-us` 不受影响）。
@@ -51,5 +51,5 @@
   - 7 项 SSRF / 横向隔离（OCI IMDS、`.nip.io` DNS Rebinding、`10.0.0.26:6443`、`100.94.186.7:6443`、`100.97.87.120:8001`、`10.53.0.1:443`、`127.0.0.1:8443`）全部在 `0.29–0.92s` 内拒绝；
   - `:18080` `selector` 默认稳态走 `vps1-us`（`colo=LAX loc=US`，无后台测速抖动），`proxy_switch jp` / `proxy_switch us` 实测秒级热切（`colo=KIX loc=JP` ↔ `colo=LAX loc=US`），`:18081` 固定直达 `oracle-jp`，国内站（百度 `0.13s`、阿里云 PyPI `0.067s`）保持直连。
 - **回滚与重评条件**：
-  - 随时可回滚：从 `DGX` 摘除 `jp-oracle`、删除 `oracle-egress-proxy` App 与目录、从 `cloud/oracle/terraform/main.tf` 删去 `443/tcp` 规则并 `just apply`（数分钟内完全恢复原状）。
-  - **重评 / 立即下线触发**：① `node0` 月出站逼近 **5 TB**（Always Free 上限的一半）；② `node0` 因代理加密持续拉高负载影响 ZITADEL/LiteLLM 延迟；③ OCI 出现合规警告或独立日本低价 VPS 成为更优替代。
+  - 随时可回滚：从 `DGX` 摘除 `oracle-jp`、删除 `oracle-egress-proxy` App 与目录、从 `cloud/oracle/terraform/main.tf` 删去 `443/tcp` 规则并 `just apply`（数分钟内完全恢复原状）。
+  - **重评 / 立即下线触发**：① `node0` 月出站逼近 **5 TB**（Always Free 上限的一半；`OracleNode0EgressBudgetHigh` 在按近 7 天速度推算超过 4 TB 时提醒，规则在 `k8s/helm/manifests/monitoring/alerts/egress-proxy-alerts.yaml`）；② `node0` 因代理加密持续拉高负载影响 ZITADEL/LiteLLM 延迟；③ OCI 出现合规警告或独立日本低价 VPS 成为更优替代。

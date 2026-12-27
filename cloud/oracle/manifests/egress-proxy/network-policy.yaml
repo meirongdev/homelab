@@ -7,7 +7,7 @@
 #     Cilium eBPF 数据面也会在内核层直接拦截并回 ICMP 不可达（policyDenyResponse: icmp），同时产出 CiliumPolicyDrops。
 #   · 另叠加集群级 CCNP deny-oci-imds 与 OCI 实例禁用 IMDSv1。
 #
-# 入站保持 enableDefaultDeny.ingress: false：Pod 仅监听 8443/TCP（经 hostPort 443 承接公网连接 + kubelet tcpSocket 探活），
+# 入站保持 enableDefaultDeny.ingress: false：Pod 仅监听 8443/TCP（经 hostPort 443 承接公网连接；不配探针，见 sing-box.yaml），
 # 无未鉴权端点（非法连接一律由 Reality 回退至外部 TLS 目标）。
 ---
 apiVersion: cilium.io/v2

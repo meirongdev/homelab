@@ -5,7 +5,9 @@
 # 安全与资源护栏（详见 docs/decisions/oracle-egress-proxy-inbound-443.md）：
 #   1. 仅 VLESS + Reality（无明文 HTTP/SOCKS 端口），凭据存 Vault secret/oracle-k3s/egress-proxy，由 ESO 渲染 config.json；
 #      Secret 带 reloader.stakater.com/watch: "true"，轮换密钥后自动触发 Recreate 重建。
-#   2. 非 hostNetwork，容器监听非特权 8443，经 Cilium hostPort 仅映射 node0 私网口 10.0.0.26:443（不绑 tailscale0，不碰 firewalld）。
+#   2. 非 hostNetwork，容器监听非特权 8443，经 Cilium hostPort 仅映射 node0 私网口 10.0.0.26:443（不绑 tailscale0）。
+#      DNAT 后跨 firewalld 区转发，只靠一条原生 policy egress-proxy-fwd 放行到 Pod CIDR 的 8443（不用 direct 规则），
+#      由 cloud/oracle/ansible/playbooks/setup-k3s.yaml 下发，不在本目录。
 #   3. 双层防 SSRF：sing-box 路由层先 DoH(1.1.1.1, ipv4_only) 解析再拒 UDP/私网/Tailscale/IMDS + network-policy.yaml 的
 #      CiliumNetworkPolicy 默认拒绝一切非公网 IPv4 TCP 出口。
 #   4. 固定调度到 oracle-k3s（node0），priorityClassName: bulk，strategy: Recreate（防滚动更新争抢 hostPort 443），
@@ -30,10 +32,15 @@ spec:
         labels:
           reloader.stakater.com/watch: "true"
       data:
+        # output 写成文件路径 /dev/stdout 而不是留空：sing-box 只在输出到「文件」时才关掉 ANSI 色码和 [0000] 计时，
+        # 写到 stdout 时 Loki 里每行都带色码。2026-12-27 用同一镜像实测：留空、"output":"stdout"、NO_COLOR 都关不掉；
+        # 以本 Pod 的 securityContext（只读根、uid 65532、drop ALL）跑 /dev/stdout 正常。
+        # ☠️ 别加 "disable_color"：它不是配置项，严格解码直接 FATAL（unknown field），Pod 会 CrashLoop。
         config.json: |
           {
             "log": {
-              "level": "warn"
+              "level": "warn",
+              "output": "/dev/stdout"
             },
             "dns": {
               "servers": [
@@ -192,16 +199,12 @@ spec:
             limits:
               cpu: 400m
               memory: 128Mi
-          readinessProbe:
-            tcpSocket:
-              port: 8443
-            initialDelaySeconds: 3
-            periodSeconds: 30
-          livenessProbe:
-            tcpSocket:
-              port: 8443
-            initialDelaySeconds: 10
-            periodSeconds: 60
+          # 刻意不配探针（2026-12-27 删掉了原来的两个 tcpSocket:8443）：
+          #   · 没有 Service，readiness 不控制任何流量（hostPort 的 DNAT 不看 Ready）。
+          #   · tcpSocket 的 liveness 几乎发现不了故障：TCP 握手由内核替监听 socket 完成，进程卡死在 accept 之前也照样成功；
+          #     而 sing-box 是 PID 1，进程退出或任一入站绑定失败都会让容器直接退出，由重启和 KubePodCrashLooping 兜底。
+          #   · 每次探测在 Reality 看来都是一条非法连接，各记一行 ERROR（level 设成 warn 也照样输出），一小时上百行全来自
+          #     kubelet，把公网上真实的非法连接淹没了。
           volumeMounts:
             - name: config
               mountPath: /etc/sing-box
