@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-27
 > Status: 生效事实
 
 ## 速览
@@ -210,6 +210,7 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | vps-1 | node0 的 VCN IP `10.0.0.26` | tcp 6443 / 4240、udp 8472、icmp | Cilium 写死的 API 地址（经 node0 通告的 /32 路由）、健康探测、VXLAN 外层 |
 | node0、`10.0.0.26` | vps-1 | tcp 10250 / 4240、udp 8472、icmp | kubelet（logs / exec）、cilium-health、VXLAN 外层 |
 | k8s-node、worker（含两者 LAN IP） | vps-1 | tcp 4240、udp 8472、icmp | 只有 Cilium 的健康探测与 ClusterMesh 隧道；**刻意没有 vps-1 → homelab**（公网 VPS 不碰家里内网） |
+| `autogroup:shared`（接受 `vps-1` 共享的外部账户，当前为 DGX 所属账户） | vps-1 | tcp 18080 | `sing-box` 出口代理（另带强账密 + 双重私网/Tailscale/IMDS 封禁，22/9100/10250 全拒；DGX 启用/关闭步骤见 [`cloud/vps-1/README.md`](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)） |
 | node0 | studio | tcp 8000 | oracle 的 LiteLLM 调 OMLX |
 | （无新增授权） | studio | tcp 11234 | mlx-serve 的 LTX 文生视频（2026-12-23 起由 `just mlx-serve mac-studio` 建 `tailscale serve`）：只有 `mbpm5`、`phone` 经上面「全部」那条够得着；node0 / k8s-node / worker / m3 刻意不通，tests 里有 deny |
 | node0 | m3 | tcp 8000 / 11234 | oracle 的 LiteLLM 调 M3 的 OMLX（接手原 M2 的 embedding / TTS / ASR 四个别名）与 mlx-serve（FLUX.2 klein 出图） |
@@ -254,7 +255,7 @@ homelab k8s-node → curl 100.97.87.120:8888/v1/models   → 200
 - **共享只带设备本身，双向都不带 subnet route 与 exit node**：Sparks 到不了 `10.10.10.10`（pve 的路由对它们
   不可见），它们的 `192.168.200.101/102`（两机背靠背 NCCL 链路）我们也收不到。ClusterMesh VXLAN 的封装目标
   正是双方节点 IP，所以 DGX 接不进 mesh：[dgx-clustermesh-not-adopted](../decisions/dgx-clustermesh-not-adopted.md)
-  （另含 `cluster.id` 冲突与 DERP-only 2.28 MB/s 链路）。
+  （另含 `cluster.id` 冲突与 DERP-only 2.28 MB/s 链路）。2026-12-27 全网 9 台节点实测：唯一与两台 DGX 打通 WireGuard UDP 直连的是大阪 `node0`（S1 约 208ms / 1.24 MiB/s，S2 约 96ms），其余家宽 NAT 节点与美西 `vps-1` 均走公共 DERP（`DGX → vps-1` 经 `DERP(lax)` 实测持续下载仅约 22–25 KB/s）。
 - ⚠️ 对共享节点 `tailscale ping` 成功时真实 TCP 可能照样失败（对 homelab `:32379` 验证过）：它是路径层探测，
   不经 ACL 包过滤，别拿它当端口可达的证据。
 - homelab 消费 DGX 是各负载按 Spark 的 Tailscale IP 直连（如 LiteLLM 的 `api_base`），不涉及 CNI；只有 k8s-node 上的 pod 连得到，见上节。

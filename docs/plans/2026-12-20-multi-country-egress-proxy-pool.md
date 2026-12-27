@@ -1,530 +1,421 @@
 # 多国节点出口代理池：客户端可切换与链路感知选路
 
-> 日期: 2026-12-20
-> 状态: 📐 设计（待讨论，未实施）
-> 结论: 采用“出口层 / 调度层 / 客户端层”三层解耦：GOST 做节点出口，Mihomo 做统一网关与本机内核，WireGuard 或 Headscale 做私有网络，ZeroOmega 做浏览器 Profile 切换；Rota 只在需要 Web 管理台、多租户或轮换管理时再加入。网络质量按“节点健康 + 网关到节点 + 客户端端到端”三层测量，按国家严格 fail-closed，粘性会话与轮换池分离。
-> 关联: [plans/README.md](README.md) · [networking-ingress.md](../reference/networking-ingress.md) · [tailscale-network.md](../reference/tailscale-network.md) · [security.md](../reference/security.md) · [add-service.md](../runbooks/add-service.md) · [新服务落点 ADR](../decisions/cluster-placement-for-new-services.md)
+> 日期: 2026-12-20（2026-12-27 修订并完成 `vps-1` → DGX 跨账户共享出口验证）
+> 状态: 🚧 验证与推进中（`vps-1` `sing-box` 出口 + 双重私网封禁 + `autogroup:shared` 锁单端口已在 DGX 实测跑通；待添置亚太出口 VPS 与上线集群网关）
+> 结论: 贴合本仓单用户威胁模型与现有 Tailscale underlay，采用“出口层（`sing-box`，独立公网 VPS 走 Ansible + `systemd`、不入 K3s）+ 双轨调度层（Tailnet 内 Mac 舰队等个人终端走本机 Mihomo 直连出口 1 跳；集群内 Pod 与非 Tailnet 受限客户端经 `homelab` 控制面单端口 Mihomo 网关按 `IN-USER` 分池）+ 客户端层（回环多端口 + ZeroOmega）”架构。直接复用现有 Tailscale（不新建 WireGuard/Headscale），不引入 Rota。选路对齐 Mihomo 原生 `proxy-providers` 单次去重探活 + `load-balance` / `url-test`；按国家严格 fail-closed；出口靠“解析后 `ip_is_private` 路由阻断 + 宿主机内核 `uid-owner` netfilter”双重封禁私网/Tailscale/IMDS（根治 DNS Rebinding）。
+> 关联: [plans/README.md](README.md) · [tailscale-network.md](../reference/tailscale-network.md) · [mac-fleet.md](../reference/mac-fleet.md) · [security.md](../reference/security.md) · [services.md](../reference/services.md) · [manifest-safety-checks.md](../reference/manifest-safety-checks.md) · [add-service.md](../runbooks/add-service.md) · [新服务落点 ADR](../decisions/cluster-placement-for-new-services.md) · [网络策略方案](2026-11-10-cilium-network-policy.md)
 
-## 1. 目标与非目标
+## 1. 目标、消费方与非目标
 
-### 1.1 目标
+### 1.1 目标与两类真实消费方
 
-- 把分布在不同国家的节点变成按国家/地区可选的出口代理池。
-- Linux、Windows 主机可以通过本机 HTTP/SOCKS5 代理发送请求；浏览器通过 ZeroOmega 按 Profile 切换国家或自动选路。
-- 支持“固定国家、粘性出口”和“随机/轮询出口”两类场景，避免一个池同时承担登录态业务和抓取业务。
-- 根据节点健康、实际出口 IP、网关到节点链路、客户端端到端链路选择节点，并在节点故障时自动剔除。
-- 指定国家不可用时返回明确错误，不静默切换到另一个国家。
-- 所有代理入口有认证、加密和访问边界；出口代理不裸奔公网，不把远端凭据放进浏览器插件。
-- 配置可声明式管理，指标可观测，故障有明确的降级和验收方式。
+把分布在不同国家/地区的公网 VPS 变成按国家可选、自动探活与严格隔离的出口代理池，服务现网两类消费方：
 
-### 1.2 非目标
+1. **轨道 A —— Tailnet 内个人终端（主力为 Mac 舰队 `m5` / `mac-studio` / `mbp-m3-pro`，兼顾其他 Linux/Windows 主机）**：
+   - 本机运行 Mihomo 监听回环多端口（`127.0.0.1:18081..18084`），经 Tailscale **直连**各国出口节点（1 跳，省去网关中转延迟，测到的是客户端真实端到端 RTT）。
+   - 浏览器通过 ZeroOmega 一键切换国家 Profile；CLI 通过本机回环 HTTP 代理按需指定出口。
+2. **轨道 B —— 集群内工作负载与不便接入 Tailscale 的受限终端**：
+   - 在 `homelab` 控制面部署一个轻量单端口 Mihomo 网关（`:18080`），按代理认证用户名（`IN-USER`）分流到对应国家池或轮换池。
+   - 承接集群内已有出口痛点的负载：例如 `searxng`（避免家宽出口 IP 被通用搜索引擎弹 CAPTCHA，见 [services.md](../reference/services.md)）、`music-bot`（`yt-dlp`）、抓取类 CronJob 或一次性沙箱。
 
-- 不用 Cilium Egress Gateway 或 CNI 路由表实现跨国家 L3 透明轮换。
-- 不暴露无认证的 HTTP/SOCKS5 代理端口。
-- 不把“网关侧 Ping 最低”当作客户端真实链路质量；不靠 ICMP 单指标选路。
-- 不在会话中途无条件切换出口 IP；不在指定国家池不可用时回退到其他国家或网关本机直连。
-- 不把代理节点凭据、网关密码或出口 IP 硬编码进浏览器扩展和 Git。
-- 不承诺首版就做多区域 HA；先验证最小闭环，再按客户端分布扩展。
+核心保证：
+- **粘性与轮换物理分离**：“登录态/浏览器固定国家粘性池”与“搜索/抓取轮换池”隔离（高信誉 IP 不进抓取轮换池，防连带打黑）。
+- **按国家严格 fail-closed**：指定国家池全部不可用时立即返回连接错误 / `502`，**绝不**静默切往其他国家、`DIRECT` 或网关本机出口。
+- **凭据收口与零裸奔**：出口节点只监听 `tailscale0` 地址（或公网抗干扰 TLS/mTLS + 防火墙白名单）；远端凭据由 Vault/ESO 或 Ansible `0600` 文件下发，不进命令行 argv，不进浏览器插件，不入 Git。
 
-### 1.3 待确认前提
+### 1.2 非目标（明确不做）
 
-| 问题 | 影响 |
-|---|---|
-| 节点是单个跨国 K3s 集群，还是每个国家一个 K3s 集群 | 决定 DaemonSet 的部署边界、ArgoCD Application 粒度和控制面依赖 |
-| 节点是否有公网入口、EIP，还是位于 NAT/VPC 后 | 决定 WireGuard 直连、Headscale/DERP 中继和实际出口 IP 探测方式 |
-| 客户端是否允许安装 WireGuard/Tailscale/Headscale | 决定客户端是接入私有网络，还是只通过网关 TLS 入口访问 |
-| 需要 SOCKS5、HTTP CONNECT、UDP 中的哪些能力 | 决定监听器类型、出口节点协议和是否需要单独 UDP 池 |
-| 是否要求按域名分流、TUN 透明代理、Windows 服务级代理 | 决定本机 Mihomo 的配置和客户端落地方式 |
-| 预计并发、带宽、每月流量和可接受的延迟 | 决定网关副本数、节点权重、限流和资源 requests/limits |
-| 是否有合规、地区限制、IP 信誉或滥用审计要求 | 决定池边界、日志保留、租户隔离和是否禁止跨国回退 |
-| 是否需要 Rota 这类 Web 管理台和用户配额 | 决定是否增加 PostgreSQL、额外 HTTP 入口和运维面 |
+- **不新建第二套原生 WireGuard 或自建 Headscale**：现网已有全去 tag、Terraform 托管 ACL 的 Tailscale underlay（[tailscale-network.md](../reference/tailscale-network.md)）；在跑着 `tailscaled` + Cilium 的节点上再叠一套 WG/Headscale 极易与 `table 52`、`ip rule 5200/5240/5260` 及 `fwmark 0x80000` 冲突。
+- **不把多国出口 VPS 作为 `k3s-agent` 拉进集群**：[`vps-1` 入群实践](../../cloud/vps-1/ansible/playbooks/k3s-agent.yaml) 已证明，每台 K3s edge 节点仅 `k3s-agent + containerd + cilium + cilium-envoy + tetragon` 就占掉 **0.7–1.0GB 内存**（512MB/1GB 出口小机型直接 OOM），且跨洲高延迟抖动会拖累 `oracle node0` 控制面并引入 `agent-token` 注册风险。纯出口数据面直接走 Ansible + `systemd`。
+- **不强制个人终端走“本机 → 集群网关 → 出口”三跳**：单用户威胁模型（[security.md §0](../reference/security.md)）下，可信个人终端已在 tailnet 内，多绕一跳集群网关既增加延迟又遮蔽客户端到各出口的真实链路质量。
+- **不在网关按国家开一堆端口**：网关只暴露单一认证端口 `:18080`，用 `IN-USER` 路由选池，避免每加一个国家都要改 Service、防火墙和 `tailscale/terraform/main.tf`。
+- **不自研外挂选路控制面**：不堆砌 Mihomo 原生不支持的五态状态机或多维加权评分公式，直接用足 Mihomo 原生 `proxy-providers` + `load-balance` / `url-test`。
+- **不引入 Rota 管理台，不用 Cilium Egress Gateway**：单用户环境无需为代理池额外维护一套 Web UI + Postgres 租户；Cilium Egress Gateway 只解决 Pod SNAT 固定 IP，不解决按调用方认证选国与轮换。
 
-## 2. 推荐架构
+## 2. 推荐架构与落点
 
 ```text
-Linux / Windows 应用
-       │
-       ▼
-本机 Mihomo（127.0.0.1:18081 / 18082 / 18083）── ZeroOmega 浏览器 Profile
-       │
-       │ WireGuard / Tailscale 私有网络，或 TLS + mTLS
-       ▼
-区域 Mihomo 网关（MVP 可单副本，后续按区域双副本）
-       │
-       │ 私有网络
-       ├──────────────┬──────────────┐
-       ▼              ▼              ▼
-  GOST 出口 SG    GOST 出口 JP    GOST 出口 DE
-       │              │              │
-   SG 实际出口 IP  JP 实际出口 IP  DE 实际出口 IP
+【轨道 A：Tailnet 内个人终端（Mac 舰队 M5 / Studio / M3 及 Linux/Windows）】
+  浏览器 ZeroOmega / CLI (HTTP_PROXY=http://127.0.0.1:18081..18084)
+         │
+         ▼
+  本机 Mihomo（仅监听 127.0.0.1:18081=SG, 18082=JP, 18083=Auto, 18084=Rotate）
+         │
+         │ Tailscale 直连（1 跳，HTTP CONNECT / Shadowsocks-2022 / VLESS + mux）
+         ├─────────────────────────┬─────────────────────────┐
+         ▼                         ▼                         ▼
+   sing-box 出口 SG          sing-box 出口 JP          sing-box 出口 DE
+  (独立 VPS · systemd)      (独立 VPS · systemd)      (独立 VPS · systemd)
+         ▲                         ▲                         ▲
+         └─────────────────────────┼─────────────────────────┘
+                                   │ Tailscale（节点级 underlay，不走 ClusterMesh VXLAN）
+  集群内 Mihomo 网关（homelab 控制面 k8s-node，单端口 :18080，按 IN-USER 分池）
+         ▲
+         │ 集群内 Service（ClusterIP）或受限设备 Tailscale 接入
+【轨道 B：集群内负载（SearXNG / music-bot / 抓取 Job）及非 Tailnet 受限客户端】
 ```
 
-### 2.1 分层职责
+### 2.1 各层职责与落点依据
 
-**出口层：每个国家节点一个 GOST 实例**
+1. **出口层：每台跨国 VPS 一个 `sing-box` 实例（Ansible + `systemd`）**
+   - 沿用 [`cloud/vps-1`](../../cloud/vps-1/README.md) 的主机纳管基线：`sshd` 仅认 key、`ufw` 入站默认拒绝（仅放 `22/tcp`、`41641/udp`、`tailscale0`）、`fail2ban`、`unattended-upgrades`（`-security`）、`node_exporter`（仅监听本机 Tailscale IP `:9100`）。
+   - `sing-box` 以独立无特权系统用户运行，内存占用 `< 30MB`，完全不依赖 K3s 控制面存活。
+   - 若复用已在集群内的节点顺手充当某地区出口，同样优先走主机 `systemd`；若确需以 K3s Pod 运行，**禁止开 `hostNetwork: true`**（普通 Pod 出公网经 Cilium Masquerade SNAT 后同样走该节点公网出口 IP，且能完整保留 PSA `restricted` 与 Cilium NetworkPolicy `egressDeny` 保护）。
 
-- 以 `hostNetwork: true` 运行，确保流量从该节点实际公网出口发出；节点公网 IP 与实际出口 IP 可能不同（云 NAT/EIP），必须实测。
-- 只监听 WireGuard/Headscale 私有地址，或用 TLS/mTLS 暴露在公网并配合防火墙白名单。
-- 使用 SOCKS5 + 认证作为内部出口；如需要 HTTP 兼容，可增加 HTTP 监听或在网关上转换。
-- 关闭不必要的 UDP、BIND、透明代理能力；拒绝云元数据、RFC1918、Kubernetes Service CIDR 和控制面地址。
-- 暴露 Prometheus 指标（监听私有地址），用于延迟、失败、连接数和流量观测。
+2. **集群网关层：`homelab` 控制面 `k8s-node` 上的单副本 Mihomo Deployment**
+   - **为什么落 `homelab` 控制面而非 `oracle node0` 或 `k8s-worker-106`**：按 [新服务落点 ADR](../decisions/cluster-placement-for-new-services.md)，`oracle node0`（2 OCPU / 12GB ARM64）余量紧且承载 ArgoCD / ZITADEL / Loki，`k8s-worker-106` 内存天花板已满；`k8s-node`（amd64）CPU 与内存余量充足，且 `searxng`、`jobs-sg`、`open-notebook` 等主要集群内消费方本就在 `homelab`。
+   - **不跨 ClusterMesh VXLAN**：`tailscale0` MTU 为 `1280`，而跨集群 VXLAN 内层上限仅 `1230`（[tailscale-network.md](../reference/tailscale-network.md#mtu--do-not-set-it-explicitly)）。网关落 `homelab` 后，本集群消费方走本地 Service ClusterIP → 节点 `tailscale0` 直达出口 VPS，避开 VXLAN 双重封装。
+   - **单端口多池**：网关只监听 `:18080`，客户端靠不同用户名（如 `searxng-rotate`、`svc-sg`、`svc-jp`）由 `IN-USER` 规则路由到对应池；新增国家出口时只需更新 `nodes.yaml` Secret，Service 与 Tailscale ACL 零改动。
 
-**调度层：区域 Mihomo 网关**
+3. **客户端层：Mac 舰队 / PC 本机 Mihomo + ZeroOmega**
+   - Mac 舰队通过 `macbook/ansible` 部署 `mihomo` LaunchAgent，**只绑定 `127.0.0.1`**（不暴露局域网或 tailnet，不涉及入站防火墙放行；若日后某台机器需对非回环开放，须按 [mac-fleet.md](../reference/mac-fleet.md) 在每次 `brew upgrade` 后重刷应用防火墙签名）。
+   - 远端凭据留在主机 `0600` 配置文件中，ZeroOmega 只切本地回环无密端口；CLI 优先使用 `http://127.0.0.1:<port>`（HTTP `CONNECT` 远端解析域名，兼容性优于 `socks5h://`）。
 
-- 维护按国家/地区/标签划分的 `proxy-groups`，负责健康检查、故障转移、粘性会话和轮换策略。
-- 保留 `Pool-SG`、`Pool-JP`、`Pool-DE` 等固定国家池，另建 `Pool-Auto` 和 `Pool-Rotate`，不要把不同语义混在一个池里。
-- 使用 `listeners` 暴露按池划分的 HTTP/SOCKS5 混合入口；每个入口配置 `users`，必要时启用监听器 TLS/mTLS。
-- 不使用 Kubernetes Ingress 暴露 CONNECT/SOCKS5；使用 `hostNetwork`、L4 LoadBalancer、NodePort 或私有网络。
-- 网关本身不承载业务出口 IP；它只负责认证、路由和健康调度。
+## 3. 组件与协议选型
 
-**客户端层：本机 Mihomo + 浏览器 Profile**
+> 生产部署一律钉具体版本号（Ansible 二进制校验 sha256；K8s 镜像钉多架构 `@sha256:` digest，遵守 Kyverno `disallow-latest-tag`）。
 
-- 本机 Mihomo 只监听 `127.0.0.1`，把远端网关凭据留在本机配置中；ZeroOmega 只看到本地端口。
-- 每个国家池映射到独立本地端口（如 `18081=SG`、`18082=JP`、`18083=Auto`），浏览器一键切换 Profile。
-- Linux/Windows 服务器设置 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 指向本机端口；Windows 不依赖所有程序都支持带认证的系统代理。
-- 需要透明代理时再启用本机 TUN/TProxy，且必须单独验证 DNS、IPv6 和回环流量规则。
-
-### 2.2 两种运行模式与推荐组合
-
-| 模式 | 数据路径 | 优点 | 缺点 | 适用 |
-|---|---|---|---|---|
-| 网关集中模式 | 客户端 → 网关 → 出口节点 | 客户端简单，凭据集中，策略统一 | 客户端到网关是共同路径；跨国客户端可能绕路 | 少量客户端、浏览器为主 |
-| 客户端直连模式 | 客户端本机 Mihomo → 出口节点 | 客户端可直接测速并选择节点 | 凭据下发到客户端，节点暴露面大 | 可信客户端、需要精确客户端到节点选路 |
-| **推荐混合模式** | 本机 Mihomo → 区域网关 → 出口节点 | 兼顾凭据边界、统一调度与客户端端到端测速 | 需要网关与客户端两侧探针 | 多国节点、浏览器 + Linux/Windows |
-
-客户端分布在不同大洲时，部署区域网关（例如亚洲、欧洲、北美各一个），或用 GeoDNS/Tailscale 把客户端引导到最近网关。一个位于新加坡的全局网关服务美国客户端时，会出现“美国客户端 → 新加坡网关 → 美国出口节点”的绕行。
-
-### 2.3 K3s 与网络落点
-
-- 出口代理优先使用独立主机网络，不依赖 CNI overlay；DaemonSet 只负责调度和生命周期。若跨国 K3s 控制面经常抖动，优先评估 systemd 或静态 Pod，数据面不要被集群控制面拖死。
-- 节点标签至少包含 `topology.kubernetes.io/region`、`egress.country`、`egress.provider` 和 `egress.enabled`；真实公网 IP、ASN 和实际出口 IP 不硬编码进 Git。
-- 出口代理只允许网关和必要的探针来源访问；主机防火墙或云安全组是最后一道边界，Cilium NetworkPolicy 不能替代 `hostNetwork` 流量防护。
-- 新增代理服务若涉及证书、Secret 或跨集群访问，按 [add-service.md](../runbooks/add-service.md)、[security.md](../reference/security.md) 和 [tailscale-network.md](../reference/tailscale-network.md) 执行。
-
-## 3. 选型结论
-
-> 以下版本与仓库状态在 2026-12-20 查询；生产部署应钉镜像 digest，不跟随浮动标签。
-
-| 角色 | 首选 | 备选/说明 |
+| 角色 | 选型 | 取舍理由 |
 |---|---|---|
-| 节点出口 | GOST v3.3.3（MIT） | 支持 HTTP/SOCKS/Relay、TLS/mTLS、认证、转发链、选择器、Prometheus 指标；适合轻量出口 |
-| 网关 + 本机内核 | Mihomo v1.19.35（MIT） | 支持 `url-test`、`fallback`、`load-balance`（round-robin / consistent-hashing / sticky-sessions）、`hash-key: in-user`、监听器认证与 TLS/mTLS |
-| 通用代理内核备选 | sing-box v1.14.10（GPL-3.0-or-later，含名称限制） | 多协议、TUN、跨平台好；出站组以 `selector` / `urltest` 为主，没有 Mihomo 那套内置负载均衡与粘性策略 |
-| 私有网络 | WireGuard 或 Headscale v0.29.8（BSD-3）+ Tailscale 客户端 | 节点有公网入口时优先原生 WireGuard；NAT 后或需要统一身份时用 Headscale |
-| 浏览器切换 | ZeroOmega（GPL-3.0 社区 MV3 分支） | 原 SwitchyOmega 已停止维护；ZeroOmega 只负责 Profile/规则切换，不负责健康检查 |
-| 可观测性 | Prometheus + Grafana + Alertmanager | 复用现有观测栈；网关 API 可补充节点延迟和连接指标 |
-| 可选管理台 | Rota v3.0.2（Apache-2.0） | 需要 Web UI、用户池、配额和抓取轮换时再加；其客户端入口是 HTTP 代理，不替代 Mihomo 的链路调度 |
+| **出口节点内核** | **`sing-box`**（MIT/GPLv3 生态主流，替代原草案 GOST） | ① 路由层支持先 `resolve` 目标域名再匹配 `ip_is_private: true` 及自定义私网/Tailscale CIDR `reject`，从机制上堵死 GOST 默认 `bypass` 解析前匹配带来的 `nip.io` / DNS Rebinding SSRF 绕过；② 支持 HTTP CONNECT、Shadowsocks-2022、VLESS、AnyTLS 与 `sing-mux` 多路复用（消除跨国裸 SOCKS5 的 3-RTT 握手放大，且兼容未来无 Tailscale 公网抗干扰直连）；③ 单二进制轻量，自带 Clash/Prometheus 统计接口 |
+| **网关 + 本机内核** | **Mihomo** | 原生支持 `proxy-providers` 集中去重健康检查、`load-balance`（`consistent-hashing` + `hash-key: in-user` / `round-robin`）、`url-test`（`tolerance` 迟滞）及 `listeners` 单端口多用户认证与 `IN-USER` 分流 |
+| **私有传输网络** | **现有 Tailscale** | 复用 [`tailscale/terraform/main.tf`](../../tailscale/terraform/main.tf) 的主机级最小端口 ACL + `tests` 离线校验，零额外 overlay 维护成本 |
+| **节点间代理协议** | Tailnet 内：**HTTP CONNECT** 或 **SS-2022 + `mux`**；公网直连备选：**VLESS + TLS/Reality** 或 **AnyTLS** | Tailnet 已由 WireGuard 加密，避免内层重复 TLS（防 TLS-in-TLS 开销与 MTU 膨胀）以及裸 SOCKS5 的多轮认证往返；确需裸走跨境公网时切抗指纹协议，不要用特征明显的 `socks5+tls` |
+| **浏览器切换** | **ZeroOmega**（MV3） | 原 SwitchyOmega 停更后的活跃 MV3 分支；只负责按域名/Profile 切本地回环端口 |
+| **密钥与配置交付** | 集群内：**Vault + ESO**；主机侧：**Ansible（Vault 取值落 `0600` 文件）** | 严守本仓红线：密钥不入 Git、不进命令行 argv（防 Tetragon 送 Loki）、Secret 打 `reloader` 标签自动滚动 |
 
-**为什么不把 Rota 作为唯一核心**
+## 4. 安全边界、防泄漏与失败语义
 
-- Rota 的定位是自托管代理轮换平台，支持 HTTP/HTTPS/SOCKS4/SOCKS5 上游、池、健康检查、按用户回退和 PostgreSQL 仪表盘；
-- 但它的客户端入口是 HTTP 代理，轮换策略以 random/round-robin/least-connections/time-based 为主，不是“按客户端链路质量选节点”的完整内核；
-- 对浏览器、Windows 主机和按国家粘性会话场景，Mihomo 的监听器认证、`url-test`、`load-balance` 和 `hash-key: in-user` 更贴合。
+### 4.1 信任边界与 Tailscale ACL（按“出口 VPS root 可能失守”设防）
 
-**为什么不把 Cilium Egress Gateway 当通用代理池**
+公网出口 VPS 与 `vps-1` 采用同一信任假设（[security.md §7](../reference/security.md)）：**假设其 root 可能被攻陷，绝不允许它反向触碰家里内网或集群控制面**。
 
-- Cilium Egress Gateway 解决的是固定 egress IP / SNAT 白名单，不提供 HTTP/SOCKS5 认证、按国家路由、请求级轮换和会话粘性；
-- 跨国节点位于不同公网路径时，CNI 级方案的可观测性和故障隔离成本高于应用层代理；
-- 只有“特定 Pod 必须固定从某个节点 IP 出去”的需求才考虑它，且应与本方案分离。
+- **单向放行**：在 [`tailscale/terraform/main.tf`](../../tailscale/terraform/main.tf) 中按主机 IP 点名（绝不用 `autogroup:member`），只放行：
+  - `mbpm5`、`phone`（已在运维终端全通规则内）；
+  - 需要本机代理的 `studio` / `m3` → `egress-*` 的 `tcp:<exit_port>`；
+  - `k8s-node` → `egress-*` 的 `tcp:<exit_port>` 与 `tcp:9100`（Prometheus 抓 `node_exporter`）。
+  - **刻意不放任何 `egress-* → homelab / oracle / studio / m3` 的规则**，并在 `tests` 的 `deny` 列表中显式断言。
+- **出口监听绑定**：`sing-box` 监听地址显式写成该 VPS 的 Tailscale IP（不写 `0.0.0.0`），systemd unit 声明 `After=tailscaled.service` 并校验 Tailscale IP 就绪后再起；宿主机 `ufw` 入站默认拒绝作第二道防线。
 
-## 4. 网络、安全与失败语义
+### 4.2 出口双重 SSRF / 私网封禁（根治 DNS Rebinding）
 
-### 4.1 入口与传输
+代理池对集群内抓取类服务开放后，出口节点本身就是潜在 SSRF 放大器，必须设**应用层解析后校验 + 内核 netfilter**双保险：
 
-- 节点到网关：优先 WireGuard/Headscale 私有地址；若必须走公网，使用 GOST TLS/mTLS + 防火墙白名单，禁止裸 TCP 代理。
-- 客户端到网关：私有网络、TLS + 认证或 mTLS 三选一；浏览器链路优先让本机 Mihomo 终止远端连接，ZeroOmega 只指回环端口。
-- 只允许必要的源地址访问代理端口；公网扫描不应发现 SOCKS5/HTTP 监听。
-- 所有入口使用独立用户或客户端标识，至少能按调用方限流、审计和吊销。
+1. **应用层（`sing-box` 路由解析后阻断）**：入站流量先执行 `action: resolve`（远端解析成目标 IP），随后匹配 `ip_is_private: true` 及显式黑名单 CIDR（`100.64.0.0/10`、`169.254.0.0/16`、`fd7a:115c:a1e0::/48`）直接 `reject`。即使攻击者传入 `169.254.169.254.nip.io` 或动态 DNS Rebinding 域名，解析出私网 IP 后也会在拨号前被拒。
+2. **内核层（宿主机 `uid-owner` 硬隔离）**：Ansible 在出口 VPS 的 `OUTPUT` 链对 `--uid-owner sing-box` 强制丢弃发往 `127.0.0.0/8`（仅放行本机受控 DNS stub 如 `127.0.0.53:53`）、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、`169.254.0.0/16` 及 IPv6 `::1/128`、`fe80::/10`、`fc00::/7` 的数据包。
+   - ☠️ **OCI 节点特例**：若某台出口跑在 Oracle Cloud 实例上，`169.254.169.254:53` 是 VCN DNS，只能封 `169.254.169.254` 的 `tcp:80`（不能整段封 `:53`），且 OCI `node0` 严禁写 firewalld direct 规则。
+3. **集群网关侧 Cilium NetworkPolicy**：`homelab` 上的 `proxy-pool` Namespace（独立 `namespace.yaml`，PSA `restricted`）配两条 CNP（遵守 [网络策略方案 §3.3](2026-11-10-cilium-network-policy.md) 显式写 `enableDefaultDeny`）：
+   - `ingress`：只放行本集群允许消费代理的白名单 Pod（如 `personal-services/searxng`、`media/music-bot`）及必要的受限客户端入口；
+   - `egress`：只放行 `kube-dns:53` 与各出口 VPS 的 Tailscale `/32:<exit_port>`，**网关 Pod 自身禁止直接出公网**（从物理路径上杜绝网关配置写错导致流量从家宽 `DIRECT` 漏出）。
 
-### 4.2 出口安全
+### 4.3 DNS、IPv6、浏览器与 CLI 防泄漏
 
-- 出口节点禁止访问云元数据 `169.254.169.254`、`fd00:ec2::254`、链路本地、RFC1918、Kubernetes Service CIDR 和控制面网段；默认拒绝，只放行业务需要的目标。
-- 明确 DNS 归属：由出口节点解析目标域名（SOCKS5 远程 DNS 或 HTTP CONNECT），不要让客户端本地解析后泄露真实来源。
-- 明确 IPv6 策略：如果节点 IPv6 出口与 IPv4 国家/ASN 不一致，禁用 AAAA 或单独建池。
-- 不记录明文密码；代理认证、访问日志和指标脱敏；凭据通过 Secret 注入，不进入命令行参数、GitHistory 或浏览器扩展。
-- 按用户/池做限流和并发上限，监控异常流量和出口 IP 信誉变化，避免一个业务把整批节点 IP 打黑。
+- **DNS 远端解析**：全程把域名原样送到出口节点解析，不在客户端或网关本地解析目标域名，避免 DNS 泄露真实归属地或把目标 CDN 解析到错误国家。
+- **IPv6 一致性**：若某出口 VPS 无原生 IPv6，或其 IPv6 GeoIP/ASN 与 IPv4 所属国家不一致，在该节点 `sing-box` DNS 中强制 `strategy: ipv4_only` 并在内核 `ip6tables` 拒绝 `sing-box` 出站，禁止双栈随机漂移。
+- **现代浏览器三项防漏基线**（仅装 ZeroOmega 不够）：
+  1. **WebRTC**：扩展级代理 API 管不住 WebRTC STUN UDP，浏览器必须固定 `WebRTC IP Handling Policy = Disable non-proxied UDP`；
+  2. **内置 DoH**：关闭浏览器独立跨区 Secure DNS（或确保其走代理通道），防止 `HTTPS/SVCB` 记录在本地直连抢跑；
+  3. **QUIC / HTTP3**：本方案首期只代理 TCP（`udp: false`），浏览器通过 HTTP 代理访问 HTTPS 时默认走 TCP `CONNECT`（正常回退 H2），实测验收需确认无直连 UDP 旁路。
+- **CLI 代理变量**：许多 Go / Node.js（`undici`）/ Python 库不识别 `socks5h://`（会报错或退化为本地解析 DNS 的 `socks5://`）。本机与网关均提供 `mixed`（HTTP + SOCKS5）监听，CLI 一律优先配置 `HTTP_PROXY=http://...` 与 `HTTPS_PROXY=http://...`。
 
-### 4.3 失败语义
+### 4.4 失败语义（Fail-Closed）
 
-- 指定国家池全部不可用：返回 `502/503` 并记录原因，**不得**回退到其他国家、`DIRECT` 或网关本机出口。
-- `Pool-Auto` 可以在明确允许的国家集合内回退，但必须遵守合规白名单。
-- 当前粘性节点连续失败达到阈值后才迁移新连接；不强制切断已有长连接。
-- 节点恢复采用 half-open 探测；不要因一次超时永久剔除，也不要把已失败节点继续放进正常轮换。
+- 指定国家池（`Pool-SG`、`Pool-JP` 等）只包含该国节点；网关与本机 Mihomo 的兜底规则一律写 `MATCH,REJECT`，加上网关 CNP 禁止直出公网，双重确保**绝不回退 `DIRECT` 或跨国串池**。
+- `Pool-Auto` 仅通过正则 `filter` 纳入明确允许自动互备的合规国家集合。
+- ⚠️ **P1 必测边界**：人工停掉某国全部出口 `sing-box`，验证 Mihomo 在该 `load-balance` 组 `alive` 节点数为 0 时的真实返回码与耗时，确认不会因默认 `empty-fallback` 逃逸。
 
-## 5. 网络测试与选路设计
+## 5. 健康检查、选路与可观测性（对齐 Mihomo 原生机制）
 
-### 5.1 三层测量
+不维护外挂评分守护进程，直接把 Mihomo 原生原语与现有 Prometheus/Alertmanager 观测栈组合到位：
 
-| 层次 | 观察者 | 测什么 | 用途 |
+### 5.1 Provider 层单次去重探活
+
+- 全部出口节点统一定义在一个或按信誉拆分的两个 `proxy-providers`（`type: file`）中，在 provider 层开启 `health-check`（`enable: true`、`lazy: false`、`interval: 30`、`timeout: 3000`、`expected-status: 204`）。
+- **为什么不写在 `proxy-groups` 内联节点上**：Mihomo 的 `proxy-groups` 默认 `lazy: true`（空闲不测速，冷启动首包会撞死节点）；而若在多个 group 上都设 `lazy: false`，同一个节点同时属于 `Pool-SG`、`Pool-Auto`、`Pool-Rotate` 时会被 **3 个独立定时器重复探测**。下沉到 `proxy-providers` 后，每个出口节点全局只探活 1 次。
+- **探针端点**：使用轻量、高可用的 `204` 端点（自建边缘 `/204` 或稳定 `generate_204`），不高频请求业务目标站；不拿 `tailscale ping` 当存活依据（它不经 ACL 包过滤，也测不到代理进程与上游出口）。
+
+### 5.2 池划分与选路策略
+
+| 池名称 | Mihomo 类型与参数 | 包含节点范围 | 适用消费方 |
 |---|---|---|---|
-| 节点健康与身份 | 网关 / 专用探针 | 代理端口建连、认证、TLS、目标 204、实际出口 IP、ASN | 决定节点是否可进入池，发现出口漂移 |
-| 网关 → 节点 | 每个网关副本 | TCP/TLS/CONNECT、TTFB、失败率、当前连接数 | 网关侧调度与故障转移 |
-| 客户端 → 网关 → 节点 | 本机 Mihomo / 本机探针 | 每国家本地端口端到端 TTFB、TLS、成功率、抖动 | 按客户端真实路径切换 Profile 或池 |
+| `Pool-<CC>`（如 `Pool-SG`、`Pool-JP`） | `load-balance` + `strategy: consistent-hashing` + `hash-key: in-user` | 仅该国高信誉出口（`filter: "^clean-sg-"`） | 浏览器 Profile、带登录态业务、需要固定国家出口的 API 调用 |
+| `Pool-Auto` | `url-test` + `tolerance: 50`（50ms 迟滞防抖） | 合规白名单国家的高信誉出口（`filter: "^clean-(sg\|jp)-"`） | 日常低延迟浏览、对具体国家无硬约束但禁回退家宽的请求 |
+| `Pool-Rotate` | `load-balance` + `strategy: round-robin` | 仅允许轮换消耗的普通机房出口（`filter: "^rot-"`） | `searxng`、公开页面抓取等高频无登录态请求（**与 `clean-*` 隔离**） |
 
-注意：如果采用“客户端 → 网关 → 出口节点”，客户端到网关这一段对所有节点是共同的；客户端探针必须走“每池本地端口”做端到端测量，不能把网关到节点的 Ping 冒充客户端到节点的链路质量。若业务确实需要客户端直连出口节点，再使用本机 Mihomo 直连模式，并单独评估凭据下发风险。
+> 注：在本机 Mihomo（单人使用、回环无认证）上，若同国有多台节点，`Pool-<CC>` 可改用 `url-test`（`tolerance: 50`）直接选本机到该国延迟最低的一台，保留节点故障自动切同国次优节点的能力。
 
-### 5.2 指标与健康状态
+### 5.3 可观测性与出口身份漂移告警
 
-每条探针至少记录：
-
-- `success`、错误分类（DNS、TCP、TLS、认证、上游超时、目标 5xx）；
-- `connect_ms`、`tls_ms`、`ttfb_ms`、`total_ms`；
-- 最近 1 分钟 / 5 分钟窗口的成功率、p50、p95、抖动（p95-p50 或连续采样标准差）；
-- 实际 `egress_ip`、国家、ASN 是否与库存一致；
-- 节点当前连接数、吞吐、限流/拒绝计数。
-
-建议健康状态机：
-
-- `healthy`：最近窗口成功率 ≥ 98%，连续失败 < 3，p95 未超过池阈值；
-- `degraded`：成功率下降或 p95 超阈值，但仍有可用请求；降低权重，不立即剔除；
-- `unhealthy`：连续 3 次探针失败或健康成功率低于池阈值；从新连接调度中移除；
-- `half-open`：指数退避后放少量探针，成功再恢复；
-- `draining`：人工维护或滚动更新，停止新连接，保留已有连接直到超时。
-
-不要只看一次超时；不要只看平均延迟。用滑动窗口/EWMA 避免抖动导致池反复切换。
-
-### 5.3 选路顺序
-
-1. **硬过滤**：国家/地区/ASN、协议能力、目标类别、合规范围、节点维护状态。
-2. **健康过滤**：剔除 `unhealthy`、超过并发上限、最近失败率过高的节点。
-3. **候选评分**（越低越好，示例）：
-
-```text
-cost = 0.55 * norm(p95_ttfb)
-     + 0.20 * norm(jitter)
-     + 0.20 * norm(fail_rate)
-     + 0.05 * norm(node_load)
-```
-
-4. **选择策略**：
-   - 浏览器/登录态：`consistent-hashing` + `hash-key: in-user`，或 `sticky-sessions`（Mihomo 缓存约 10 分钟）；
-   - 抓取/轮换：`round-robin` 或每请求随机，单独建 `Pool-Rotate`；
-   - 自动低延迟：`url-test`，设置 `tolerance` 和最小驻留时间；
-   - 有序故障转移：`fallback`，只在允许的国家集合内使用。
-5. **迟滞**：当前节点健康时，候选节点需明显优于当前节点（例如 >15%）才切换；新节点只影响新连接。
-6. **分散负载**：在 Top-K 健康节点之间加权随机，避免所有客户端集中到单一最低延迟节点。
-
-Mihomo 的控制 API 可用于集成探针：
-
-- `GET /proxies/{name}/delay?url=...&timeout=...`：单节点/组延迟；
-- `GET /group/{group}/delay`：整组测速；
-- `PUT /proxies/{group}`：固定选择某节点（需谨慎，避免覆盖自动策略）；
-- `GET /connections`：连接级观测。
-
-### 5.4 探针策略
-
-- 网关到节点：15–30 秒一次，加入随机抖动；连续失败后指数退避到 1–5 分钟。
-- 客户端端到端：30–60 秒一次，只探测本机正在使用的国家池；失败退避到 5–10 分钟。
-- 使用轻量、稳定的探针接口（优先自建 204/健康端点），不要高频请求业务页面或第三方公共站点。
-- 限制并发，避免把探针变成目标站压力或触发风控；不要把 ICMP 当作唯一指标。
-- 区分“节点故障”和“目标站故障”：目标 5xx/403 不应直接判节点死亡，应有独立错误分类和降权策略。
+1. **主机与进程指标**：每台出口 VPS 部署仅监听 Tailscale `:9100` 的 `node_exporter`（并入 `homelab` Prometheus 抓取与 `MetalNodeFilesystem*` / 存活告警）；网关与出口的流量、连接数、错误数接入 Prometheus。
+2. **出口身份与漂移巡检**（低频旁路，不阻塞数据面）：云厂商换宿主机、NAT 网关切换或 IPv6 抢跑都可能让“节点实际出口 IP / 国家 / ASN”与库存标签漂移。在 `homelab` 部署一个低频探测（如每 10–15 分钟经网关各池请求一次 IP/ASN 回显接口），将实测 `egress_country` 与池期望国家比对：
+   - 国家不符（出口漂移）→ 立即触发 Telegram 告警；
+   - 指定国家池健康节点数 = 0 持续超过 5 分钟 → 触发池不可用告警。
 
 ## 6. 参考配置
 
-### 6.1 出口节点 GOST
+### 6.1 出口节点：`sing-box` 配置与内核 `uid-owner` 防护（独立 VPS，Ansible 下发）
 
-```yaml
-# /etc/gost/gost.yml
-services:
-  - name: exit-socks5
-    addr: "10.88.1.11:18080"       # 绑定 WireGuard 私有地址；如必须公网暴露，改用 TLS/mTLS + 防火墙
-    handler:
-      type: socks5
-      auth:
-        username: exit-client
-        password: REPLACE_ME        # 由 Secret/模板注入
-      metadata:
-        udp: true
-        notls: true                 # 外层已有 WireGuard/TLS，关闭 GOST 内层协商加密
-    listener:
-      type: tcp
+`/etc/sing-box/config.json`（`0600`，属主 `sing-box:sing-box`，密码由 Ansible 从 Vault 读取渲染，`no_log: true`）：
 
-metrics:
-  addr: "10.88.1.11:19000"
-  path: /metrics
+```json
+{
+  "log": { "level": "warn" },
+  "dns": {
+    "servers": [
+      { "type": "https", "tag": "dns-remote", "server": "1.1.1.1" }
+    ],
+    "strategy": "ipv4_only"
+  },
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "tailnet-in",
+      "listen": "100.64.0.21",
+      "listen_port": 18080,
+      "users": [
+        { "username": "homelab-gw", "password": "REPLACE_ME" },
+        { "username": "mbpm5",      "password": "REPLACE_ME" }
+      ]
+    }
+  ],
+  "outbounds": [
+    { "type": "direct", "tag": "egress-direct" }
+  ],
+  "route": {
+    "default_domain_resolver": "dns-remote",
+    "rules": [
+      { "action": "resolve" },
+      { "network": ["udp"], "action": "reject" },
+      { "ip_is_private": true, "action": "reject" },
+      {
+        "ip_cidr": [
+          "100.64.0.0/10",
+          "169.254.0.0/16",
+          "fd7a:115c:a1e0::/48"
+        ],
+        "action": "reject"
+      }
+    ],
+    "final": "egress-direct"
+  }
+}
 ```
 
-公网直连时，把 `listener.type` 改为 `tls`，配置 `certFile/keyFile/caFile`，开启 mTLS；Mihomo 侧对应设置 `tls: true`、`sni` 和客户端证书。
+宿主机内核 `OUTPUT` 链硬兜底（防任何应用层解析绕过，Ansible 持久化）：
 
-### 6.2 出口 DaemonSet 片段
+```bash
+# 放行入站代理连接的回包（--ctdir REPLY），拒绝 sing-box 主动向私网 / Tailscale / link-local / IMDS 发起出站连接
+iptables -N SINGBOX_EGRESS_GUARD 2>/dev/null || true
+iptables -F SINGBOX_EGRESS_GUARD
+iptables -A SINGBOX_EGRESS_GUARD -m conntrack --ctdir REPLY -j RETURN
+iptables -A SINGBOX_EGRESS_GUARD -d 127.0.0.53/32 -p udp --dport 53 -j ACCEPT
+iptables -A SINGBOX_EGRESS_GUARD -d 127.0.0.53/32 -p tcp --dport 53 -j ACCEPT
+for cidr in 0.0.0.0/8 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 224.0.0.0/4; do
+  iptables -A SINGBOX_EGRESS_GUARD -d "$cidr" -j REJECT --reject-with icmp-port-unreachable
+done
+iptables -I OUTPUT 1 -m owner --uid-owner sing-box -j SINGBOX_EGRESS_GUARD
 
-```yaml
-apiVersion: apps/v1
-kind: DaemonSet
-metadata:
-  name: gost-egress
-  namespace: proxy-pool
-spec:
-  selector:
-    matchLabels:
-      app: gost-egress
-  template:
-    metadata:
-      labels:
-        app: gost-egress
-    spec:
-      hostNetwork: true
-      dnsPolicy: ClusterFirstWithHostNet
-      nodeSelector:
-        egress.example.com/enabled: "true"
-      tolerations:
-        - operator: Exists
-      containers:
-        - name: gost
-          image: gogost/gost:3.3.3
-          args: ["-C", "/etc/gost/gost.yml"]
-          securityContext:
-            runAsNonRoot: true
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-          volumeMounts:
-            - name: config
-              mountPath: /etc/gost
-              readOnly: true
-      volumes:
-        - name: config
-          configMap:
-            name: gost-egress
+ip6tables -N SINGBOX_EGRESS_GUARD 2>/dev/null || true
+ip6tables -F SINGBOX_EGRESS_GUARD
+ip6tables -A SINGBOX_EGRESS_GUARD -m conntrack --ctdir REPLY -j RETURN
+ip6tables -A SINGBOX_EGRESS_GUARD -j REJECT --reject-with icmp6-port-unreachable
+ip6tables -I OUTPUT 1 -m owner --uid-owner sing-box -j SINGBOX_EGRESS_GUARD
 ```
 
-### 6.3 区域 Mihomo 网关
+### 6.2 集群内 Mihomo 网关（`homelab` 控制面 `k8s-node`）
+
+清单须遵守仓库 CI 护栏（[manifest-safety-checks.md](../reference/manifest-safety-checks.md)）：
+- `namespace.yaml` 独占文件（**H1**），标 `pod-security.kubernetes.io/enforce: restricted`（**H5**）；
+- 凭据放 Vault `secret/homelab/proxy-pool`，由 ESO `ExternalSecret` `template` 渲染出含 `config.yaml` 与 `nodes.yaml` 的 `Secret`（同文件附 `eso-token-<sa>` Role + RoleBinding，**H6**），Secret 打 `reloader.stakater.com/watch: "true"` 标签实现改凭据/改节点自动滚动；
+- Deployment 钉 `nodeSelector: {kubernetes.io/hostname: k8s-node}`，镜像钉 `@sha256:` digest，显式声明 `resources.requests.{cpu,memory}` 与 `resources.limits.{cpu,memory}`（满足 Kyverno `require-requests-limits` 与控制面控温要求），`automountServiceAccountToken: false`，非 root + `drop: [ALL]` + `seccompProfile: RuntimeDefault`，**不开 `hostNetwork`**。
+
+网关 `config.yaml` 模板：
 
 ```yaml
-allow-lan: true
-bind-address: "*"
+allow-lan: false
 mode: rule
-log-level: info
+log-level: warning
+ipv6: false
 external-controller: 127.0.0.1:9090
 secret: REPLACE_ME
 
-proxies:
-  - name: sg-01
-    type: socks5
-    server: 10.88.1.11
-    port: 18080
-    username: exit-client
-    password: REPLACE_ME
-    # 公网直连时再加：
-    # tls: true
-    # sni: sg-01.exit.example.com
-    # skip-cert-verify: false
-
-  - name: jp-01
-    type: socks5
-    server: 10.88.2.11
-    port: 18080
-    username: exit-client
-    password: REPLACE_ME
-
-  - name: de-01
-    type: socks5
-    server: 10.88.3.11
-    port: 18080
-    username: exit-client
-    password: REPLACE_ME
+proxy-providers:
+  egress-nodes:
+    type: file
+    path: /etc/mihomo/nodes.yaml
+    health-check:
+      enable: true
+      url: https://cp.cloudflare.com/generate_204
+      interval: 30
+      timeout: 3000
+      lazy: false
+      expected-status: 204
 
 proxy-groups:
   - name: Pool-SG
     type: load-balance
     strategy: consistent-hashing
     hash-key: in-user
-    url: https://probe.example.com/204
-    interval: 30
-    timeout: 3000
-    max-failed-times: 3
-    expected-status: 204
-    proxies: [sg-01]
+    use: [egress-nodes]
+    filter: "^clean-sg-"
 
   - name: Pool-JP
     type: load-balance
     strategy: consistent-hashing
     hash-key: in-user
-    url: https://probe.example.com/204
-    interval: 30
-    timeout: 3000
-    max-failed-times: 3
-    expected-status: 204
-    proxies: [jp-01]
+    use: [egress-nodes]
+    filter: "^clean-jp-"
 
-  - name: Pool-DE
-    type: load-balance
-    strategy: consistent-hashing
-    hash-key: in-user
-    url: https://probe.example.com/204
-    interval: 30
-    timeout: 3000
-    max-failed-times: 3
-    expected-status: 204
-    proxies: [de-01]
+  - name: Pool-Auto
+    type: url-test
+    tolerance: 50
+    use: [egress-nodes]
+    filter: "^clean-(sg|jp)-"
 
   - name: Pool-Rotate
     type: load-balance
     strategy: round-robin
-    url: https://probe.example.com/204
-    interval: 30
-    timeout: 3000
-    max-failed-times: 3
-    expected-status: 204
-    proxies: [sg-01, jp-01, de-01]
-
-  - name: Pool-Auto
-    type: url-test
-    url: https://probe.example.com/204
-    interval: 60
-    tolerance: 50
-    timeout: 3000
-    max-failed-times: 3
-    expected-status: 204
-    proxies: [Pool-SG, Pool-JP, Pool-DE]
+    use: [egress-nodes]
+    filter: "^rot-"
 
 listeners:
-  - name: http-sg
+  - name: gateway-in
     type: mixed
-    port: 18081
-    listen: "0.0.0.0"
-    proxy: Pool-SG
+    port: 18080
+    listen: 0.0.0.0
+    udp: false
     users:
-      - username: svc-sg
-        password: REPLACE_ME
-    # 公网暴露时再启用 TLS/mTLS：
-    # certificate: ...
-    # private-key: ...
-    # client-auth-type: require-and-verify
-    # client-auth-cert: ...
-
-  - name: http-jp
-    type: mixed
-    port: 18082
-    listen: "0.0.0.0"
-    proxy: Pool-JP
-    users:
-      - username: svc-jp
-        password: REPLACE_ME
-
-  - name: http-auto
-    type: mixed
-    port: 18083
-    listen: "0.0.0.0"
-    proxy: Pool-Auto
-    users:
-      - username: svc-auto
-        password: REPLACE_ME
-
-  - name: http-rotate
-    type: mixed
-    port: 18084
-    listen: "0.0.0.0"
-    proxy: Pool-Rotate
-    users:
-      - username: svc-rotate
-        password: REPLACE_ME
+      - { username: searxng-rotate, password: REPLACE_ME }
+      - { username: svc-sg,         password: REPLACE_ME }
+      - { username: svc-jp,         password: REPLACE_ME }
+      - { username: svc-auto,       password: REPLACE_ME }
 
 rules:
-  - MATCH,Pool-Auto
+  - IP-CIDR,127.0.0.0/8,REJECT
+  - IP-CIDR,10.0.0.0/8,REJECT
+  - IP-CIDR,172.16.0.0/12,REJECT
+  - IP-CIDR,192.168.0.0/16,REJECT
+  - IP-CIDR,100.64.0.0/10,REJECT
+  - IP-CIDR,169.254.0.0/16,REJECT
+  - IP-CIDR6,::1/128,REJECT
+  - IP-CIDR6,fc00::/7,REJECT
+  - IP-CIDR6,fe80::/10,REJECT
+  - NETWORK,udp,REJECT
+  - IN-USER,searxng-rotate,Pool-Rotate
+  - IN-USER,svc-sg,Pool-SG
+  - IN-USER,svc-jp,Pool-JP
+  - IN-USER,svc-auto,Pool-Auto
+  - MATCH,REJECT
 ```
 
-说明：`consistent-hashing + hash-key: in-user` 让同一认证用户在节点健康时保持出口稳定；如果需要短时粘性且允许超时后切换，可改用 `sticky-sessions`。每个客户端尽量使用独立用户名，否则 `in-user` 无法区分客户端。
-
-### 6.4 本机客户端与 ZeroOmega
-
-本机 Mihomo 只监听回环地址，代理到区域网关：
+配套 `nodes.yaml` 片段：
 
 ```yaml
+proxies:
+  - name: clean-sg-01
+    type: http
+    server: 100.64.0.21
+    port: 18080
+    username: homelab-gw
+    password: REPLACE_ME
+
+  - name: clean-jp-01
+    type: http
+    server: 100.64.0.22
+    port: 18080
+    username: homelab-gw
+    password: REPLACE_ME
+
+  - name: rot-de-01
+    type: http
+    server: 100.64.0.23
+    port: 18080
+    username: homelab-gw
+    password: REPLACE_ME
+```
+
+### 6.3 本机客户端（Mac 舰队 / Linux / Windows）与 ZeroOmega
+
+本机 Mihomo 只监听 `127.0.0.1` 多端口，直接引用同一份 Tailnet 出口 `nodes.yaml`（凭据为该主机专属账号如 `mbpm5`，便于出口按机器吊销与审计）：
+
+```yaml
+allow-lan: false
+mode: rule
+ipv6: false
+external-controller: 127.0.0.1:19090
+secret: REPLACE_ME
+
+# proxy-providers / proxy-groups 与网关同构（同国多节点时本机 Pool-<CC> 可用 url-test 选本机最低延迟）
+
 listeners:
-  - name: local-sg
-    type: mixed
-    port: 18081
-    listen: 127.0.0.1
-    proxy: Pool-SG
+  - { name: local-sg,     type: mixed, port: 18081, listen: 127.0.0.1, udp: false }
+  - { name: local-jp,     type: mixed, port: 18082, listen: 127.0.0.1, udp: false }
+  - { name: local-auto,   type: mixed, port: 18083, listen: 127.0.0.1, udp: false }
+  - { name: local-rotate, type: mixed, port: 18084, listen: 127.0.0.1, udp: false }
 
-  - name: local-auto
-    type: mixed
-    port: 18083
-    listen: 127.0.0.1
-    proxy: Pool-Auto
+rules:
+  - IP-CIDR,127.0.0.0/8,REJECT
+  - IP-CIDR,10.0.0.0/8,REJECT
+  - IP-CIDR,172.16.0.0/12,REJECT
+  - IP-CIDR,192.168.0.0/16,REJECT
+  - IP-CIDR,100.64.0.0/10,REJECT
+  - IP-CIDR,169.254.0.0/16,REJECT
+  - NETWORK,udp,REJECT
+  - IN-NAME,local-sg,Pool-SG
+  - IN-NAME,local-jp,Pool-JP
+  - IN-NAME,local-auto,Pool-Auto
+  - IN-NAME,local-rotate,Pool-Rotate
+  - MATCH,REJECT
 ```
 
-ZeroOmega 只配置本地端口：
+- **ZeroOmega Profile**：`Profile-SG` → `http://127.0.0.1:18081`、`Profile-JP` → `http://127.0.0.1:18082`、`Profile-Auto` → `http://127.0.0.1:18083`、`Profile-Direct` → 直连；`AutoSwitch` 把 `*.meirong.dev`、内网与直连名单指到 `Direct`，其余按需指 `Profile-Auto` 或指定国家。
+- **CLI 按需调用**（用 HTTP 代理协议保证远端 DNS 解析与跨语言兼容）：
+  ```bash
+  export HTTP_PROXY="http://127.0.0.1:18081"
+  export HTTPS_PROXY="http://127.0.0.1:18081"
+  export NO_PROXY="localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,.meirong.dev"
+  ```
 
-- `Profile-SG` → `127.0.0.1:18081`
-- `Profile-JP` → `127.0.0.1:18082`
-- `Profile-Auto` → `127.0.0.1:18083`
-- `Profile-Direct` → 直连
-- `AutoSwitch`：本地/内网域名走 Direct，其他流量走 Auto 或指定国家 Profile
+### 6.4 外部共享节点（DGX）接入、启用与关闭方式（2026-12-27 已在 `vps-1` 实测）
 
-Linux 服务器可直接让应用走本机端口：
-
-```bash
-export HTTP_PROXY="http://127.0.0.1:18083"
-export HTTPS_PROXY="http://127.0.0.1:18083"
-export ALL_PROXY="socks5h://127.0.0.1:18083"
-export NO_PROXY="localhost,127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-```
-
-Windows 上建议把 Mihomo 作为本机服务运行，由应用/浏览器指向 `127.0.0.1:端口`；不要假设所有程序都完整支持带认证的系统代理。
-
-### 6.5 本机端到端探针
-
-本机监听只绑定回环地址且由本机 Mihomo 负责远端认证时，脚本可以不带密码：
-
-```bash
-for port in 18081 18082 18083; do
-  curl -sS --max-time 4 -o /dev/null \
-    -w "port=${port} code=%{http_code} connect=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer}\n" \
-    -x "http://127.0.0.1:${port}" \
-    "https://probe.example.com/204"
-done
-```
-
-探针结果应写入本地状态或导出到观测系统；如果由脚本动态切换 Mihomo 节点，优先通过 `external-controller` 的受保护本机 API，不要修改正在运行的配置文件。
+- **交付链路**：[`cloud/vps-1/ansible/playbooks/egress-proxy.yaml`](../../cloud/vps-1/ansible/playbooks/egress-proxy.yaml) 在 `vps-1` 部署 `sing-box`（仅绑定 `100.127.205.116:18080` + 内核 `SINGBOX_EGRESS_GUARD` 链）→ [`tailscale/terraform/main.tf`](../../tailscale/terraform/main.tf) 放行 `autogroup:shared → vps-1 tcp:18080` → Tailscale 控制台将 `vps-1` Share 给 DGX 所属账户。
+- **实测结论**：DGX 侧仅见 `vps-1` 且只通 `:18080`（`:22` / `:9100` / `:10250` 与 `homelab` 全封），无口令回 `407`，请求 `169.254.169.254` / `100.94.186.7:6443` 回 `502`，请求 HuggingFace / GitHub 返回 `200`。因美西 `vps-1` 与 DGX 走 `DERP(lax)`，持续速率约 `22–25 KB/s`（对比大阪 `node0` UDP 直连 `1.24 MiB/s`），故美西节点仅作小文件应急；大流量下载待添置亚太出口 VPS 后切换。
+- **DGX 上如何启用、如何关闭代理（以及服务端一键关停/撤权）**：唯一操作说明见 [`cloud/vps-1/README.md`「DGX 侧如何启用与关闭代理」](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)。
 
 ## 7. 分阶段实施
 
 | 阶段 | 内容 | 完成判据 |
 |---|---|---|
-| P0 设计评审 | 回答 §1.3 待确认前提；确定网关部署位置、私有网络方案、客户端范围和 Rota 是否需要 | 形成决议；影响长期架构的取舍写 ADR |
-| P1 最小闭环 | 2–3 个出口节点 + 1 个网关 + 1 台 Linux/Windows 客户端 + ZeroOmega；私有网络、认证、按国家池、出口 IP 实测 | 每个池能返回预期国家出口；指定国家池空时 fail-closed；无公开未认证代理端口 |
-| P2 质量选路 | 网关探针、本机端到端探针、健康状态机、粘性池与轮换池分离、阈值和迟滞 | 人为关闭节点后新连接切换符合预期；错误分类可区分节点/目标站；p95、失败率、抖动告警可用 |
-| P3 稳定性与 HA | 区域网关、双副本或主备、私有网络故障演练、24 小时 soak、限流和配额 | 单个网关或节点故障不影响可用池；已有长连接行为符合预期；无健康检查误杀 |
-| P4 可选管理面 | 如确有需求再引入 Rota；接入用户/池/配额/导出 API；与 Mihomo 唯一配置源划清边界 | 管理面故障不影响数据面；不出现两套互相漂移的池配置 |
+| **P0 节点清点与拍板** | 确认首批出口 VPS 清单（国家、`clean-*` vs `rot-*` 归属、是否全能装 Tailscale）、首个接入的集群内消费方（如 `searxng`） | 回答 §9 四个输入项；若有影响长期边界的取舍写 ADR |
+| **P1 最小闭环（2 国出口 + Mac 直连 + 集群网关）** | ① Ansible 纳管 2 台出口 VPS（`tailscaled` + `ufw` + `sing-box` + `uid-owner` 私网封禁 + `node_exporter`）；② `tailscale/terraform/main.tf` 加单向 `grants` + `tests`；③ `M5` 起本机回环 Mihomo + ZeroOmega；④ `homelab` 上线 `proxy-pool` Mihomo 网关 + CNP + Vault/ESO Secret | `just check` 全绿；各池返回预期国家出口 IP/ASN；停掉某国出口后严格 fail-closed（不直连、不跨国）；反向测 SSRF（含 `169.254.169.254.nip.io`、`100.94.186.7`、`192.168.50.106`）与出口 VPS 反向连 `homelab` 全部被拒 |
+| **P2 业务接入与巡检告警** | ① 将指定集群内负载（如 `searxng` 的上游请求）切入 `Pool-Rotate`（同步更新对应 ns 的 CNP 放行到 `proxy-pool:18080`）；② 上线低频出口身份漂移与池全灭告警；③ 按需铺开到 `mac-studio` / `mbp-m3-pro` | 消费方走代理稳定运行 24h；人为制造出口停机与国家不匹配时告警在预期窗口内达 Telegram |
+| **P3 扩展与抗干扰备选（按需）** | 新增国家节点（只加 VPS Ansible 主机、Tailscale 单向 grant 与 Vault `nodes.yaml`，不动网关端口）；若出现无法装 Tailscale 的节点，单点启用 `VLESS + TLS/Reality` + 源 IP 白名单 | 新增国家无需重启无关组件（Reloader 自动滚动网关）；长连接与并发压测记录单节点容量基线 |
 
 ## 8. 验收清单
 
-- [ ] 从 SG/JP/DE 池请求回显接口，返回的实际出口 IP、国家、ASN 与节点库存一致。
-- [ ] 关闭某个出口节点后，新连接在阈值时间内切换到同池健康节点；指定国家池全灭时返回明确错误，不直连、不跨国家。
-- [ ] 同一用户在节点健康期间保持同一出口 IP；长时间连接不被探针误断。
-- [ ] 轮换池按预期轮换，登录态/浏览器池不误用轮换池。
-- [ ] 网关无认证访问返回 `407/403`；公网扫描看不到出口代理监听；元数据、RFC1918、Service CIDR 访问被拒绝。
-- [ ] 私有网络断开、TLS 证书错误、目标站 5xx、代理认证失败能被区分为不同错误，不误杀健康节点。
-- [ ] DNS 不泄露；IPv6 出口策略与池标签一致；浏览器 WebRTC/DNS 泄露测试通过。
-- [ ] 网关和出口节点的 CPU、内存、连接数、p95 和错误率有指标和告警。
-- [ ] 通过 24 小时稳定性、限流和并发测试；记录节点容量与单网关瓶颈。
-- [ ] 所有配置和 Secret 来源清晰：GitOps 管声明，Secret 管凭据，浏览器插件不含远端密码。
+- [ ] **正向归属**：从本机回环各端口及集群网关各 `IN-USER` 请求 IP 回显服务，返回的 IP、国家、ASN 与库存一致，且无 IPv6 跨国漂移。
+- [ ] **Fail-Closed**：停掉 SG 全部出口节点后，`Pool-SG` 请求立即失败（不切 JP、不走 `k8s-node` 家宽或客户端本地直连），`Pool-Auto` 在阈值内切到白名单内健康国家。
+- [ ] **粘性与轮换隔离**：同一 `IN-USER` 连续请求在节点健康期间保持同一出口 IP；`Pool-Rotate` 按请求轮换，且不包含 `clean-*` 登录态节点。
+- [ ] **SSRF 与 DNS Rebinding 防护**：经代理请求 `http://169.254.169.254/`、`http://169.254.169.254.nip.io/`、`http://10.10.10.10:6443/`、`http://100.94.186.7:6443/`、`http://192.168.50.106/` 全部立即拒绝。
+- [ ] **单向网络边界**：公网扫描出口 VPS 看不到代理端口；从出口 VPS 向 `k8s-node`、`node0`、`storage`、`studio`、`m3` 发起连接全部被 Tailscale ACL 拦截（超时）。
+- [ ] **网关自锁**：即使人为把网关 Mihomo 规则误改成 `MATCH,DIRECT`，网关 Pod 的 Cilium `egress` 白名单也会把直出公网流量直接丢弃（`just helm netpol-verdicts` 可见 DROPPED）。
+- [ ] **浏览器防漏**：ZeroOmega 切到代理 Profile 后，DNS 泄露测试（解析器所在国 = 出口国）与 WebRTC 泄露测试（无本地公网/局域网 IP 暴露）均通过。
+- [ ] **仓库护栏**：`just check` 全绿（无公网 IP 入库、无密钥泄露、H1/H5/H6 通过、Kyverno 零违规、Tetragon/Loki 中无明文凭据 argv）。
 
-## 9. 后续讨论需拍板的问题
+## 9. P0 开工前待确认的 4 个输入
 
-| 问题 | 选项 | 建议 |
+| # | 待确认项 | 默认建议 |
 |---|---|---|
-| 采用哪种数据路径 | 网关集中 / 客户端直连 / 混合 | 先混合：本机 Mihomo → 区域网关，客户端只做池级端到端测速 |
-| 私有网络用什么 | 现有 Tailscale/Headscale / 新建 WireGuard / TLS+mTLS | 节点有公网入口优先 WireGuard；NAT 后或需统一身份用 Headscale |
-| 网关放几个 | 单点 MVP / 每区域一个 / 双副本 | MVP 单点 + 告警；跨洲客户端出现后再按区域铺网关 |
-| 粘性策略 | `consistent-hashing` / `sticky-sessions` | 登录态优先 `in-user + consistent-hashing`；短任务可用 10 分钟粘性 |
-| 是否需要 UDP | 不需要 / 独立 UDP 池 | 先只做 TCP/HTTP/SOCKS5；UDP 需求出现后单独建池并测丢包 |
-| 探测目标 | 公共服务 / 自建探针 | 优先自建轻量 204/echo 端点；避免高频打业务站 |
-| Rota 是否进入 | 否 / 仅管理台 / 作为 HTTP 前端 | 除非需要 Web UI、配额和抓取轮换，否则先不加 |
-| 跨国回退 | 禁止 / 仅 Auto 池允许 | 指定国家严格禁止；Auto 池写在明确白名单内 |
+| 1 | **首批出口节点清单**：有哪些现成或计划采购的地区 VPS？是否复用现网 `vps-1`（若是，需确认是跑主机 `systemd` 还是迁出 K3s agent）？ | 新增出口 VPS 一律独立不入 K3s，目录按 `cloud/<vps-name>/ansible`（或合并为 `cloud/egress/ansible` 多主机 inventory）管理 |
+| 2 | **信誉分层（`clean-*` vs `rot-*`）**：首期节点够不够拆成“浏览器/登录态专用”和“搜索/抓取轮换专用”两组？ | 节点少时先按国家各 1 台跑 `clean-*` 只供个人终端与低频任务；高频抓取单独买廉价机房 IP 进 `rot-*` |
+| 3 | **集群内首批接入方**：P2 先给谁用？（`searxng` / `music-bot` `yt-dlp` / 仅留给一次性任务？） | 先在 P1 跑通个人终端（M5）+ 网关空载验收，P2 第一个切 `searxng` 验证 CAPTCHA 改善效果 |
+| 4 | **是否有无法装 Tailscale 的出口环境**（例如纯容器托管或受限网络）？ | 默认全走 Tailscale 内网 HTTP CONNECT；出现非 Tailnet 节点时再按单节点启用 `sing-box` `VLESS + Reality/TLS` |
 
-## 10. 参考来源（2026-12-20 核对）
+## 10. 参考来源
 
-- [Mihomo Proxy Groups](https://wiki.metacubex.one/en/config/proxy-groups/)
-- [Mihomo Load-Balance](https://wiki.metacubex.one/en/config/proxy-groups/load-balance/)
+- [sing-box Route Rules（`resolve` / `ip_is_private`）](https://sing-box.sagernet.org/configuration/route/rule/)
+- [sing-box Mixed Inbound](https://sing-box.sagernet.org/configuration/inbound/mixed/)
 - [Mihomo Proxy Providers](https://wiki.metacubex.one/en/config/proxy-providers/)
-- [Mihomo Listeners](https://wiki.metacubex.one/en/config/inbound/listeners/)
-- [Mihomo API](https://wiki.metacubex.one/en/api/)
-- [GOST v3 文档](https://gost.run/)
-- [GOST 认证](https://github.com/go-gost/docs/blob/master/en/docs/concepts/auth.md)
-- [GOST SOCKS5 / TLS](https://github.com/go-gost/docs/blob/master/en/docs/tutorials/protocols/socks.md)
-- [Rota README](https://github.com/alpkeskin/rota)
-- [sing-box 文档](https://sing-box.sagernet.org/)
-- [ZeroOmega](https://github.com/sn-o-w/ZeroOmega)
-- [Headscale](https://github.com/juanfont/headscale)
+- [Mihomo Proxy Groups & Load-Balance](https://wiki.metacubex.one/en/config/proxy-groups/load-balance/)
+- [Mihomo Listeners & Routing Rules](https://wiki.metacubex.one/en/config/inbound/listeners/)
+- [ZeroOmega（MV3）](https://github.com/sn-o-w/ZeroOmega)

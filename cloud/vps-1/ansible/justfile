@@ -62,6 +62,11 @@ host-hygiene:
 node-exporter:
     ansible-playbook playbooks/node-exporter.yaml
 
+# 出口代理（sing-box）：只监听本机 Tailscale 地址:18080，带账密与双重私网/SSRF 封禁。
+# vars = 本地凭据文件（含 egress_proxy_users），☠️ 放在被 gitignore 的 .private/，不进仓库、不进 argv；格式见剧本文件头。
+egress-proxy vars *args:
+    ansible-playbook playbooks/egress-proxy.yaml -e "@{{ vars }}" {{ args }}
+
 # 加入 oracle-k3s 当 edge agent（2GB 的小节点，先读 playbooks/k3s-agent.yaml 文件头）。
 # ☠️ 前置：① oracle 的 DaemonSet 排除 edge 节点的 Git 改动**已推送并同步**（否则容忍一切的 DaemonSet 涌上 2GB 的机器）；
 #         ② ACL 的 grant L / M / N 已 apply（`just tailscale-terraform apply`）。

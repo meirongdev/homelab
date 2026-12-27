@@ -1,0 +1,288 @@
+---
+# vps-1 上的出口代理服务（sing-box）：只监听本机 Tailscale 地址:18080，带账密认证与双重私网/SSRF 封禁。
+#
+# 用途：
+#   · 供本 tailnet 设备（M5 / homelab 网关）及经 Tailscale Node Sharing（autogroup:shared -> vps-1 tcp:18080）
+#     接入的外部受信机器（如 DGX 下载依赖/模型）作为出口 HTTP/SOCKS5 代理。
+#   · 方案设计见 docs/plans/2026-12-20-multi-country-egress-proxy-pool.md。
+#
+# ☠️ 凭据红线：
+#   · 用户名与口令放在被 gitignore 的 `.private/vps-1-egress-proxy.yaml`（0600），经 `-e @文件` 传入，绝不入库、绝不进 argv
+#     （vps-1 上跑着 oracle-k3s 的 Tetragon，进程 argv 会进 Loki）。
+#   · 变量文件格式：
+#       egress_proxy_users:
+#         - username: dgx-dl
+#           password: "<32+ 位随机口令>"
+#
+# 双重私网 / SSRF / DNS Rebinding 防护：
+#   1. 应用层（sing-box route）：先 `resolve` 目标域名（DoH 1.1.1.1，ipv4_only），再对 `ip_is_private`、
+#      `100.64.0.0/10`（Tailscale）、`169.254.0.0/16`（IMDS）直接 reject，防 `169.254.169.254.nip.io` 绕过。
+#   2. 内核层（iptables/ip6tables OUTPUT -m owner --uid-owner sing-box）：放行入站代理连接的回包（--ctdir REPLY），
+#      对 sing-box 主动发起（--ctdir ORIGINAL）去往私网 / 回环 / Tailscale CGNAT / link-local 的包直接 REJECT，
+#      并禁掉全部 IPv6 主动出站（防双栈漂移）。
+- name: Egress proxy (sing-box) on vps-1
+  hosts: vps
+  become: true
+  gather_facts: false
+  vars:
+    sing_box_version: "1.14.11"
+    sing_box_arch: "linux-amd64"
+    sing_box_sha256: "4ee312005becc6cdb9315508f42238d2908eac62cde895d2000aa278ec7feeec"
+    sing_box_listen_ip: "{{ ansible_host }}"
+    sing_box_port: 18080
+  tasks:
+    - name: Require egress_proxy_users (passed via -e @file, never on CLI)
+      ansible.builtin.assert:
+        that:
+          - egress_proxy_users is defined
+          - egress_proxy_users is sequence
+          - egress_proxy_users | length > 0
+          - egress_proxy_users | map(attribute='username') | select('match', '^[a-z0-9_-]{3,32}$') | list | length == egress_proxy_users | length
+          - egress_proxy_users | map(attribute='password') | map('length') | min >= 20
+        fail_msg: "缺合法的 egress_proxy_users（口令至少 20 位）—— 用 `just egress-proxy .private/vps-1-egress-proxy.yaml`"
+        quiet: true
+      no_log: true
+
+    - name: Create dedicated unprivileged system group sing-box
+      ansible.builtin.group:
+        name: sing-box
+        system: true
+        state: present
+
+    - name: Create dedicated unprivileged system user sing-box
+      ansible.builtin.user:
+        name: sing-box
+        group: sing-box
+        system: true
+        shell: /usr/sbin/nologin
+        home: /nonexistent
+        create_home: false
+        state: present
+
+    - name: Check installed sing-box version
+      ansible.builtin.command: /usr/local/bin/sing-box version
+      register: sb_ver
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Download and install pinned sing-box binary
+      when: sb_ver.rc != 0 or ('sing-box version ' ~ sing_box_version) not in sb_ver.stdout
+      block:
+        - name: Download sing-box archive with sha256 verification
+          ansible.builtin.get_url:
+            url: "https://github.com/SagerNet/sing-box/releases/download/v{{ sing_box_version }}/sing-box-{{ sing_box_version }}-{{ sing_box_arch }}.tar.gz"
+            dest: "/tmp/sing-box-{{ sing_box_version }}.tar.gz"
+            checksum: "sha256:{{ sing_box_sha256 }}"
+            mode: "0644"
+
+        - name: Extract sing-box binary to /usr/local/bin/sing-box
+          ansible.builtin.unarchive:
+            src: "/tmp/sing-box-{{ sing_box_version }}.tar.gz"
+            dest: /usr/local/bin
+            remote_src: true
+            extra_opts:
+              - "--strip-components=1"
+              - "sing-box-{{ sing_box_version }}-{{ sing_box_arch }}/sing-box"
+            owner: root
+            group: root
+            mode: "0755"
+          notify: Restart sing-box
+
+        - name: Remove temporary archive
+          ansible.builtin.file:
+            path: "/tmp/sing-box-{{ sing_box_version }}.tar.gz"
+            state: absent
+
+    - name: Create /etc/sing-box directory
+      ansible.builtin.file:
+        path: /etc/sing-box
+        state: directory
+        owner: root
+        group: sing-box
+        mode: "0750"
+
+    - name: Render /etc/sing-box/config.json (validated by sing-box check)
+      vars:
+        _sb_config:
+          log:
+            level: warn
+          dns:
+            servers:
+              - tag: dns-remote
+                type: https
+                server: 1.1.1.1
+                path: /dns-query
+            strategy: ipv4_only
+          inbounds:
+            - type: mixed
+              tag: tailnet-in
+              listen: "{{ sing_box_listen_ip }}"
+              listen_port: "{{ sing_box_port | int }}"
+              users: "{{ egress_proxy_users }}"
+          outbounds:
+            - type: direct
+              tag: egress-direct
+          route:
+            default_domain_resolver: dns-remote
+            rules:
+              - action: resolve
+              - network: [udp]
+                action: reject
+              - ip_is_private: true
+                action: reject
+              - ip_cidr:
+                  - 100.64.0.0/10
+                  - 169.254.0.0/16
+                  - fd7a:115c:a1e0::/48
+                action: reject
+            final: egress-direct
+      ansible.builtin.copy:
+        dest: /etc/sing-box/config.json
+        content: "{{ _sb_config | to_nice_json }}\n"
+        owner: sing-box
+        group: sing-box
+        mode: "0600"
+        validate: "/usr/local/bin/sing-box check -c %s"
+      no_log: true
+      notify: Restart sing-box
+
+    - name: Install kernel uid-owner egress guard script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/sing-box-egress-guard.sh
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/usr/bin/env bash
+          # Managed by homelab cloud/vps-1/ansible/playbooks/egress-proxy.yaml — do not edit by hand.
+          set -euo pipefail
+
+          CHAIN="SINGBOX_EGRESS_GUARD"
+          UID_NUM="$(id -u sing-box)"
+
+          # IPv4 guard: allow reply packets to accepted inbound Tailscale proxy clients (--ctdir REPLY),
+          # reject any outbound connection initiated by sing-box (--ctdir ORIGINAL) to private/CGNAT/loopback/IMDS.
+          iptables -N "$CHAIN" 2>/dev/null || true
+          iptables -F "$CHAIN"
+          iptables -A "$CHAIN" -m conntrack --ctdir REPLY -j RETURN
+          for cidr in 0.0.0.0/8 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 224.0.0.0/4; do
+            iptables -A "$CHAIN" -d "$cidr" -j REJECT --reject-with icmp-port-unreachable
+          done
+          iptables -A "$CHAIN" -j RETURN
+
+          while iptables -D OUTPUT -m owner --uid-owner "$UID_NUM" -j "$CHAIN" 2>/dev/null; do :; done
+          iptables -I OUTPUT 1 -m owner --uid-owner "$UID_NUM" -j "$CHAIN"
+
+          # IPv6 guard: enforce ipv4_only at kernel layer to prevent dual-stack GeoIP drift or ULA/link-local leaks.
+          ip6tables -N "$CHAIN" 2>/dev/null || true
+          ip6tables -F "$CHAIN"
+          ip6tables -A "$CHAIN" -m conntrack --ctdir REPLY -j RETURN
+          ip6tables -A "$CHAIN" -j REJECT --reject-with icmp6-port-unreachable
+
+          while ip6tables -D OUTPUT -m owner --uid-owner "$UID_NUM" -j "$CHAIN" 2>/dev/null; do :; done
+          ip6tables -I OUTPUT 1 -m owner --uid-owner "$UID_NUM" -j "$CHAIN"
+      notify: Apply sing-box egress guard
+
+    - name: Install sing-box-egress-guard.service (persists across reboot / ufw reload)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/sing-box-egress-guard.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by homelab cloud/vps-1/ansible/playbooks/egress-proxy.yaml — do not edit by hand.
+          [Unit]
+          Description=Kernel netfilter SSRF guard for sing-box egress proxy
+          After=network-pre.target ufw.service
+          Before=sing-box.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/local/sbin/sing-box-egress-guard.sh
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Apply sing-box egress guard
+
+    - name: Install sing-box.service (binds Tailscale IP only, hardened systemd sandbox)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/sing-box.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by homelab cloud/vps-1/ansible/playbooks/egress-proxy.yaml — do not edit by hand.
+          [Unit]
+          Description=sing-box egress proxy (Tailscale only)
+          After=network-online.target tailscaled.service sing-box-egress-guard.service
+          Wants=network-online.target tailscaled.service
+          Requires=sing-box-egress-guard.service
+          StartLimitIntervalSec=0
+
+          [Service]
+          Type=simple
+          User=sing-box
+          Group=sing-box
+          ExecStart=/usr/local/bin/sing-box run -c /etc/sing-box/config.json
+          Restart=always
+          RestartSec=5
+          NoNewPrivileges=yes
+          ProtectSystem=strict
+          ProtectHome=yes
+          PrivateTmp=yes
+          ProtectKernelTunables=yes
+          ProtectKernelModules=yes
+          ProtectControlGroups=yes
+          CapabilityBoundingSet=
+          AmbientCapabilities=
+          LimitNOFILE=65535
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart sing-box
+
+    - name: Enable and start sing-box-egress-guard and sing-box
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop:
+        - sing-box-egress-guard.service
+        - sing-box.service
+
+    - name: Flush pending restarts before live assertions
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for sing-box listener on {{ sing_box_listen_ip }}:{{ sing_box_port }}
+      ansible.builtin.wait_for:
+        host: "{{ sing_box_listen_ip }}"
+        port: "{{ sing_box_port }}"
+        timeout: 15
+      when: not ansible_check_mode
+
+    - name: Verify :{{ sing_box_port }} is bound ONLY to Tailscale IP and netfilter guard is active
+      ansible.builtin.shell: |
+        set -euo pipefail
+        bound="$(ss -H -ltn "sport = :{{ sing_box_port }}")"
+        echo "$bound"
+        [ "$(printf '%s\n' "$bound" | wc -l)" -eq 1 ]
+        printf '%s\n' "$bound" | grep -Fq "{{ sing_box_listen_ip }}:{{ sing_box_port }}"
+        UID_NUM="$(id -u sing-box)"
+        iptables -C OUTPUT -m owner --uid-owner "$UID_NUM" -j SINGBOX_EGRESS_GUARD
+        ip6tables -C OUTPUT -m owner --uid-owner "$UID_NUM" -j SINGBOX_EGRESS_GUARD
+      changed_when: false
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Apply sing-box egress guard
+      ansible.builtin.command: /usr/local/sbin/sing-box-egress-guard.sh
+      changed_when: true
+
+    - name: Restart sing-box
+      ansible.builtin.systemd:
+        name: sing-box.service
+        state: restarted
+        daemon_reload: true

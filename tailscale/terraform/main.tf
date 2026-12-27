@@ -73,6 +73,10 @@ locals {
       # N homelab → vps-1：只有 Cilium 的健康探测与 ClusterMesh 隧道。**刻意不放 vps-1 → homelab**：公网 VPS 不该摸到家里内网，
       #   代价是 vps-1 上的 pod 够不到 homelab 的 pod / 全局 Service（所以别把要访问 homelab 的负载调度到 edge 节点）。
       { src = ["k8s-node", "worker", "k8s-node-lan", "worker-lan"], dst = ["vps-1"], ip = ["tcp:4240", "udp:8472", "icmp:*"] },
+      # O 外部接受 vps-1 节点共享的账户（如 DGX 所在账户）→ vps-1 的 sing-box 出口代理端口（2026-12-27 验证方案 1）。
+      #   只放 tcp:18080（代理自身另带强账密认证 + 双重私网/Tailscale/IMDS 封禁）；22 / 9100 / 10250 / 4240 等一律不放。
+      #   注：Tailscale policy tests 不支持把 autogroup:shared 作为 src，且外部邮箱不进公开仓库，共享后在 DGX 侧实测正反向端口验收。
+      { src = ["autogroup:shared"], dst = ["vps-1"], ip = ["tcp:18080"] },
     ]
     tests = [
       { src = "k8s-node",
