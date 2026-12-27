@@ -1,6 +1,6 @@
 # Observability — 告警、看板组织与 SLO
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-27
 > Status: 生效事实
 >
 > 遥测的消费侧：告警路由与覆盖盲区、Grafana 看板组织约定、SLI/SLO 体系。
@@ -187,6 +187,12 @@ node-exporter mixin 规则（`NodeMemoryHighUtilization` / `NodeFilesystemAlmost
 - ⚠️ 写新规则前确认指标存在：DGX 没有 `node_filesystem_*`（容器化 node_exporter 未挂宿主根，磁盘
   只能靠 SMART），macbook 没有 `node_memory_MemAvailable_bytes`（darwin 无此指标）。在 homelab
   Prometheus 查 `count by (job) (node_filesystem_size_bytes)`。
+- systemd 两条（`NodeSystemdServiceFailed` / `NodeSystemdServiceCrashlooping`）同样钉死
+  `job="node-exporter"`，外部主机上的服务要单独写规则。`Restart=always` + `StartLimitIntervalSec=0`
+  的服务挂掉后只在 activating 里循环，**永远不进 failed**，所以判据用 active 的时间占比
+  （`avg_over_time(...{state="active"}[10m])`），不用 `state="failed"`。unit 还得先列进该主机 node_exporter
+  的 `--collector.systemd.unit-include`，没列的就没有序列、规则永远不响，要配一条 `absent()` 守卫。
+  范例：`egress-proxy-alerts.yaml`（`vps-1` 的 sing-box）。
 
 ## 每日概览（Telegram）
 

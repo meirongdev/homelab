@@ -1,0 +1,207 @@
+# promtool 单元测试：k8s/helm/manifests/monitoring/alerts/egress-proxy-alerts.yaml（2026-12-27）。
+# 跑法：`uv run --with pyyaml python scripts/test-alert-rules.py`（source 是本仓库加的键，见该脚本文件头）。
+#
+# 覆盖：
+#   · EgressProxyVps1NotActive：停掉要报；崩溃循环（偶尔采到 active）也要报 —— 这是用 avg_over_time 而不用 `== 0` 的理由；
+#     一次正常重启（丢一个样本）不报；守卫 unit 单独挂掉也报；别的 unit、别的 job 不报。
+#   · EgressProxyVps1Unmonitored：exporter 在线但没有 sing-box 序列要报；exporter 不在线不报（TargetDown 管）；序列在就不报。
+#   · OracleNode0EgressBudgetHigh：推算超 4 TB/月要报、正常水位不报、窗口没铺满时不提前报；采集器升级把计数器拆成
+#     新旧两条序列时仍按真实速度报且只报一条（这组用例是 sum by 而不是 max by 的依据）。
+# 标签照抄现网序列（2026-12-27 从 homelab Prometheus 读）；vps-1 的抓取间隔是 30s，样本间隔照抄，
+# 否则「丢一个样本」在 1m 间隔下正好压在 0.9 的边界上，测的就不是现网行为了。
+# ☠️ 输入序列的 interval 必须 ≤ 5m（PromQL 的 lookback，见 eso-alerts.test.yaml 的说明）。
+source: k8s/helm/manifests/monitoring/alerts/egress-proxy-alerts.yaml
+rule_files:
+- egress-proxy-alerts.rules.yaml
+evaluation_interval: 1m
+tests:
+- name: sing-box stopped at 20m -> pending, then firing once 5m of for has elapsed
+  interval: 30s
+  input_series:
+  - series: node_systemd_unit_state{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",name="sing-box.service",nodename="vps-1",state="active",type="simple"}
+    values: 1x40 0x60
+  - series: node_systemd_unit_state{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",name="sing-box-egress-guard.service",nodename="vps-1",state="active",type="oneshot"}
+    values: 1x100
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: EgressProxyVps1NotActive
+    exp_alerts: []
+  - eval_time: 35m
+    alertname: EgressProxyVps1NotActive
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: network
+        cluster: vps-1
+        instance: 100.127.205.116:9100
+        job: node-exporter-vps-1
+        name: sing-box.service
+        nodename: vps-1
+        state: active
+        type: simple
+
+- name: crash loop that is caught active every 4th sample still fires (a bare == 0 would keep resetting for)
+  interval: 30s
+  input_series:
+  - series: node_systemd_unit_state{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",name="sing-box.service",nodename="vps-1",state="active",type="simple"}
+    values: 1x20 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: EgressProxyVps1NotActive
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: network
+        cluster: vps-1
+        instance: 100.127.205.116:9100
+        job: node-exporter-vps-1
+        name: sing-box.service
+        nodename: vps-1
+        state: active
+        type: simple
+
+- name: a normal restart that loses one 30s sample does not fire
+  interval: 30s
+  input_series:
+  - series: node_systemd_unit_state{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",name="sing-box.service",nodename="vps-1",state="active",type="simple"}
+    values: 1x40 0 1x60
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: EgressProxyVps1NotActive
+    exp_alerts: []
+  - eval_time: 45m
+    alertname: EgressProxyVps1NotActive
+    exp_alerts: []
+
+- name: the guard unit down on its own fires for the guard only
+  interval: 30s
+  input_series:
+  - series: node_systemd_unit_state{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",name="sing-box.service",nodename="vps-1",state="active",type="simple"}
+    values: 1x60
+  - series: node_systemd_unit_state{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",name="sing-box-egress-guard.service",nodename="vps-1",state="active",type="oneshot"}
+    values: 0x60
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: EgressProxyVps1NotActive
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: network
+        cluster: vps-1
+        instance: 100.127.205.116:9100
+        job: node-exporter-vps-1
+        name: sing-box-egress-guard.service
+        nodename: vps-1
+        state: active
+        type: oneshot
+
+- name: other units on vps-1, and a same-named unit under another job, are not this alert's business
+  interval: 30s
+  input_series:
+  - series: node_systemd_unit_state{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",name="ufw.service",nodename="vps-1",state="active",type="oneshot"}
+    values: 0x60
+  - series: node_systemd_unit_state{cluster="homelab",instance="10.10.10.10:9100",job="node-exporter",name="sing-box.service",nodename="k8s-node",state="active",type="simple"}
+    values: 0x60
+  - series: node_systemd_unit_state{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",name="sing-box.service",nodename="vps-1",state="active",type="simple"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: EgressProxyVps1NotActive
+    exp_alerts: []
+
+- name: exporter up but no sing-box series (unit-include not deployed) -> Unmonitored after 30m
+  interval: 30s
+  input_series:
+  - series: up{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",nodename="vps-1"}
+    values: 1x100
+  - series: node_systemd_unit_state{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",name="ufw.service",nodename="vps-1",state="active",type="oneshot"}
+    values: 1x100
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: EgressProxyVps1Unmonitored
+    exp_alerts: []
+  - eval_time: 40m
+    alertname: EgressProxyVps1Unmonitored
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: observability
+        job: node-exporter-vps-1
+        name: sing-box.service
+        state: active
+
+- name: exporter down -> Unmonitored stays quiet (TargetDown owns that case)
+  interval: 30s
+  input_series:
+  - series: up{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",nodename="vps-1"}
+    values: 0x100
+  alert_rule_test:
+  - eval_time: 40m
+    alertname: EgressProxyVps1Unmonitored
+    exp_alerts: []
+
+- name: series present -> Unmonitored stays quiet
+  interval: 30s
+  input_series:
+  - series: up{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",nodename="vps-1"}
+    values: 1x100
+  - series: node_systemd_unit_state{cluster="vps-1",instance="100.127.205.116:9100",job="node-exporter-vps-1",name="sing-box.service",nodename="vps-1",state="active",type="simple"}
+    values: 1x100
+  alert_rule_test:
+  - eval_time: 40m
+    alertname: EgressProxyVps1Unmonitored
+    exp_alerts: []
+
+# 下面三组按 5m 一个样本铺满 7 天多（2101 个样本 = 175h）：rate() 按整个 [7d] 窗口平均，数据不满 7 天时结果按比例偏低，
+# 只铺几个小时测的就不是现网（14 天保留、窗口总是满的）的行为。推算值 = 每 5 分钟增量 × 8640（÷300s × 30 天）。
+#
+# 1e9 字节 / 5 分钟 ≈ 3.33 MB/s，推算约 8.64 TB/月。满窗后要报；第 3 天窗口只铺了 3/7，推算约 3.7 TB，还不该报。
+- name: node0 egress pace projecting past 4 TB/month fires once the 7d window is full, otel labels aggregated away
+  interval: 5m
+  input_series:
+  - series: node_network_transmit_bytes_total{cluster="oracle-k3s",device="enp0s3",instance="10.0.0.26:9100",job="node-exporter",otel_scope_name="github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver",otel_scope_version="0.156.0"}
+    values: 0+1000000000x2100
+  alert_rule_test:
+  - eval_time: 3d
+    alertname: OracleNode0EgressBudgetHigh
+    exp_alerts: []
+  - eval_time: 170h
+    alertname: OracleNode0EgressBudgetHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: capacity
+        cluster: oracle-k3s
+        instance: 10.0.0.26:9100
+        device: enp0s3
+
+# 5e7 字节 / 5 分钟，推算约 0.43 TB/月（现网 12-27 约 0.2 TB/月）。
+- name: node0 egress at a normal pace does not fire
+  interval: 5m
+  input_series:
+  - series: node_network_transmit_bytes_total{cluster="oracle-k3s",device="enp0s3",instance="10.0.0.26:9100",job="node-exporter",otel_scope_name="github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver",otel_scope_version="0.156.0"}
+    values: 0+50000000x2100
+  alert_rule_test:
+  - eval_time: 170h
+    alertname: OracleNode0EgressBudgetHigh
+    exp_alerts: []
+
+# 采集器在第 96h 升级：同一个计数器换了 otel_scope_version，旧序列停在 96h，新序列接着原值往上涨。
+# 6.25e8 / 5 分钟，真实推算约 5.4 TB/月：sum 得到 5.4 TB 要报；max 只拿到旧序列那一段（约 94/168），约 3.0 TB，会漏报。
+- name: collector upgrade splits the counter into two series -> sum still sees the real pace and fires once
+  interval: 5m
+  input_series:
+  - series: node_network_transmit_bytes_total{cluster="oracle-k3s",device="enp0s3",instance="10.0.0.26:9100",job="node-exporter",otel_scope_name="github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver",otel_scope_version="0.156.0"}
+    values: 0+625000000x1152 _x948
+  - series: node_network_transmit_bytes_total{cluster="oracle-k3s",device="enp0s3",instance="10.0.0.26:9100",job="node-exporter",otel_scope_name="github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver",otel_scope_version="0.157.0"}
+    values: _x1153 720625000000+625000000x947
+  alert_rule_test:
+  - eval_time: 170h
+    alertname: OracleNode0EgressBudgetHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: capacity
+        cluster: oracle-k3s
+        instance: 10.0.0.26:9100
+        device: enp0s3

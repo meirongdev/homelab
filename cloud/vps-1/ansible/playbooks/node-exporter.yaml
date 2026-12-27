@@ -16,8 +16,10 @@
   vars:
     node_exporter_port: 9100
     node_exporter_listen: "{{ ansible_host }}:{{ node_exporter_port }}"
-    # 只看关键服务的 unit 状态（node_systemd_unit_state）。ssh 在 Ubuntu 26.04 上是 socket 激活，两个都列
-    node_exporter_units: "(ssh|tailscaled|fail2ban|ufw|networking|prometheus-node-exporter).(service|socket)"
+    # 只看关键服务的 unit 状态（node_systemd_unit_state）。ssh 在 Ubuntu 26.04 上是 socket 激活，两个都列。
+    # sing-box / sing-box-egress-guard（2026-12-27 加）：DGX 的主出口，告警在
+    # k8s/helm/manifests/monitoring/alerts/egress-proxy-alerts.yaml。☠️ 没列进来的 unit 根本没有序列，那边的告警就永远不响。
+    node_exporter_units: "(ssh|tailscaled|fail2ban|ufw|networking|prometheus-node-exporter|sing-box|sing-box-egress-guard).(service|socket)"
   tasks:
     - name: Install prometheus-node-exporter (no recommends)
       ansible.builtin.apt:

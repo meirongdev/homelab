@@ -1,0 +1,86 @@
+---
+# 出口代理（sing-box）的告警（2026-12-27）：DGX S1/S2 的海外流量默认走 vps-1（公网 :443 VLESS+Reality，vps1-us），
+# 备用是 oracle node0 上的 egress-proxy/sing-box（oracle-jp，手动切换）。
+#
+# 覆盖什么、刻意不覆盖什么：
+#   · vps-1 的 sing-box 是宿主 systemd 服务，只能经 node_exporter 的 systemd collector 看（job node-exporter-vps-1）。
+#     ☠️ kube-prometheus 自带的 NodeSystemdServiceFailed / NodeSystemdServiceCrashlooping 都钉死 job="node-exporter"，
+#     管不到这台；而且这个服务是 Restart=always + StartLimitIntervalSec=0，挂了只会在 activating 里循环，
+#     **永远不会进 failed** —— 所以判据是「active 的时间占比」，不是 state="failed"。
+#     unit 要先列进 cloud/vps-1/ansible/playbooks/node-exporter.yaml 的 unit-include 才有序列（没列 = 下面第二条报）。
+#   · oracle-jp 是 K8s Deployment，KSM 序列带 job="kube-state-metrics"、cluster=oracle-k3s，通用的
+#     KubeDeploymentReplicasMismatch / KubePodCrashLooping 已覆盖，这里不重复。
+#   · 看不见的一类：IP 或端口在国内被封、Reality 握手被干扰 —— 这时服务端一切正常。只能从 DGX 侧实测出口
+#     （待办，归 nv-dgx-spark 仓）。
+#
+# 单测：scripts/alert-rule-tests/egress-proxy-alerts.test.yaml（`just test-alert-rules`）。
+# label release=kube-prometheus-stack 是 operator ruleSelector 收编的必要条件。
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: egress-proxy-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: egress-proxy
+      rules:
+        # 取平均而不是看瞬时值：崩溃循环里只要偶尔采到一次 active，`== 0` 的 for 计时就会被清零。
+        # 10 分钟里 active 不足 90%、再持续 5 分钟才报；一次正常的剧本重启（RestartSec=5，至多丢一两个 30s 样本）到不了线。
+        # 守卫 unit 一起看：它不在 active，sing-box 就起不来（Requires=）。
+        - alert: EgressProxyVps1NotActive
+          expr: |
+            avg_over_time(node_systemd_unit_state{job="node-exporter-vps-1", name=~"sing-box(-egress-guard)?\\.service", state="active"}[10m]) < 0.9
+          for: 5m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "vps-1 的 {{ $labels.name }} 不在 active：DGX 的默认出口 vps1-us 断了"
+            description: |
+              过去 10 分钟 {{ $labels.name }} 处于 active 的时间只有 {{ $value | humanizePercentage }}。
+              DGX 经 :18080 / :18082 出海的请求会各等 15s 超时后失败。
+              止血：两台 DGX 上 `source /etc/dgx-proxy.sh && proxy_switch jp`，切到备用 oracle-jp。
+              查：`ssh -i ~/.ssh/vgio root@100.127.205.116 'systemctl status sing-box sing-box-egress-guard; journalctl -u sing-box -n 50 --no-pager'`
+              修：在仓库根跑 `just vps-ansible egress-proxy "$(pwd)/.private/vps-1-egress-proxy.yaml"`（剧本末尾自带验收）。
+
+        # 序列缺失守卫：unit-include 没列 sing-box（剧本没下发、正则被改坏）或 unit 被删掉时，上一条结构上不可能响。
+        # 只在 node_exporter 在线时判：exporter 挂了由内置 TargetDown 兜底，这里不重复叫。
+        # absent() 只带选择器里的等值标签，所以按仓库惯例只针对 vps-1 这一个目标写死。
+        - alert: EgressProxyVps1Unmonitored
+          expr: |
+            absent(node_systemd_unit_state{job="node-exporter-vps-1", name="sing-box.service", state="active"})
+              and on () (up{job="node-exporter-vps-1"} == 1)
+          for: 30m
+          labels:
+            severity: warning
+            component: observability
+          annotations:
+            summary: "vps-1 的 node_exporter 在线，但没有 sing-box.service 的 unit 序列"
+            description: |
+              EgressProxyVps1NotActive 因此不可能触发。多半是 unit-include 还没下发：
+              在仓库根跑 `just vps-ansible node-exporter`（剧本 cloud/vps-1/ansible/playbooks/node-exporter.yaml）。
+              如果 vps-1 已经不再承载出口代理，连同上一条一起删掉，别留着静默的规则。
+
+        # ADR oracle-egress-proxy-inbound-443 的重评条件 ①：node0 月出站逼近 5 TB（Always Free 10 TB 的一半）。
+        # 用近 7 天的平均速度推算 30 天：不受账单月边界影响，也不会被一天的突发拉响；4 TB 先提醒，留出处置时间。
+        # 2026-12-27 实测推算值约 0.2 TB/月。enp0s3 的 tx 含经公网走的 Tailscale 流量，算 OCI 出站的上界。
+        # 必须 sum by，不能 max by：序列带 otel_scope_version，采集器一升级就换一条新序列，7 天窗口里新旧两条各占一段；
+        # 而 rate() 是按**整个窗口**的时长平均的，两条各自只摊到自己那一段的流量，加起来才是真实速度，取 max 会低估近一半。
+        # 同理，序列（或 Prometheus 的数据）不满 7 天时这里偏低 —— 宁可晚报，不会误报。
+        - alert: OracleNode0EgressBudgetHigh
+          expr: |
+            sum by (cluster, instance, device) (
+              rate(node_network_transmit_bytes_total{cluster="oracle-k3s", job="node-exporter", device="enp0s3"}[7d])
+            ) * 86400 * 30 > 4e12
+          for: 1h
+          labels:
+            severity: warning
+            component: capacity
+          annotations:
+            summary: "node0 按近 7 天速度推算月出站 {{ $value | humanize }}B，接近 ADR 的 5 TB 重评线"
+            description: |
+              OCI Always Free 出站额度 10 TB/月，ADR 把 5 TB 定为重评线。先看是不是日本备用出口在跑大流量：
+              两台 DGX 上 `source /etc/dgx-proxy.sh && proxy_status`（:18080 是否被切到了 oracle-jp），以及谁在长期用 :18081。
+              处置按 docs/decisions/oracle-egress-proxy-inbound-443.md 的「回滚与重评条件」。
