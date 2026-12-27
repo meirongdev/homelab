@@ -1,6 +1,6 @@
 # K3s 集群安全架构 (Security Architecture)
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-27
 > Status: 生效事实
 > Scope: 双集群（homelab + oracle-k3s）的纵深防御模型，本文是 source of truth。
 > 部署/验证/回滚步骤见 [../runbooks/security-hardening.md](../runbooks/security-hardening.md)；
@@ -163,6 +163,7 @@
     对 oracle pod 网络的 IP 层可达：靠各 ns 的入口白名单收窄，已写好并按 [方案 §7.6](../plans/2026-11-10-cilium-network-policy.md) 先灰度再转 enforce；基础设施 ns 不在范围内（方案 §3.2）。
     持 root 的攻击者能否经 VXLAN 伪造按身份写的白名单里的身份，未实测，这是 [ADR](../decisions/cilium-wireguard-not-enabled.md) 重评 WireGuard strict 的理由。
   - **节点间加密不开**：链路本来就在 Tailscale 里，且要两集群同开，见 [ADR](../decisions/cilium-wireguard-not-enabled.md)。
+  - **出口代理与跨账户共享边界**（2026-12-27）：`vps-1` 运行 `sing-box` 仅绑定 `tailscale0:18080`（无特权 `sing-box` 用户 + 账密认证），以路由层解析后 `ip_is_private` 阻断 + 内核 `SINGBOX_EGRESS_GUARD`（`OUTPUT -m owner --uid-owner sing-box` 放行 `REPLY`、拒 `ORIGINAL` 私网/Tailscale CGNAT/IMDS 与全 IPv6）双重防 DNS Rebinding SSRF；Tailscale ACL 经 `autogroup:shared` 仅放 `vps-1:18080`（22/9100/10250 全拒）。⚠️ **残余暴露面（有意接受）**：`vps-1` 保持无 tag 用户设备，netmap 内可见外部共享进来的 DGX（`:8001/:8000` 无鉴权）；后续纯出口 VPS 若不需访问 DGX，可用 Tailscale tag 在 netmap 层屏蔽共享节点（[tailscale-network.md](tailscale-network.md#️-tagged-devices-cannot-reach-shared-nodes)）。
 
 ## 8. 网络安全 (Network) — Cilium + Hubble
 

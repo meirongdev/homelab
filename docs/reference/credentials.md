@@ -1,6 +1,6 @@
 # 凭据地图 — 每把钥匙在哪、谁能拿、怎么拿
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-27
 > Status: 生效事实
 >
 > 回答三件事：做某件事要哪把凭据、它的真相源在哪、**你这个执行端能不能拿**。凭据的值永远不进 git。
@@ -69,6 +69,7 @@ Tailscale 那枚按 [12-04 方案](../plans/2026-12-04-dynamic-platform-credenti
 | Aiven API key（个人账号） | `aiven/terraform` | `aiven/terraform/.env` | Aiven 控制台的个人 token。☠️ 别用 `~/.config/aiven/`，那是公司账号（[aiven/README.md](../../aiven/README.md)） |
 | ZITADEL 服务用户 PAT、SMTP、GitHub IdP | `zitadel/scripts/*.sh` | 真相源 Vault `secret/homelab/zitadel-terraform`，本地 `zitadel/.env` | 从 Vault 取回写进 `.env`；PAT 重建用 `zitadel/scripts/bootstrap-service-user.sh` |
 | TF state（R2） | 全部 terraform root | Vault `secret/homelab/terraform-r2` | `just tf …` 自动现取；Vault 不在时见 [terraform-state.md](terraform-state.md#break-glassvault-不可用) |
+| `vps-1` / DGX 出口代理口令（`dgx-dl` / `mbpm5`） | `cloud/vps-1/ansible`（`just egress-proxy`）与 DGX `/etc/sing-box/config.json` | `.private/vps-1-egress-proxy.yaml`（`0600`，gitignored） | 重新生成随机口令写回该文件，重跑 `just vps-ansible egress-proxy` 并同步更新两台 DGX 的 `/etc/sing-box/config.json`（[vps-1 README](../../cloud/vps-1/README.md)） |
 
 ### 3.3 集群里的机器凭据
 

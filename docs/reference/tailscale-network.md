@@ -255,7 +255,7 @@ homelab k8s-node → curl 100.97.87.120:8888/v1/models   → 200
 - **共享只带设备本身，双向都不带 subnet route 与 exit node**：Sparks 到不了 `10.10.10.10`（pve 的路由对它们
   不可见），它们的 `192.168.200.101/102`（两机背靠背 NCCL 链路）我们也收不到。ClusterMesh VXLAN 的封装目标
   正是双方节点 IP，所以 DGX 接不进 mesh：[dgx-clustermesh-not-adopted](../decisions/dgx-clustermesh-not-adopted.md)
-  （另含 `cluster.id` 冲突与 DERP-only 2.28 MB/s 链路）。2026-12-27 全网 9 台节点实测：唯一与两台 DGX 打通 WireGuard UDP 直连的是大阪 `node0`（S1 约 208ms / 1.24 MiB/s，S2 约 96ms），其余家宽 NAT 节点与美西 `vps-1` 均走公共 DERP（`DGX → vps-1` 经 `DERP(lax)` 实测持续下载仅约 22–25 KB/s）。
+  （另含 `cluster.id` 冲突与 DERP-only 2.28 MB/s 链路）。2026-12-27 全网 9 台节点实测：唯一与两台 DGX 打通 WireGuard UDP 直连的是大阪 `node0`（S1 约 208ms / 1.24–2.75 MB/s，S2 约 96ms），其余家宽 NAT 节点与美西 `vps-1` 均走公共 DERP（`DGX → vps-1` 经 `DERP(lax)` 实测白天约 22–25 KB/s、晚高峰约 9–18 KB/s）。
 - ⚠️ 对共享节点 `tailscale ping` 成功时真实 TCP 可能照样失败（对 homelab `:32379` 验证过）：它是路径层探测，
   不经 ACL 包过滤，别拿它当端口可达的证据。
 - homelab 消费 DGX 是各负载按 Spark 的 Tailscale IP 直连（如 LiteLLM 的 `api_base`），不涉及 CNI；只有 k8s-node 上的 pod 连得到，见上节。

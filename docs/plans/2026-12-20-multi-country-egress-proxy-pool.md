@@ -3,7 +3,7 @@
 > 日期: 2026-12-20（2026-12-27 修订并完成 `vps-1` → DGX 跨账户共享出口验证）
 > 状态: 🚧 验证与推进中（`vps-1` `sing-box` 出口 + 双重私网封禁 + `autogroup:shared` 锁单端口已在 DGX 实测跑通；待添置亚太出口 VPS 与上线集群网关）
 > 结论: 贴合本仓单用户威胁模型与现有 Tailscale underlay，采用“出口层（`sing-box`，独立公网 VPS 走 Ansible + `systemd`、不入 K3s）+ 双轨调度层（Tailnet 内 Mac 舰队等个人终端走本机 Mihomo 直连出口 1 跳；集群内 Pod 与非 Tailnet 受限客户端经 `homelab` 控制面单端口 Mihomo 网关按 `IN-USER` 分池）+ 客户端层（回环多端口 + ZeroOmega）”架构。直接复用现有 Tailscale（不新建 WireGuard/Headscale），不引入 Rota。选路对齐 Mihomo 原生 `proxy-providers` 单次去重探活 + `load-balance` / `url-test`；按国家严格 fail-closed；出口靠“解析后 `ip_is_private` 路由阻断 + 宿主机内核 `uid-owner` netfilter”双重封禁私网/Tailscale/IMDS（根治 DNS Rebinding）。
-> 关联: [plans/README.md](README.md) · [tailscale-network.md](../reference/tailscale-network.md) · [mac-fleet.md](../reference/mac-fleet.md) · [security.md](../reference/security.md) · [services.md](../reference/services.md) · [manifest-safety-checks.md](../reference/manifest-safety-checks.md) · [add-service.md](../runbooks/add-service.md) · [新服务落点 ADR](../decisions/cluster-placement-for-new-services.md) · [网络策略方案](2026-11-10-cilium-network-policy.md)
+> 关联: ROADMAP #33 · [plans/README.md](README.md) · [tailscale-network.md](../reference/tailscale-network.md) · [mac-fleet.md](../reference/mac-fleet.md) · [security.md](../reference/security.md) · [services.md](../reference/services.md) · [manifest-safety-checks.md](../reference/manifest-safety-checks.md) · [add-service.md](../runbooks/add-service.md) · [新服务落点 ADR](../decisions/cluster-placement-for-new-services.md) · [网络策略方案](2026-11-10-cilium-network-policy.md)
 
 ## 1. 目标、消费方与非目标
 
@@ -379,7 +379,9 @@ rules:
 ### 6.4 外部共享节点（DGX）接入、启用与关闭方式（2026-12-27 已在 `vps-1` 实测）
 
 - **交付链路**：[`cloud/vps-1/ansible/playbooks/egress-proxy.yaml`](../../cloud/vps-1/ansible/playbooks/egress-proxy.yaml) 在 `vps-1` 部署 `sing-box`（仅绑定 `100.127.205.116:18080` + 内核 `SINGBOX_EGRESS_GUARD` 链）→ [`tailscale/terraform/main.tf`](../../tailscale/terraform/main.tf) 放行 `autogroup:shared → vps-1 tcp:18080` → Tailscale 控制台将 `vps-1` Share 给 DGX 所属账户。
-- **实测结论**：DGX 侧仅见 `vps-1` 且只通 `:18080`（`:22` / `:9100` / `:10250` 与 `homelab` 全封），无口令回 `407`，请求 `169.254.169.254` / `100.94.186.7:6443` 回 `502`，请求 HuggingFace / GitHub 返回 `200`。因美西 `vps-1` 与 DGX 走 `DERP(lax)`，持续速率约 `22–25 KB/s`（对比大阪 `node0` UDP 直连 `1.24 MiB/s`），故美西节点仅作小文件应急；大流量下载待添置亚太出口 VPS 后切换。
+- **实测结论与速度基线（2026-12-27）**：
+  - **隔离与安全**：DGX 侧仅见 `vps-1` 且仅 `:18080` 可达（`:22` / `:9100` / `:10250` 与 `homelab` 全封），无口令回 `407`，SSRF / DNS Rebinding（`169.254.169.254`、`169.254.169.254.nip.io`、`100.94.186.7:6443`、`100.97.87.120:8001`）全回 `502`；
+  - **出口信誉与吞吐**：`vps-1` 美国 IP 搜 Google `200` 零验证码，`M5` 经 UDP 直连约 **`13.1 Mbps`**；`DGX → vps-1` 经跨洋 `DERP(lax)` 白天约 **`22–25 KB/s`**、晚高峰 **`9–18 KB/s`**（同期经 DGX 本机 `sing-box` 走国内直连分流达 **`24.2 MB/s`**）；全网 9 节点实测仅大阪 `node0` 对两台 DGX 打通 UDP 直连（S1 `1.24–2.75 MB/s`、S2 `96ms`），证实亚太公网节点具备直连条件，大流量下载待添置亚太出口 VPS 或增开公网 `VLESS + Reality` 后切换。
 - **DGX 本机分流客户端与防国内网络冲突**：已在 `DGX S1` / `DGX S2`（`aarch64`）部署本机 `sing-box v1.14.11`（仅听 `127.0.0.1:18080`，`MemoryMax=256M`，实占 `~11–12 MiB`），采用「海外 `domain_suffix` 白名单前置直发 `vps1-us`（`connect_timeout: 15s`）+ `ip_is_private` / `final: direct` 其余全直连」，配合无密 `/etc/dgx-proxy.sh` 与 `/etc/dgx-proxy.env`；启用、关闭及撤权操作见唯一说明 [`cloud/vps-1/README.md`「DGX 侧如何启用与关闭代理」](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)。
 
 ## 7. 分阶段实施

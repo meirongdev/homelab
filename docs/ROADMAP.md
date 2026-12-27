@@ -1,6 +1,6 @@
 # Homelab Roadmap
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-27
 > 本文只回答两件事：**还剩什么没做**，和**为什么不做**。做过什么在
 > [CHANGELOG.md](CHANGELOG.md)（2026-09-02 拆出）。
 > **实施细节不写在这里**（R8 强制开放项表格行 ≤ 300 字符）：每条只写现状/卡点/下一步，展开看链接指向的
@@ -35,13 +35,14 @@
 | 30 | **音乐入库与离线播放** | 本机 `sync-music.sh`、worker `/storage/music` rw 导出、P0 及集群内 `music-bot`（已钉 digest 并启 `replicas: 1`）均已上线；剩 P3 手机离线缓存飞行模式验收（[方案](plans/2026-12-17-music-ingest-and-offline-playback.md)） |
 | 31 | **宿主层安全监控补全** | 等外部条件：① Ubuntu 26.04 宿主 Trivy OS 扫描待上游修内存问题后开 `host_trivy_enabled`；② CIS 工具 USG 待 Ubuntu Pro 与 26.04 基准发布（[ADR](decisions/host-security-monitoring.md)） |
 | 32 | **agent-sandbox 试点** | 用 kubernetes-sigs/agent-sandbox 在 homelab 控制面给 codex 开一次性沙箱：免确认跑完、只交出 patch，无集群凭据、出口只到网关与公网；并发 1。先拍板 4 点再做 P1（[方案](plans/2026-12-19-agent-sandbox-pilot.md)） |
+| 33 | **多国节点出口代理池** | 方案已收敛为独立 VPS `sing-box` + 双轨 Mihomo；`vps-1` 出口（双重私网封禁 + `autogroup:shared` 锁 `:18080`）与 `DGX S1/S2` 本机白名单分流已上线验收。剩：亚太出口 VPS 或 `VLESS+Reality` 提速 + `homelab` 单端口网关（[方案](plans/2026-12-20-multi-country-egress-proxy-pool.md)） |
 
 ### 已知问题（不阻塞，无人认领）
 
 - **ClusterMesh 缺自愈**：监测与告警已闭环，2026-12-02 起承载唯一 global Service `apps-pg-vault`（断开 24h 会响 `ExternalSecretNotReadyLong`，距凭据过期还有 ~4 天，故自愈仍不划算）。重建跑 `just helm connect-clustermesh <homelab-ts>:32379 <oracle-ts>:32379`（[tailscale-network.md](reference/tailscale-network.md)）。
 - **DGX 换模型提速未自动化**：仍需人工跨多处清单与 Postgres 虚拟 key 同步，四项减负方案（字面值门禁 / 契约回归 / key 卫生 / served name 与指标族消失哨兵）见 [plans/2026-09-03-dgx-model-swap-optimizations.md](plans/2026-09-03-dgx-model-swap-optimizations.md)，换栈 SOP 见 [runbooks/dgx-model-swap-homelab-followup.md](runbooks/dgx-model-swap-homelab-followup.md)。
 - **DGX 新主力栈未跑独立质量闸门**：NVFP4 仅过速度与契约闸门、未独立跑 aider-polyglot，且为 uncensored 微调；回滚须四处清单 + 虚拟 key 白名单同步回退（[litellm-gateway.md](reference/litellm-gateway.md) 坑 A）。
-- **homelab / M5 到 DGX 没有 Tailscale 直连**：走 DERP 中继、上传慢，DGX 读请求体又有时限，大请求会 400（codex 默认已改直连减轻）。根治在 DGX 侧：打通直连（DGX 在另一个 tailnet，要对方配合）或放宽读体时限（[上游](reference/litellm-upstreams.md)）。
+- **homelab / M5 到 DGX 没有 Tailscale 直连**：走 DERP 中继、上传慢，DGX 读请求体又有时限，大请求会 400（codex 默认已改直连减轻）。2026-12-27 全网 9 节点实测：唯一与两台 DGX 打通 UDP 直连的是大阪 `node0`（S1 约 1.24–2.75 MB/s、S2 96ms），故迁到 oracle 的 LiteLLM 已走直连；homelab / M5 / 美西 `vps-1` 仍走公共 DERP（[上游](reference/litellm-upstreams.md) · [tailscale-network.md](reference/tailscale-network.md)）。
 - **trivy-operator 的报告 TTL 只清 `VulnerabilityReport`**：0 副本 ReplicaSet 上的 ConfigAudit / ExposedSecret 报告永不自动衰减，触发告警后需删旧 rs；成因未查，判据与处置见 [trivy-cve-ops.md](reference/trivy-cve-ops.md)。
 
 ---

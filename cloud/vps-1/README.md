@@ -34,7 +34,9 @@ jail 照常启动、`fail2ban-client status` 全绿，第一次真封人才报�
 
 ## DGX 侧如何启用与关闭代理（及服务端关停）
 
-> ⚠️ **带宽边界**：`vps-1` 位于美西，与国内硬 NAT 后的 DGX 走跨太平洋公共 `DERP(lax)`，**实测持续速率约 `22–25 KB/s`**。仅用于海外 API、网页/搜索、GitHub 元数据或小文件应急，**勿用于拉取数 GB 模型权重或给 `dockerd` 全局拉镜像**。
+> ⚠️ **带宽与信誉边界**：
+> - `vps-1` 美国出口 IP 实测信誉干净（Google 搜索 `200` 零 `/sorry/` 验证码，归类为 `clean-*` 高信誉节点，勿挂高频爬虫）；`M5` 经 UDP 直连 `vps-1` 实测约 **`13.1 Mbps`**（1080p YouTube 流畅）。
+> - `vps-1` 位于美西，与国内硬 NAT 后的 DGX 走跨太平洋公共 `DERP(lax)`，实测持续速率仅 **`9–25 KB/s`**（白天 ~25 KB/s、晚高峰 ~9–18 KB/s；同期经同一本机端口走国内直连分流为 **`24.2 MB/s`**）。DGX 上仅用于海外 API、网页/搜索、GitHub 元数据或小文件应急，**勿用于拉取数 GB 模型权重或给 `dockerd` 全局拉镜像**。
 > ✅ **2026-12-27 已在 `DGX S1`（`100.97.87.120`）与 `DGX S2`（`100.67.164.92`）本机部署 `sing-box v1.14.11`（`linux-arm64`）**：
 > - 监听 **`127.0.0.1:18080`**（`sing-box.service`，`MemoryMax=256M` / `GOMEMLIMIT=96MiB`，实占 cgroup 内存约 `11–12 MiB`）；
 > - 远端 `dgx-dl` 账密只存在 `/etc/sing-box/config.json`（`0600`，属主 `sing-box`），终端与业务容器**全程零口令**；
@@ -67,6 +69,7 @@ jail 照常启动、`fail2ban-client status` 全绿，第一次真封人才报�
 - **systemd 服务**：在 `/etc/systemd/system/<服务名>.service.d/proxy.conf` 写 `[Service]` + `EnvironmentFile=/etc/dgx-proxy.env` 后重载重启；关闭即删该文件重启。
 - **Node.js 服务提醒**：Python / Go / `curl` / `git` 自动读 `HTTPS_PROXY`，Node 原生 `fetch`（`undici`）需额外加 `NODE_USE_ENV_PROXY=1`。
 - **扩充海外白名单域名**：编辑 DGX 上 `/etc/sing-box/config.json` 的 `domain_suffix` → `sudo -u sing-box /usr/local/bin/sing-box check -c /etc/sing-box/config.json` → `sudo systemctl restart sing-box.service`。
+- **DGX 所属账户下的个人电脑/手机浏览上网**：保持 Tailscale 在线即可访问 `100.127.205.116:18080`（浏览器 ZeroOmega **须选 `HTTP` 协议**填账密，勿选 Chrome 不支持认证的 SOCKS5；全机分流可用 Clash Verge Rev / Mihomo Party / Shadowrocket 并把 `100.64.0.0/10` 设直连；流畅看视频取决于该设备能否与 `vps-1:41641` 打通 UDP 直连）。
 
 ### 3. 停用本机服务或从服务端一键撤权
 
