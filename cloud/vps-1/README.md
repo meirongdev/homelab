@@ -38,18 +38,26 @@ jail 照常启动、`fail2ban-client status` 全绿，第一次真封人才报�
 > - `vps-1` 美国出口 IP 实测信誉干净（Google 搜索 `200` 零 `/sorry/` 验证码，归类为 `clean-*` 高信誉节点，勿挂高频爬虫）；`M5` 经 Tailscale UDP 直连 `vps-1:18080` 实测约 **`13.1 Mbps`**（1080p YouTube 流畅）。
 > - **DGX 现行主通道为公网 `VLESS + Reality`（`:443`）直连**：彻底绕开 Tailscale 公共 `DERP(lax)`（旧 Tailscale 路径白天 ~25 KB/s、晚高峰 9–18 KB/s），两台 DGX 晚高峰实测单流达 **`3.1–6.0 MiB/s`（`26–50.7 Mbps`）**（同期经同一本机端口走国内直连分流为 **`24.2 MB/s`**），日常拉 HuggingFace / GitHub / 搜索均流畅。
 > - ⚠️ 若日后 `vps-1` 再次更换公网 IP，需同步更新两台 DGX `/etc/sing-box/config.json` 中的 `server` 字段（或绑定灰云 DNS-only 域名，**严禁**挂 Cloudflare 橙云）。
-> ✅ **2026-12-27 已在 `DGX S1`（`100.97.87.120`）与 `DGX S2`（`100.67.164.92`）本机部署 `sing-box v1.14.11`（`linux-arm64`）**：
-> - 监听 **`127.0.0.1:18080`**（`sing-box.service`，`MemoryMax=256M` / `GOMEMLIMIT=96MiB`，实占 cgroup 内存约 `12–13 MiB`）；
+> ✅ **2026-12-27 已在 `DGX S1`（`100.97.87.120`）与 `DGX S2`（`100.67.164.92`）本机部署 `sing-box v1.14.11`（`linux-arm64`）双出口节点**（主用美国洛杉矶 `vps1-us` + 备用日本大阪 `oracle-jp`，后者由 GitOps `oracle-egress-proxy` 托管，见 [ADR](../../docs/decisions/oracle-egress-proxy-inbound-443.md)；**不做测速自动切换**，走显式 `selector`）：
+> - 监听三个仅本机回环端口（`sing-box.service`，`MemoryMax=256M` / `GOMEMLIMIT=96MiB`，实占 cgroup 内存约 `15–21 MiB`）外加回环管理口 `127.0.0.1:19090`：
+>   - **`127.0.0.1:18080`（默认）**：海外域名白名单走 `selector`（默认固定 `vps1-us`，备用 `oracle-jp` 可通过 `proxy_switch jp` / `proxy_switch us` 免重启热切，服务重启后回到 `vps1-us`），国内站点与私网全部直连；
+>   - **`127.0.0.1:18081`**：固定走备用日本大阪 `oracle-jp`（Google `0.93s` 无验证码、25 MiB 晚高峰实测 `3.21 MB/s`）；
+>   - **`127.0.0.1:18082`**：固定走主用美国洛杉矶 `vps1-us`（25 MiB 晚高峰实测 `6.04 MiB/s`）。
 > - 远端 Reality UUID / 公钥只存在 `/etc/sing-box/config.json`（`0600`，属主 `sing-box`），终端与业务容器**全程零口令**；
-> - **防国内网络冲突策略**：规则将海外域名白名单（`huggingface.co` / `hf.co` / `github.com` / `google.com` / `youtube.com` / `openai.com` / `anthropic.com` 等）排在 `ip_is_private` 之前直发 `vps1-us`（`VLESS + Reality` `connect_timeout: 15s`，不经本地 DNS 解析），其余所有国内站点、国内镜像源、回环、双机 `192.168.200.0/24` 与 Tailscale 网段一律走 `final: direct` 直连。
+> - **防国内网络冲突策略**：`:18080` 规则将海外域名白名单（`huggingface.co` / `hf.co` / `github.com` / `google.com` / `youtube.com` / `openai.com` / `anthropic.com` 等）排在 `ip_is_private` 之前直发 `overseas`（不经本地 DNS 解析），其余所有国内站点、国内镜像源、回环、双机 `192.168.200.0/24` 与 Tailscale 网段一律走 `final: direct` 直连。
 
 ### 1. DGX 交互终端启用与关闭（已预装 `/etc/dgx-proxy.sh`）
 
 不会自动写入 `.bashrc`（零侵入现有登录环境），按需开关：
 
-- **当前会话启用**：
+- **当前会话启用与主备切换**：
   ```bash
-  source /etc/dgx-proxy.sh && proxy_on
+  source /etc/dgx-proxy.sh && proxy_on        # 默认 :18080（海外默认走 US，国内直连）
+  source /etc/dgx-proxy.sh && proxy_on jp     # 可选 :18081（当前会话固定走备用 JP）
+  source /etc/dgx-proxy.sh && proxy_on us     # 可选 :18082（当前会话固定走 US）
+  proxy_switch jp                             # 将本机 :18080 热切到备用 JP（不重启，供全机终端/容器）
+  proxy_switch us                             # 切回默认 US
+  proxy_status                                # 查看 :18080 当前生效出口
   curl -I https://huggingface.co
   ```
 - **仅单条命令启用（不改环境变量）**：

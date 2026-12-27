@@ -1,7 +1,7 @@
 # 多国节点出口代理池：客户端可切换与链路感知选路
 
-> 日期: 2026-12-20（2026-12-27 修订并完成 `vps-1` → DGX 跨账户共享出口验证）
-> 状态: 🚧 验证与推进中（`vps-1` `sing-box` 出口 + 双重私网封禁 + `autogroup:shared` 锁单端口已在 DGX 实测跑通；待添置亚太出口 VPS 与上线集群网关）
+> 日期: 2026-12-20（2026-12-27 修订并完成 `vps-1` US + `oracle-k3s` JP 双节点 DGX 出口上线实测）
+> 状态: 🚧 验证与推进中（`vps-1` US 主用 + `oracle-k3s` JP 备用双出口 `VLESS+Reality` + 双层防 SSRF 已在 `DGX S1/S2` 上线跑通显式主备切换；待上线 `homelab` 集群网关与 Mac 舰队本机 Mihomo）
 > 结论: 贴合本仓单用户威胁模型与现有 Tailscale underlay，采用“出口层（`sing-box`，独立公网 VPS 走 Ansible + `systemd`、不入 K3s）+ 双轨调度层（Tailnet 内 Mac 舰队等个人终端走本机 Mihomo 直连出口 1 跳；集群内 Pod 与非 Tailnet 受限客户端经 `homelab` 控制面单端口 Mihomo 网关按 `IN-USER` 分池）+ 客户端层（回环多端口 + ZeroOmega）”架构。直接复用现有 Tailscale（不新建 WireGuard/Headscale），不引入 Rota。选路对齐 Mihomo 原生 `proxy-providers` 单次去重探活 + `load-balance` / `url-test`；按国家严格 fail-closed；出口靠“解析后 `ip_is_private` 路由阻断 + 宿主机内核 `uid-owner` netfilter”双重封禁私网/Tailscale/IMDS（根治 DNS Rebinding）。
 > 关联: ROADMAP #33 · [plans/README.md](README.md) · [tailscale-network.md](../reference/tailscale-network.md) · [mac-fleet.md](../reference/mac-fleet.md) · [security.md](../reference/security.md) · [services.md](../reference/services.md) · [manifest-safety-checks.md](../reference/manifest-safety-checks.md) · [add-service.md](../runbooks/add-service.md) · [新服务落点 ADR](../decisions/cluster-placement-for-new-services.md) · [网络策略方案](2026-11-10-cilium-network-policy.md)
 
@@ -376,13 +376,15 @@ rules:
   export NO_PROXY="localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,.meirong.dev"
   ```
 
-### 6.4 外部共享节点（DGX）接入、启用与关闭方式（2026-12-27 已在 `vps-1` 实测）
+### 6.4 外部共享节点（DGX）双出口接入、启用与关闭方式（2026-12-27 已实测上线）
 
-- **交付链路**：[`cloud/vps-1/ansible/playbooks/egress-proxy.yaml`](../../cloud/vps-1/ansible/playbooks/egress-proxy.yaml) 在 `vps-1` 部署 `sing-box`（仅绑定 `100.127.205.116:18080` + 内核 `SINGBOX_EGRESS_GUARD` 链）→ [`tailscale/terraform/main.tf`](../../tailscale/terraform/main.tf) 放行 `autogroup:shared → vps-1 tcp:18080` → Tailscale 控制台将 `vps-1` Share 给 DGX 所属账户。
-- **实测结论与速度基线（2026-12-27）**：
-  - **隔离与安全**：DGX 侧仅见 `vps-1` 且仅 `:18080` 可达（`:22` / `:9100` / `:10250` 与 `homelab` 全封），无口令回 `407`，SSRF / DNS Rebinding（`169.254.169.254`、`169.254.169.254.nip.io`、`100.94.186.7:6443`、`100.97.87.120:8001`）全回 `502`；
-  - **出口信誉与吞吐**：`vps-1` 美国 IP 搜 Google `200` 零验证码，`M5` 经 Tailscale UDP 直连约 **`13.1 Mbps`**；`DGX → vps-1` 经 Tailscale `DERP(lax)` 白天约 `22–25 KB/s`、晚高峰 `9–18 KB/s`，**改走 `vps-1:443` 公网 `VLESS + Reality` 直连后晚高峰单流跃升至 `3.1–6.04 MiB/s`（`26–50.7 Mbps`，提速 300 倍以上）**，SSRF 仍全回 `502`；同期经 DGX 本机 `sing-box` 走国内直连分流达 **`24.2 MB/s`**（对比实测一台国内腾讯云节点晚高峰到美西仅 `350 KB/s` 且多一跳延迟，确认无需绕国内中转）。
-- **DGX 本机分流客户端与防国内网络冲突**：已在 `DGX S1` / `DGX S2`（`aarch64`）部署本机 `sing-box v1.14.11`（仅听 `127.0.0.1:18080`，`MemoryMax=256M`，实占 `~12–13 MiB`），采用「海外 `domain_suffix` 白名单前置走 `vps-1:443` `VLESS + Reality`（`connect_timeout: 15s`）+ `ip_is_private` / `final: direct` 其余全直连」，配合无密 `/etc/dgx-proxy.sh` 与 `/etc/dgx-proxy.env`；启用、关闭及撤权操作见唯一说明 [`cloud/vps-1/README.md`「DGX 侧如何启用与关闭代理」](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)。
+- **双出口交付链路**：
+  - **美国洛杉矶 `vps1-us`**：[`cloud/vps-1/ansible/playbooks/egress-proxy.yaml`](../../cloud/vps-1/ansible/playbooks/egress-proxy.yaml) 部署 `sing-box`（Tailscale `:18080` + 公网 `:443` `VLESS+Reality` + 内核 `SINGBOX_EGRESS_GUARD`），[`tailscale/terraform/main.tf`](../../tailscale/terraform/main.tf) 放行 `autogroup:shared → vps-1 tcp:18080`。
+  - **日本大阪 `oracle-jp`**：GitOps 应用 `oracle-egress-proxy`（`cloud/oracle/manifests/egress-proxy/`，非 `hostNetwork`，`hostPort: 443` 仅绑 `10.0.0.26`，`bulk` 优先级，Cilium `egress-proxy-lockdown` 默认拒绝非公网 IPv4 TCP + 原生 `firewalld` policy `egress-proxy-fwd` 零 direct 规则，凭据在 Vault `secret/oracle-k3s/egress-proxy` → ESO；详见 [ADR](../decisions/oracle-egress-proxy-inbound-443.md)）。
+- **实测结论与速度基线（2026-12-27 晚高峰）**：
+  - **隔离与安全**：两条出口均通过 7 项 SSRF / DNS Rebinding / Tailscale / IMDS 拦截实测（`169.254.169.254`、`169.254.169.254.nip.io`、`10.0.0.26:6443`、`100.94.186.7:6443`、`100.97.87.120:8001`、`10.53.0.1:443`、`127.0.0.1:8443` 均在 `<1s` 内回 `502`/断开）；`oracle-k3s` 上 `sing-box` 25 MiB 测速后实占 `7m CPU / 54Mi 内存`，`just oracle verify-node` 37/37 通过。
+  - **出口信誉与吞吐**：`oracle-jp`（大阪 `KIX`）Google `200` 无验证码（`0.93s`）、HF 1.3 MB `2.21–2.36s`、CF 25 MiB **`3.21 MB/s`（`25.6 Mbps`）**；`vps1-us`（洛杉矶 `LAX`）Google `200` 无验证码（`1.36s`）、CF 25 MiB **`6.04 MiB/s`（`50.7 Mbps`）**（对比旧 Tailscale `DERP(lax)` 9–18 KB/s 提速 300 倍以上；另测一台国内腾讯云节点到美西仅 `350 KB/s`，确认无需绕国内中转）；经 `:18080` 走国内直连分流达 **`24.2 MB/s`**（百度 `0.13s`、阿里云 PyPI `0.067s`）。
+- **DGX 本机双节点分流与主备切换**：已在 `DGX S1` / `DGX S2`（`aarch64`）部署本机 `sing-box v1.14.11`（仅听回环 `:18080` `selector` 默认走 `vps1-us` 不做测速切换、`:18081` 固定备用日本 `oracle-jp`、`:18082` 固定美国、`:19090` 回环切换口；实占 `15–21 MiB`），实测 `proxy_switch jp/us` 免重启秒级热切主备，配合无密 `/etc/dgx-proxy.sh` 与 `/etc/dgx-proxy.env`；启用、切换、关闭及撤权操作见唯一说明 [`cloud/vps-1/README.md`「DGX 侧如何启用与关闭代理」](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)。
 
 ## 7. 分阶段实施
 

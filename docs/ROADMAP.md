@@ -35,7 +35,7 @@
 | 30 | **音乐入库与离线播放** | 本机 `sync-music.sh`、worker `/storage/music` rw 导出、P0 及集群内 `music-bot`（已钉 digest 并启 `replicas: 1`）均已上线；剩 P3 手机离线缓存飞行模式验收（[方案](plans/2026-12-17-music-ingest-and-offline-playback.md)） |
 | 31 | **宿主层安全监控补全** | 等外部条件：① Ubuntu 26.04 宿主 Trivy OS 扫描待上游修内存问题后开 `host_trivy_enabled`；② CIS 工具 USG 待 Ubuntu Pro 与 26.04 基准发布（[ADR](decisions/host-security-monitoring.md)） |
 | 32 | **agent-sandbox 试点** | 用 kubernetes-sigs/agent-sandbox 在 homelab 控制面给 codex 开一次性沙箱：免确认跑完、只交出 patch，无集群凭据、出口只到网关与公网；并发 1。先拍板 4 点再做 P1（[方案](plans/2026-12-19-agent-sandbox-pilot.md)） |
-| 33 | **多国节点出口代理池** | 方案已收敛为独立 VPS `sing-box` + 双轨 Mihomo；`vps-1` 出口（Tailscale `:18080` + 公网 `:443` Reality + 双重私网封禁）与 `DGX S1/S2` 本机白名单分流均已上线（晚高峰实测 `50.7 Mbps`）。剩：新增亚太出口 VPS 与 `homelab` 单端口网关（[方案](plans/2026-12-20-multi-country-egress-proxy-pool.md)） |
+| 33 | **多国节点出口代理池** | 美西 `vps-1` 主用 + 日本大阪 `oracle-k3s`（GitOps `oracle-egress-proxy`）备用双出口与 `DGX S1/S2` `selector` 主备热切已上线（晚高峰 `25.6–50.7 Mbps`）。剩：`homelab` 集群 Mihomo 网关与 Mac 舰队本机客户端（[方案](plans/2026-12-20-multi-country-egress-proxy-pool.md)） |
 
 ### 已知问题（不阻塞，无人认领）
 

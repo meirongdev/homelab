@@ -237,6 +237,32 @@
         state: enabled
       notify: Reload firewalld
 
+    # Cilium HostPort DNAT（2026-12-27，ADR oracle-egress-proxy-inbound-443.md）：
+    # 公网 10.0.0.26:443 在 enp0s3 tcx/ingress 被 Cilium DNAT 到 sing-box Pod（10.52.0.0/16:8443）后，
+    # 会经内核 FORWARD 跨区（public -> trusted），firewalld 默认回 ICMP admin-prohibited。
+    # 用原生 nftables policy（名称 ≤ 18 字符）精确放行 10.52.0.0/16:8443/tcp；☠️ 严禁改用 direct 规则（会触发 reload 清空 Cilium iptables）。
+    - name: Allow Cilium HostPort forwarding (public -> pod CIDR 8443/tcp) via native firewalld policy
+      ansible.builtin.copy:
+        dest: /etc/firewalld/policies/egress-proxy-fwd.xml
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          <?xml version="1.0" encoding="utf-8"?>
+          <policy target="CONTINUE">
+            <short>egress-proxy-fwd</short>
+            <description>Allow Cilium HostPort DNAT from public (443) to sing-box pod CIDR 10.52.0.0/16:8443/tcp only.</description>
+            <ingress-zone name="public" />
+            <egress-zone name="trusted" />
+            <rule family="ipv4">
+              <destination address="10.52.0.0/16" />
+              <port port="8443" protocol="tcp" />
+              <accept />
+            </rule>
+          </policy>
+      notify: Reload firewalld
+      tags: [firewalld-egress-proxy]
+
     # OCI instances use iptables-legacy alongside nftables; set FORWARD ACCEPT.
     # 这条是**真正起作用且真正持久**的一条：policy 进 /etc/iptables/rules.v4
     # （`:FORWARD ACCEPT`），netfilter-persistent 开机恢复，Cilium 也不会改 policy。
@@ -645,10 +671,12 @@
   # firewalld reload 是**动作**不是状态：写成普通任务的话每次 `--check` 都报 changed，
   # 两条就足以把 `just check-node-drift` 的信号淹掉。改 handler 后只在真有规则变更时触发。
   handlers:
+    # ☠️ Ubuntu 26.04 的 firewalld 2.3.1 在 `systemctl reload`（ExecReload=/bin/kill -HUP）下会直接退出
+    # （2026-12-27 实测 Deactivated successfully）。改为官方 D-Bus 入口 `firewall-cmd --reload`：
+    # 实测服务保持 active 且在 direct 规则为 0 时不冲刷 Cilium 的 44 条 iptables 规则。
     - name: Reload firewalld
-      ansible.builtin.service:
-        name: firewalld
-        state: reloaded
+      ansible.builtin.command: firewall-cmd --reload
+      changed_when: true
 
     # ⚠️ 两步缺一不可（2026-08-09 实测踩过）：只 restart **不会**迁移到 /var。
     # 重启后 `journalctl --header` 仍指向 /run/log/journal、`/var/log/journal/` 空着，

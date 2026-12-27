@@ -70,6 +70,7 @@ Tailscale 那枚按 [12-04 方案](../plans/2026-12-04-dynamic-platform-credenti
 | ZITADEL 服务用户 PAT、SMTP、GitHub IdP | `zitadel/scripts/*.sh` | 真相源 Vault `secret/homelab/zitadel-terraform`，本地 `zitadel/.env` | 从 Vault 取回写进 `.env`；PAT 重建用 `zitadel/scripts/bootstrap-service-user.sh` |
 | TF state（R2） | 全部 terraform root | Vault `secret/homelab/terraform-r2` | `just tf …` 自动现取；Vault 不在时见 [terraform-state.md](terraform-state.md#break-glassvault-不可用) |
 | `vps-1` / DGX 出口代理凭据（`dgx-dl` / `mbpm5` 与 Reality 密钥对/UUID） | `cloud/vps-1/ansible`（`just egress-proxy`）与 DGX `/etc/sing-box/config.json` | `.private/vps-1-egress-proxy.yaml`（`0600`，gitignored） | 重新生成随机口令或 Reality 密钥对写回该文件，重跑 `just vps-ansible egress-proxy` 并同步更新两台 DGX 的 `/etc/sing-box/config.json`（[vps-1 README](../../cloud/vps-1/README.md)） |
+| `oracle-k3s` 日本出口代理凭据（Reality 私钥/UUID/`short_id`） | `oracle-egress-proxy`（ESO 渲染）与 DGX `/etc/sing-box/config.json` | 服务端真相源 Vault `secret/oracle-k3s/egress-proxy`；客户端公开参数在 `.private/oracle-egress-proxy.yaml`（`0600`，gitignored） | 重新生成 Reality 密钥对经 stdin 写入 Vault（Reloader 自动重建 Pod），同步更新本地文件与两台 DGX 的 `/etc/sing-box/config.json`（[ADR](../decisions/oracle-egress-proxy-inbound-443.md)） |
 
 ### 3.3 集群里的机器凭据
 

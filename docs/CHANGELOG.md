@@ -291,6 +291,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-27 | **Studio 并排试用 Muse Glimmer 1.5（未进网关）**：Meta 官方 QAD INT4 原码重排的 MLX 4-bit + DFlash2 草稿，实占 19 GB；工具调用、识图、思考档全收，但稠密模型中文解码与预填充约慢 4 倍 ([mac-fleet.md](reference/mac-fleet.md)) |
 | 2026-12-27 | **代理池方案收敛并在 `vps-1` → DGX 验证跨账户共享出口**：`vps-1` 部署 `sing-box`（仅听 Tailscale `:18080` + 路由/内核 `uid-owner` 双重私网封禁），ACL 放 `autogroup:shared → vps-1:18080`；DGX 实测仅单口可达、SSRF 回 502、HF 连通（`DERP(lax)` ~25 KB/s）([方案](plans/2026-12-20-multi-country-egress-proxy-pool.md)) |
 | 2026-12-27 | **`DGX S1/S2` 部署本机 `sing-box` 白名单分流代理并启用 `vps-1:443` Reality 直连**：`vps-1` 增开公网 `VLESS + Reality`（仍受双重 SSRF 封禁），两台 DGX 本机 `sing-box` 切换直连后晚高峰从 `DERP` 9–18 KB/s 跃升至 `3.1–6.04 MiB/s（50.7 Mbps）`，国内分流保持 `24.2 MB/s` ([用法](../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)) |
+| 2026-12-27 | **`oracle-k3s` 上线日本备用出口 `oracle-egress-proxy`，DGX 升级主 US 备 JP 双节点**：OCI 开 `443/tcp` + 原生 `firewalld` policy（零 direct 规则），GitOps 非 `hostNetwork` `bulk` Pod 叠加 Cilium 拒私网 CNP；DGX 用 `selector` 默认走 US、`proxy_switch jp` 热切，7/7 SSRF 全拒 ([ADR](decisions/oracle-egress-proxy-inbound-443.md)) |
 
 ### 审计与清理（历史）
 

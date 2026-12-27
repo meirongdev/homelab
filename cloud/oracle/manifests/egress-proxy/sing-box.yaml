@@ -1,6 +1,6 @@
 ---
 # oracle-k3s 日本出口代理（sing-box VLESS + Reality，2026-12-27）：
-# 作为 DGX 双机（S1/S2）本机 sing-box 的第二出口节点（jp-oracle），与 vps-1（us-vps1）组成自动选优与双节点容灾。
+# 作为 DGX 双机（S1/S2）本机 sing-box 的日本备用出口节点（oracle-jp；默认走 vps1-us，需要时热切或经 :18081 指定）。
 #
 # 安全与资源护栏（详见 docs/decisions/oracle-egress-proxy-inbound-443.md）：
 #   1. 仅 VLESS + Reality（无明文 HTTP/SOCKS 端口），凭据存 Vault secret/oracle-k3s/egress-proxy，由 ESO 渲染 config.json；
@@ -184,11 +184,11 @@ spec:
             capabilities:
               drop:
                 - ALL
-          # DGX 实测 sing-box 稳态 RSS ~12 MiB；此处按多并发大文件传输留足余量并硬封顶，避免抢主控面 CPU/内存
+          # 2026-12-27 晚高峰 25MiB 实测峰值 7m CPU / 54Mi 内存（零重启）；request 按实测取 64Mi，limit 硬封顶防抢主控面
           resources:
             requests:
               cpu: 20m
-              memory: 48Mi
+              memory: 64Mi
             limits:
               cpu: 400m
               memory: 128Mi
@@ -196,12 +196,12 @@ spec:
             tcpSocket:
               port: 8443
             initialDelaySeconds: 3
-            periodSeconds: 15
+            periodSeconds: 30
           livenessProbe:
             tcpSocket:
               port: 8443
             initialDelaySeconds: 10
-            periodSeconds: 30
+            periodSeconds: 60
           volumeMounts:
             - name: config
               mountPath: /etc/sing-box
