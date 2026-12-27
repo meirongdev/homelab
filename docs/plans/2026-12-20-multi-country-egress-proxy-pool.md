@@ -381,8 +381,8 @@ rules:
 - **交付链路**：[`cloud/vps-1/ansible/playbooks/egress-proxy.yaml`](../../cloud/vps-1/ansible/playbooks/egress-proxy.yaml) 在 `vps-1` 部署 `sing-box`（仅绑定 `100.127.205.116:18080` + 内核 `SINGBOX_EGRESS_GUARD` 链）→ [`tailscale/terraform/main.tf`](../../tailscale/terraform/main.tf) 放行 `autogroup:shared → vps-1 tcp:18080` → Tailscale 控制台将 `vps-1` Share 给 DGX 所属账户。
 - **实测结论与速度基线（2026-12-27）**：
   - **隔离与安全**：DGX 侧仅见 `vps-1` 且仅 `:18080` 可达（`:22` / `:9100` / `:10250` 与 `homelab` 全封），无口令回 `407`，SSRF / DNS Rebinding（`169.254.169.254`、`169.254.169.254.nip.io`、`100.94.186.7:6443`、`100.97.87.120:8001`）全回 `502`；
-  - **出口信誉与吞吐**：`vps-1` 美国 IP 搜 Google `200` 零验证码，`M5` 经 UDP 直连约 **`13.1 Mbps`**；`DGX → vps-1` 经跨洋 `DERP(lax)` 白天约 **`22–25 KB/s`**、晚高峰 **`9–18 KB/s`**（同期经 DGX 本机 `sing-box` 走国内直连分流达 **`24.2 MB/s`**）；全网 9 节点实测仅大阪 `node0` 对两台 DGX 打通 UDP 直连（S1 `1.24–2.75 MB/s`、S2 `96ms`），证实亚太公网节点具备直连条件，大流量下载待添置亚太出口 VPS 或增开公网 `VLESS + Reality` 后切换。
-- **DGX 本机分流客户端与防国内网络冲突**：已在 `DGX S1` / `DGX S2`（`aarch64`）部署本机 `sing-box v1.14.11`（仅听 `127.0.0.1:18080`，`MemoryMax=256M`，实占 `~11–12 MiB`），采用「海外 `domain_suffix` 白名单前置直发 `vps1-us`（`connect_timeout: 15s`）+ `ip_is_private` / `final: direct` 其余全直连」，配合无密 `/etc/dgx-proxy.sh` 与 `/etc/dgx-proxy.env`；启用、关闭及撤权操作见唯一说明 [`cloud/vps-1/README.md`「DGX 侧如何启用与关闭代理」](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)。
+  - **出口信誉与吞吐**：`vps-1` 美国 IP 搜 Google `200` 零验证码，`M5` 经 Tailscale UDP 直连约 **`13.1 Mbps`**；`DGX → vps-1` 经 Tailscale `DERP(lax)` 白天约 `22–25 KB/s`、晚高峰 `9–18 KB/s`，**改走 `vps-1:443` 公网 `VLESS + Reality` 直连后晚高峰单流跃升至 `3.1–6.04 MiB/s`（`26–50.7 Mbps`，提速 300 倍以上）**，SSRF 仍全回 `502`；同期经 DGX 本机 `sing-box` 走国内直连分流达 **`24.2 MB/s`**（对比实测一台国内腾讯云节点晚高峰到美西仅 `350 KB/s` 且多一跳延迟，确认无需绕国内中转）。
+- **DGX 本机分流客户端与防国内网络冲突**：已在 `DGX S1` / `DGX S2`（`aarch64`）部署本机 `sing-box v1.14.11`（仅听 `127.0.0.1:18080`，`MemoryMax=256M`，实占 `~12–13 MiB`），采用「海外 `domain_suffix` 白名单前置走 `vps-1:443` `VLESS + Reality`（`connect_timeout: 15s`）+ `ip_is_private` / `final: direct` 其余全直连」，配合无密 `/etc/dgx-proxy.sh` 与 `/etc/dgx-proxy.env`；启用、关闭及撤权操作见唯一说明 [`cloud/vps-1/README.md`「DGX 侧如何启用与关闭代理」](../../cloud/vps-1/README.md#dgx-侧如何启用与关闭代理及服务端关停)。
 
 ## 7. 分阶段实施
 

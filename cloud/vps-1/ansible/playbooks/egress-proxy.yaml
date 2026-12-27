@@ -104,6 +104,30 @@
 
     - name: Render /etc/sing-box/config.json (validated by sing-box check)
       vars:
+        _reality_enabled: "{{ (egress_proxy_reality is defined) and (egress_proxy_reality.enabled | default(false) | bool) }}"
+        _inbounds_base:
+          - type: mixed
+            tag: tailnet-in
+            listen: "{{ sing_box_listen_ip }}"
+            listen_port: "{{ sing_box_port | int }}"
+            users: "{{ egress_proxy_users }}"
+        _inbounds_reality:
+          - type: vless
+            tag: reality-in
+            listen: "0.0.0.0"
+            listen_port: "{{ (egress_proxy_reality.port | default(443)) | int }}"
+            users: "{{ egress_proxy_reality.users | default([]) }}"
+            tls:
+              enabled: true
+              server_name: "{{ egress_proxy_reality.handshake_server | default('www.apple.com') }}"
+              reality:
+                enabled: true
+                handshake:
+                  server: "{{ egress_proxy_reality.handshake_server | default('www.apple.com') }}"
+                  server_port: 443
+                private_key: "{{ egress_proxy_reality.private_key | default('') }}"
+                short_id:
+                  - "{{ egress_proxy_reality.short_id | default('') }}"
         _sb_config:
           log:
             level: warn
@@ -114,12 +138,7 @@
                 server: 1.1.1.1
                 path: /dns-query
             strategy: ipv4_only
-          inbounds:
-            - type: mixed
-              tag: tailnet-in
-              listen: "{{ sing_box_listen_ip }}"
-              listen_port: "{{ sing_box_port | int }}"
-              users: "{{ egress_proxy_users }}"
+          inbounds: "{{ _inbounds_base + (_inbounds_reality if _reality_enabled else []) }}"
           outbounds:
             - type: direct
               tag: egress-direct
@@ -146,6 +165,14 @@
         validate: "/usr/local/bin/sing-box check -c %s"
       no_log: true
       notify: Restart sing-box
+
+    - name: Allow public TCP port for Reality inbound in ufw (when enabled)
+      community.general.ufw:
+        rule: allow
+        port: "{{ (egress_proxy_reality.port | default(443)) | string }}"
+        proto: tcp
+        comment: "sing-box reality (public)"
+      when: (egress_proxy_reality is defined) and (egress_proxy_reality.enabled | default(false) | bool)
 
     - name: Install kernel uid-owner egress guard script
       ansible.builtin.copy:
@@ -235,8 +262,8 @@
           ProtectKernelTunables=yes
           ProtectKernelModules=yes
           ProtectControlGroups=yes
-          CapabilityBoundingSet=
-          AmbientCapabilities=
+          CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+          AmbientCapabilities=CAP_NET_BIND_SERVICE
           LimitNOFILE=65535
 
           [Install]

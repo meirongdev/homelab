@@ -2,7 +2,7 @@
 
 公网 VPS（Ubuntu 26.04，2 vCPU / 2GB，amd64，美西洛杉矶），只经 tailnet 管理，在 tailnet 里是**无 tag 的用户设备**、不通告任何路由。
 2026-12-20 起是 **oracle-k3s 的 edge agent**（节点 `vps-1`，带污点，默认不调度业务 pod；约束见 [`playbooks/k3s-agent.yaml`](ansible/playbooks/k3s-agent.yaml) 文件头）。
-2026-12-27 起承载轻量 **`sing-box` 出口代理**（仅监听 Tailscale 地址 `:18080`，已通过 Tailscale Node Sharing + `autogroup:shared` 单端口白名单共享给 DGX 所属账户作小流量应急出口）。
+2026-12-27 起承载轻量 **`sing-box` 出口代理**：Tailnet 内 `:18080`（`mixed`，已共享给 DGX 所属账户）+ 公网 `:443`（`VLESS + Reality`，供 `DGX S1/S2` 绕开 Tailscale 公共 DERP 满速直连，同样受双重私网/SSRF 封禁）。
 公网 IP 不进仓库（`scripts/check-public-ips.py`）：tailnet 连不上时用配方的 `addr` 参数临时给，只在命令行、不落盘。
 
 ## 主机运维操作
@@ -18,7 +18,7 @@ just os-patch                  # 系统补丁预检；apply 装并按需重启 �
 just users <文件>                # 建普通登录用户 + 写公钥（sudo 逐用户显式开）；放在 gitignored 的 .private/
 just verify                    # 只读健康验收：内核是已装最高版本、tailscaled / ufw / fail2ban 正常、无失败 unit、node_exporter 可抓
 just node-exporter             # 主机指标：只监听 Tailscale 地址:9100，homelab 的 Prometheus 抓（job node-exporter-vps-1）
-just egress-proxy <文件>         # 出口代理：sing-box 仅监听 Tailscale 地址:18080 + 双重私网/SSRF 封禁；凭据放 .private/vps-1-egress-proxy.yaml
+just egress-proxy <文件>         # 出口代理：sing-box（Tailscale :18080 + 可选公网 :443 Reality + 双重私网/SSRF 封禁）；凭据放 .private/vps-1-egress-proxy.yaml
 just k3s-agent                 # 加入 oracle-k3s 当 edge agent（先读剧本文件头；前置：DaemonSet 排除 edge 的 Git 改动已同步、ACL grant L/M/N 已 apply）
 just host-hygiene              # 服务商镜像的残留（eth1 声明让 networking.service 每次开机失败）
 ```
@@ -35,12 +35,13 @@ jail 照常启动、`fail2ban-client status` 全绿，第一次真封人才报�
 ## DGX 侧如何启用与关闭代理（及服务端关停）
 
 > ⚠️ **带宽与信誉边界**：
-> - `vps-1` 美国出口 IP 实测信誉干净（Google 搜索 `200` 零 `/sorry/` 验证码，归类为 `clean-*` 高信誉节点，勿挂高频爬虫）；`M5` 经 UDP 直连 `vps-1` 实测约 **`13.1 Mbps`**（1080p YouTube 流畅）。
-> - `vps-1` 位于美西，与国内硬 NAT 后的 DGX 走跨太平洋公共 `DERP(lax)`，实测持续速率仅 **`9–25 KB/s`**（白天 ~25 KB/s、晚高峰 ~9–18 KB/s；同期经同一本机端口走国内直连分流为 **`24.2 MB/s`**）。DGX 上仅用于海外 API、网页/搜索、GitHub 元数据或小文件应急，**勿用于拉取数 GB 模型权重或给 `dockerd` 全局拉镜像**。
+> - `vps-1` 美国出口 IP 实测信誉干净（Google 搜索 `200` 零 `/sorry/` 验证码，归类为 `clean-*` 高信誉节点，勿挂高频爬虫）；`M5` 经 Tailscale UDP 直连 `vps-1:18080` 实测约 **`13.1 Mbps`**（1080p YouTube 流畅）。
+> - **DGX 现行主通道为公网 `VLESS + Reality`（`:443`）直连**：彻底绕开 Tailscale 公共 `DERP(lax)`（旧 Tailscale 路径白天 ~25 KB/s、晚高峰 9–18 KB/s），两台 DGX 晚高峰实测单流达 **`3.1–6.0 MiB/s`（`26–50.7 Mbps`）**（同期经同一本机端口走国内直连分流为 **`24.2 MB/s`**），日常拉 HuggingFace / GitHub / 搜索均流畅。
+> - ⚠️ 若日后 `vps-1` 再次更换公网 IP，需同步更新两台 DGX `/etc/sing-box/config.json` 中的 `server` 字段（或绑定灰云 DNS-only 域名，**严禁**挂 Cloudflare 橙云）。
 > ✅ **2026-12-27 已在 `DGX S1`（`100.97.87.120`）与 `DGX S2`（`100.67.164.92`）本机部署 `sing-box v1.14.11`（`linux-arm64`）**：
-> - 监听 **`127.0.0.1:18080`**（`sing-box.service`，`MemoryMax=256M` / `GOMEMLIMIT=96MiB`，实占 cgroup 内存约 `11–12 MiB`）；
-> - 远端 `dgx-dl` 账密只存在 `/etc/sing-box/config.json`（`0600`，属主 `sing-box`），终端与业务容器**全程零口令**；
-> - **防国内网络冲突策略**：规则将海外域名白名单（`huggingface.co` / `hf.co` / `github.com` / `google.com` / `youtube.com` / `openai.com` / `anthropic.com` 等）排在 `ip_is_private` 之前直发 `vps1-us`（`connect_timeout: 15s`，防跨洋 DERP 冷启超时且不经本地 DNS 解析），其余所有国内站点、国内镜像源、回环、双机 `192.168.200.0/24` 与 Tailscale 网段一律走 `final: direct` 直连。
+> - 监听 **`127.0.0.1:18080`**（`sing-box.service`，`MemoryMax=256M` / `GOMEMLIMIT=96MiB`，实占 cgroup 内存约 `12–13 MiB`）；
+> - 远端 Reality UUID / 公钥只存在 `/etc/sing-box/config.json`（`0600`，属主 `sing-box`），终端与业务容器**全程零口令**；
+> - **防国内网络冲突策略**：规则将海外域名白名单（`huggingface.co` / `hf.co` / `github.com` / `google.com` / `youtube.com` / `openai.com` / `anthropic.com` 等）排在 `ip_is_private` 之前直发 `vps1-us`（`VLESS + Reality` `connect_timeout: 15s`，不经本地 DNS 解析），其余所有国内站点、国内镜像源、回环、双机 `192.168.200.0/24` 与 Tailscale 网段一律走 `final: direct` 直连。
 
 ### 1. DGX 交互终端启用与关闭（已预装 `/etc/dgx-proxy.sh`）
 
