@@ -1,6 +1,6 @@
 # Mac 舰队架构与运维事实 (Mac Fleet)
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-27
 > Status: 生效事实
 > Scope: Apple Silicon Mac 舰队（M3 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air；M2 已于 2026-12-22 损坏下线）的角色分工、推理栈（OMLX / mlx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
 > Ansible 配方与操作入口见 [macbook/ansible/README.md](../../macbook/ansible/README.md)，局部红线见 [macbook/AGENTS.md](../../macbook/AGENTS.md)。
@@ -9,7 +9,7 @@
 
 | inventory 主机 | 机器 | 连接 | Prometheus job | 角色 |
 |---|---|---|---|---|
-| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Qwen4-35B-A3B）· mlx-serve（LTX-2.5 文生视频，tailnet 内仅个人设备可调、不进网关）· 全权限 + 受限 Multica daemon · herdr 远端 |
+| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Qwen4-35B-A3B；并排试用 Muse Glimmer 1.5，未进网关）· mlx-serve（LTX-2.5 文生视频，tailnet 内仅个人设备可调、不进网关）· 全权限 + 受限 Multica daemon · herdr 远端 |
 | `mbp-m3-pro` | MacBook Pro M3 Pro / 18G，顶替坏掉的 M2（2026-12-22） | `matthew@100.97.3.5` | `node-exporter-macbook`（`cluster=macbook`，`nodename=mbp-m3-pro`） | 软件环境 · agent CLI · herdr 远端 · OMLX（embedding / ASR / TTS）；multica 尚未接入（见下） |
 | `m5` | MacBook Pro M5，日常工作机 | 本地连接 | 无 | 控制端与日常开发（`base`/`dev`/`ops`/`workstation`） |
 | `mba-m1` | MacBook Air M1 / 8G（家人日用，电池/睡眠） | `100.66.141.0`（用户在 gitignored `host_vars/mba-m1.yaml`） | 无 | 精简 brew 包 + `qwen` + `herdr`（不碰 homelab 凭据） |
@@ -50,7 +50,7 @@
 
 ### Mac Studio 主对话模型与 DFlash2 实测（2026-12-16 测，实际状态 2026-12-22 重新核对）
 
-- Studio 当前唯一模型：`Qwen__Qwen4-35B-A3B`（目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`，来源 [mlx-community/Qwen4-35B-A3B-oQ4e-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp)：oQ 混合精度 4-bit 包、带 MTP 头，权重 35.2 GB、`/v1/models/status` 报常驻约 36 GB，**不是**未量化原版；`is_default: true`，`model_fallback` 关闭；`Qwen3.8-27B-MLX-4bit` 已于 2026-12-16 下线删除）。受限 multica 同日起经网关 `homelab/studio-first` 调用，本机无直连固定消费方。
+- Studio 的主模型：`Qwen__Qwen4-35B-A3B`（2026-12-27 起旁边并排装着试用的 Muse Glimmer 1.5，见下一节；目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`，来源 [mlx-community/Qwen4-35B-A3B-oQ4e-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp)：oQ 混合精度 4-bit 包、带 MTP 头，权重 35.2 GB、`/v1/models/status` 报常驻约 36 GB，**不是**未量化原版；`is_default: true`，`model_fallback` 关闭；`Qwen3.8-27B-MLX-4bit` 已于 2026-12-16 下线删除）。受限 multica 同日起经网关 `homelab/studio-first` 调用，本机无直连固定消费方。
 - `~/.omlx/model_settings.json` 关键配置（2026-12-22 起由 `vars/omlx-models.yaml` 声明并同步，实测与下面一致）：
   ```json
   "Qwen__Qwen4-35B-A3B": {
@@ -78,6 +78,28 @@
 - **加新模型**：写进 `vars/omlx-models.yaml` 再 `just omlx-models <host>`（见上）。手工放目录时：放 `~/.omlx/models/<org>/<name>/` 的 ID 不带 org，平铺的 `<org>__<name>` 才带；0.8.8 上放好后 `POST /admin/api/reload` 即可，不必重启（旧版本只在启动时扫描，要 `launchctl kickstart -k gui/$(id -u)/sh.brew.omlx`）。
 - **DFlash 通用经验**：代码命中率高提速最大，中文散文收益最小；`temp=0` 与基线存在批量验证数值差异，不代表质量退化。
 - **自定义 Metal 内核未装**：默认安装 `custom_kernels` 为 `import_error`；`brew reinstall jundot/omlx/omlx --with-custom-kernel` 需要完整 Xcode 的 `metal` 编译器（CLT 不够）。
+
+### Studio 试用 Muse Glimmer 1.5（2026-12-27 起，与 Qwen4 并排，没进网关）
+
+- **ID 与来源**：`meta-models__Muse-Glimmer-1.5-30B`，来源是 [seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit](https://huggingface.co/seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit)。这个包把 Meta 官方 QAD INT4 的 4-bit 码原样重排成 MLX affine gs=64，没有重新量化；常见的社区 4-bit 包是从 BF16 重新量化的。chat 模板、tokenizer 与各 config 跟 Meta 原版逐字节一致，权重校验和全部对上（2026-12-27）。ID 用 Meta 原名、不带打包者，换量化来源时下游不用改名。设置见 `vars/omlx-models.yaml`。
+- **模型形态**：稠密模型，约 28B 文本参数加 1.8B 视觉编码器，每个 token 全部参与计算；Qwen4 是 MoE，每个 token 只激活约 3B。思考档用 `chat_template_kwargs.reasoning_effort`（`low` / `medium` / `high` / `xhigh`）调，默认声明为 `xhigh`，请求里可以覆盖。
+- **DFlash2 草稿**：`seudonym/Muse-Glimmer-1.5-30B-QAT-INT4-DFlash2-MLX-4bit`（Meta 官方 INT4-assistant 原码重排，约 1.9 GB），放在 `~/.omlx/drafts/seudonym/` 下。它已经是 4-bit，必须配 `dflash_draft_quant_enabled: false`，否则 0.8.8 会在加载时再量化一遍。`dflash_block_size: 8` 取自打包者在同款 M5 Max 上的扫描结果。重建下载：
+  ```bash
+  D=~/.omlx/drafts/seudonym/Muse-Glimmer-1.5-30B-QAT-INT4-DFlash2-MLX-4bit
+  HF_HUB_DISABLE_XET=1 /opt/homebrew/opt/omlx/libexec/bin/hf download seudonym/Muse-Glimmer-1.5-30B-QAT-INT4-DFlash2-MLX-4bit --local-dir "$D"
+  ```
+  生效日志：`DFlash drafter attached to engine: …meta-models__Muse-Glimmer-1.5-30B (kind=dflash2, block=8, …)`。
+- **OMLX 0.8.8 已原生支持**：自带 `muse_glimmer` 解析器和 mlx-vlm 兼容层，其中包括非方图的位置编码修正（缓存签名 `glimmer-position-ij-1`），不用像模型卡说的那样另打 mlx-vlm 补丁。
+- **2026-12-27 直连验收**：中文问答、`reasoning_content` 单独分出、工具调用、640×240 非方图识图、请求里覆盖思考档全部正常。加载后实占 19.0 GB，两个模型合计 55.4 GB，在池上限之内。
+- **与 Qwen4 的速度对比**（同一台 Studio，采样温度 1.0，`reasoning_effort=low`，热启动，每场景两次、最多生成 768 token）：
+
+| 场景 | Muse Glimmer 1.5 | Qwen4-35B-A3B |
+|---|---|---|
+| 写代码，解码 | 82–103 tok/s | 202–208 tok/s |
+| 中文长文，解码 | 36–37 tok/s | 148–156 tok/s |
+| 长提示词预填充（同一份约 87 KB 文档） | 26,681 token，约 1,040 tok/s，首字 25.7 s | 28,797 token，连生成共 6.7 s |
+
+  稠密模型的代价主要在中文散文与长输入上：中文解码约慢 4 倍，预填充也慢约 4 倍；DFlash 对中文散文的提速本来就最少（见上）。加载后的第一个请求在做深度校准，只有约 28 tok/s，别拿它判速度。同一份文本 Muse 切出的 token 约少 7%。
 
 ## 3. 指标采集、防火墙与 Multica 隔离
 

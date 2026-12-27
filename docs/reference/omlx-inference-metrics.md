@@ -1,6 +1,6 @@
 # Mac OMLX 推理指标（采集口径与陷阱）
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-27
 > Status: 生效事实
 
 ## 速览
@@ -209,7 +209,7 @@ rate(omlx_alltime_cached_prompt_tokens_total[30m]) / rate(omlx_alltime_prompt_to
 ## 物理约束（读面板要知道的）
 
 **mac-studio**（2026-12-22 逐键读自线上，OMLX 0.8.8）：内存天花板是自动档（`balanced`，池上限实测约 105 GB，随可用内存浮动）、并发 8、不设闲置卸载。
-2026-12-16 起只有一个模型：`Qwen__Qwen4-35B-A3B`（2026-12-05 起网关用它），实际是 mlx-community 的 oQ4e 混合精度 4-bit 包（权重 35.2 GB、常驻约 36 GB），
+2026-12-27 起面板上会多出试用中的 `meta-models__Muse-Glimmer-1.5-30B`（未接网关，见 [mac-fleet.md](mac-fleet.md)）。主模型是 `Qwen__Qwen4-35B-A3B`（2026-12-05 起网关用它），实际是 mlx-community 的 oQ4e 混合精度 4-bit 包（权重 35.2 GB、常驻约 36 GB），
 不是未量化原版。`Qwen3.8-27B-MLX-4bit` 当天下线并删除（见 `macbook/ansible/README.md`）。这些设置现在由 `vars/omlx-models.yaml` 声明，见 [mac-fleet.md](mac-fleet.md)。
 下表是**已下线的 mbp-m2-pro 最后的配置**（取自其 `~/.omlx/settings.json` 与 `model_settings.json`），M3 接手后按 18G 重算过（上限 6 GiB、并发 2、TTL 900，见 [mac-fleet.md](mac-fleet.md)）：
 

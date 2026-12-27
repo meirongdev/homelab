@@ -45,6 +45,25 @@ omlx_fleet:
           # 草稿模型来自 RadixArk/Qwen4-35B-A3B-Dflash2（约 0.75 GB），手工放在这里，playbook 只校验目录在不在。
           dflash_draft_model: "{{ omlx_home }}/drafts/RadixArk/Qwen4-35B-A3B-Dflash2"
 
+      # 试用中（2026-12-27 起），与 Qwen4 并排常驻做对比，没进网关。稠密约 28B 文本参数 + 1.8B 视觉。
+      # 来源是 seudonym 把 Meta 官方 QAD INT4（Muse-Glimmer-1.5-30B-INT4）的 4-bit 码原样重排成 MLX
+      # affine gs=64，不重新量化（社区常见的 4-bit 包是从 BF16 重新量化的）；权重 17.4 GB。chat 模板 / tokenizer /
+      # 各 config 与 Meta 原版逐字节一致（2026-12-27 核对）。ID 用 Meta 原名、不带打包者，换量化来源时下游不用改名。
+      - id: meta-models__Muse-Glimmer-1.5-30B
+        repo: seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit
+        settings:
+          temperature: 1.0                 # Meta 推荐采样 1.0 / 0.95 / 64
+          top_p: 0.95
+          top_k: 64
+          chat_template_kwargs: {reasoning_effort: xhigh}   # 与 Meta 默认、与 Qwen4 一致；请求里可覆盖
+          dflash_enabled: true
+          # 草稿来自 seudonym/Muse-Glimmer-1.5-30B-QAT-INT4-DFlash2-MLX-4bit（rev dc2988f，约 1.9 GB，Meta 官方
+          # INT4-assistant 原码重排），手工放在这里。它已经是 4-bit，必须关掉加载时再量化（0.8.8 默认会量化）。
+          dflash_draft_model: "{{ omlx_home }}/drafts/seudonym/Muse-Glimmer-1.5-30B-QAT-INT4-DFlash2-MLX-4bit"
+          dflash_draft_quant_enabled: false
+          dflash_block_size: 8             # 打包者在同款 M5 Max 上扫过：采样解码下 8 比 auto / 12 / 16 都快
+          dflash_verify_mode: adaptive
+
   mbp-m3-pro:
     # 18G：四个模型合计约 8.5 GiB，但与 mlx-serve（FLUX.2 klein，上限 6）共用一台。上限给 10 时四个能同时驻留，
     # 此时再出图，系统会把约 10 GB 压进换页；给 6 后 OMLX 自己更勤地换出模型（重新载入约 1–2 秒），同驻出图的换页
