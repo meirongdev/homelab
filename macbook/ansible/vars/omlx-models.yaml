@@ -64,6 +64,27 @@ omlx_fleet:
           dflash_block_size: 8             # 打包者在同款 M5 Max 上扫过：采样解码下 8 比 auto / 12 / 16 都快
           dflash_verify_mode: adaptive
 
+      # 试用中（2026-12-29 起），没进网关。Mistral 5 Nano 预览版（12-17 发布）：MoE，95.2B 总参数、每 token 激活 6.7B，
+      # 线性注意力与稀疏 MQA 混合，收文字和图片。OMLX 0.8.6 起原生支持（jundot/omlx#6567），0.8.9 又修了
+      # 结构化输出前跳过推理、开 Float16 激活时读错图。
+      # 来源是 mlx-community 用 OMLX 的 oQ 从 Mistral 原版 checkpoint 直接量化的 oQ4e：路由专家保留原版 MXFP4，其余按层敏感度
+      # 量化，平均 4.667 bit/权重，58.4 GB（含视觉编码器与 MTP 头）。12-22 重做过一次（trunk 先舍入到 FP8，与官方部署一致）。
+      # ID 用 Mistral 原名、不带打包者，换量化来源时下游不用改名。
+      # ☠️ 内存：和 Qwen4 合计超过 OMLX 的准入软上限，它加载或做长预填充时 OMLX 会把闲着的 Qwen4 踢出去，
+      # 网关下一个请求要等 Qwen4 重新载入（2026-12-29 实测，见 mac-fleet.md）。所以闲置 15 分钟卸载，不长期占着；
+      # Muse 再同时常驻就一定超。
+      - id: mistralai__NemoChonk-Nano-95B-A7B-Preview
+        repo: mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp
+        settings:
+          temperature: 1.0                 # Mistral 推荐 1.0 / 1.0 / min_p 0.005
+          top_p: 1.0
+          min_p: 0.005
+          # 档位 low / high / max（模板默认 high，思考关不掉，none 也按 low）。取最高档，与另两个模型一致，
+          # AA 的分数也是 max 档跑的；请求里可覆盖。
+          chat_template_kwargs: {reasoning_effort: max}
+          mtp_enabled: true                # Lightning MTP：用包里自带的 MTP 头做投机解码（与 DFlash 互斥）
+          ttl_seconds: 900
+
   mbp-m3-pro:
     # 18G：四个模型合计约 8.5 GiB，但与 mlx-serve（FLUX.2 klein，上限 6）共用一台。上限给 10 时四个能同时驻留，
     # 此时再出图，系统会把约 10 GB 压进换页；给 6 后 OMLX 自己更勤地换出模型（重新载入约 1–2 秒），同驻出图的换页

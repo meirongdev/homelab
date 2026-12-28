@@ -149,6 +149,8 @@ def main():
         except Exception as e:  # noqa: BLE001
             errors.append("%s：%s" % (mid, e))
     if reload_needed:
+        # ☠️ reload 会把所有已加载的模型立即卸载（日志 `Unloading model: … (immediate abort)`，2026-12-29 实测），
+        # 生产模型也在内，下一个请求要等它重新载入。只在真下载了新模型时才调。
         api.call("POST", "/admin/api/reload")
 
     # ── 2. 每模型设置 ────────────────────────────────────────────

@@ -83,6 +83,21 @@ omlx target="omlx":
     export OMLX_API_KEY
     ansible-playbook playbooks/omlx.yaml --limit '{{target}}'
 
+# 主机名必填、一次一台：重启时这台的推理会中断片刻，第一个请求还要等模型重新载入。
+# brew update → 升到 formula 当前版本（旧 keg 留作回退）→ 照 omlx 配方重启、验收；验收后手动 brew cleanup omlx。
+# python@3.11 被连带升级时在重启前停下：先 just firewall <host>，再 just omlx <host>。
+# 升级 OMLX 到 Homebrew formula 当前版本并重启验收
+omlx-upgrade target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    n=$(ansible '{{target}}' --list-hosts | awk 'NR>1' | wc -l | tr -d ' ')
+    [ "$n" = 1 ] || { echo "一次只升一台：'{{target}}' 匹配到 ${n} 台" >&2; exit 1; }
+    export VAULT_ADDR="${VAULT_ADDR:-https://vault.meirong.dev}"
+    OMLX_API_KEY="$(vault kv get -field=api_key secret/homelab/omlx 2>/dev/null || true)"
+    [ -n "$OMLX_API_KEY" ] || echo "⚠️  Vault 里取不到 secret/homelab/omlx → api_key（vault token 过期？）" >&2
+    export OMLX_API_KEY
+    ansible-playbook playbooks/omlx.yaml --limit '{{target}}' -e omlx_upgrade=true
+
 # 走 OMLX 自己的 admin API，改动立即生效、不重启服务；要先有服务（先 `just omlx`）。
 # 只看差异不写：just omlx-models mac-studio --check
 # OMLX 的模型与运行时设置同步成 vars/omlx-models.yaml 的声明（只增不删，多出来的模型只报告）

@@ -10,7 +10,8 @@
 #
 # 扣着不升（临时 brew pin，跑完解开）：常驻服务 omlx / macmon / mlx-serve，以及 omlx 用的 python@3.x。
 #   它们升级后旧的防火墙放行对不上（ALF 按签名认，见 firewall.yaml），进程也还跑着旧版本，所以要单独升：
-#   brew upgrade <它> → just firewall <host> → just omlx / just macmon / just mlx-serve（重启到新版本）。
+#   omlx 用 `just omlx-upgrade <host>`（自带重启验收，python 变了才要 firewall）；
+#   macmon / mlx-serve：brew upgrade <它> → just firewall <host> → just macmon / just mlx-serve（重启到新版本）。
 #   结果里的 HELD 就是这些包里有新版的。
 # 升完顺手去掉 codex / agy 的 Gatekeeper 隔离标记（带着它经 SSH 启动会永远卡在 _dyld_start，见 ai-clis.yaml）。
 - name: brew upgrade on every Mac at once

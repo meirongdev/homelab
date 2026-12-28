@@ -12,7 +12,7 @@
 ## 2. 执行与变更陷阱
 
 - **需要 sudo 的配方必须逐台跑**（`power` / `firewall` / `ssh-key-only` / `os-update` / `multica-studio`）：各台登录密码不同，`--ask-become-pass` 只问一次，并发跑两台必有一台失败。
-- ☠️ **升级放行清单内的常驻程序前，先跑 `just macbook firewall <host>` 再跑其自身 playbook**（`node-exporter` / `macmon` / `omlx`）：ad-hoc 签名程序按 CDHash 放行，升级后旧条目对不上但 `--listapps` 仍显示 Allow，入站会被无头静默挂起。
+- ☠️ **升级放行清单内的常驻程序前，先跑 `just macbook firewall <host>` 再跑其自身 playbook**（`node-exporter` / `macmon` / `omlx`）：ad-hoc 签名程序按 CDHash 放行，升级后旧条目对不上但 `--listapps` 仍显示 Allow，入站会被无头静默挂起。OMLX 放行的是 python@3.11 的 Python.app：升 OMLX 走 `just macbook omlx-upgrade <host>`，python 没变就不用 firewall，变了它会在重启前停下。
 - **边界分离**：Ansible 只管软件与 LaunchAgent，dotfiles（`~/.zshrc`、`~/.tmux.conf`、`~/.secrets.sh`）归 chezmoi；不要在剧本里覆写 `~/.zshrc` 或启用 `mise --shims`（`shims_dir` 刻意挪到 `shims-hidden`）。
 - **OMLX 的模型与设置归 `vars/omlx-models.yaml`**：`just omlx-models <host>`（`--check` 先看差异）；只增不删，写了的键在 admin 面板里改了会被改回来。
 - **OMLX 指标是双剧本闭环**：`node-exporter`（读端）+ `omlx-metrics`（生产端，`StartInterval` 非 `KeepAlive`），缺一半会静默无指标。

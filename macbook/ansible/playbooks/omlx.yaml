@@ -28,18 +28,22 @@
 # 没有就在启动服务**之前**失败，而不是装一个必然 crash-loop 的 LaunchAgent。
 #
 # 不做的事：
-#   - 升级 OMLX：state=present。升级是有意识的动作（`brew upgrade jundot/omlx/omlx`），
-#     0.6 → 0.7 那次就是悄悄升上去、等到重启才炸。
-#     但**升级后没重启**这件事归这里管：运行版本 ≠ brew 已链接版本就重启。brew 不重启服务，
+#   - 平时不升级 OMLX：state=present。升级是有意识的动作，0.6 → 0.7 那次就是悄悄升上去、等到重启才炸。
+#     要升就跑 `just omlx-upgrade <host>`（= 本剧本加 `-e omlx_upgrade=true`，主机名必填、一次一台）：
+#     brew update → 升 formula（旧 keg 留着回退，curl 低速断开重连）→ 照下面的规则重启、验收。
+#     验收通过后旧 keg 由人手动 `brew cleanup omlx`。
+#     ☠️ python@3.11 若被连带升级，升级任务会在重启之前失败：旧进程照常服务，先 `just firewall <host>`
+#     （应用防火墙按 Python.app 的签名放行，换了版本旧条目就对不上，见 firewall.yaml），再 `just omlx <host>` 重启。
+#     **升级后没重启**这件事也归这里管：运行版本 ≠ brew 已链接版本就重启。brew 不重启服务，
 #     旧进程一直跑到下次重启，期间旧 keg 被 cleanup 删掉，懒加载的模块就 import 失败。
 #     2026-10-28 两台都这样跑了几周（brew 0.7.2，进程 0.7.0rc1 / 0.7.0），M2 的 embedding/TTS/STT 全挂。
 #     2026-12-05 又撞一次：M2 12-02 brew 升到 0.8.4 没跑这里，向量模型加载失败三天（Open Notebook 的 embedding）。
-#     所以 `brew upgrade` 之后一定紧跟 `just omlx`。
+#     所以在机器上手动 `brew upgrade` 过 omlx，之后一定紧跟 `just omlx`。
 #     ⚠️ 0.8.6rc2（2026-12-16）的 brew 日志里有 `Error: Failed to fix install linkage`（llguidance/_lib.abi3.so
 #     的 dylib ID 改不进 Mach-O 头），升级照样完成：文件没被改、codesign 有效、能 import，无害。
-#     ⚠️ 同日 ghcr 的 CDN 让 brew 的 curl 卡在个位数 KB/s 不动（新开连接却有几十 MB/s）：停掉 brew，用
-#     `curl -C - --speed-limit 1000000 --speed-time 10` 循环把 bottle 续传进 brew 的 downloads 缓存，校验 sha256 后再升。若 python@3.11 也被升了，先 `just firewall <host>`：
-#     从 Tailscale 进来的连接由应用防火墙按 Python.app 的签名放行，换了版本旧条目就对不上（见 firewall.yaml）。
+#     ⚠️ 同日 ghcr 的 CDN 让 brew 的 curl 卡在个位数 KB/s 不动（新开连接却有几十 MB/s）。升级任务因此带了和
+#     brew-upgrade.sh 一样的 curlrc（低于 50KB/s 持续 60 秒就断开重试）；还卡就停掉 brew，用
+#     `curl -C - --speed-limit 1000000 --speed-time 10` 循环把 bottle 续传进 brew 的 downloads 缓存，校验 sha256 后再升。
 #   - 下载模型、改模型设置：`just omlx-models`（vars/omlx-models.yaml 声明）；临时试一个模型也可用 admin 面板（http://<host>:8000/admin）。
 #
 # NO sudo。幂等：四个键都对、运行版本 = 已装版本时什么都不改、不重启。
@@ -66,6 +70,7 @@
     omlx_settings_path: "{{ ansible_facts.user_dir }}/.omlx/settings.json"
     omlx_api_key: "{{ lookup('ansible.builtin.env', 'OMLX_API_KEY') }}"
     omlx_log: "{{ homebrew_prefix }}/var/log/omlx.log"
+    omlx_upgrade: false                       # 只由 `just omlx-upgrade <host>` 打开，见文件头
 
   tasks:
     - name: Refuse to bind an address this Mac does not have
@@ -121,6 +126,49 @@
       changed_when: "'OMLX_INSTALLED' in omlx_install.stdout"
       async: 3600
       poll: 15
+
+    # 只在 `just omlx-upgrade <host>`（-e omlx_upgrade=true）时跑；已是 formula 当前版本时 brew 只打一条
+    # 「already installed」，什么都不变。新版本由后面「进程落后就重启」换上并验收。formula 从源码构建，要几分钟。
+    - name: Upgrade OMLX (only with -e omlx_upgrade=true)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        brew={{ homebrew_prefix }}/bin/brew
+        curlrc=$(mktemp)
+        trap 'rm -f "$curlrc"' EXIT
+        printf 'speed-limit = 50000\nspeed-time = 60\nconnect-timeout = 20\n' > "$curlrc"
+        "$brew" update --quiet
+        py_before=$("$brew" list --versions python@3.11 || true)
+        before=$("$brew" list --versions omlx)
+        HOMEBREW_CURLRC="$curlrc" "$brew" upgrade {{ omlx_formula }}
+        after=$("$brew" list --versions omlx)
+        py_after=$("$brew" list --versions python@3.11 || true)
+        echo "omlx: ${before} -> ${after}"
+        [ "$py_before" = "$py_after" ] || echo "PYTHON_CHANGED ${py_before} -> ${py_after}"
+        [ "$before" = "$after" ] || echo OMLX_UPGRADED
+      args:
+        executable: /bin/bash
+      environment:
+        PATH: "{{ homebrew_prefix }}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        HOMEBREW_NO_AUTO_UPDATE: "1"          # 上面显式 brew update 过了
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"      # 旧 keg 留作回退，也给重启前还在跑的旧进程懒加载用
+        HOMEBREW_NO_ENV_HINTS: "1"
+        NONINTERACTIVE: "1"
+      register: omlx_upgrade_run
+      changed_when: "'OMLX_UPGRADED' in omlx_upgrade_run.stdout"
+      when: omlx_upgrade | bool
+      async: 3600
+      poll: 15
+
+    # 在重启之前停下：这时旧进程还在用旧的 Python.app 照常服务，换上新 Python 之后才会被防火墙挡住。
+    - name: Stop before the restart if python@3.11 changed too
+      ansible.builtin.assert:
+        that: "'PYTHON_CHANGED' not in (omlx_upgrade_run.stdout | default(''))"
+        fail_msg: >-
+          python@3.11 被连带升级了（{{ omlx_upgrade_run.stdout_lines | default([]) | select('match', '^PYTHON_CHANGED') | first | default('') }}）。
+          应用防火墙按 Python.app 的签名放行，旧条目对不上，重启后 Tailscale 进来的连接会被静默挂起。
+          旧进程还在照常服务：先 `just firewall {{ inventory_hostname }}`，再 `just omlx {{ inventory_hostname }}` 重启并验收。
+        quiet: true
+      when: omlx_upgrade | bool
 
     - name: Ensure ~/.omlx exists
       ansible.builtin.file:

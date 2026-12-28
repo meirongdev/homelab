@@ -1,6 +1,6 @@
 # Mac 舰队架构与运维事实 (Mac Fleet)
 
-> Last updated: 2026-12-27
+> Last updated: 2026-12-29
 > Status: 生效事实
 > Scope: Apple Silicon Mac 舰队（M3 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air；M2 已于 2026-12-22 损坏下线）的角色分工、推理栈（OMLX / mlx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
 > Ansible 配方与操作入口见 [macbook/ansible/README.md](../../macbook/ansible/README.md)，局部红线见 [macbook/AGENTS.md](../../macbook/AGENTS.md)。
@@ -9,7 +9,7 @@
 
 | inventory 主机 | 机器 | 连接 | Prometheus job | 角色 |
 |---|---|---|---|---|
-| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Qwen4-35B-A3B；并排试用 Muse Glimmer 1.5，未进网关）· mlx-serve（LTX-2.5 文生视频，tailnet 内仅个人设备可调、不进网关）· 全权限 + 受限 Multica daemon · herdr 远端 |
+| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Qwen4-35B-A3B；并排试用 Muse Glimmer 1.5 与 NemoChonk Nano，都没进网关）· mlx-serve（LTX-2.5 文生视频，tailnet 内仅个人设备可调、不进网关）· 全权限 + 受限 Multica daemon · herdr 远端 |
 | `mbp-m3-pro` | MacBook Pro M3 Pro / 18G，顶替坏掉的 M2（2026-12-22） | `matthew@100.97.3.5` | `node-exporter-macbook`（`cluster=macbook`，`nodename=mbp-m3-pro`） | 软件环境 · agent CLI · herdr 远端 · OMLX（embedding / ASR / TTS）；multica 尚未接入（见下） |
 | `m5` | MacBook Pro M5，日常工作机 | 本地连接 | 无 | 控制端与日常开发（`base`/`dev`/`ops`/`workstation`） |
 | `mba-m1` | MacBook Air M1 / 8G（家人日用，电池/睡眠） | `100.66.141.0`（用户在 gitignored `host_vars/mba-m1.yaml`） | 无 | 精简 brew 包 + `qwen` + `herdr`（不碰 homelab 凭据） |
@@ -33,8 +33,8 @@
 
 ### OMLX / `mlx-serve` 部署要点
 
-- **OMLX**（`omlx` 组：`mbp-m3-pro` + `mac-studio`，两台都是 0.8.8，2026-12-22 核对为上游最新正式版；`omlx.yaml` 的 `state: present` 不升级，升级是有意识的动作）：新机器第一次装有三个坑，playbook 已处理：① Homebrew 7 拒绝加载未信任 tap 的 formula，`brew trust --formula` 只信 omlx 一个；② 没装完整 Xcode 时 formula 交互问「不带自定义内核安装吗」，非交互读到 EOF 就取消（brew 只报 `SystemExit: exit`），playbook 替它答 `y`，自定义内核只加速 GLM / MiniMax / Qwen3.5+ 这类对话 LLM（两台现在都没编译出内核二进制）；③ 装完要先 `just firewall <host>` 放行 Python.app，否则 Tailscale 进来的连接挂起超时。
-- **模型与运行时设置由 IaC 管**（2026-12-22 起）：`macbook/ansible/vars/omlx-models.yaml` 声明每台该有哪些模型（来源仓库、对外 ID）、每模型设置与全局的内存档位 / 并发，`just omlx-models <host>` 同步（`--check` 只看差异）。走 OMLX 自己的 admin API，改动立即生效、不重启服务。**只增不删**：磁盘上多出来的模型只报告为 unmanaged；**只比声明了的键**，没写的仍归 admin 面板；☠️ 写了的键在面板里改了会在下次同步时被改回来。同步脚本 `files/omlx-models/omlx_models_sync.py` 的坑都已处理：下载器固定落两层目录 `<org>/<name>/`、对外 ID 变成裸名，脚本下完改成平铺的 `org__name` 再 `POST /admin/api/reload`（0.8.8 上不用重启）；下载任务按 `task_id` 轮询（已完成的旧任务一直留在列表里，按仓库名找会误判）；`PUT /admin/api/models/<id>/settings` 是合并语义但请求体严格校验，只发有差异的键，别把 `GET` 回来的整份送回去。没有 API 的部分：DFlash 草稿模型只校验目录在不在，要手工放。
+- **OMLX**（`omlx` 组：`mbp-m3-pro` + `mac-studio`；Studio 2026-12-29 升到 0.8.9（当时最新的正式版），M3 还是 0.8.8。`omlx.yaml` 平时 `state: present` 不升级，升级是有意识的动作：`just omlx-upgrade <host>`，一次一台，brew update → 升 formula（旧 keg 留作回退）→ 重启并验收，验收后手动 `brew cleanup omlx`；python@3.11 被连带升级时会在重启前停下，先 `just firewall <host>` 再 `just omlx <host>`）：新机器第一次装有三个坑，playbook 已处理：① Homebrew 7 拒绝加载未信任 tap 的 formula，`brew trust --formula` 只信 omlx 一个；② 没装完整 Xcode 时 formula 交互问「不带自定义内核安装吗」，非交互读到 EOF 就取消（brew 只报 `SystemExit: exit`），playbook 替它答 `y`，自定义内核只加速 GLM / MiniMax / Qwen3.5+ 这类对话 LLM（两台现在都没编译出内核二进制）；③ 装完要先 `just firewall <host>` 放行 Python.app，否则 Tailscale 进来的连接挂起超时。
+- **模型与运行时设置由 IaC 管**（2026-12-22 起）：`macbook/ansible/vars/omlx-models.yaml` 声明每台该有哪些模型（来源仓库、对外 ID）、每模型设置与全局的内存档位 / 并发，`just omlx-models <host>` 同步（`--check` 只看差异）。走 OMLX 自己的 admin API，改动立即生效、不重启服务。**只增不删**：磁盘上多出来的模型只报告为 unmanaged；**只比声明了的键**，没写的仍归 admin 面板；☠️ 写了的键在面板里改了会在下次同步时被改回来。同步脚本 `files/omlx-models/omlx_models_sync.py` 的坑都已处理：下载器固定落两层目录 `<org>/<name>/`、对外 ID 变成裸名，脚本下完改成平铺的 `org__name` 再 `POST /admin/api/reload`（0.8.8 上不用重启。☠️ 但 reload 会把所有已加载的模型立即卸载，日志写的是 `Unloading model: … (immediate abort)`，生产模型也在内，下一个请求要等它重新载入，Qwen4 约 6 秒；2026-12-29 下载 Nano 时实测。所以下载新模型挑没人用的时候）；下载任务按 `task_id` 轮询（已完成的旧任务一直留在列表里，按仓库名找会误判）；`PUT /admin/api/models/<id>/settings` 是合并语义但请求体严格校验，只发有差异的键，别把 `GET` 回来的整份送回去。没有 API 的部分：DFlash 草稿模型只校验目录在不在，要手工放。
 - **M3 上的模型（2026-12-22，M2 原先网关里接线的那四个）**：`mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（2560 维）、`mlx-community__Qwen3-ASR-1.7B-8bit`、`mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（9 个音色）、`mlx-community__Ming-3.0-tts-0.5B-8bit`（36 个音色），合计约 8.5 GiB。内存 `memory_guard_tier=custom` + `memory_guard_custom_ceiling_gb=6`、`max_concurrent_requests=2`、四个模型 `ttl_seconds=900`。上限从 10 压到 6 是为了和 mlx-serve 同机：OMLX 单独跑时 10G 能让四个同时驻留且无换页，但此时再出图，系统会把约 10 GB 压进换页；压到 6G 后 OMLX 自己更勤地换出模型（重新载入约 1–2 秒，实测），同驻出图的换页降到 1–2 GB 量级，OMLX 没有驻留时出图零换页。网关这四条（`litellm.yaml` 的 `api_base`）、oracle `litellm` 的 egress、ACL（node0 与 k8s-node / worker → m3 `tcp:8000`）与 Prometheus 的 `omlx-*` 抓取都指向 M3。☠️ 作为网关上游要先过三关，缺一关就是静默不通：`just firewall mbp-m3-pro`（放行 OMLX 的 Python.app）、`just power mbp-m3-pro`（禁睡眠，新机默认空闲 1 分钟就睡，睡了 tailnet 就断）、`just tailscale apply`。累计计数器（`omlx_alltime_*`）另需 `just omlx-metrics mbp-m3-pro`：它依赖 `mlx-learning` 仓 venv 里的渲染器（M3 上没有，playbook 会明确报错、不装半截），不装也不影响 `omlx-status` / `omlx-models` 两个抓取。
 - **OMLX 通用**：formula 在 `jundot/omlx` 主仓（不带 URL 的 `brew tap` 会拉不存在的 `homebrew-omlx`）。`omlx.yaml` 只合并 `~/.omlx/settings.json` 四个键：`server.host=<Tailscale IP>,127.0.0.1`（☠️ Tailscale 必须排第一，排反了开机早于 Tailscale 时静默只剩回环）、`server.port=8000`、`auth.api_key`（Vault `secret/homelab/omlx`）、`auth.allow_unauthenticated_inference=true`。0.7 起无 API key 拒绝监听非回环会 crash-loop（[复盘](../records/2026-09-29-omlx-07-no-api-key-crashloop.md)）。
 - **`mlx-serve`**（`mlx_serve` 组：M3 + Studio；原先在 M2）：`ddalcu/mlx-serve` tap（formula 只做 rpath 修补与重签名，只信这一个），LaunchAgent `com.meirongdev.mlx-serve` 听 `127.0.0.1:11234`。内存上限**按主机在 inventory 里给**（`mlxs_gpu_ceiling_gib`，没写剧本断言失败）：M2 当年 19G（Qwen-Image-2.1-Turbo 预检 ~18.8G，OMLX 压到 8G，合计 27G wired 上限）；M3 是 6G（FLUX.2 klein 预检 = 模型 4.3G + 预热缓冲 1.5G ≈ 5.8G，给 5 实测被 503 拒绝），单模型驻留、闲置 900s 卸载。☠️ 必带 `--api-key-strict`（经 `tailscale serve` 转发进入时被视为回环，回环默认免 key）。
@@ -50,7 +50,7 @@
 
 ### Mac Studio 主对话模型与 DFlash2 实测（2026-12-16 测，实际状态 2026-12-22 重新核对）
 
-- Studio 的主模型：`Qwen__Qwen4-35B-A3B`（2026-12-27 起旁边并排装着试用的 Muse Glimmer 1.5，见下一节；目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`，来源 [mlx-community/Qwen4-35B-A3B-oQ4e-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp)：oQ 混合精度 4-bit 包、带 MTP 头，权重 35.2 GB、`/v1/models/status` 报常驻约 36 GB，**不是**未量化原版；`is_default: true`，`model_fallback` 关闭；`Qwen3.8-27B-MLX-4bit` 已于 2026-12-16 下线删除）。受限 multica 同日起经网关 `homelab/studio-first` 调用，本机无直连固定消费方。
+- Studio 的主模型：`Qwen__Qwen4-35B-A3B`（旁边并排装着试用的 Muse Glimmer 1.5（2026-12-27 起）与 NemoChonk Nano（2026-12-29 起），见后两节；目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`，来源 [mlx-community/Qwen4-35B-A3B-oQ4e-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp)：oQ 混合精度 4-bit 包、带 MTP 头，权重 35.2 GB、`/v1/models/status` 报常驻约 36 GB，**不是**未量化原版；`is_default: true`，`model_fallback` 关闭；`Qwen3.8-27B-MLX-4bit` 已于 2026-12-16 下线删除）。受限 multica 同日起经网关 `homelab/studio-first` 调用，本机无直连固定消费方。
 - `~/.omlx/model_settings.json` 关键配置（2026-12-22 起由 `vars/omlx-models.yaml` 声明并同步，实测与下面一致）：
   ```json
   "Qwen__Qwen4-35B-A3B": {
@@ -99,7 +99,27 @@
 | 中文长文，解码 | 36–37 tok/s | 148–156 tok/s |
 | 长提示词预填充（同一份约 87 KB 文档） | 26,681 token，约 1,040 tok/s，首字 25.7 s | 28,797 token，连生成共 6.7 s |
 
-  稠密模型的代价主要在中文散文与长输入上：中文解码约慢 4 倍，预填充也慢约 4 倍；DFlash 对中文散文的提速本来就最少（见上）。加载后的第一个请求在做深度校准，只有约 28 tok/s，别拿它判速度。同一份文本 Muse 切出的 token 约少 7%。
+  稠密模型的代价主要在中文散文与长输入上：中文解码约慢 4 倍，预填充也慢约 4 倍；DFlash 对中文散文的提速本来就最少（见上）。加载后的第一个请求在做深度校准，只有约 28 tok/s，别拿它判速度。同一份文本 Muse 切出的 token 约少 7%。2026-12-29 在 0.8.9 上同法复测略快一些，数字见下一节的三方对比。
+
+### Studio 试用 NemoChonk Nano（2026-12-29 起，与 Qwen4 并排，没进网关）
+
+- **ID 与来源**：`mistralai__NemoChonk-Nano-95B-A7B-Preview`，即 2026-12-17 发布的 Mistral 5 Nano 预览版。来源是 [mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp](https://huggingface.co/mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp)：用 OMLX 的 oQ 从 Mistral 原版 checkpoint 直接量化，路由专家保留原版的 MXFP4，其余按层敏感度量化，带视觉编码器与 MTP 头。这个包 12-22 重做过一次（trunk 先舍入到 FP8，与官方部署一致）。许可证是 Mistral 5 Ecosystem Open-Weight License（MIT 改版，年营收超过 10 亿美元的组织或做模型即服务要另签协议）。设置见 `vars/omlx-models.yaml`。
+- **模型形态**：MoE，95.2B 总参数、每个 token 激活 6.7B，线性注意力与稀疏 MQA 混合，收文字和图片（不收视频）。OMLX 0.8.6 起原生支持（[jundot/omlx#6567](https://github.com/jundot/omlx/pull/6567)），类型名是 `mistral_large5`。思考档只有 `low` / `high` / `max`（模板默认 `high`；思考关不掉，`none` / `minimal` 也按 `low`），声明的默认是 `max`。投机解码用包里自带的 MTP 头（Lightning MTP，对它 `mtp_enabled` 默认就是开的），没有 DFlash 草稿。
+- **☠️ 内存：和 Qwen4 合计超过 OMLX 的准入软上限**（2026-12-29 日志）。Nano 加载后实占约 55–59 GB，加上 Qwen4 的约 32–35 GB，超过了当时约 88 GB 的准入软上限。于是 Nano 加载时、以及它预填充要腾空间时（长提示词最明显），OMLX 会把闲着的 Qwen4 踢出去（日志 `Evicting idle model 'Qwen__Qwen4-35B-A3B' for prefill headroom …`），下一个打到 Qwen4 的请求（网关探活或真实请求）要多等它重新载入的 5–7 秒。这几个上限随可用内存浮动：当天测试的头几分钟踢过几次，上限升高以后两个就稳定同时常驻了，全程没有失败的请求，也没有用到换页。所以 Nano 设了闲置 900 秒卸载；Muse 再同时常驻就一定超。要让 Qwen4 不被踢，得给它开 `is_pinned`（没开，开了 Nano 的长提示词会怎样没测）。
+- **2026-12-29 直连验收（OMLX 0.8.9）**：中文问答、`reasoning_content` 单独分出、工具调用、640×240 非方图识图、请求里覆盖思考档、`json_schema` 结构化输出（先推理再出合法 JSON）全部正常。
+- **三个模型对比**（同一台 Studio、OMLX 0.8.9、方法同上一节：采样温度 1.0，速度测试用 `reasoning_effort=low`，热启动，最多生成 768 token；Nano 与 Qwen4 每场景 4 次，Muse 2 次；效果题用 `high`）：
+
+| 场景 | NemoChonk Nano | Muse Glimmer 1.5 | Qwen4-35B-A3B |
+|---|---|---|---|
+| 写代码，解码 | 89–99 tok/s | 98–106 tok/s | 154–293 tok/s |
+| 中文长文，解码 | 61–93 tok/s | 40–43 tok/s | 153–163 tok/s |
+| 长提示词预填充（同一份约 87 KB 文档，冷缓存） | 2,885 tok/s，首字 9.4 s | 1,106 tok/s，首字 24.1 s | 4,679 tok/s，首字 6.2 s |
+| 写代码题（Prometheus 风格时长解析，21 个隐藏用例） | 3 次全过 | 1 次，全过 | 3 次里有 1 次把单位顺序检查写反（过 12 个），另 2 次全过 |
+| 长文档里找一处事实 | 答对，但多编了一句「表现为挂起或超时」 | 答对，只说文档里有的 | 答对，同样多编了「挂起超时」 |
+| 问「现在最新的 k8s 版本是什么」（实际是 2026-12-16 的 v1.38.0） | 不给版本号，说没法联网核对、不编造，给出查法 | 说知识截止 2026-02、最新 1.36，连带的发布月份与维护状态都说错 | 说只知道到 1.33（2025-04），列的发布月份都对，并提醒已过时 |
+
+  投机解码的命中率随每次采样的内容波动，同一场景单次能差到将近 2 倍，别拿一两次判回退。Nano 的中文解码约是 Muse 的 2 倍、Qwen4 的一半多；写代码和 Muse 差不多，约是 Qwen4 的一半。两道效果题区分不出高下；榜单上的差距（AA 智能指数 v5.1.1：Nano 34、Muse 31、Qwen4 24）要拿真实任务去验。
+- **OMLX 还在修它**：约 700K token 之后的文本被忽略、`preserve_thinking: false` 不生效，这两处到 0.8.10.dev1 才修。Studio 停在 0.8.9 正式版，所以先别给它喂超长上下文。
 
 ## 3. 指标采集、防火墙与 Multica 隔离
 

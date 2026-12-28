@@ -26,6 +26,7 @@ just ai-clis [host]                 # AI CLI（agy / claude / codex / qwen）
 just llm-clients [host] [scope]     # Qwen Code + codex 统一接入 LiteLLM 网关（scope=codex 只改 codex）
 just magpie [host]                  # Magpie + homelab 网关 provider（key 取自 Vault）
 just omlx [host]                    # OMLX 本体 + settings.json 关键四键（key 取自 Vault）
+just omlx-upgrade <host>            # 升到 Homebrew formula 当前版本并重启验收（一次一台；python@3.11 变了就在重启前停下）
 just omlx-models [host] [--check]   # 模型清单 + 每模型/全局设置 → vars/omlx-models.yaml 的声明（只增不删）
 just mlx-serve [host]               # 文生图/音乐 mlx-serve + 声明的模型（key 取自 Vault；`mlx_serve` 组目前只有 M3）
 just node-exporter [host]           # node_exporter LaunchAgent（仅 Tailscale + 回环）
@@ -78,5 +79,5 @@ just os-upgrade-major <host>        # 大版本升级（需有人可现场处理
 ## 必避的 3 个坑（其余详见 [mac-fleet.md](../../docs/reference/mac-fleet.md)）
 
 1. **sudo 配方必须逐台跑**：各台密码不同，`--ask-become-pass` 只问一次。
-2. ☠️ **升级放行清单内程序前先跑 `just firewall <host>`**：ad-hoc 签名升级后 CDHash 变化，入站会被无头静默挂起。
+2. ☠️ **升级放行清单内程序前先跑 `just firewall <host>`**：ad-hoc 签名升级后 CDHash 变化，入站会被无头静默挂起。OMLX 放行的是 python@3.11 的 Python.app，所以 `just omlx-upgrade` 只在 python 也变了时才要 firewall（它会在重启前停下提示）。
 3. **OMLX 指标靠 `node-exporter` + `omlx-metrics` 两条链合体**：单跑一个不会报错但指标静默缺失（详查 [omlx-inference-metrics.md](../../docs/reference/omlx-inference-metrics.md)）。
