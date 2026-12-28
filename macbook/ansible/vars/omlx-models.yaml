@@ -12,7 +12,7 @@
 # 不管什么：
 #   - 删模型。磁盘上有、这里没声明的只会被报告成 unmanaged，删是人的决定。
 #   - 升级 OMLX（omlx.yaml 的事）、DFlash 草稿模型的下载（OMLX 没有这个 API，只校验目录存在）。
-#   - 这里没写的任何设置（采样默认值、缓存、SSD n-gram 卸载 …），照旧归 admin 面板。
+#   - 这里没写的任何设置（采样默认值、其余缓存项、SSD n-gram 卸载 …），照旧归 admin 面板。
 # ☠️ 这里写了的键，在 admin 面板里改了、下次 `just omlx-models` 会被改回来。想改就改这个文件。
 #
 # 加一个模型：在对应主机的 models 下加一项 → `just omlx-models <host>`。新增的 ID 要让别处用上
@@ -28,6 +28,10 @@ omlx_fleet:
         memory_guard_custom_ceiling_gb: 0.0
       scheduler:
         max_concurrent_requests: 8
+      # 前缀缓存的磁盘上限。默认 auto = (剩余空间 + 现有缓存) 的一半，2026-12-29 实测涨到约 200 GB，
+      # 其中约 186 GB 超过 7 天没被碰过。改这个键会让 OMLX 卸载已加载的模型（下次请求重新载入），挑空闲时跑。
+      cache:
+        ssd_cache_max_size: 50GB
     models:
       # 主对话模型。来源是 jundot 的 oQ4e 混合精度 4-bit 包（带 MTP 头；权重 35.2 GB，默认 n-gram 表常驻内存，
       # 常驻约 36 GB），不是未量化原版。目录名保持 Qwen__Qwen4-35B-A3B：网关的 `openai/Qwen__Qwen4-35B-A3B` 写死了它。
