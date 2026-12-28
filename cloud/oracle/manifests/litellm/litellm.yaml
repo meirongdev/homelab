@@ -99,8 +99,8 @@ data:
       # 客户端只认这个名字，背后由谁作答由网关按上游健康状况决定；DGX 宕机、恢复都不用改配置。两层机制叠加，
       # 都用线上同 digest 镜像在本地实测过（docs/reference/litellm-gateway.md「自动降级」）：
       #   · 请求级：上一级失败（拒绝连接 / 5xx）就在同一个请求里试下一级，chat / responses、流式与否都行。
-      #   · 健康检查剔除（文件末尾 general_settings + router_settings）：每 30s 探一次，探不通的不再参与选路，
-      #     下一轮探通了自动回到 order 1。
+      #   · 健康检查剔除（文件末尾 general_settings + router_settings）：每 60s 探一次（1 tok + reasoning_effort=none），
+      #     探不通的不再参与选路，下一轮探通了自动回到 order 1。
       #   ☠️ 只靠请求级不够：整机离线时 SYN 没回应，每个请求要先挨约 406s 才降级（实测：内核 SYN 重试约 127s
       #      × SDK 共 3 次），而且单上游组默认不冷却，下一个请求照挨。
       # ⚠️ 降级不区分错误类型：DGX 回的参数级 400 也会被 Studio 接走、不再报出来（OMLX 什么 reasoning_effort 都收）。
@@ -110,10 +110,10 @@ data:
       # ⚠️ 别用 YAML 锚点去重：PyYAML 的别名是同一个 dict 对象，LiteLLM 会往 model_info 里写各自的 id。
       - model_name: homelab/dgx-first
         litellm_params: {model: openai/DeepSeek-V4.1-Flash-1214, api_base: "http://100.97.87.120:8001/v1", api_key: dummy, order: 1}
-        model_info: {health_check_timeout: 30, health_check_max_tokens: 16, max_input_tokens: 524288, supports_reasoning: true}
+        model_info: {health_check_timeout: 30, health_check_max_tokens: 1, health_check_reasoning_effort: "none", max_input_tokens: 524288, supports_reasoning: true}
       - model_name: homelab/dgx-first
         litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 2}
-        model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
+        model_info: {health_check_timeout: 60, health_check_max_tokens: 1, health_check_reasoning_effort: "none", supports_reasoning: true}
       # ── homelab 内部改道组 homelab/studio-first（2026-11-15 建，12-05 前叫 homelab/qwen3.8-27b）：Studio → DGX，与上面那组顺序相反 ──
       # 用户的分工：外发 key 用 DGX 当首选（homelab/dgx-first）、Studio 兜底；homelab 内部反过来。
       # 内部 key 在 Postgres 里带 key 级 aliases，把 studio/main 改道到这一组（多了 DGX 兜底），客户端一个字不用改
@@ -128,10 +128,10 @@ data:
       #    最后删旧组。
       - model_name: homelab/studio-first
         litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 1}
-        model_info: {health_check_timeout: 60, health_check_max_tokens: 16, supports_reasoning: true}
+        model_info: {health_check_timeout: 60, health_check_max_tokens: 1, health_check_reasoning_effort: "none", supports_reasoning: true}
       - model_name: homelab/studio-first
         litellm_params: {model: openai/DeepSeek-V4.1-Flash-1214, api_base: "http://100.97.87.120:8001/v1", api_key: dummy, order: 2}
-        model_info: {health_check_timeout: 30, health_check_max_tokens: 16, max_input_tokens: 524288, supports_reasoning: true}
+        model_info: {health_check_timeout: 30, health_check_max_tokens: 1, health_check_reasoning_effort: "none", max_input_tokens: 524288, supports_reasoning: true}
       # ── open-notebook 专用：别名 = OMLX 的模型 ID 原文（2026-11-11）──
       # 推理请求统一走网关后，open-notebook 两个凭据的 base_url 指向这里。它的模型按名字绑在凭据上，
       # API 没有 PUT，改名只能在 UI 里删了重建（还要先扫 SurrealDB 有没有引用），所以网关这边按它
@@ -258,16 +258,18 @@ data:
     # 这个 hook 在转发前把它降级成普通 message。详见 codex_compat.py 的文件头。
     # ⚠️ 模块是按 **config 文件所在目录 + 模块名** 找的（get_instance_fn），所以
     #    codex_compat.py 必须 subPath 挂到 /app/ 下，与本文件同目录。
-    # ── 健康检查剔除（2026-11-15）：降级的第二层，配合模型条目里的 order ─────────────
-    # 后台每 30s 给下面列明的两组的每个上游发一条 16 token 的探测（单条超时见各条的 model_info），
-    # 探不通的上游在选路时直接跳过，探通了自动回来。
+    # ── 健康检查剔除（2026-11-15，2026-12-28 减负）：降级的第二层，配合模型条目里的 order ─────────────
+    # 后台每 60s 给下面列明的两组的每个上游发一条 1 token + reasoning_effort=none 的探测（单条超时见各条的 model_info），
+    # 探不通的上游在选路时直接跳过，探通了自动回来。此前 30s×16 tok 默认开高思考，在 DGX 上单条跑 5–8 轮（~0.65s），
+    # 占掉 55–76% 后台 GPU 时间并频发思考截断告警；改 1 tok + reasoning_effort=none 后单条仅 ~0.12s（DGX）/ 0.11s（Studio），
+    # 仍完整跑通双机 TP=2 前向与首字采样（能检出单 rank 僵死），同时省掉 ~90% 探针算力与日志噪音。
     # ☠️ 超时按「坏」和「忙」区分：DGX 30s（引擎半起、推理挂住要判得出来）；Studio 60s ——
     #    2026-11-15 上线当天用的是统一 15s，DGX 宕机、全部流量压到 Studio 时，一个 2.8 万 token 的预填充
-    #    就让 16 token 的探测排队 10s 以上，Studio 两次被误判不健康，请求被降到 M2（会话中途换模型、缓存作废）。
+    #    就让探测排队 10s 以上，Studio 两次被误判不健康，请求被降到 M2（会话中途换模型、缓存作废）。
     # ☠️ background_health_check_model_groups 必须列明：不列 = 探全部模型，包括 openrouter/*（真花钱）
     #    和 M2 上的 TTS / ASR / embedding（会让 OMLX 换入换出）。本地实测列明后范围外的组 0 次探测。
-    # ☠️ staleness 必须大于「最长单条超时 + 间隔」（60 + 30）：健康状态一过期，过滤就整个失效、
-    #    所有上游重新放行（源码 _async_filter_health_check_unhealthy_deployments）。默认是间隔 ×2 = 60s，太紧。
+    # ☠️ staleness 必须大于「最长单条超时 + 间隔」（60 + 60 = 120s，留 2 倍余量取 240s）：健康状态一过期，过滤就整个失效、
+    #    所有上游重新放行（源码 _async_filter_health_check_unhealthy_deployments）。默认是间隔 ×2，太紧。
     # ⚠️ 别设 router 级 allowed_fails / allowed_fails_policy：设了以后这层过滤会被跳过（同一函数开头），
     #    而且所有单上游别名（studio/main、dgx/main…）也会开始冷却。
     # ⚠️ dgx/main **刻意不进**降级也不探活：它是给「我就是要打 DGX」的消费方用的，
@@ -279,8 +281,8 @@ data:
     general_settings:
       maximum_spend_logs_retention_period: "14d"
       background_health_checks: true
-      health_check_interval: 30
-      health_check_staleness_threshold: 180
+      health_check_interval: 60
+      health_check_staleness_threshold: 240
       background_health_check_model_groups: ["homelab/dgx-first", "homelab/studio-first"]
     router_settings:
       enable_health_check_routing: true
@@ -324,7 +326,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 M2 的别名后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "0bf029a5529ed14c"
+        checksum/config: "28b46d85594957b8"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"

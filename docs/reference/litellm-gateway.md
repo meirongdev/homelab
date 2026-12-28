@@ -1,6 +1,6 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-28
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
@@ -102,7 +102,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | 主上游恢复 | — | 下一轮探测通过即切回 order 1，不用改配置 |
 
 - 看这次是谁答的：响应头 `x-litellm-model-name`（实际上游模型，如 `openai/Qwen__Qwen4-35B-A3B`）与 `x-litellm-model-api-base`，任何 key 都能看到（响应体的 `model` 永远是别名本身）。某个名字背后是什么：用自己的 key 调 `/v1/model/info`，看各条的 `litellm_params.model`（多级别名会列出全部几级）。⚠️ 这两处都会把上游的 tailnet 地址给外发 key 看到（tailnet 外连不上）；`/v1/models` 给 Studio 报 `max_input_tokens` 1M，是模型自报，Studio 的内存撑不到。
-- 健康检查每 30s 一轮、16 token，单条超时 DGX 30s、Studio 60s。所以上游**刚**坏的头一轮（DGX 最长约 60s）里，
+- 健康检查每 60s 一轮、1 token + `reasoning_effort: "none"`（2026-12-28 由 30s×16 tok 调优，避免默认开高思考吃掉 DGX 55–76% 后台 GPU 时间；单条 DGX ~0.12s / Studio ~0.11s，仍跑通双机 TP=2 前向与首字采样），单条超时 DGX 30s、Studio 60s。所以上游**刚**坏的头一轮（DGX 最长约 90s）里，
   请求照常先打它：拒绝连接无所谓，黑洞或「收连接但不回」的那几个请求要等满超时才降级。之后的请求不受影响。
 - ☠️ 超时要按「坏」和「忙」区分，别统一调小：上线当天统一 15s，DGX 宕机、全部流量压到 Studio 时，一个 2.8 万 token
   的预填充就让探测排队 10s 以上，Studio 两次被误判、请求被降到 M2（会话中途换模型，前缀缓存作废）。
@@ -112,7 +112,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 - ☠️ `background_health_check_model_groups` 必须列明：不列就探全部模型，包括 `openrouter/*`（真花钱）和
   M2 的 TTS / ASR / embedding（会让 OMLX 换入换出）。列明后范围外的组 0 次探测（实测）。换栈时这里的名字要跟着换，
   漏了 = 不再探活，整机离线时退回每请求 406s。
-- ☠️ `health_check_staleness_threshold`（现为 180s）必须大于「最长单条超时 + 间隔」：健康状态一过期，过滤整个失效、
+- ☠️ `health_check_staleness_threshold`（现为 240s）必须大于「最长单条超时 + 间隔」（60 + 60 = 120s）：健康状态一过期，过滤整个失效、
   所有上游重新放行。默认是间隔 ×2，太紧。
 - ⚠️ 别设 router 级 `allowed_fails` / `allowed_fails_policy`：设了以后健康检查过滤被跳过，而且所有单上游别名也开始冷却。
 - ⚠️ 不按错误类型区分：DGX 回参数级 400 也会降级，见 [litellm-upstreams.md](litellm-upstreams.md) DGX 一节「参数错误会被降级悄悄吞掉」。
