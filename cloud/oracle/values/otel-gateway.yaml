@@ -107,7 +107,7 @@ config:
     # Loki（集群内经 loki-gateway，与 otel-collector DaemonSet 现在的写法相同）
     otlp_http/loki:
       endpoint: http://loki-gateway.monitoring.svc.cluster.local/otlp
-      # 单次请求的超时。默认 5s，Loki 忙时不够
+      # 单次请求的超时，与 otlp_http 的默认值相同（gRPC 版 otlp 的默认才是 5s）
       timeout: 30s
       retry_on_failure:
         # 0 = 一直重试到成功：Loki 重启或限流（429）时数据留在队列里，队列满了再对采集端回压（它们的队列落盘）
