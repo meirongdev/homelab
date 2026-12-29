@@ -34,9 +34,11 @@
 just proxmox-ansible host-security     # 两台 PVE（含 otelcol-host-audit）
 just ansible host-security             # homelab 两个 k8s 节点；单台：just ansible host-security k8s-worker-106
 just oracle-ansible host-security      # oracle node0
+just proxmox-ansible host-security pve-1 --check --diff   # 只看差异不写；三个配方都能加，前两个要先写 limit
 ```
 
 剧本逐台（`serial: 1`）执行，最后跑一次采集器并读回 `.prom` 断言 `success 1`，还断言 auditd 的规则与 fail-open 开关真在内核里、心跳进了 `audit.log`。apt 每次都跑；Lynis（一次十分钟以上）和 trivy 只在脚本变了或还没有成功结果时跑，所以首次部署一台要十几分钟，之后重跑一两分钟。
+`--check` 预演时照样读回内核里的 auditd 规则核对，规则文件有待改动时跳过（预演不会真加载）；采集器不跑、心跳不写，这两项不核；换 trivy / otelcol 版本时，解压和换软链也跳过。
 ⚠️ 剧本只管宿主一侧。集群一侧（OTel 的 `filelog/host-audit`、Loki 的 90 天保留、PrometheusRule、Loki ruler 规则）走 GitOps，
 push 之后才生效。
 

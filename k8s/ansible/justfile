@@ -66,8 +66,9 @@ os-release-cleanup mode="check":
 
 # 两台节点的宿主层安全监控（幂等，一次一台）：补丁状态 / Lynis 两个 textfile 采集器 + auditd。
 # 审计日志由集群里的 OTel DaemonSet 送 Loki。limit 可填单台节点名。见 docs/reference/host-security-monitoring.md
-host-security limit="k8s_cluster":
-    ansible-playbook playbooks/host-security.yaml --limit "{{ limit }}"
+# 只看差异不写：just host-security k8s_cluster --check --diff（limit 不能省，否则 --check 会被当成 limit）
+host-security limit="k8s_cluster" *args:
+    ansible-playbook playbooks/host-security.yaml --limit "{{ limit }}" {{args}}
 
 # 节点重启 / 重建 / 改了 apiserver 文件之后的巡检（只读）：匿名 401、认证 / 审计 / 加密文件与仓库一致、
 # 改了没重启的提示、Secret 静态加密、审计日志在写。oracle 的同一组检查在 just oracle verify-node 里。
