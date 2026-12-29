@@ -594,13 +594,24 @@ processors:
     timeout: 5s
 
 exporters:
-  # Logs → Loki，**集群内直达**（2026-08-02 Loki 从 homelab 迁入本集群后，
-  # 这条从跨 Tailscale NodePort 变成 svc 直连；同时去掉持久化发送队列——
-  # 那是为跨 WAN 链路中断准备的，同节点内不需要）
-  otlphttp:
-    endpoint: "http://loki-gateway.monitoring.svc.cluster.local/otlp"
+  # Logs / traces → OTel 网关（2026-12-29 起，迁移方案第 2 步：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md），
+  # 由网关写 Loki / Tempo。此前是直连 loki-gateway 与 tempo；回退就把这里改回那两个 exporter。
+  # 发送队列改回落盘（2026-08-02 直连 Loki 时去掉过，理由是同节点内不需要）：中间多了网关，它滚动更新、重启的那一阵
+  # 数据要留在本节点磁盘上（hostPath /var/lib/otelcol）。
+  # · 按字节计、上限 1GiB：默认是 1000 个请求，4 条日志管道各 5 秒出一批，网关停 20 分钟左右就满；node0 盘空间宽裕。
+  # · 重试不设上限：默认 5 分钟后丢弃，网关停得久一点，队列没满也会一批批丢掉。不设上限时数据留在队列里，
+  #   满了新数据进不来，由 OtelExporterEnqueueFailed 报出来。400 这类永久错误不重试，不受这条影响。
+  # 组件名用 0.156 的正式写法（otlp_http）；本文件其余组件还是旧别名，能用、会打一行弃用警告，以后统一改。
+  otlp_http/gateway:
+    endpoint: "http://otel-gateway.monitoring.svc.cluster.local:4318"
     tls:
       insecure: true
+    sending_queue:
+      storage: file_storage
+      sizer: bytes
+      queue_size: 1073741824
+    retry_on_failure:
+      max_elapsed_time: 0
   # Metrics → homelab Prometheus via Tailscale (Prometheus Remote Write)
   # （刻意不加持久化队列：PRW exporter 的 WAL 上游仍是 experimental 且有已知问题；
   #   指标断点在下一个抓取周期自愈，容忍度远高于日志/追踪）
@@ -610,11 +621,6 @@ exporters:
       insecure: true
     external_labels:
       cluster: oracle-k3s
-  # Traces → Tempo，集群内直达（同上，2026-08-02 起 Tempo 在本集群）
-  otlp/tempo:
-    endpoint: "tempo.monitoring.svc.cluster.local:4317"
-    tls:
-      insecure: true
   debug:
     verbosity: basic
 
@@ -627,25 +633,25 @@ service:
     logs:
       receivers: [filelog, otlp]
       processors: [memory_limiter, k8sattributes, resource, batch]
-      exporters: [otlphttp]
+      exporters: [otlp_http/gateway]
     # 流量日志不是 pod 日志，不过 k8sattributes
     logs/hubble:
       receivers: [filelog/hubble-flows, filelog/hubble-verdicts]
       processors: [memory_limiter, resource, batch]
-      exporters: [otlphttp]
+      exporters: [otlp_http/gateway]
     # 审计日志同样不是 pod 日志，不过 k8sattributes
     logs/apiserver-audit:
       receivers: [filelog/apiserver-audit]
       processors: [memory_limiter, resource, batch]
-      exporters: [otlphttp]
+      exporters: [otlp_http/gateway]
     logs/host-audit:
       receivers: [filelog/host-audit]
       processors: [memory_limiter, resource, resource/host-audit, batch]
-      exporters: [otlphttp]
+      exporters: [otlp_http/gateway]
     traces:
       receivers: [otlp]
       processors: [memory_limiter, resource, batch]
-      exporters: [otlp/tempo]
+      exporters: [otlp_http/gateway]
     metrics/cloudflared:
       receivers: [prometheus/cloudflared]
       processors: [memory_limiter, resource, batch]

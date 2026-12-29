@@ -1,6 +1,6 @@
 # Multi-Cluster Observability Architecture
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-30
 > Status: 生效事实
 >
 > 遥测的**采集与汇聚侧**：三条管线怎么跨集群流动、应用怎么接日志/追踪、坏了怎么查。
@@ -11,7 +11,8 @@
 
 ⚠️ 遥测不是单向的，排查时别默认所有信号往同一个方向走：
 
-- **日志 / 追踪**汇聚在 oracle-k3s（Loki/Tempo）：homelab 跨 Tailscale 写出，oracle 集群内直达。
+- **日志 / 追踪**汇聚在 oracle-k3s（Loki/Tempo）：homelab 跨 Tailscale 写出；oracle 的采集器先发给同集群的 OTel 网关，由网关写入
+  （2026-12-29 起，homelab 与 PVE 宿主也在逐步改走网关，见 [OTel 网关](#otel-网关oracle)）。
 - **指标**汇聚在 homelab（Prometheus/Alertmanager）：oracle 经 `prometheusremotewrite` 跨 Tailscale 写入。
 - **Grafana** 留在 homelab 贴着 Prometheus，经 NodePort 跨 Tailscale 查 oracle 的 Loki/Tempo。
 - **外部主机**（非 K8s）：dgx-spark ×2、macbook、mac-studio 只有指标，由 homelab Prometheus 经 Tailscale 拉取。
@@ -26,7 +27,7 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
                   --trace--> :31317  ------>  Tempo (OTLP gRPC)
   Grafana  --query-->  :31080 (Loki) / :31320 (Tempo)
   Prometheus :31090  <------- PRW ---------  otel-collector (prometheus/* receivers)
-                                              otel-collector (filelog / otlp) --> Loki / Tempo，集群内直达
+                                              otel-collector (filelog / otlp) --> otel-gateway --> Loki / Tempo
 ```
 
 ⚠️ Tempo 的写入口（4317/gRPC → 31317）与查询口（3200/HTTP → 31320）是两个端口，Loki gateway
@@ -53,7 +54,7 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
 
 ## Log Pipeline
 
-### oracle-k3s → Loki（集群内直达）
+### oracle-k3s → OTel 网关 → Loki（集群内）
 
 配置在 `cloud/oracle/manifests/monitoring/otel-collector-config.yaml`（receivers/pipelines 全在这里，同目录
 `otel-collector.yaml` 只有 RBAC/Service/DaemonSet）。管道 `filelog → k8sattributes → resource → batch → otlphttp`：
@@ -61,10 +62,34 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
 1. filelog 读 `/var/log/pods/*/*/*.log`，从文件路径提取 namespace / pod / uid / container，提升为 `resource["k8s.*"]`
 2. k8sattributes 按 `k8s.pod.uid` 查 K8s API，补 `k8s.deployment.name`、`k8s.node.name` 等
 3. resource 打 `cluster: oracle-k3s`
-4. otlphttp 发到 `http://loki-gateway.monitoring.svc.cluster.local/otlp`
+4. 发到 OTel 网关 `http://otel-gateway.monitoring.svc.cluster.local:4318`（exporter `otlp_http/gateway`，发送队列落盘、不限重试次数），
+   由网关写 Loki，见下一节
 
 ☠️ 路径提取的属性必须先进 resource，k8sattributes 才关联得上 pod，否则日志在 Loki 里全是
 `unknown_service`、没有 namespace/pod 标签（见 [Troubleshooting](#oracle-日志在-loki-里是-unknown_service)）。
+
+### OTel 网关（oracle）
+
+2026-12-29 起的汇聚层：采集端把日志、追踪发给它，由它写 Loki（经 `loki-gateway`）和 Tempo；指标不经过它。
+已切过来的只有 oracle 的采集器，homelab 与 PVE 宿主仍直连 Loki（下一节），切换进度见[迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
+
+- Helm chart `open-telemetry/opentelemetry-collector`（与 homelab 采集器同版本）、`mode: deployment`、contrib 镜像（与 oracle 采集器同一 digest），
+  values `cloud/oracle/values/otel-gateway.yaml`，ArgoCD `otel-gateway` App。只开 OTLP/HTTP `:4318` 与自身指标 `:8888`。
+- 只汇聚、不改内容：resource 属性原样透传，Loki 标签与采集端直写时一样。
+- 发给 Loki 时按未压缩字节切批，每批 ≤1MiB。☠️ Loki 对单次推送有两道上限：gRPC 接收上限与突发上限（`cloud/oracle/values/loki.yaml`
+  文件头，2026-12-29 调到 16MiB / 16MB），超了每次都 503 / 429，重试没用。Loki 内部格式比 OTLP 大：没进索引标签的 resource 属性被复制到每一行上。
+- 对 Loki 不限重试，队列落盘在 emptyDir（1GiB）：Loki 重启或限流时数据留在队列里，满了再回压给采集端。
+  滚动更新换 pod 时，旧队列里没发完的会丢，积压期间别改网关配置。
+- 自监控：oracle 采集器的 `prometheus/otel-gateway` 按 pod 抓取，远程写回 homelab；告警在 `k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml`，
+  两集群的采集器一起覆盖。⚠️ 同一个计数器，homelab 直抓的不带 `_total`，oracle 远程写过来的带。网关和采集器自己的日志不进 Loki。
+- 入口白名单 `otel-gateway-ingress`（`cloud/oracle/manifests/monitoring/network-policy.yaml`）。
+
+```bash
+kubectl --context oracle-k3s -n monitoring get pod -l app=otel-gateway
+kubectl --context oracle-k3s -n monitoring logs deploy/otel-gateway --tail=50
+```
+
+采集链丢没丢数据，在 Grafana Explore → Prometheus 查：`sum by (cluster, job, exporter) ({__name__=~"otelcol_exporter_send_failed_log_records(_total)?"})`。
 
 ### homelab → Loki（oracle，跨 Tailscale）
 
@@ -311,10 +336,10 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 
 两集群的 collector 都开 OTLP receiver（gRPC `:4317` / HTTP `:4318`）。应用发给本集群 ClusterIP
 `otel-collector.monitoring.svc`，collector 打 `cluster` 后转给 oracle 上的 Tempo。
-管道：`otlp → memory_limiter → resource → batch → otlp/tempo`。
+管道：`otlp → memory_limiter → resource → batch → exporter`，exporter 两集群不同：
 
 - homelab：跨 Tailscale 写 `100.107.166.37:31317`，带持久化发送队列（file_storage，链路中断不丢缓冲）。
-- oracle-k3s：集群内直达 `tempo.monitoring.svc.cluster.local:4317`。
+- oracle-k3s：经 OTel 网关（与日志同一个 `otlp_http/gateway`），网关转给 `tempo.monitoring.svc.cluster.local:4317`。
 
 采样在应用 SDK 侧做 head sampling（`parentbased_traceidratio`，0.1）。`cluster` 由 collector 统一打，应用不用设。
 接入模板：
@@ -477,6 +502,7 @@ collector 选型见 [decisions/otel-2026-alignment.md](../decisions/otel-2026-al
 
 - homelab collector：`k8s/helm/values/opentelemetry-collector.yaml` · `argocd/applications/otel-collector.yaml`（chart 版本）
 - oracle collector：`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`（管道）· `otel-collector.yaml`（RBAC/DS）
+- OTel 网关：`cloud/oracle/values/otel-gateway.yaml` · `argocd/applications/otel-gateway.yaml`（chart 版本）· 告警 `k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml`
 - Prometheus 抓取与 Grafana 数据源：`k8s/helm/values/kube-prometheus-stack.yaml`
 - Loki / Tempo：`cloud/oracle/values/loki.yaml`（promtail 已关）· `cloud/oracle/values/tempo.yaml`
 - 跨集群 NodePort：两侧的 `monitoring-external.yaml`（见上表）

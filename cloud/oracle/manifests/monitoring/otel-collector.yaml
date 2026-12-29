@@ -1,10 +1,10 @@
 ---
 # OTel Collector DaemonSet for oracle-k3s
 # Collects:
-#   - container logs        → Loki，集群内直达（2026-08-02 Loki 迁入本集群前是跨 Tailscale）
+#   - container logs        → OTel 网关（otel-gateway，同 ns）→ Loki（2026-12-29 起；此前直连 Loki）
 #   - cloudflared metrics   → homelab Prometheus via Tailscale (prometheusremotewrite)
 #   - cilium-envoy metrics  → homelab Prometheus（网关 L7 RED 指标，oracle 网关 SLO 数据源）
-#   - application traces    → Tempo，集群内直达（同 Loki）
+#   - application traces    → OTel 网关 → Tempo（同日志）
 # ⚠️ 日志/追踪与指标的方向**不再一致**：Loki/Tempo 在本集群，Prometheus 仍在 homelab
 #    （它要贴着抓取目标，不搬）。排查时别默认「所有遥测都往同一个方向走」。
 # Architecture: apps/filelog/prometheus -> memory_limiter/k8sattributes/resource/batch -> otlphttp / prometheusremotewrite / otlp
