@@ -44,6 +44,15 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    # OTel 网关（2026-12-29）：日志改由它统一写入。上面那条在 oracle 的采集器切到网关、观察期过后删
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app: otel-gateway
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     # 经 NodePort 31080 从 tailnet 进来，源地址保留为对端的 tailnet IP
     - fromCIDR:
         - 100.94.186.7/32
@@ -115,6 +124,15 @@ spec:
         - ports:
             - port: "4317"
               protocol: TCP
+    # OTel 网关（2026-12-29），同 loki-gateway-ingress 里那条
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app: otel-gateway
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
     # homelab 的 collector 推追踪（4317）；Grafana 查询（3200）经 k8s-node 出来
     - fromCIDR:
         - 100.94.186.7/32
@@ -180,6 +198,39 @@ spec:
     matchLabels:
       app: otel-collector
   ingress:
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "13133"
+              protocol: TCP
+---
+# OTel 网关（2026-12-29，cloud/oracle/values/otel-gateway.yaml）。
+# 第一阶段只有本集群的 otel-collector 往这里发（4318）并抓它的自身指标（8888）；
+# homelab 的采集器与两台 PVE 宿主切过来时，再加它们的 tailnet /32 和 NodePort，同上面 loki-gateway 的写法。
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: otel-gateway-ingress
+  namespace: monitoring
+spec:
+  description: OTel 网关只收本集群 otel-collector 的 OTLP 推送与指标抓取，外加 kubelet 探针
+  log:
+    value: otel-gw-ingress
+  endpointSelector:
+    matchLabels:
+      app: otel-gateway
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app: otel-collector
+      toPorts:
+        - ports:
+            - port: "4318"
+              protocol: TCP
+            - port: "8888"
+              protocol: TCP
     - fromEntities:
         - host
       toPorts:

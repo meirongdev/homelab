@@ -19,8 +19,11 @@ receivers:
   filelog:
     include:
       - /var/log/pods/*/*/*.log
+    # 不收采集链自己的日志：它们的报错正发生在这条链断的时候，收进来只会在同一条链上打转（自激）。
+    # 排查看 kubectl logs 和下面 prometheus/otel-* 抓的自身指标。
     exclude:
       - /var/log/pods/monitoring_otel-collector*/*/*.log
+      - /var/log/pods/monitoring_otel-gateway*/*/*.log
     start_at: end
     include_file_path: true
     include_file_name: false
@@ -494,6 +497,54 @@ receivers:
               regex: 'apiserver_request_sli_duration_seconds_(bucket|sum|count);CONNECT'
               action: drop
 
+  # 采集链自身的指标 → homelab Prometheus（2026-12-29，随 OTel 网关一起加）。
+  # 为什么必须抓：网关进来以后，日志要过两段（本采集器 → 网关 → Loki），哪一段丢了数据都只在那一段的
+  # 自身指标里看得见；此前这两个进程的指标一条都没进 Prometheus，12-19 那次整批丢弃也只在日志里留了痕。
+  # 消费方 k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml（与 homelab 采集器共用）。
+  # ☠️ 计数器经 prometheusremotewrite 会被补上 `_total`（homelab 直抓的同名指标没有），规则两种写法都认。
+  # 只留 exporter / receiver 两族和进程内存、CPU，丢掉 batch 直方图等（本进程约 130 条里留一半）。
+  #
+  # 本采集器：自身指标默认只监听本 pod 的 localhost:8888，同 pod 内抓。job 名与 homelab 的 ServiceMonitor 一致。
+  prometheus/otel-collector:
+    config:
+      scrape_configs:
+        - job_name: 'otel-collector'
+          scrape_interval: 60s
+          static_configs:
+            - targets: ['localhost:8888']
+              labels:
+                cluster: oracle-k3s
+                # 带上 pod 名：目标是固定的 localhost:8888，不加的话重启前后是同一条序列，重启后第一次丢数据
+                # 既不算「新序列」、increase() 也数不到（告警规则文件头有说明）。homelab 与网关的抓取本来就带 pod。
+                pod: ${env:K8S_POD_NAME}
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: 'otelcol_(exporter|receiver)_.*|otelcol_process_(memory_rss|cpu_seconds|uptime)'
+              action: keep
+  # 网关：按 pod 发现（同上面的 argocd），不经 Service——将来加副本时，经 Service 抓会在几个 pod 之间轮换，计数器互相打架。
+  # RBAC 复用本文件顶部 ClusterRole 已有的 pods list/watch；入口策略见 network-policy.yaml 的 otel-gateway-ingress。
+  prometheus/otel-gateway:
+    config:
+      scrape_configs:
+        - job_name: 'otel-gateway'
+          scrape_interval: 60s
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces:
+                names: [monitoring]
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name]
+              regex: 'otel-gateway;metrics'
+              action: keep
+            - source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+            - target_label: cluster
+              replacement: oracle-k3s
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: 'otelcol_(exporter|receiver)_.*|otelcol_process_(memory_rss|cpu_seconds|uptime)'
+              action: keep
+
 processors:
   memory_limiter:
     limit_mib: 400
@@ -653,5 +704,9 @@ service:
       exporters: [prometheusremotewrite]
     metrics/apiserver:
       receivers: [prometheus/apiserver]
+      processors: [memory_limiter, resource, batch]
+      exporters: [prometheusremotewrite]
+    metrics/otel-pipeline:
+      receivers: [prometheus/otel-collector, prometheus/otel-gateway]
       processors: [memory_limiter, resource, batch]
       exporters: [prometheusremotewrite]

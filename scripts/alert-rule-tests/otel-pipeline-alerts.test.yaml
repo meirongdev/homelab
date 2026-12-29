@@ -1,0 +1,185 @@
+# promtool 单元测试：k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml
+# 跑法：`just test-alert-rules`（source 是本仓库加的键，见 scripts/test-alert-rules.py 文件头）。
+#
+# 2026-12-29 随 OTel 网关加入。重点是规则文件头里那两个坑，每个都有正反两面：
+#   · 同一计数器两种名字：homelab 直抓的不带 `_total`、oracle 远程写过来的带，两种都要能触发；
+#   · 失败计数「生来就带值」：只有一个点、increase() 为 0 的新序列也要报，而存在已久的老失败序列不报。
+#   · 网关 target 消失：oracle 别的遥测在时报；oracle 整体断流时不报（归 OracleTelemetryAbsent）。
+# ☠️ 输入序列的 interval 必须 ≤ 5m（PromQL 的 lookback），否则评估点之间看不到数据、for: 计时被清零。
+source: k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml
+rule_files:
+- otel-pipeline-alerts.rules.yaml
+evaluation_interval: 1m
+tests:
+- name: gateway healthy -> nothing
+  interval: 1m
+  input_series:
+  - series: up{job="otel-gateway",cluster="oracle-k3s",pod="otel-gateway-abc"}
+    values: 1x60
+  - series: up{job="node-exporter",cluster="oracle-k3s"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: OtelGatewayDown
+    exp_alerts: []
+
+- name: gateway scraped but not answering -> critical after 15m
+  interval: 1m
+  input_series:
+  - series: up{job="otel-gateway",cluster="oracle-k3s",pod="otel-gateway-abc"}
+    values: 0x60
+  - series: up{job="node-exporter",cluster="oracle-k3s"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 14m
+    alertname: OtelGatewayDown
+    exp_alerts: []
+  - eval_time: 16m
+    alertname: OtelGatewayDown
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        cluster: oracle-k3s
+
+- name: gateway target gone while the rest of oracle reports -> critical
+  interval: 1m
+  input_series:
+  - series: up{job="node-exporter",cluster="oracle-k3s"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 16m
+    alertname: OtelGatewayDown
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        job: otel-gateway
+        cluster: oracle-k3s
+
+- name: all oracle telemetry gone -> not this alert's job
+  interval: 1m
+  input_series:
+  - series: up{job="node-exporter",cluster="homelab"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: OtelGatewayDown
+    exp_alerts: []
+
+- name: dropped logs -> new series without _total and an increasing _total series both fire, old ones stay quiet
+  interval: 1m
+  input_series:
+  # homelab 采集端：第 30 分钟第一次失败，序列生来就是 6114，之后不变（12-19 的样子）
+  - series: otelcol_exporter_send_failed_log_records{cluster="homelab",job="otel-collector",exporter="otlphttp/loki",pod="agent-a"}
+    values: _x30 6114x90
+  # oracle 网关：早就有过失败（老序列），第 60 分钟又丢了 50 条
+  - series: otelcol_exporter_send_failed_log_records_total{cluster="oracle-k3s",job="otel-gateway",exporter="otlp_http/loki",pod="gw"}
+    values: 100x60 150x60
+  # 另一台 homelab 采集端：老的失败序列，一直不变
+  - series: otelcol_exporter_send_failed_log_records{cluster="homelab",job="otel-collector",exporter="otlphttp/loki",pod="agent-b"}
+    values: 7x120
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: OtelExporterDroppedLogs
+    exp_alerts: []
+  - eval_time: 32m
+    alertname: OtelExporterDroppedLogs
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        cluster: homelab
+        job: otel-collector
+        exporter: otlphttp/loki
+  - eval_time: 50m
+    alertname: OtelExporterDroppedLogs
+    exp_alerts: []
+  - eval_time: 65m
+    alertname: OtelExporterDroppedLogs
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        cluster: oracle-k3s
+        job: otel-gateway
+        exporter: otlp_http/loki
+  - eval_time: 100m
+    alertname: OtelExporterDroppedLogs
+    exp_alerts: []
+
+- name: a short remote-write gap does not make an old failure series look new
+  interval: 1m
+  input_series:
+  - series: otelcol_exporter_send_failed_log_records_total{cluster="oracle-k3s",job="otel-collector",exporter="otlp_http/gateway",pod="agent"}
+    values: 3x60 _x20 3x60
+  alert_rule_test:
+  - eval_time: 90m
+    alertname: OtelExporterDroppedLogs
+    exp_alerts: []
+  - eval_time: 100m
+    alertname: OtelExporterDroppedLogs
+    exp_alerts: []
+
+- name: queue full at the gateway -> enqueue failures fire on the first one
+  interval: 1m
+  input_series:
+  - series: otelcol_exporter_enqueue_failed_log_records_total{cluster="oracle-k3s",job="otel-gateway",exporter="otlp_http/loki",pod="gw"}
+    values: _x20 5x40
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: OtelExporterEnqueueFailed
+    exp_alerts: []
+  - eval_time: 22m
+    alertname: OtelExporterEnqueueFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        cluster: oracle-k3s
+        job: otel-gateway
+        exporter: otlp_http/loki
+  - eval_time: 45m
+    alertname: OtelExporterEnqueueFailed
+    exp_alerts: []
+
+- name: queue over half for 15m -> warning; a mostly empty queue -> nothing
+  interval: 1m
+  input_series:
+  - series: otelcol_exporter_queue_size{cluster="oracle-k3s",job="otel-gateway",exporter="otlp_http/loki",data_type="logs",pod="gw"}
+    values: 600000000x60
+  - series: otelcol_exporter_queue_capacity{cluster="oracle-k3s",job="otel-gateway",exporter="otlp_http/loki",data_type="logs",pod="gw"}
+    values: 1073741824x60
+  - series: otelcol_exporter_queue_size{cluster="homelab",job="otel-collector",exporter="otlphttp/loki",data_type="logs",pod="agent-a"}
+    values: 51x60
+  - series: otelcol_exporter_queue_capacity{cluster="homelab",job="otel-collector",exporter="otlphttp/loki",data_type="logs",pod="agent-a"}
+    values: 1000x60
+  alert_rule_test:
+  - eval_time: 14m
+    alertname: OtelExporterQueueFilling
+    exp_alerts: []
+  - eval_time: 16m
+    alertname: OtelExporterQueueFilling
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        cluster: oracle-k3s
+        job: otel-gateway
+        exporter: otlp_http/loki
+
+- name: sustained refusals fire, a single burst does not
+  interval: 1m
+  input_series:
+  # 网关持续拒收（每分钟 +10）
+  - series: otelcol_receiver_refused_log_records_total{cluster="oracle-k3s",job="otel-gateway",receiver="otlp",transport="http",pod="gw"}
+    values: 0+10x60
+  # homelab 采集端：第 20 分钟拒收过一次，之后不再有
+  - series: otelcol_receiver_refused_log_records{cluster="homelab",job="otel-collector",receiver="filelog",pod="agent-a"}
+    values: 0x19 100x40
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: OtelReceiverRefusingLogs
+    exp_alerts: []
+  - eval_time: 45m
+    alertname: OtelReceiverRefusingLogs
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        cluster: oracle-k3s
+        job: otel-gateway
+        receiver: otlp

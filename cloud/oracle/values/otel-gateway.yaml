@@ -1,0 +1,148 @@
+# OTel Collector 网关（oracle-k3s）：各节点采集端的日志 / 追踪先汇到这里，再由它统一写 Loki / Tempo。
+# Chart: open-telemetry/opentelemetry-collector（mode: deployment）· ArgoCD `otel-gateway` App（多源）
+# 为什么加网关、切换顺序与验收：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md
+#
+# 只做汇聚与转发，不采集：没有 filelog、不抓指标、不查 K8s API（所以不要 ClusterRole）。
+# 标签全部由采集端打好，网关原样透传 resource 属性，Loki 里的标签与直写时完全一样。
+# 以后的脱敏（transform / redaction）、审计归档（awss3 → R2）、Fluent Bit 字段整形（groupbyattrs）都加在这里，
+# 镜像选 contrib 就是为了这些组件；与本集群 otel-collector DaemonSet 同一个镜像 digest，节点上不用另拉。
+
+mode: deployment
+replicaCount: 1               # 单节点集群，多副本只是多占内存
+fullnameOverride: otel-gateway
+
+image:
+  repository: otel/opentelemetry-collector-contrib
+  tag: "0.156.0"              # = chart 0.165.0 的 appVersion；与 cloud/oracle/manifests/monitoring/otel-collector.yaml 同步升
+  # 多架构 index digest（含 linux/arm64），与 otel-collector DaemonSet 现网 imageID 相同
+  digest: "sha256:125bdbeb7590cc1952c5b3430ecf14063568980c2c93d5b38676cc0446ed8108"
+command:
+  name: otelcol-contrib
+
+# 网络策略按这个标签选 pod（cloud/oracle/manifests/monitoring/network-policy.yaml），
+# 刻意不用 otel-collector DaemonSet 的 `app: otel-collector`：那个标签的入口策略只放 kubelet 探针。
+podLabels:
+  app: otel-gateway
+
+# 它是两集群日志的必经之路，掉了等于日志全停，与 otel-collector DaemonSet 同档
+priorityClassName: high
+
+# 不碰 K8s API，不挂 SA token；进程本身只写下面那个 emptyDir，按受限档收紧
+serviceAccount:
+  automountServiceAccountToken: false
+securityContext:
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+  seccompProfile:
+    type: RuntimeDefault
+
+# 还没有线上数据。2026-12-29 本机用同一镜像压测（3 批共 3 万条审计型日志、约 30MB，Loki 限速逼出 429）：
+# 突发后 RSS 约 175Mi，Go 在 GOMEMLIMIT 以下不急着还内存，所以 request 取 160Mi。上线 7 天后按 rssBytes 峰值重定。
+# useGOMEMLIMIT（chart 默认开）把 GOMEMLIMIT 设成 limit 的 80%；memory_limiter 用 chart 默认的百分比，跟着 limit 走。
+resources:
+  requests:
+    cpu: 25m
+    memory: 160Mi
+  limits:
+    cpu: 500m
+    memory: 384Mi
+
+# 发送队列落盘（file_storage）：容器崩溃 / OOM 重启后从断点续发。
+# emptyDir 跟着 pod 走：滚动更新换了新 pod，旧队列里没发完的会丢；平时队列接近空，
+# Loki 长时间不可用时才有积压（那时有 OtelExporterQueueFilling 告警）。要跨 pod 保住再换 StatefulSet + PVC。
+extraVolumes:
+  - name: queue
+    emptyDir:
+      sizeLimit: 2Gi          # 下面 Loki 队列上限 1GiB，留出 bbolt 的开销
+extraVolumeMounts:
+  - name: queue
+    mountPath: /var/lib/otelcol
+
+# 只开 OTLP/HTTP（4318）与自身指标（8888）。采集端一律走 HTTP：Fluent Bit 的 opentelemetry 输出默认就是 HTTP，
+# 同一个端口以后经 NodePort 给 homelab 与宿主用。gRPC 与 jaeger / zipkin 兼容口全关。
+ports:
+  otlp:
+    enabled: false
+  otlp-http:
+    enabled: true
+  jaeger-compact:
+    enabled: false
+  jaeger-thrift:
+    enabled: false
+  jaeger-grpc:
+    enabled: false
+  zipkin:
+    enabled: false
+  metrics:
+    enabled: true             # otel-collector DaemonSet 的 prometheus/otel-gateway 抓它，远程写回 homelab
+
+config:
+  extensions:
+    file_storage/queue:
+      directory: /var/lib/otelcol
+
+  receivers:
+    # chart 默认带的接收器全部去掉，只留 OTLP/HTTP
+    jaeger: null
+    zipkin: null
+    prometheus: null
+    otlp:
+      protocols:
+        grpc: null
+        http:
+          endpoint: ${env:MY_POD_IP}:4318
+          # 默认 20MiB。采集端按 1 万条一批发，审计日志一条 1–2KB，解压后可能逼近默认值；超了是永久错误、整批丢
+          max_request_body_size: 67108864
+
+  processors:
+    # 攒批交给 exporter 的 sending_queue.batch（能按字节切），不用 batch processor
+    batch: null
+
+  exporters:
+    debug: null
+
+    # Loki（集群内经 loki-gateway，与 otel-collector DaemonSet 现在的写法相同）
+    otlp_http/loki:
+      endpoint: http://loki-gateway.monitoring.svc.cluster.local/otlp
+      # 单次请求的超时。默认 5s，Loki 忙时不够
+      timeout: 30s
+      retry_on_failure:
+        # 0 = 一直重试到成功：Loki 重启或限流（429）时数据留在队列里，队列满了再对采集端回压（它们的队列落盘）
+        max_elapsed_time: 0
+      sending_queue:
+        storage: file_storage/queue
+        sizer: bytes
+        queue_size: 1073741824          # 1GiB
+        # Loki 的两道上限决定了每批多大：loki-gateway nginx 的 client_max_body_size 4M（超了 413，永久错误）
+        # 与默认的 ingestion_burst_size_mb 6（单批超过它永远 429）。按未压缩字节切到 2MiB 以内，两道都不会撞。
+        batch:
+          sizer: bytes
+          min_size: 1048576             # 1MiB
+          max_size: 2097152             # 2MiB
+          flush_timeout: 5s
+        # 两路并发足够（平时每秒几十 KB），也不会在 Loki 的 4MB/s 限速上叠出一串 429
+        num_consumers: 2
+
+    # Tempo（集群内 gRPC）。追踪现在没有调用方，管道先接上，以后给服务接 SDK 时直接可用
+    otlp_grpc/tempo:
+      endpoint: tempo.monitoring.svc.cluster.local:4317
+      tls:
+        insecure: true
+      sending_queue:
+        storage: file_storage/queue
+
+  service:
+    extensions: [health_check, file_storage/queue]
+    pipelines:
+      logs:
+        receivers: [otlp]
+        processors: [memory_limiter]
+        exporters: [otlp_http/loki]
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter]
+        exporters: [otlp_grpc/tempo]
+      metrics: null

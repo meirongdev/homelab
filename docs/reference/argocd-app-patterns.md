@@ -1,6 +1,6 @@
 # ArgoCD Application Patterns
 
-> Last updated: 2026-12-27
+> Last updated: 2026-12-29
 > Status: 生效事实
 >
 > GitOps 现状：App 结构与源写法、控制面形态、Application 清单、新增 App 的坑；文末是未采用的备选 pattern。
@@ -107,7 +107,7 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
 `oracle-k3s` · `oracle-rss` · `oracle-uptime-kuma` · `oracle-personal-services` · `oracle-litellm` ·
 `oracle-egress-proxy` · `oracle-monitoring` · `oracle-zitadel` · `calibre-metadata` · `cnpg-operator` ·
 `external-dns-oracle` · `tetragon-oracle` · `tetragon-policies-oracle` · `loki` · `reloader-oracle` · `tempo` ·
-`trivy-operator-oracle` · `opencost-oracle`
+`otel-gateway` · `trivy-operator-oracle` · `opencost-oracle`
 
 **project `default`（元 App，只写 argocd ns）**: `root`（App-of-Apps）· `projects`（托管 `argocd/projects/`）
 
@@ -126,6 +126,7 @@ Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[�
   （`k8s_namespace_name`，非 `namespace`）。chart pin 与 oracle 镜像 tag 同 appVersion 一起动
   （[决策](../decisions/otel-2026-alignment.md)）。
 - **`loki` / `tempo`** 在 oracle；`sloth` 留 homelab（规则评估在 homelab，oracle 指标已 remote-write 过来）。
+- **`otel-gateway`**（oracle，2026-12-29）：与 homelab 的 `otel-collector` 用同一个 chart，版本由 CI 的 V1 绑在一起；切换进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
 - **`cnpg-operator`** 必须与它管的 CNPG `Cluster`（`zitadel-pg`、`apps-pg`）同集群（[identity.md](identity.md)）。
 - **`monitoring-dashboards`** 的 App 名是历史名。改 Application 名会触发删旧建新，不值得。
 - **`trivy-operator-oracle`** 负责 oracle 镜像的 CVE 扫描（[trivy-cve-ops.md](trivy-cve-ops.md)）。
