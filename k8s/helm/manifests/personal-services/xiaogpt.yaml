@@ -42,7 +42,9 @@ data:
   # 模型 = Mac Studio 的 OMLX（2026-10-03 从 DGX 的 qwen3.8-flash-next-tp2 换过来），网关名 studio/main（2026-12-05 起，
   #    名字不带模型；此前是 studio/qwen3.8-27b）。xiaogpt 的 key 带 key 级 aliases，studio/main 被改道到
   #    homelab/studio-first（Studio → DGX），所以 Studio 离线时会降到 DGX。
-  # 关思考（chat_template_kwargs）对这个模型实测有效：reasoning_content 0 字符，一两百字的回答约 2.5s。
+  # ☠️ chat_template_kwargs 两个键都要留：Studio 的 Muse Glimmer 1.5（2026-12-29 起）关不掉思考，只写 enable_thinking=false 时
+  #    按默认档 xhigh 想，500 token 全花在思考上、正文为空（直连实测 4/4）；加 low 后 4/4 正常，约 4–8s。降到 DGX 时
+  #    enable_thinking=false 真能关思考，low 也收。
   xiaogpt.json: |
     {
       "hardware": "S12A",
@@ -53,7 +55,8 @@ data:
         "max_tokens": 500,
         "extra_body": {
           "chat_template_kwargs": {
-            "enable_thinking": false
+            "enable_thinking": false,
+            "reasoning_effort": "low"
           }
         }
       },
