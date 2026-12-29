@@ -26,7 +26,9 @@
     path: "/usr/local/lib/otelcol-k8s/{{ host_otelcol_version }}"
     state: directory
     mode: "0755"
+  register: host_otelcol_dir
 
+# check 模式不真下载、不真建目录：换版本时新目录和新二进制都还没有，下面两步一跑就报错，只能跳过
 - name: Extract otelcol-k8s
   ansible.builtin.unarchive:
     src: "/var/cache/otelcol-k8s_{{ host_otelcol_version }}_linux_amd64.tar.gz"
@@ -34,6 +36,7 @@
     remote_src: true
     include: [otelcol-k8s]
     creates: "/usr/local/lib/otelcol-k8s/{{ host_otelcol_version }}/otelcol-k8s"
+  when: not (ansible_check_mode and host_otelcol_dir is changed)
 
 - name: /usr/local/bin/otelcol-k8s points at the pinned version
   ansible.builtin.file:
@@ -41,6 +44,7 @@
     dest: /usr/local/bin/otelcol-k8s
     state: link
   register: host_otelcol_binary
+  when: not (ansible_check_mode and host_otelcol_dir is changed)
 
 - name: Config and checkpoint directories
   ansible.builtin.file:
@@ -108,6 +112,7 @@
       {{ 'restarted' if (host_otelcol_binary is changed or host_otelcol_config is changed or host_otelcol_unit is changed)
          else 'started' }}
 
+# 只读，check 模式下也真跑：被跳过的 command 输出为空，until 会重试到失败
 - name: Collector stays up
   ansible.builtin.command: systemctl is-active otelcol-host-audit
   register: host_otelcol_active
@@ -115,3 +120,4 @@
   delay: 10
   until: host_otelcol_active.stdout == 'active'
   changed_when: false
+  check_mode: false

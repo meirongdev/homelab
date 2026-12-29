@@ -78,7 +78,9 @@
         path: "/usr/local/lib/trivy/{{ host_trivy_version }}"
         state: directory
         mode: "0755"
+      register: host_trivy_dir
 
+    # check 模式不真下载、不真建目录：换版本时新目录和新二进制都还没有，下面两步一跑就报错，只能跳过
     - name: Extract Trivy
       ansible.builtin.unarchive:
         src: "/var/cache/{{ host_trivy_asset.file }}"
@@ -86,12 +88,14 @@
         remote_src: true
         include: [trivy]
         creates: "/usr/local/lib/trivy/{{ host_trivy_version }}/trivy"
+      when: not (ansible_check_mode and host_trivy_dir is changed)
 
     - name: /usr/local/bin/trivy points at the pinned version
       ansible.builtin.file:
         src: "/usr/local/lib/trivy/{{ host_trivy_version }}/trivy"
         dest: /usr/local/bin/trivy
         state: link
+      when: not (ansible_check_mode and host_trivy_dir is changed)
 
     # 漏洞库是 GB 级的，每天更新一次
     - name: Trivy cache directory
@@ -323,32 +327,39 @@
     - {path: /var/log/audit, mode: "0750"}
     - {path: /var/log/audit/audit.log, mode: "0640"}
 
-- name: Loaded audit rules
-  ansible.builtin.command: auditctl -l
-  register: host_audit_loaded
-  changed_when: false
+# 读回内核里真生效的规则来核对。两条 auditctl 只读，check 模式下也真跑（command 默认会被跳过，
+# 断言拿到空输出必然失败）；但规则文件有待改动时，check 模式没真跑 augenrules，内核里还是旧规则，核了只会误报，整段跳过。
+- name: Audit rules are live in the kernel
+  when: not (ansible_check_mode and host_audit_rules_file is changed)
+  block:
+    - name: Loaded audit rules
+      ansible.builtin.command: auditctl -l
+      register: host_audit_loaded
+      changed_when: false
+      check_mode: false
 
-- name: Every watch made it into the kernel
-  ansible.builtin.assert:
-    that: host_audit_loaded.stdout_lines | select('search', '-k ' ~ item.key ~ '$') | list | length > 0
-    fail_msg: "auditctl -l 里没有 -k {{ item.key }}（{{ item.path }}）：规则没加载，看 augenrules --check / journalctl -u auditd"
-    quiet: true
-  loop: "{{ host_audit_watches_present }}"
-  loop_control:
-    label: "{{ item.path }}"
+    - name: Every watch made it into the kernel
+      ansible.builtin.assert:
+        that: host_audit_loaded.stdout_lines | select('search', '-k ' ~ item.key ~ '$') | list | length > 0
+        fail_msg: "auditctl -l 里没有 -k {{ item.key }}（{{ item.path }}）：规则没加载，看 augenrules --check / journalctl -u auditd"
+        quiet: true
+      loop: "{{ host_audit_watches_present }}"
+      loop_control:
+        label: "{{ item.path }}"
 
-- name: Kernel audit status
-  ansible.builtin.command: auditctl -s
-  register: host_audit_status
-  changed_when: false
+    - name: Kernel audit status
+      ansible.builtin.command: auditctl -s
+      register: host_audit_status
+      changed_when: false
+      check_mode: false
 
-# fail-open 的两个开关要真在内核里生效（发行版自带的 audit.rules 写的是等 60 秒）
-- name: Audit backlog never blocks processes, failures only printk
-  ansible.builtin.assert:
-    that:
-      - host_audit_status.stdout is search('(?m)^backlog_wait_time 0$')
-      - host_audit_status.stdout is search('(?m)^failure 1$')
-    fail_msg: "auditctl -s：{{ host_audit_status.stdout_lines }}"
+    # fail-open 的两个开关要真在内核里生效（发行版自带的 audit.rules 写的是等 60 秒）
+    - name: Audit backlog never blocks processes, failures only printk
+      ansible.builtin.assert:
+        that:
+          - host_audit_status.stdout is search('(?m)^backlog_wait_time 0$')
+          - host_audit_status.stdout is search('(?m)^failure 1$')
+        fail_msg: "auditctl -s：{{ host_audit_status.stdout_lines }}"
 
 # 心跳：Loki 的 HostAuditLogMissing 只认这条记录（systemd 的 SERVICE_START 在 Ubuntu 26.04 上一条都没有，
 # 监视的文件又可能几周不被写），2 小时没有心跳 = 整条日志链断了某一段。
@@ -407,38 +418,42 @@
 # ── 现在就跑一次，并读回结果核对（exit 0 不代表产出对了）────────────────────────
 # apt 每次都跑（几秒）；Lynis（十分钟以上）和 trivy 只在脚本换了、或还没有一次成功的结果时跑，
 # 免得为了改一条 auditd 规则重跑剧本也要等十几分钟。
-- name: Current collector results
-  ansible.builtin.command: cat /var/lib/node_exporter/textfile/host_{{ item }}.prom
-  loop: "{{ host_security_collectors }}"
-  register: host_security_prom_before
-  changed_when: false
-  failed_when: false
+# check 模式下采集器不会真跑，没有新结果可核，整段跳过；现有结果由 HostSecurityCollectorFailing / Stale 告警盯着。
+- name: Run the collectors once and check their output
+  when: not ansible_check_mode
+  block:
+    - name: Current collector results
+      ansible.builtin.command: cat /var/lib/node_exporter/textfile/host_{{ item }}.prom
+      loop: "{{ host_security_collectors }}"
+      register: host_security_prom_before
+      changed_when: false
+      failed_when: false
 
-- name: Run collectors once
-  ansible.builtin.systemd:
-    name: "host-{{ item.item }}-textfile.service"
-    state: started
-  loop: "{{ host_security_prom_before.results }}"
-  loop_control:
-    label: "{{ item.item }}"
-  when: >-
-    item.item == 'apt'
-    or (host_security_installed.results | selectattr('item', 'equalto', item.item) | first) is changed
-    or ('host_security_collector_success{collector="' ~ item.item ~ '"} 1') not in item.stdout
-  async: 3600
-  poll: 15
+    - name: Run collectors once
+      ansible.builtin.systemd:
+        name: "host-{{ item.item }}-textfile.service"
+        state: started
+      loop: "{{ host_security_prom_before.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: >-
+        item.item == 'apt'
+        or (host_security_installed.results | selectattr('item', 'equalto', item.item) | first) is changed
+        or ('host_security_collector_success{collector="' ~ item.item ~ '"} 1') not in item.stdout
+      async: 3600
+      poll: 15
 
-- name: Read back the metrics
-  ansible.builtin.command: cat /var/lib/node_exporter/textfile/host_{{ item }}.prom
-  loop: "{{ host_security_collectors }}"
-  register: host_security_prom
-  changed_when: false
+    - name: Read back the metrics
+      ansible.builtin.command: cat /var/lib/node_exporter/textfile/host_{{ item }}.prom
+      loop: "{{ host_security_collectors }}"
+      register: host_security_prom
+      changed_when: false
 
-- name: Every collector reports success
-  ansible.builtin.assert:
-    that: >-
-      ('host_security_collector_success{collector="' ~ item.item ~ '"} 1') in item.stdout
-    fail_msg: "{{ item.item }} 采集器失败：journalctl -u host-{{ item.item }}-textfile.service -n 30"
-  loop: "{{ host_security_prom.results }}"
-  loop_control:
-    label: "{{ item.item }}"
+    - name: Every collector reports success
+      ansible.builtin.assert:
+        that: >-
+          ('host_security_collector_success{collector="' ~ item.item ~ '"} 1') in item.stdout
+        fail_msg: "{{ item.item }} 采集器失败：journalctl -u host-{{ item.item }}-textfile.service -n 30"
+      loop: "{{ host_security_prom.results }}"
+      loop_control:
+        label: "{{ item.item }}"
