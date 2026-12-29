@@ -384,6 +384,22 @@ trivy:
       # /app 下全部 Python 没有 deband 滤镜、sendcmd、zmq（唯一的 "deband" 命中是 Pillow 的 getmodebands 子串）。
       - id: CVE-2026-135736
         statement: "ffmpeg vf_deband 运行时命令致堆越界读写(修复 7:7.1.6-0+deb13u1, 2026-11-24 披露); 触发需滤镜图含 deband 且经 sendcmd/zmq 发命令, open_notebook 只用写死的 aresample/aformat/asetpts/concat 等滤镜(镜像内实测), 1.16.0 为最新 release 无已修镜像, 2027-02 复审"
+      # --- 2026-12-29 Stale 分诊：grpc-gateway X-HTTP-Method-Override（与 oracle 同批）---
+      # grpc-gateway/v2 ≤2.28.0 的 ServeMux.ServeHTTP 照单全收 X-HTTP-Method-Override，一个 POST 能落到
+      # DELETE/PUT 等路由上；危害只在「前置代理 / WAF 按方法放行」时成立（修复 2.29.0，2026-08-28 披露）。
+      # 本集群命中 external-dns v0.21.0、external-secrets v2.6.0、vault 2.0.2、kube-state-metrics v2.19.1、
+      # alertmanager v0.33.0（2.27.1 / 2.27.2 / 2.28.0）。不可达，两层都实测：
+      #   1. 入口不按 HTTP 方法做访问控制：两集群的 HTTPRoute、Cilium 策略都没有按 method 的规则（线上对象核过），
+      #      Cloudflare WAF 的方法规则（waf.tf Rule 4）只拦非标准方法，改写成的 DELETE/PUT/PATCH 本来就放行，
+      #      绕不过任何规则。
+      #   2. 这 5 个镜像根本不起 ServeMux：按线上 digest 拉镜像（external-dns / ESO 的 amd64、arm64 都核了），
+      #      `go version -m` 确认模块在，但二进制里没有 `runtime.NewServeMux`，只是间接依赖。
+      # oracle 的 ZITADEL 是唯一真用它提供 API 的，理由见 oracle 那份 values 的同批注释。
+      # ⚠️ 与以往条目不同：上游最新 release 的 go.mod 都已 ≥2.29.0（external-dns v0.24.0、ESO v2.15.0、
+      # vault 2.2.3、kube-state-metrics v2.21.0、alertmanager v0.35.1），但都是跨小版本升级，vault / ESO
+      # 还要手动 helm upgrade。这条是升级前的过渡豁免，随各服务升级删除。
+      - id: CVE-2026-37236
+        statement: "grpc-gateway/v2 <2.29.0 ServeMux 接受 X-HTTP-Method-Override 改写方法, 可绕过前置代理按方法的访问控制(修复 2.29.0, 2026-08-28 披露); 两集群入口无按方法的访问规则(HTTPRoute/Cilium 策略无 method 规则, CF WAF 只拦非标准方法), 本集群命中的 5 个镜像实测不起 ServeMux; 上游已有修复版但均需跨小版本升级, 过渡豁免, 2027-02 复审"
   # 扫描 Job（client）资源
   resources:
     requests:

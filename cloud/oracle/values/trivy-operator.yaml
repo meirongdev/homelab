@@ -463,6 +463,22 @@ trivy:
       # 监控用，库本身是 sqlite。2026-12-14 只读查线上 kuma.db：monitor 表只有 http 25 个、push 1 个。
       - id: CVE-2026-126837
         statement: "MongoDB Node.js 驱动 SRV 主机名校验绕过(修复 7.8.0, 2026-11-12 披露); 触发需 mongodb+srv 连接且能伪造 DNS SRV, uptime-kuma 只有 MongoDB 类型监控才用该驱动, 线上实测仅 http 25 + push 1 无 MongoDB 监控; 2.5.13-slim 为 2.x 最新版无已修镜像, 2027-02 复审"
+      # --- 2026-12-29 Stale 分诊：grpc-gateway X-HTTP-Method-Override（与 homelab 同批）---
+      # 漏洞说明和入口侧的核查（HTTPRoute / Cilium 策略 / Cloudflare WAF 都没有按方法的访问规则）见
+      # homelab 那份 values 的同批注释。本集群命中 external-dns v0.21.0、external-secrets v2.6.0、loki 3.6.8、
+      # tempo 2.9.2、zitadel v4.13.1（含 init / setup Job）、wait4x 3.6（2.26.3 ~ 2.28.0）。按线上 digest 拉
+      # arm64 镜像实测：
+      #   - external-dns / ESO / loki / wait4x：二进制里没有 `runtime.NewServeMux`，不起 ServeMux。loki 里的
+      #     X-HTTP-Method-Override 字符串是 GCS 客户端自带的常量，与 grpc-gateway 无关。
+      #   - tempo：只有 OpenCensus receiver 会建 ServeMux（v2.9.2 vendor 的 opencensusreceiver/opencensus.go；
+      #     otlp / jaeger / zipkin receiver 不引 grpc-gateway）。线上 tempo 配置只开了 otlp 和 jaeger。
+      #   - zitadel：REST API 由 grpc-gateway 提供。它把请求转成对本机 gRPC 端口的调用，鉴权在 gRPC 服务端
+      #     拦截器里按 RPC 全名做（v4.13.1 的 auth_interceptor.go 用 info.FullMethod），改写方法只会落到另一个
+      #     RPC，那个 RPC 照样过自己的权限检查；入口侧也没有可绕过的方法规则。
+      # 上游最新 release 的 go.mod 都已 ≥2.29.0（loki v3.6.24、tempo v2.10.11、zitadel v4.23.2、wait4x v3.7.3，
+      # external-dns / ESO 同 homelab），过渡豁免，随各服务升级删除。
+      - id: CVE-2026-37236
+        statement: "grpc-gateway/v2 <2.29.0 ServeMux 接受 X-HTTP-Method-Override 改写方法, 可绕过前置代理按方法的访问控制(修复 2.29.0, 2026-08-28 披露); 两集群入口无按方法的访问规则, external-dns/ESO/loki/wait4x 实测不起 ServeMux, tempo 只有未启用的 OpenCensus receiver 用它, zitadel 鉴权按 gRPC 方法名在拦截器里做; 上游已有修复版但均需跨小版本升级, 过渡豁免, 2027-02 复审"
 
     # ---- 暴露密钥（exposed secrets）的既知假阳性（2026-08-30 新增）----
     # 背景：`TrivyExposedSecretFound` 自上线起引用的指标名 `trivy_exposedsecrets_findings`
