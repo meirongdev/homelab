@@ -1,6 +1,6 @@
 # 宿主层安全监控：补丁状态 · auditd · Lynis · Trivy rootfs
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-30
 > Status: 生效事实
 > Scope: 五台 Linux 宿主（两台 PVE + 三台 k8s 节点）的补丁状态、关键文件审计、加固基线与 OS 包 CVE 指标，
 > 以及它们的告警与运维入口。为什么这么选见 [decisions/host-security-monitoring.md](../decisions/host-security-monitoring.md)；
@@ -95,7 +95,8 @@ push 之后才生效。
   （`k8s/helm/values/opentelemetry-collector.yaml`、`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`）。
 - PVE：`otelcol-host-audit.service`（otelcol-k8s 二进制，`adm` 组身份，`MemoryMax=128M`、`CPUQuota=20%`），配置
   `/etc/otelcol-host-audit/config.yaml`（模板 `security/host/templates/otelcol-host-audit.yaml.j2`），读位置与发送队列持久化在
-  `/var/lib/otelcol-host-audit/`，Loki 短暂不可达时不丢。
+  `/var/lib/otelcol-host-audit/`。2026-12-30 起发给 oracle 的 OTel 网关（NodePort 31318，经 Tailscale），由网关写 Loki；
+  发送队列落盘、不限重试次数，网关或链路断一阵子不丢。
 - 保留 90 天，与 apiserver 审计共用 `cloud/oracle/values/loki.yaml` 里的同一条 `retention_stream`。
 - 命令行查询的方式见 [observability-multicluster.md](observability-multicluster.md)，例：
   `{service_name="host-audit"} |= "type=SYSCALL" |~ "key=\"(identity|sudoers|sshd|ssh-keys)\""`。

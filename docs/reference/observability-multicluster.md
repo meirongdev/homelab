@@ -12,7 +12,7 @@
 ⚠️ 遥测不是单向的，排查时别默认所有信号往同一个方向走：
 
 - **日志 / 追踪**汇聚在 oracle-k3s（Loki/Tempo）：两集群的采集器都先发给 oracle 上的 OTel 网关（homelab 跨 Tailscale），由网关写入
-  （2026-12-30 起；PVE 宿主还在切换，见 [OTel 网关](#otel-网关oracle)）。
+  （2026-12-30 起，PVE 宿主的审计日志也经网关，见 [OTel 网关](#otel-网关oracle)）。
 - **指标**汇聚在 homelab（Prometheus/Alertmanager）：oracle 经 `prometheusremotewrite` 跨 Tailscale 写入。
 - **Grafana** 留在 homelab 贴着 Prometheus，经 NodePort 跨 Tailscale 查 oracle 的 Loki/Tempo。
 - **外部主机**（非 K8s）：dgx-spark ×2、macbook、mac-studio 只有指标，由 homelab Prometheus 经 Tailscale 拉取。
@@ -70,7 +70,7 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
 ### OTel 网关（oracle）
 
 2026-12-29 起的汇聚层：采集端把日志、追踪发给它，由它写 Loki（经 `loki-gateway`）和 Tempo；指标不经过它。
-两集群的采集器都已切过来（homelab 2026-12-30 起，经 Tailscale）；PVE 宿主仍直连 Loki 的 31080，切换进度见[迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
+两集群的采集器与两台 PVE 宿主的审计日志采集器都已切过来（2026-12-30 起，集群外的经 Tailscale），后续步骤见[迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
 
 - Helm chart `open-telemetry/opentelemetry-collector`（与 homelab 采集器同版本）、`mode: deployment`、contrib 镜像（与 oracle 采集器同一 digest），
   values `cloud/oracle/values/otel-gateway.yaml`，ArgoCD `otel-gateway` App。只开 OTLP/HTTP `:4318` 与自身指标 `:8888`；
@@ -371,8 +371,8 @@ Grafana 的 Tempo 数据源是 `http://100.107.166.37:31320`（oracle `tempo-que
 | 集群 | Service | NodePort | 用途 |
 |------|---------|----------|------|
 | homelab | `prometheus-otlp-external` | 31090 | 收 oracle collector 的 remote_write |
-| oracle-k3s | `otel-gateway-external` | 31318 | 收 homelab 采集器的日志与追踪（OTLP/HTTP，2026-12-30 起），PVE 宿主切换中 |
-| oracle-k3s | `loki-gateway-external` | 31080 | Grafana 日志查询口；PVE 宿主切到网关之前也还收它们的日志 |
+| oracle-k3s | `otel-gateway-external` | 31318 | 收 homelab 采集器与 PVE 宿主的日志 / 追踪（OTLP/HTTP，2026-12-30 起） |
+| oracle-k3s | `loki-gateway-external` | 31080 | Grafana 日志查询口（2026-12-30 起不再有写入方） |
 | oracle-k3s | `tempo-otlp-external` | 31317 | 已无写入方（homelab 2026-12-30 改发网关），迁移收尾时删 |
 | oracle-k3s | `tempo-query-external` | 31320 | Grafana 追踪查询口（3200/HTTP） |
 

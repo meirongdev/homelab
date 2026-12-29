@@ -1,5 +1,5 @@
 # 由 ansible 管理（security/host/tasks/audit-shipper.yaml），别在节点上手改。
-# 不在 k8s 里的宿主（两台 PVE）把 auditd 日志送进 Loki。k8s 节点不用这个：集群里的 OTel DaemonSet
+# 不在 k8s 里的宿主（两台 PVE）把 auditd 日志送进 Loki（2026-12-30 起经 oracle 的 OTel 网关）。k8s 节点不用这个：集群里的 OTel DaemonSet
 # 直接读 /var/log/audit（k8s/helm/values/opentelemetry-collector.yaml 与 oracle 的 otel-collector-config.yaml，
 # filelog/host-audit 三处同一段，改一处要同步另外两处）。
 #
@@ -55,14 +55,20 @@ processors:
     timeout: 10s
 
 exporters:
-  # Loki 原生 OTLP 端点（oracle 的 loki-gateway NodePort 31080，经 Tailscale）。
-  # 持久化发送队列：链路断了先落盘，恢复后续传。
-  otlphttp/loki:
-    endpoint: http://100.107.166.37:31080/otlp
+  # oracle 的 OTel 网关（NodePort 31318，经 Tailscale），由它写 Loki（迁移方案第 4 步：
+  # docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md）。此前直连 Loki 的 31080/otlp，回退就改回去。
+  # 持久化发送队列：链路断了先落盘，恢复后续传。按字节计、上限 256MiB（审计日志量小）；重试不设上限，
+  # 默认 5 分钟后丢弃，断线久一点审计记录就没了。
+  otlp_http/gateway:
+    endpoint: http://100.107.166.37:31318
     tls:
       insecure: true
     sending_queue:
       storage: file_storage
+      sizer: bytes
+      queue_size: 268435456
+    retry_on_failure:
+      max_elapsed_time: 0
 
 service:
   extensions: [file_storage]
@@ -75,4 +81,4 @@ service:
     logs:
       receivers: [filelog/host-audit]
       processors: [memory_limiter, resource, batch]
-      exporters: [otlphttp/loki]
+      exporters: [otlp_http/gateway]
