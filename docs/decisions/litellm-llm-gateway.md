@@ -85,6 +85,8 @@
 > 修订: 2026-12-23：别名由 `m3/flux.2-klein-4b` 改叫 `macpro/flux.2-klein-4b`（按机器角色命名、不带芯片代数，用户决定；做法同 `studio/main`）。
 >   M2 的两条路由 `m2/qwen-image-2.1-turbo`、`m2/ltx-2.5-22b-q8` 随 M2 删除（上游已不存在）；OpenMAIC 出图改指 klein、不再配出片。
 >   代价：中文字画不出来（Qwen-Image 那条路没了）；视频生成在网关里没有后端。
+> 修订: 2026-12-29：Studio 后端由 Qwen4-35B-A3B 换为 Muse Glimmer 1.5（用户决定），对外名字不变。代价：中文解码与预填充慢约 4 倍，
+>   思考关不掉（封顶紧的消费方要带 `low`）。Qwen4 权重留在 Studio 作回退。
 
 ## Context
 

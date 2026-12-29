@@ -1,6 +1,6 @@
 # LLM API 使用说明（给拿到 key 的外部使用者）
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-29
 >
 > 这份文档是公开的，**不含任何密钥**。你的 API key 会单独私下发给你。
 > 文档中的所有示例、配置与错误码均在公网端点经过实测验证。
@@ -77,7 +77,7 @@ curl -s https://llm.meirong.dev/v1/models \
 | 模型名（调用时填写的 ID） | 物理承载硬件 | 吞吐速度 (tok/s) | 上下文窗口 | 适用场景与推荐 |
 |---|---|---|---|---|
 | **`homelab/dgx-first`**（默认推荐）| DGX 双机 TP=2，当前是 DeepSeek-V4.1-Flash-1214；DGX 不可用时自动降到 Mac Studio | **~58**（单流） | 512k（降到 Mac Studio 时 262k） | **日常写代码、Agent 多轮工具调用、日常快速问答、图片输入**。推荐作为首选模型。 |
-| **`studio/main`** | Mac Studio M5 Max (128G 统一内存)；当前是 Qwen4-35B-A3B | **~80**（短提示） | 262k | **复杂架构设计、长文本深度归纳、图片/视觉多模态输入**。只有 Mac Studio 一台，不自动降级。 |
+| **`studio/main`** | Mac Studio M5 Max (128G 统一内存)；当前是 Muse Glimmer 1.5（2026-12-29 起） | **代码 ~100，中文 ~40** | 262k | **复杂架构设计、长文本深度归纳、图片/视觉多模态输入**。只有 Mac Studio 一台，不自动降级。 |
 
 ---
 
@@ -293,12 +293,13 @@ resp_deep = client.chat.completions.create(
 print("思考:", getattr(resp_deep.choices[0].message, "reasoning_content", None))
 print("回答:", resp_deep.choices[0].message.content)
 
-# 2. 极速场景：显式关闭思考，消除延迟
+# 2. 极速场景：把思考压到最低。studio/main 当前的模型关不掉思考，max_tokens 要给思考留余量，
+#    封得太紧会 finish_reason=length、正文为空
 resp_fast = client.chat.completions.create(
     model="studio/main",
     messages=[{"role": "user", "content": "17 乘以 23 等于多少？直接输出数字。"}],
-    max_tokens=64,
-    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+    max_tokens=512,
+    extra_body={"chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"}},
 )
 print("直接回答:", resp_fast.choices[0].message.content)  # 391
 ```
@@ -344,8 +345,8 @@ resp = client.chat.completions.create(
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
         ],
     }],
-    max_tokens=512,
-    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+    max_tokens=1024,
+    extra_body={"chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"}},
 )
 
 print(resp.choices[0].message.content)
@@ -357,7 +358,7 @@ print(resp.choices[0].message.content)
 
 在开启流式输出的前提下，自托管节点实测基准速度如下：
 - **`homelab/dgx-first`**：单流约 58 tok/s（2026-12-19 换成 DeepSeek-V4.1-Flash-1214 后关思考实测，DGX 作答，不含网络开销）。
-- **`studio/main`**：短提示约 80 tok/s；长提示词预处理约 3300 tok/s（4.7 万 token 约 14 秒，2026-12-05 实测）。
+- **`studio/main`**：写代码约 100 tok/s、中文约 40 tok/s；长提示词预处理约 1100 tok/s（3.5 万 token 约 32 秒，2026-12-29 实测）。很长的输入建议用 `homelab/dgx-first`。
 
 ---
 

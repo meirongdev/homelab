@@ -1,6 +1,6 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-12-28
+> Last updated: 2026-12-29
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换（从 M2 换到 Studio），见
@@ -40,10 +40,10 @@
 
 | 别名 | 上游 | 降级 |
 |---|---|---|
-| `homelab/dgx-first` | **外发 key 的首选**（2026-12-19 起；组 2026-11-15 建，此前叫 `qwen3.8-flash-next-tp2`，12-19 删掉旧名、不留兼容）。两级：DGX（2026-12-19 起实际跑 DeepSeek-V4.1-Flash-1214，见 [litellm-upstreams.md](litellm-upstreams.md)）→ Studio（Qwen4-35B-A3B），由网关按健康状况决定谁作答，DGX 宕机、恢复都不用改配置。名字不带模型（用户决定：外发的名字不显示具体模型），换模型只改 deployment。只进外发 key 与 openmaic 的白名单，内部 key 指名调它是 403 | 自动，见「自动降级」|
-| `homelab/studio-first` | homelab 内部的首选（2026-11-15 建；12-05 前叫 `homelab/qwen3.8-27b`）。两级，顺序与 `homelab/dgx-first` 相反：Studio（Qwen4-35B-A3B）→ DGX。**只进带 key 级 `aliases` 的内部 key 的白名单**（1.108 起白名单按改道后的组名查，不进就 403），外发 key 不进，指名调它是 403 | 自动，见「按 key 分首选」|
+| `homelab/dgx-first` | **外发 key 的首选**（2026-12-19 起；组 2026-11-15 建，此前叫 `qwen3.8-flash-next-tp2`，12-19 删掉旧名、不留兼容）。两级：DGX（2026-12-19 起实际跑 DeepSeek-V4.1-Flash-1214，见 [litellm-upstreams.md](litellm-upstreams.md)）→ Studio（Muse Glimmer 1.5），由网关按健康状况决定谁作答，DGX 宕机、恢复都不用改配置。名字不带模型（用户决定：外发的名字不显示具体模型），换模型只改 deployment。只进外发 key 与 openmaic 的白名单，内部 key 指名调它是 403 | 自动，见「自动降级」|
+| `homelab/studio-first` | homelab 内部的首选（2026-11-15 建；12-05 前叫 `homelab/qwen3.8-27b`）。两级，顺序与 `homelab/dgx-first` 相反：Studio（Muse Glimmer 1.5）→ DGX。**只进带 key 级 `aliases` 的内部 key 的白名单**（1.108 起白名单按改道后的组名查，不进就 403），外发 key 不进，指名调它是 403 | 自动，见「按 key 分首选」|
 | `dgx/main` | DGX（2026-12-05 起，名字不带模型，DGX 换模型只改 deployment；12-19 起是 DeepSeek-V4.1-Flash-1214）| 刻意不降级：给「就要打 DGX」的消费方，静默换成别的模型反而有害（DGX 不通时如实报连接错误）|
-| `studio/main` | Mac Studio 的 OMLX，当前是 Qwen4-35B-A3B（见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）。名字不带模型（2026-12-05 起）：Studio 换模型只改 deployment，白名单、aliases、客户端都不动 | 外发 key：无（同一份权重是 `homelab/dgx-first` 的第 2 级）。内部 key：被改道到 `homelab/studio-first`，多了 DGX 兜底 |
+| `studio/main` | Mac Studio 的 OMLX，2026-12-29 起是 Muse Glimmer 1.5（见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）。名字不带模型（2026-12-05 起）：Studio 换模型只改 deployment，白名单、aliases、客户端都不动 | 外发 key：无（同一份权重是 `homelab/dgx-first` 的第 2 级）。内部 key：被改道到 `homelab/studio-first`，多了 DGX 兜底 |
 | OMLX 模型 ID 原文 ×4：`mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（embedding）、`mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（TTS 备选）、`mlx-community__Ming-3.0-tts-0.5B-8bit`（TTS 默认，2026-12-08 接入）、`mlx-community__Qwen3-ASR-1.7B-8bit`（ASR）| M2 的 OMLX | 给 open-notebook：它的模型按名字绑在凭据上、改名要删了重建，所以网关按原名建别名（2026-11-11）。M2 上 2026-12-07 起只有这几个，没有对话模型 |
 | `macpro/flux.2-klein-4b` | 文生图（2026-12-22 起，网关里唯一的出图别名；12-23 前叫 `m3/flux.2-klein-4b`，按机器角色改名、不带芯片代数）：MacBook Pro（现在是 M3）上的 mlx-serve + FLUX.2 klein 4B 4-bit；☠️ 画不了中文字；1024² 约 38s，更大会撞 Cloudflare 的 100s。白名单在 Postgres，要手动加进 `LITELLM_VK` 与 `openmaic` 两把 key（坑 A）。见 [litellm-upstreams.md](litellm-upstreams.md)「MacBook Pro 文生图」 | 无 |
 | `openrouter/*` | OpenRouter 全量透传 | 免费档不能当兜底（见 [litellm-upstreams.md](litellm-upstreams.md)「哪些模型能免费用」）|
@@ -101,7 +101,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | 两级都坏 | 请求失败（如实报上游错误）| 同左 |
 | 主上游恢复 | — | 下一轮探测通过即切回 order 1，不用改配置 |
 
-- 看这次是谁答的：响应头 `x-litellm-model-name`（实际上游模型，如 `openai/Qwen__Qwen4-35B-A3B`）与 `x-litellm-model-api-base`，任何 key 都能看到（响应体的 `model` 永远是别名本身）。某个名字背后是什么：用自己的 key 调 `/v1/model/info`，看各条的 `litellm_params.model`（多级别名会列出全部几级）。⚠️ 这两处都会把上游的 tailnet 地址给外发 key 看到（tailnet 外连不上）；`/v1/models` 给 Studio 报 `max_input_tokens` 1M，是模型自报，Studio 的内存撑不到。
+- 看这次是谁答的：响应头 `x-litellm-model-name`（实际上游模型，如 `openai/meta-models__Muse-Glimmer-1.5-30B`）与 `x-litellm-model-api-base`，任何 key 都能看到（响应体的 `model` 永远是别名本身）。某个名字背后是什么：用自己的 key 调 `/v1/model/info`，看各条的 `litellm_params.model`（多级别名会列出全部几级）。⚠️ 这两处都会把上游的 tailnet 地址给外发 key 看到（tailnet 外连不上）；`/v1/models` 给 Studio 报 `max_input_tokens` 1M，是模型自报，Studio 的内存撑不到。
 - 健康检查每 60s 一轮、1 token + `reasoning_effort: "none"`（2026-12-28 由 30s×16 tok 调优，避免默认开高思考吃掉 DGX 55–76% 后台 GPU 时间；单条 DGX ~0.12s / Studio ~0.11s，仍跑通双机 TP=2 前向与首字采样），单条超时 DGX 30s、Studio 60s。所以上游**刚**坏的头一轮（DGX 最长约 90s）里，
   请求照常先打它：拒绝连接无所谓，黑洞或「收连接但不回」的那几个请求要等满超时才降级。之后的请求不受影响。
 - ☠️ 超时要按「坏」和「忙」区分，别统一调小：上线当天统一 15s，DGX 宕机、全部流量压到 Studio 时，一个 2.8 万 token
@@ -324,8 +324,8 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | 本机任意 OpenAI 兼容客户端 | `studio/main`；出图 `macpro/flux.2-klein-4b`（2026-12-22 起，要先加白名单）；网关里没有出片别名| 读 `LITELLM_VK`；目前没有固定消费方，也还没有给 agent 配出图/出片 |
 | 家人的 MacBook Air（`mba-m1`）的 Qwen Code | 只有 `studio/main`，专用 key `key_alias=mba-m1`（带 `aliases`，Studio 首选、DGX 兜底；rpm 60、并发 8，不过期），2026-12-05 起。并发 12-06 从 2 提到 8：机主同时开几个 Qwen Code 会话，2 路时大部分请求 429。不拿三台共用的 `LITELLM_VK` | key 原文在 Vault `secret/homelab/llm-clients`（字段 `mba-m1`）；`cd macbook/ansible && just llm-clients mba-m1` 写进那台的 `~/.secrets.sh` |
 | Studio 受限 multica daemon（专用用户 `multica`，接 Telegram / 告警等不可信输入）的 Qwen Code | 直接请求 `homelab/studio-first`（Studio → DGX，不写具体模型），专用 key `key_alias=multica-restricted`（白名单只有这一组，另带同样的 `aliases`，好让上面的回读判据照旧成立；rpm 60、并发 4，不过期），2026-12-16 起。此前直连 Studio OMLX 的 Qwen3.8-27B、刻意不给网关 key；任务读得到这把 key，所以只给一组 | key 原文在 Vault `secret/homelab/multica`（字段 `studio_litellm_key`）；`cd macbook/ansible && just multica-studio` 写进该用户 `~/.qwen/settings.json` 的 `env`（0600）|
-| k8sgpt（默认 `--backend openai`，唯一的后端）| `studio/main`（`LITELLM_VK`，改道 Studio → DGX）| `~/Library/Application Support/k8sgpt/k8sgpt.yaml`（本机）。⚠️ k8sgpt 实际按 2048 token 截断（无视 `maxtokens: 4096`），思维链模型想太久就 explain 为空（网关记 `success`、`completion_tokens=2048`，10 月 DGX 那次就是）。网关上没有关思考的别名可退：Studio 的 Qwen4-35B-A3B 实测一条 explain 连思考约 400 token，够用；换模型后 explain 变空，先查 spend log 是不是顶到 2048 |
-| oracle 上的 calibre 元数据作业 | `studio/main`（2026-12-05 起；2026-12-20 起走集群内 `litellm.litellm.svc:4000`，此前经 homelab 的 NodePort；key 带 `aliases`，Studio 首选、DGX 兜底）。⚠️ 护栏没在 Studio 的 Qwen4-35B-A3B（12-05 起）上复验过，下次跑先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |
+| k8sgpt（默认 `--backend openai`，唯一的后端）| `studio/main`（`LITELLM_VK`，改道 Studio → DGX）| `~/Library/Application Support/k8sgpt/k8sgpt.yaml`（本机）。⚠️ k8sgpt 实际按 2048 token 截断（无视 `maxtokens: 4096`），思维链模型想太久就 explain 为空（网关记 `success`、`completion_tokens=2048`，10 月 DGX 那次就是）。网关上没有关思考的别名可退：Studio 的 Muse Glimmer 1.5 默认档实测一条 explain 要 1,600–1,900 token，离截断很近（2026-12-29 直连，两次都答完）； explain 变空，先查 spend log 是不是顶到 2048 |
+| oracle 上的 calibre 元数据作业 | `studio/main`（2026-12-05 起；2026-12-20 起走集群内 `litellm.litellm.svc:4000`，此前经 homelab 的 NodePort；key 带 `aliases`，Studio 首选、DGX 兜底）。⚠️ Studio 的 Muse Glimmer 1.5 默认档会顶满 2000 token、正文为空，脚本因此带 `reasoning_effort: low`（2026-12-29 直连，合成摘录 206–288 token）；真书没跑过，下次先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |
 | xiaogpt（小爱音箱，homelab `personal-services`）| `studio/main`，专用 key `key_alias=xiaogpt`（带 `aliases`，改道后多了 DGX 兜底）| [xiaogpt.yaml](../../k8s/helm/manifests/personal-services/xiaogpt.yaml) 的 ConfigMap |
 | Open Notebook（homelab `personal-services`）| `studio/main`（默认位与播客接线，2026-12-05 起；key 带 `aliases`，Studio 首选、DGX 兜底）+ OMLX 原名的 4 个别名（embedding / ASR / TTS×2：2026-12-08 起 Ming-3.0-tts 默认、CustomVoice 备选；原 chat 别名 12-07 已删），专用 key `key_alias=open-notebook`，2026-11-11 起 | [open-notebook.md](open-notebook.md)；key 由 provisioner 写进两个凭据 |
 | exam-website 写作 AI 预批（homelab `personal-services`）| `studio/main`，专用 key `key_alias=exam-website`（带 `aliases`，Studio 首选、DGX 兜底；rpm 60、并发 1，不过期），2026-12-08 起。并发 1 与应用的串行 worker 一致。☠️ 发的是学生作文，白名单只放自托管别名，不得加 `openrouter/*`。Studio 不可用时由 DGX 作答，但应用的草稿表照样记 `studio/main`，分清谁答的要看 spend log 的 `api_base` | key 原文在 Vault `secret/homelab/exam-website`（字段 `llm_api_key`），ESO 注入；接线见 [exam-website.yaml](../../k8s/helm/manifests/personal-services/exam-website.yaml) 的 `LLM_*` |

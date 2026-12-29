@@ -33,8 +33,9 @@ omlx_fleet:
       cache:
         ssd_cache_max_size: 50GB
     models:
-      # 主对话模型。来源是 jundot 的 oQ4e 混合精度 4-bit 包（带 MTP 头；权重 35.2 GB，默认 n-gram 表常驻内存，
-      # 常驻约 36 GB），不是未量化原版。目录名保持 Qwen__Qwen4-35B-A3B：网关的 `openai/Qwen__Qwen4-35B-A3B` 写死了它。
+      # 备用：2026-12-05 → 12-29 的主对话模型，网关与默认模型都换成了下面的 Muse。来源是 jundot 的 oQ4e 混合精度 4-bit 包
+      # （带 MTP 头；权重 35.2 GB，默认 n-gram 表常驻内存，常驻约 36 GB），不是未量化原版。目录名别动：网关回退就是把
+      # litellm.yaml 指向 Studio 的三条 `model:` 改回 `openai/Qwen__Qwen4-35B-A3B`。
       - id: Qwen__Qwen4-35B-A3B
         repo: mlx-community/Qwen4-35B-A3B-oQ4e-mtp
         settings:
@@ -44,12 +45,12 @@ omlx_fleet:
           mtp_enabled: false
           trust_remote_code: true          # 包里的 tokenizer / chat 渲染是仓库自带的 Python，必须开
           chat_template_kwargs: {reasoning_effort: xhigh}
-          is_default: true
           dflash_enabled: true
           # 草稿模型来自 RadixArk/Qwen4-35B-A3B-Dflash2（约 0.75 GB），手工放在这里，playbook 只校验目录在不在。
           dflash_draft_model: "{{ omlx_home }}/drafts/RadixArk/Qwen4-35B-A3B-Dflash2"
 
-      # 试用中（2026-12-27 起），与 Qwen4 并排常驻做对比，没进网关。稠密约 28B 文本参数 + 1.8B 视觉。
+      # 主对话模型（2026-12-29 起，用户决定；12-27 起试用）：网关指向 Studio 的三条 deployment 都是它，ID 写死在 litellm.yaml。
+      # 稠密约 28B 文本参数 + 1.8B 视觉。☠️ 思考关不掉（enable_thinking=false / none 都只当低档），封顶紧的消费方要自己带 low。
       # 来源是 seudonym 把 Meta 官方 QAD INT4（Muse-Glimmer-1.5-30B-INT4）的 4-bit 码原样重排成 MLX
       # affine gs=64，不重新量化（社区常见的 4-bit 包是从 BF16 重新量化的）；权重 17.4 GB。chat 模板 / tokenizer /
       # 各 config 与 Meta 原版逐字节一致（2026-12-27 核对）。ID 用 Meta 原名、不带打包者，换量化来源时下游不用改名。
@@ -60,6 +61,7 @@ omlx_fleet:
           top_p: 0.95
           top_k: 64
           chat_template_kwargs: {reasoning_effort: xhigh}   # 与 Meta 默认、与 Qwen4 一致；请求里可覆盖
+          is_default: true                 # 请求不写 model 时用它；OMLX 只许一个默认，设上它会自动清掉别的
           dflash_enabled: true
           # 草稿来自 seudonym/Muse-Glimmer-1.5-30B-QAT-INT4-DFlash2-MLX-4bit（rev dc2988f，约 1.9 GB，Meta 官方
           # INT4-assistant 原码重排），手工放在这里。它已经是 4-bit，必须关掉加载时再量化（0.8.8 默认会量化）。
@@ -74,9 +76,8 @@ omlx_fleet:
       # 来源是 mlx-community 用 OMLX 的 oQ 从 Mistral 原版 checkpoint 直接量化的 oQ4e：路由专家保留原版 MXFP4，其余按层敏感度
       # 量化，平均 4.667 bit/权重，58.4 GB（含视觉编码器与 MTP 头）。12-22 重做过一次（trunk 先舍入到 FP8，与官方部署一致）。
       # ID 用 Mistral 原名、不带打包者，换量化来源时下游不用改名。
-      # ☠️ 内存：和 Qwen4 合计超过 OMLX 的准入软上限，它加载或做长预填充时 OMLX 会把闲着的 Qwen4 踢出去，
-      # 网关下一个请求要等 Qwen4 重新载入（2026-12-29 实测，见 mac-fleet.md）。所以闲置 15 分钟卸载，不长期占着；
-      # Muse 再同时常驻就一定超。
+      # ☠️ 内存：和 Qwen4 合计超过 OMLX 的准入软上限，它加载或做长预填充时 OMLX 会踢出闲着的模型（2026-12-29 实测踢的是
+      # Qwen4，见 mac-fleet.md）。所以闲置 15 分钟卸载，不长期占着；三个同时常驻一定超，主模型 Muse 也可能被踢。
       - id: mistralai__NemoChonk-Nano-95B-A7B-Preview
         repo: mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp
         settings:

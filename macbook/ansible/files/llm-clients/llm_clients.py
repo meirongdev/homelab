@@ -42,7 +42,8 @@ CTX = 262144
 # 第三项是 Qwen Code 的 generationConfig.modalities（None = 不写）。不写时 qwen 按模型名猜：先去掉最后一个 /
 # 及之前的部分（studio/main、dgx/main 都成了 main），一个都猜不中，就当纯文本模型，图片被换成
 # 「[Unsupported image file …]」占位文本发出去。2026-12-06 经网关发图实测：Studio（Qwen4-35B-A3B）和
-# DGX（Qwen3.8-Flash-Next）都认得出颜色。只开 image，video 没测过。换模型时重测这一列。
+# DGX（Qwen3.8-Flash-Next）都认得出颜色；2026-12-29 Studio 换成 Muse Glimmer 1.5，直连复测也认得出。
+# 只开 image，video 没测过。换模型时重测这一列。
 MODELS = [
     ("studio/main", "Mac Studio 当前主力（网关：Studio → DGX 自动降级）", {"image": True}),
     ("dgx/main", "DGX 当前主力（网关，只打 DGX、不降级）", {"image": True}),

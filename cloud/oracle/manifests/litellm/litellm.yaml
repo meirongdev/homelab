@@ -15,7 +15,7 @@
 #   - admin UI (/ui): LiteLLM 自带登录 (UI_USERNAME/UI_PASSWORD, Vault→ESO)
 # Config: config.yaml in git (model_list); keys/spend live in Postgres —— oracle 的 CNPG 共享实例
 #   `databases/apps-pg` 的 litellm 租户（Vault 动态凭据，cloud/oracle/manifests/databases/litellm-tenant.yaml）。
-# 自托管上游: DGX（dgx/main 不降级；homelab/dgx-first 两级；2026-12-19 起实际跑 DeepSeek-V4.1-Flash-1214）+ Mac Studio OMLX（指名别名 studio/main，2026-12-05 起跑 Qwen4-35B-A3B）+ MacBook Pro M3 OMLX（2026-12-22 接手损坏下线的 M2；2026-12-07 起只剩 embedding / TTS / ASR，没有对话模型）
+# 自托管上游: DGX（dgx/main 不降级；homelab/dgx-first 两级；2026-12-19 起实际跑 DeepSeek-V4.1-Flash-1214）+ Mac Studio OMLX（指名别名 studio/main，2026-12-29 起跑 Muse Glimmer 1.5）+ MacBook Pro M3 OMLX（2026-12-22 接手损坏下线的 M2；2026-12-07 起只剩 embedding / TTS / ASR，没有对话模型）
 #   + MacBook Pro mlx-serve（文生图 macpro/flux.2-klein-4b，2026-12-22 起；12-23 前叫 m3/flux.2-klein-4b）。M2 的 m2/* 两条路由（文生图、文生视频）2026-12-23 随 M2 删除。
 #   homelab/dgx-first = 同组两级 DGX → Studio（12-19 前叫 qwen3.8-flash-next-tp2），按 order 降级 + 健康检查剔除（2026-11-15 起，
 #   见 docs/reference/litellm-gateway.md「自动降级」）；各上游另有指名别名。
@@ -112,7 +112,7 @@ data:
         litellm_params: {model: openai/DeepSeek-V4.1-Flash-1214, api_base: "http://100.97.87.120:8001/v1", api_key: dummy, order: 1}
         model_info: {health_check_timeout: 30, health_check_max_tokens: 1, health_check_reasoning_effort: "none", max_input_tokens: 524288, supports_reasoning: true}
       - model_name: homelab/dgx-first
-        litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 2}
+        litellm_params: {model: openai/meta-models__Muse-Glimmer-1.5-30B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 2}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 1, health_check_reasoning_effort: "none", supports_reasoning: true}
       # ── homelab 内部改道组 homelab/studio-first（2026-11-15 建，12-05 前叫 homelab/qwen3.8-27b）：Studio → DGX，与上面那组顺序相反 ──
       # 用户的分工：外发 key 用 DGX 当首选（homelab/dgx-first）、Studio 兜底；homelab 内部反过来。
@@ -127,7 +127,7 @@ data:
       # ☠️ 再改组名时照 12-05 的顺序：改道目标组不存在时请求直接 400，所以先上新组、再改 aliases（回读确认没有指向旧组的）、
       #    最后删旧组。
       - model_name: homelab/studio-first
-        litellm_params: {model: openai/Qwen__Qwen4-35B-A3B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 1}
+        litellm_params: {model: openai/meta-models__Muse-Glimmer-1.5-30B, api_base: "http://100.98.220.75:8000/v1", api_key: dummy, order: 1}
         model_info: {health_check_timeout: 60, health_check_max_tokens: 1, health_check_reasoning_effort: "none", supports_reasoning: true}
       - model_name: homelab/studio-first
         litellm_params: {model: openai/DeepSeek-V4.1-Flash-1214, api_base: "http://100.97.87.120:8001/v1", api_key: dummy, order: 2}
@@ -175,24 +175,27 @@ data:
         model_info:
           mode: audio_speech
       # ── Mac Studio（M5 Max / 128G，第三个自托管上游，2026-10-03）──
-      # 2026-12-05 起后端是 Qwen4-35B-A3B（此前 Qwen3.8-27B-MLX-4bit）。同日对外名字改成不带模型的 studio/main、
+      # 2026-12-29 起后端是 Muse Glimmer 1.5（用户决定；12-05 → 12-29 是 Qwen4-35B-A3B，权重仍在 Studio，回退 = 把三条 `model:` 改回去）。
+      # ☠️ Muse 关不掉思考：enable_thinking=false 与 reasoning_effort=none 都只当低档，默认档是 xhigh。max_tokens 封得紧的消费方
+      #    要自己带 chat_template_kwargs.reasoning_effort=low，否则思考吃光额度、content 为空（xiaogpt / calibre 已带）。
+      # 2026-12-05 对外名字改成不带模型的 studio/main、
       #   内部改道组改成 homelab/studio-first（用户决定）：以后 Studio 换模型，只改指向 Studio 的三条 deployment 的 `model:`
       #   （studio/main、homelab/dgx-first 的第 2 级、homelab/studio-first 的第 1 级；兼容别名 studio/qwen3.8-27b 2026-12-16 删），
       #   白名单、aliases、客户端都不动。
-      # 模型 ID 是 served name 原文 `Qwen__Qwen4-35B-A3B`（平铺目录 ~/.omlx/models/Qwen__Qwen4-35B-A3B/，所以带 org__；
+      # 模型 ID 是 served name 原文 `meta-models__Muse-Glimmer-1.5-30B`（平铺目录 ~/.omlx/models/<ID>/，所以带 org__；
       #   Qwen3.8 那份在 <org>/<name>/ 下，ID 是裸名）。换模型前先 curl Studio 的 /v1/models 看原文。
       # ⚠️ 2026-11-15 起 homelab 内部的流量（三台 Mac 的客户端、magpie、open-notebook、xiaogpt、calibre）默认都先到这里，
       #    外发 key 的流量在 DGX 挂掉时也降到这里，全部挤同一个 OMLX 进程（Qwen3.8 时 N=2 总吞吐不涨、每路减半）。
       #    内部 key 指名 studio/main 也会被 aliases 改道到 homelab/studio-first（多了 DGX 兜底）。
       # 和 M2 的 embedding / TTS / ASR 一样，靠 Studio 上的 allow_unauthenticated_inference 才能用 dummy（omlx.yaml 管着）。
-      # ⚠️ 实际是 oQ4e 混合精度 4-bit 包（权重约 35G、常驻约 36G，2026-12-22 核对；此前这里写的「未量化 111G、PLE 走 SSD」
-      #    是更早的状态）。2026-12-16 起 Studio 只有这一个模型（Qwen3.8-27B 当天删除），开着 DFlash2。
+      # 权重是 Meta 官方 QAD INT4 原码重排的 MLX 4-bit（常驻约 19G），开着 DFlash2。稠密模型：中文解码与预填充比 Qwen4 慢约 4 倍，
+      #    实测见 docs/reference/mac-fleet.md。
       # ☠️ 指名调用要进虚拟 key 的白名单（坑 A）；兜底跳转不看白名单，窄 key 不必为兜底加它。
       # 2026-12-05 起指名别名叫 studio/main：名字不带模型，Studio 换模型时只改这里的 `model:`，客户端和白名单都不动。
       #   实际是哪个模型：响应头 x-litellm-model-name，或用自己的 key 查 /v1/model/info 的 litellm_params.model。
       - model_name: studio/main
         litellm_params:
-          model: openai/Qwen__Qwen4-35B-A3B
+          model: openai/meta-models__Muse-Glimmer-1.5-30B
           api_base: http://100.98.220.75:8000/v1
           api_key: dummy
         model_info:
@@ -326,7 +329,7 @@ spec:
         #    ⇒ ArgoCD Synced/Healthy、pod Running、探针全绿，而网关按**旧路由表**继续跑。
         #    2026-08-25 实际踩过一次（改了 M2 的别名后必须手动 rollout restart 才生效）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py 的 STAMP_ONLY），别手改。
-        checksum/config: "28b46d85594957b8"
+        checksum/config: "9e2a95d2111e8d19"
         # 同理，但盯的是 codex_compat.py（litellm-codex-compat ConfigMap）：
         # 也是 subPath 挂载 + 只在启动时 import，改了不重启就是静默跑旧代码。
         checksum/codex-compat-py: "e5da4a39d90243d4"

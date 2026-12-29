@@ -117,7 +117,7 @@ mlx_serve:
     # 没有 /v1/videos 包装层，也过不了 Cloudflare 的 100s。
     # 谁够得着由 ACL 定：mbpm5 / phone 的 `*:*` 授权覆盖到它；服务器角色（node0 / k8s-node / worker / m3）一律不通，
     # tests 里有 deny 守着（tailscale/terraform/main.tf）。要让别的机器调，先加 grant 与 test，别靠 key 单兜。
-    # 上限 60G：Qwen4 常驻 ~36G + 60G ≈ 96G，给系统留 ~30G。
+    # 上限 60G：按备用的 Qwen4（常驻 ~36G）算 36 + 60 ≈ 96G，给系统留 ~30G；主模型 Muse 只占 ~19G（2026-12-29 起）。
     # ☠️ 这台的 key 是本机生成的随机值，不是 Vault 那把（Studio 上有全权限 agent，读得到这个用户目录）：调用方用
     #    `ssh matthew@100.98.220.75 'cat ~/.mlx-serve/api-key'` 取（别把它放进命令行参数）。
     #    `just mlx-serve` 的默认目标是整个 mlx_serve 组，会把 Vault 的 key 写进 Studio 并重启它；只动 M3 请 `just mlx-serve mbp-m3-pro`。

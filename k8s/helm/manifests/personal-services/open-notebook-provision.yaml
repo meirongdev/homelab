@@ -92,7 +92,7 @@ data:
         #    两个名字网关都不认；Qwen3.6 的备选位由下面的 studio/qwen3.8-27b 接替）。
         #    ✅ 2026-12-07 删掉 M2 上的备用对话模型（M2 同日删掉了全部对话模型，网关别名同日删除；
         #    19 张表只在 model 表自身命中 1 次，DELETE /api/models/<id> 200）。
-        # 对话模型（2026-11-11 起是备选，12-05 起默认位也是它，见 DEFAULTS）：Mac Studio 的当前主力（12-05 起是 Qwen4-35B-A3B）。
+        # 对话模型（2026-11-11 起是备选，12-05 起默认位也是它，见 DEFAULTS）：Mac Studio 的当前主力（12-29 起是 Muse Glimmer 1.5）。
         # 名字是网关别名原样 studio/main（不带模型名，Studio 换模型这里不用改；12-05 前叫 studio/qwen3.8-27b，
         # 那条旧条目要按上面「删前的扫法」确认无引用后手删）。挂在 mac-omlx 凭据下只是分组（两个凭据都指向网关）。
         # open-notebook 的 key 带 aliases，studio/main 被改道到 homelab/studio-first（Studio → DGX）。
@@ -120,7 +120,7 @@ data:
         "default_chat_model": "studio/main",
         "default_transformation_model": "studio/main",
         # ⚠️ max_model_len 2026-11-15 起是 262144（DeepSeek-V4.1；换栈当天曾是 524288，当晚改小与兜底对齐）。
-        #    长上下文角色有真实上限，整本书一次性塞进去会超窗。兜底的 Studio 按 262k 用（Qwen4 自报 1M，内存撑不到）。
+        #    长上下文角色有真实上限，整本书一次性塞进去会超窗。兜底的 Studio 按 262k 用（Muse 自报 1M，但预填充慢，长输入要等很久）。
         "large_context_model": "studio/main",
         "default_tools_model": "studio/main",
         "default_embedding_model": "mlx-community__Qwen3-Embedding-4B-4bit-DWQ",

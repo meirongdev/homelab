@@ -9,7 +9,7 @@
 
 | inventory 主机 | 机器 | 连接 | Prometheus job | 角色 |
 |---|---|---|---|---|
-| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Qwen4-35B-A3B；并排试用 Muse Glimmer 1.5 与 NemoChonk Nano，都没进网关）· mlx-serve（LTX-2.5 文生视频，tailnet 内仅个人设备可调、不进网关）· 全权限 + 受限 Multica daemon · herdr 远端 |
+| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Muse Glimmer 1.5，2026-12-29 起；备用 Qwen4-35B-A3B，试用 NemoChonk Nano）· mlx-serve（LTX-2.5 文生视频，tailnet 内仅个人设备可调、不进网关）· 全权限 + 受限 Multica daemon · herdr 远端 |
 | `mbp-m3-pro` | MacBook Pro M3 Pro / 18G，顶替坏掉的 M2（2026-12-22） | `matthew@100.97.3.5` | `node-exporter-macbook`（`cluster=macbook`，`nodename=mbp-m3-pro`） | 软件环境 · agent CLI · herdr 远端 · OMLX（embedding / ASR / TTS）；multica 尚未接入（见下） |
 | `m5` | MacBook Pro M5，日常工作机 | 本地连接 | 无 | 控制端与日常开发（`base`/`dev`/`ops`/`workstation`） |
 | `mba-m1` | MacBook Air M1 / 8G（家人日用，电池/睡眠） | `100.66.141.0`（用户在 gitignored `host_vars/mba-m1.yaml`） | 无 | 精简 brew 包 + `qwen` + `herdr`（不碰 homelab 凭据） |
@@ -49,15 +49,15 @@
   - ☠️ **key 是本机随机值，不是 Vault 那把**：Studio 上有全权限 agent，读得到这个用户目录。`just mlx-serve` 的默认目标是整个组，会把 Vault 的 key 也写进 Studio 并重启它，只动 M3 请 `just mlx-serve mbp-m3-pro`。tailnet 转发由 `just mlx-serve mac-studio` 建（那样跑时 Vault 的 key 不会被写进来，Studio 沿用它自己那把；整组默认目标才有这个坑）。
   - **评估过 MiniMax-H3（4-bit，2026-12-23）后撤下**：同尺寸同提示词 Turbo 约 5 分钟、内存峰值约 28 GB、同时解码的 Qwen4 降到约 27%；画面更有电影感、狐狸毛发细节丰富得多，音频也更有起伏，但许可证默认不授权美国 / 欧盟 / 英国 / 韩国，对共用对话主机的代价太大。包已删（模型目录要手工删，剧本不管删除，删后要重启 mlx-serve 才会让它从模型列表消失）。
 
-### Mac Studio 主对话模型与 DFlash2 实测（2026-12-16 测，实际状态 2026-12-22 重新核对）
+### Mac Studio 备用模型 Qwen4 与 DFlash2 实测（2026-12-16 测；12-29 前是主模型）
 
-- Studio 的主模型：`Qwen__Qwen4-35B-A3B`（旁边并排装着试用的 Muse Glimmer 1.5（2026-12-27 起）与 NemoChonk Nano（2026-12-29 起），见后两节；目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`，来源 [mlx-community/Qwen4-35B-A3B-oQ4e-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp)：oQ 混合精度 4-bit 包、带 MTP 头，权重 35.2 GB、`/v1/models/status` 报常驻约 36 GB，**不是**未量化原版；`is_default: true`，`model_fallback` 关闭；`Qwen3.8-27B-MLX-4bit` 已于 2026-12-16 下线删除）。受限 multica 同日起经网关 `homelab/studio-first` 调用，本机无直连固定消费方。
+- `Qwen__Qwen4-35B-A3B`：2026-12-29 起是备用，主模型换成 Muse Glimmer 1.5（见下一节），网关不再指向它；没设闲置卸载，载入后会一直占着内存，直到被踢（目录 `~/.omlx/models/Qwen__Qwen4-35B-A3B/`，来源 [mlx-community/Qwen4-35B-A3B-oQ4e-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp)：oQ 混合精度 4-bit 包、带 MTP 头，权重 35.2 GB、`/v1/models/status` 报常驻约 36 GB，**不是**未量化原版；`model_fallback` 关闭；`Qwen3.8-27B-MLX-4bit` 已于 2026-12-16 下线删除）。受限 multica 同日起经网关 `homelab/studio-first` 调用，本机无直连固定消费方。
 - `~/.omlx/model_settings.json` 关键配置（2026-12-22 起由 `vars/omlx-models.yaml` 声明并同步，实测与下面一致）：
   ```json
   "Qwen__Qwen4-35B-A3B": {
     "temperature": 1.0, "top_p": 0.95, "top_k": 20, "mtp_enabled": false,
     "trust_remote_code": true, "chat_template_kwargs": {"reasoning_effort": "xhigh"},
-    "is_default": true, "dflash_enabled": true,
+    "dflash_enabled": true,
     "dflash_draft_model": "/Users/matstudio/.omlx/drafts/RadixArk/Qwen4-35B-A3B-Dflash2"
   }
   ```
@@ -80,8 +80,9 @@
 - **DFlash 通用经验**：代码命中率高提速最大，中文散文收益最小；`temp=0` 与基线存在批量验证数值差异，不代表质量退化。
 - **自定义 Metal 内核未装**：默认安装 `custom_kernels` 为 `import_error`；`brew reinstall jundot/omlx/omlx --with-custom-kernel` 需要完整 Xcode 的 `metal` 编译器（CLT 不够）。
 
-### Studio 试用 Muse Glimmer 1.5（2026-12-27 起，与 Qwen4 并排，没进网关）
+### Mac Studio 主对话模型：Muse Glimmer 1.5（2026-12-29 起，12-27 起试用）
 
+- **接线**：网关指向 Studio 的三条 deployment 都是它，也是 OMLX 的默认模型（`is_default`，只许一个）。☠️ 思考关不掉、长提示词会挡住探活，对消费方的影响见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」。
 - **ID 与来源**：`meta-models__Muse-Glimmer-1.5-30B`，来源是 [seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit](https://huggingface.co/seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit)。这个包把 Meta 官方 QAD INT4 的 4-bit 码原样重排成 MLX affine gs=64，没有重新量化；常见的社区 4-bit 包是从 BF16 重新量化的。chat 模板、tokenizer 与各 config 跟 Meta 原版逐字节一致，权重校验和全部对上（2026-12-27）。ID 用 Meta 原名、不带打包者，换量化来源时下游不用改名。设置见 `vars/omlx-models.yaml`。
 - **模型形态**：稠密模型，约 28B 文本参数加 1.8B 视觉编码器，每个 token 全部参与计算；Qwen4 是 MoE，每个 token 只激活约 3B。思考档用 `chat_template_kwargs.reasoning_effort`（`low` / `medium` / `high` / `xhigh`）调，默认声明为 `xhigh`，请求里可以覆盖。
 - **DFlash2 草稿**：`seudonym/Muse-Glimmer-1.5-30B-QAT-INT4-DFlash2-MLX-4bit`（Meta 官方 INT4-assistant 原码重排，约 1.9 GB），放在 `~/.omlx/drafts/seudonym/` 下。它已经是 4-bit，必须配 `dflash_draft_quant_enabled: false`，否则 0.8.8 会在加载时再量化一遍。`dflash_block_size: 8` 取自打包者在同款 M5 Max 上的扫描结果。重建下载：
@@ -102,7 +103,7 @@
 
   稠密模型的代价主要在中文散文与长输入上：中文解码约慢 4 倍，预填充也慢约 4 倍；DFlash 对中文散文的提速本来就最少（见上）。加载后的第一个请求在做深度校准，只有约 28 tok/s，别拿它判速度。同一份文本 Muse 切出的 token 约少 7%。2026-12-29 在 0.8.9 上同法复测略快一些，数字见下一节的三方对比。
 
-### Studio 试用 NemoChonk Nano（2026-12-29 起，与 Qwen4 并排，没进网关）
+### Studio 试用 NemoChonk Nano（2026-12-29 起，没进网关）
 
 - **ID 与来源**：`mistralai__NemoChonk-Nano-95B-A7B-Preview`，即 2026-12-17 发布的 Mistral 5 Nano 预览版。来源是 [mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp](https://huggingface.co/mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp)：用 OMLX 的 oQ 从 Mistral 原版 checkpoint 直接量化，路由专家保留原版的 MXFP4，其余按层敏感度量化，带视觉编码器与 MTP 头。这个包 12-22 重做过一次（trunk 先舍入到 FP8，与官方部署一致）。许可证是 Mistral 5 Ecosystem Open-Weight License（MIT 改版，年营收超过 10 亿美元的组织或做模型即服务要另签协议）。设置见 `vars/omlx-models.yaml`。
 - **模型形态**：MoE，95.2B 总参数、每个 token 激活 6.7B，线性注意力与稀疏 MQA 混合，收文字和图片（不收视频）。OMLX 0.8.6 起原生支持（[jundot/omlx#6567](https://github.com/jundot/omlx/pull/6567)），类型名是 `mistral_large5`。思考档只有 `low` / `high` / `max`（模板默认 `high`；思考关不掉，`none` / `minimal` 也按 `low`），声明的默认是 `max`。投机解码用包里自带的 MTP 头（Lightning MTP，对它 `mtp_enabled` 默认就是开的），没有 DFlash 草稿。
