@@ -11,8 +11,8 @@
 
 ⚠️ 遥测不是单向的，排查时别默认所有信号往同一个方向走：
 
-- **日志 / 追踪**汇聚在 oracle-k3s（Loki/Tempo）：homelab 跨 Tailscale 写出；oracle 的采集器先发给同集群的 OTel 网关，由网关写入
-  （2026-12-29 起，homelab 与 PVE 宿主也在逐步改走网关，见 [OTel 网关](#otel-网关oracle)）。
+- **日志 / 追踪**汇聚在 oracle-k3s（Loki/Tempo）：两集群的采集器都先发给 oracle 上的 OTel 网关（homelab 跨 Tailscale），由网关写入
+  （2026-12-30 起；PVE 宿主还在切换，见 [OTel 网关](#otel-网关oracle)）。
 - **指标**汇聚在 homelab（Prometheus/Alertmanager）：oracle 经 `prometheusremotewrite` 跨 Tailscale 写入。
 - **Grafana** 留在 homelab 贴着 Prometheus，经 NodePort 跨 Tailscale 查 oracle 的 Loki/Tempo。
 - **外部主机**（非 K8s）：dgx-spark ×2、macbook、mac-studio 只有指标，由 homelab Prometheus 经 Tailscale 拉取。
@@ -23,8 +23,7 @@ Loki/Tempo 放 oracle：homelab 是内存与磁盘吃紧的笔记本 VM，而 Lo
 
 ```
 homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
-  otel-collector  --logs-->  :31080  ------>  Loki gateway
-                  --trace--> :31317  ------>  Tempo (OTLP gRPC)
+  otel-collector  --logs/trace--> :31318 ---> otel-gateway --> Loki / Tempo
   Grafana  --query-->  :31080 (Loki) / :31320 (Tempo)
   Prometheus :31090  <------- PRW ---------  otel-collector (prometheus/* receivers)
                                               otel-collector (filelog / otlp) --> otel-gateway --> Loki / Tempo
@@ -71,10 +70,11 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
 ### OTel 网关（oracle）
 
 2026-12-29 起的汇聚层：采集端把日志、追踪发给它，由它写 Loki（经 `loki-gateway`）和 Tempo；指标不经过它。
-已切过来的只有 oracle 的采集器，homelab 与 PVE 宿主仍直连 Loki（下一节），切换进度见[迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
+两集群的采集器都已切过来（homelab 2026-12-30 起，经 Tailscale）；PVE 宿主仍直连 Loki 的 31080，切换进度见[迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
 
 - Helm chart `open-telemetry/opentelemetry-collector`（与 homelab 采集器同版本）、`mode: deployment`、contrib 镜像（与 oracle 采集器同一 digest），
-  values `cloud/oracle/values/otel-gateway.yaml`，ArgoCD `otel-gateway` App。只开 OTLP/HTTP `:4318` 与自身指标 `:8888`。
+  values `cloud/oracle/values/otel-gateway.yaml`，ArgoCD `otel-gateway` App。只开 OTLP/HTTP `:4318` 与自身指标 `:8888`；
+  集群外的采集端经 NodePort 31318（`otel-gateway-external`，`cloud/oracle/manifests/monitoring/monitoring-external.yaml`）进来。
 - 只汇聚、不改内容：resource 属性原样透传，Loki 标签与采集端直写时一样。
 - 发给 Loki 时按未压缩字节切批，每批 ≤1MiB。☠️ Loki 对单次推送有两道上限：gRPC 接收上限与突发上限（`cloud/oracle/values/loki.yaml`
   文件头，2026-12-29 调到 16MiB / 16MB），超了每次都 503 / 429，重试没用。Loki 内部格式比 OTLP 大：没进索引标签的 resource 属性被复制到每一行上。
@@ -91,13 +91,15 @@ kubectl --context oracle-k3s -n monitoring logs deploy/otel-gateway --tail=50
 
 采集链丢没丢数据，在 Grafana Explore → Prometheus 查：`sum by (cluster, job, exporter) ({__name__=~"otelcol_exporter_send_failed_log_records(_total)?"})`。
 
-### homelab → Loki（oracle，跨 Tailscale）
+### homelab → OTel 网关 → Loki（oracle，跨 Tailscale）
 
 - Helm chart `open-telemetry/opentelemetry-collector` 0.165.0，镜像 `otel/opentelemetry-collector-k8s`（k8s 官方裁剪
   发行版），values `k8s/helm/values/opentelemetry-collector.yaml`，ArgoCD `otel-collector` App（改 values → push → 自动同步）。
 - preset `logsCollection` 挂 `/var/log/pods` 并注入 filelog（`container` operator 自动解析路径、关联 pod）；
   preset `kubernetesAttributes` 申请 RBAC，从 K8s API 补 pod metadata。
-- 发往 oracle `http://100.107.166.37:31080/otlp`。oracle 侧不是这个形态，那边是手写清单。
+- 2026-12-30 起日志与追踪都发给 oracle 的 OTel 网关 `http://100.107.166.37:31318`（exporter `otlp_http/gateway`），
+  发送队列落盘、按字节计（512MiB），不限重试次数；此前直连 Loki `:31080/otlp` 与 Tempo `:31317`。
+  oracle 侧不是这个形态，那边是手写清单。
 
 ### Cilium 流量日志（两集群 → Loki，2026-11-15 起）
 
@@ -338,7 +340,8 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 `otel-collector.monitoring.svc`，collector 打 `cluster` 后转给 oracle 上的 Tempo。
 管道：`otlp → memory_limiter → resource → batch → exporter`，exporter 两集群不同：
 
-- homelab：跨 Tailscale 写 `100.107.166.37:31317`，带持久化发送队列（file_storage，链路中断不丢缓冲）。
+- homelab：2026-12-30 起也经 OTel 网关（与日志同一个 `otlp_http/gateway`、同一个落盘队列，跨 Tailscale 写 `100.107.166.37:31318`）；
+  此前直连 Tempo 的 31317。
 - oracle-k3s：经 OTel 网关（与日志同一个 `otlp_http/gateway`），网关转给 `tempo.monitoring.svc.cluster.local:4317`。
 
 采样在应用 SDK 侧做 head sampling（`parentbased_traceidratio`，0.1）。`cluster` 由 collector 统一打，应用不用设。
@@ -368,8 +371,9 @@ Grafana 的 Tempo 数据源是 `http://100.107.166.37:31320`（oracle `tempo-que
 | 集群 | Service | NodePort | 用途 |
 |------|---------|----------|------|
 | homelab | `prometheus-otlp-external` | 31090 | 收 oracle collector 的 remote_write |
-| oracle-k3s | `loki-gateway-external` | 31080 | 收 homelab 的日志，兼 Grafana 日志查询口 |
-| oracle-k3s | `tempo-otlp-external` | 31317 | 收 homelab 的追踪（OTLP gRPC） |
+| oracle-k3s | `otel-gateway-external` | 31318 | 收 homelab 采集器的日志与追踪（OTLP/HTTP，2026-12-30 起），PVE 宿主切换中 |
+| oracle-k3s | `loki-gateway-external` | 31080 | Grafana 日志查询口；PVE 宿主切到网关之前也还收它们的日志 |
+| oracle-k3s | `tempo-otlp-external` | 31317 | 已无写入方（homelab 2026-12-30 改发网关），迁移收尾时删 |
 | oracle-k3s | `tempo-query-external` | 31320 | Grafana 追踪查询口（3200/HTTP） |
 
 清单：`k8s/helm/manifests/monitoring/monitoring-external.yaml`（homelab）·
@@ -449,7 +453,8 @@ k8sattributes 关联不上 pod：从文件路径提取的属性没有提升成 r
 
 Loki 在 oracle，两集群的发送方都可能出问题：
 
-1. 在 homelab 节点上测连通性：`curl http://100.107.166.37:31080/otlp/v1/logs`，返回 4xx 而不是超时即通。
+1. 在 homelab 节点上测连通性：写入口 `curl http://100.107.166.37:31318/v1/logs`（OTel 网关）、查询口 `curl http://100.107.166.37:31080/otlp/v1/logs`，
+   返回 4xx 而不是超时即通。
 2. oracle 侧 NodePort 在不在：`kubectl --context oracle-k3s -n monitoring get svc loki-gateway-external`。
 3. 发送方：`kubectl --context k3s-homelab -n monitoring logs daemonset/otel-collector | grep -iE "url:|error"`，oracle 换 `--context oracle-k3s`。
 
@@ -490,7 +495,7 @@ kubectl --context oracle-k3s -n monitoring get ds otel-collector \
 |------|------|------|
 | 采集层 | OTel Collector DaemonSet | 取代 Promtail；logs/metrics/traces 统一 OTel 语义 |
 | 日志传输 | OTLP HTTP → Loki `/otlp` | `loki` exporter 在 contrib v0.145.0 已移除；OTLP 是 Loki 3.x 原生协议 |
-| 追踪传输 | OTLP gRPC → Tempo :4317 | gRPC 双向流更适合 trace；跨集群走 NodePort 31317 |
+| 追踪传输 | OTLP gRPC → Tempo :4317 | gRPC 双向流更适合 trace；2026-12-30 起采集端用 OTLP/HTTP 发给 OTel 网关，由网关用 gRPC 写 Tempo |
 | 文件日志 | log-exporter sidecar，当前无实例 | 前提「linuxserver.io 镜像不写 stdout」已不成立，模式保留备用 |
 | 看板管理 | ConfigMap + ArgoCD | 不依赖 Grafana DB，重建集群无损 |
 | 标签 | OTel 语义标签 | 与 Grafana Labs 官方看板兼容，无需自定义映射 |

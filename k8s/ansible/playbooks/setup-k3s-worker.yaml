@@ -27,9 +27,10 @@
 #     ⚠️ 另有一条更硬的理由见下：本节点上的 DaemonSet 要直连 oracle 的 tailnet 地址。
 #
 #  ③b DaemonSet 的跨集群出口：monitoring/otel-collector-agent 会自动排到本节点，
-#     其 exporter 写死 oracle 的 tailnet NodePort（loki http://100.107.166.37:31080/otlp、
-#     tempo 100.107.166.37:31317）。节点不在 tailnet 上，这个 pod 就够不着——
-#     日志/追踪**静默断流**，无任何报错。这是「worker 必须入 tailnet」的第一理由。
+#     其 exporter 写死 oracle 的 tailnet NodePort（2026-12-30 起是 OTel 网关 http://100.107.166.37:31318，
+#     日志与追踪都走它）。节点不在 tailnet 上，这个 pod 就够不着——日志/追踪发不出去，
+#     只在落盘队列里越积越多（2026-12-30 起有 OtelExporterStalled 告警，此前是静默断流）。
+#     这是「worker 必须入 tailnet」的第一理由。
 #
 #  ④ 预留：本节点 3G 内存 / 2 vCPU（控制面是 13G / 10 核）。reservation 按 3G
 #     缩放，**不可照抄控制面的 512Mi+512Mi** —— 那会吃掉本节点三分之一。

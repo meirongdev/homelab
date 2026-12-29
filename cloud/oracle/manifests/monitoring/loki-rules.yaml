@@ -320,7 +320,8 @@ data:
                   1. 节点上还在写吗：ssh 到控制面，`sudo tail -n1 /var/log/kubernetes/audit/audit.log`
                      （没在写 → 看 /etc/rancher/k3s/config.yaml.d/50-identity-audit.yaml 还在不在，k3s 是否重启过）
                   2. collector 读到了吗：控制面节点上那个 otel-collector pod 的日志里搜 apiserver-audit
-                  3. homelab 的还要过 Tailscale 到 oracle 的 Loki（NodePort 31080），跟 homelab 其他日志一起断的话先查链路
+                  3. homelab 的还要过 Tailscale 到 oracle 的 OTel 网关（NodePort 31318）再进 Loki，跟 homelab 其他日志一起断的话
+                     先看 OtelExporter* 告警断在哪一段（job=otel-collector 是采集端发不出去，job=otel-gateway 是网关写不进 Loki）
 
           # ☠️ system:admin 是 k3s 的 admin 证书（system:masters），不可吊销。节点本机用（k3s kubectl、ansible）是设计内的
           #    break-glass；别处出现就是证书被拿走了。
@@ -454,7 +455,8 @@ data:
                      （没在写 → `systemctl status auditd`；规则丢了 → 重跑对应的 host-security 剧本）
                   2. 谁在读：k8s 节点是该节点上的 otel-collector pod（日志里搜 host-audit）；
                      PVE 是宿主上的 `systemctl status otelcol-host-audit`、`journalctl -u otelcol-host-audit -n 30`
-                  3. homelab 与 PVE 的日志要过 Tailscale 到 oracle 的 Loki（NodePort 31080），跟别的日志一起断的话先查链路
+                  3. homelab 的日志要过 Tailscale 到 oracle 的 OTel 网关（NodePort 31318），PVE 的直连 Loki（NodePort 31080），
+                     跟别的日志一起断的话先查链路
 
           # 关键文件被写：账号 / 口令（identity）、sudo 规则（sudoers）、sshd 配置（sshd）、SSH 公钥（ssh-keys）。
           # 每次写入是一条 SYSCALL 记录（后面跟着 PATH / CWD / PROCTITLE，不重复计数）。

@@ -177,51 +177,50 @@ config:
       timeout: 5s
 
   exporters:
-    # 2026-08-02: Loki/Tempo 迁至 oracle-k3s 后，本集群改为**跨 Tailscale 写出**
-    # （方向与迁移前相反，此前是 oracle 写进来）。两端 NodePort 号沿用旧值，只换节点 IP。
-    # 跨 Tailscale 出口一律加持久化发送队列（bbolt，复用 storeCheckpoints preset 已挂的
-    # file_storage/{/var/lib/otelcol}）：collector 重启或链路中断时缓冲不丢，恢复后续传
-    # ——集群内直达时不需要，跨 WAN 必须有，做法同 oracle 侧 collector。
-    #
-    # Loki 3.x 原生 OTLP 摄入端点（loki-gateway :80 → NodePort 31080）
-    otlphttp/loki:
-      endpoint: http://100.107.166.37:31080/otlp
+    # 2026-12-30 起日志与追踪都发给 oracle 的 OTel 网关（NodePort 31318，经 Tailscale），由网关写 Loki / Tempo
+    # （迁移方案第 3 步：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md）。
+    # 此前直连 Loki（31080）与 Tempo（31317）；回退就把这两个 exporter 加回来，31080 / 31317 在迁移收尾前一直开着。
+    # 跨 Tailscale 出口一律落盘（bbolt，复用 storeCheckpoints preset 已挂的 file_storage → /var/lib/otelcol）：
+    # 采集器重启或链路中断时缓冲不丢，恢复后续传。
+    # · 按字节计、上限 512MiB：默认是 1000 个请求，几条日志管道各 5 秒一批，断线二十来分钟就满；
+    #   worker-106 的根分区余量小，所以比 oracle 侧（1GiB）给得保守。
+    # · 重试不设上限：默认 5 分钟后丢弃，2026-12-29 node0 卡了二十多分钟，两个节点各丢了几百条。
+    #   不设上限时数据留在队列里，满了由 OtelExporterEnqueueFailed 报；400 这类永久错误本来就不重试。
+    otlp_http/gateway:
+      endpoint: http://100.107.166.37:31318
       tls:
         insecure: true
       sending_queue:
         storage: file_storage
-    # Tempo OTLP gRPC（tempo :4317 → NodePort 31317）
-    otlp/tempo:
-      endpoint: 100.107.166.37:31317
-      tls:
-        insecure: true
-      sending_queue:
-        storage: file_storage
+        sizer: bytes
+        queue_size: 536870912
+      retry_on_failure:
+        max_elapsed_time: 0
 
   service:
     pipelines:
       logs:
         receivers: [otlp, filelog]
         processors: [memory_limiter, k8sattributes, resource, batch]
-        exporters: [otlphttp/loki]
+        exporters: [otlp_http/gateway]
       # 流量日志不是 pod 日志，不过 k8sattributes
       logs/hubble:
         receivers: [filelog/hubble-flows, filelog/hubble-verdicts]
         processors: [memory_limiter, resource, batch]
-        exporters: [otlphttp/loki]
+        exporters: [otlp_http/gateway]
       # 审计日志同样不是 pod 日志，不过 k8sattributes
       logs/apiserver-audit:
         receivers: [filelog/apiserver-audit]
         processors: [memory_limiter, resource, batch]
-        exporters: [otlphttp/loki]
+        exporters: [otlp_http/gateway]
       logs/host-audit:
         receivers: [filelog/host-audit]
         processors: [memory_limiter, resource, resource/host-audit, batch]
-        exporters: [otlphttp/loki]
+        exporters: [otlp_http/gateway]
       traces:
         receivers: [otlp]
         processors: [memory_limiter, resource, batch]
-        exporters: [otlp/tempo]
+        exporters: [otlp_http/gateway]
       # 禁用 chart 默认 metrics 管道（理由见文件头）
       metrics: null
 
