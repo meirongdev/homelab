@@ -116,12 +116,18 @@ config:
         storage: file_storage/queue
         sizer: bytes
         queue_size: 1073741824          # 1GiB
-        # Loki 的两道上限决定了每批多大：loki-gateway nginx 的 client_max_body_size 4M（超了 413，永久错误）
-        # 与默认的 ingestion_burst_size_mb 6（单批超过它永远 429）。按未压缩字节切到 2MiB 以内，两道都不会撞。
+        # 每批多大由 Loki 那头的上限决定：gRPC 接收上限与 ingestion_burst_size_mb，单批超过哪一个都是每次
+        # 503 / 429，重试永远不会成功；在这里的无限重试下，这样一批会一直占着一路发送，整条管线停住。
+        # 这里量的是 OTLP 的未压缩字节，进了 Loki 会变大：没进索引标签的 resource 属性被复制到每一行上。
+        # 2026-12-29 本机用同版本 Loki 实测：照 oracle pod 日志的形状（9 个 resource 属性、正文约 300 字节）放大约 1.3 倍，
+        # 6000 条（OTLP 3.4MB）就撞上默认的 gRPC 4MiB；属性更多、正文更短时放大更多。切到 1MiB，默认上限下也有好几倍余量；
+        # Loki 两道上限同日调到 16MiB / 16MB（cloud/oracle/values/loki.yaml 文件头），给还在直连的采集端用。
+        # 同一测试里经本网关推 9000 条（OTLP 5MB）到默认上限的 Loki：全部写入、零报错。
+        # 发出去是 gzip 压缩的，loki-gateway nginx 的请求体上限 4M 碰不到。
         batch:
           sizer: bytes
-          min_size: 1048576             # 1MiB
-          max_size: 2097152             # 2MiB
+          min_size: 524288              # 512KiB
+          max_size: 1048576             # 1MiB
           flush_timeout: 5s
         # 两路并发足够（平时每秒几十 KB），也不会在 Loki 的 4MB/s 限速上叠出一串 429
         num_consumers: 2

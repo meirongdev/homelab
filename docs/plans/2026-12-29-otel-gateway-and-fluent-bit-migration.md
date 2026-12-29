@@ -1,7 +1,7 @@
 # 日志管线改走 OTel 网关，节点采集再逐台换成 Fluent Bit
 
 > 日期: 2026-12-29
-> 状态: 🚧 第 1 步（部署 OTel 网关与采集链自监控，不接流量）已备好，待推送
+> 状态: 🚧 第 1 步（部署网关与采集链自监控，不接流量）12-29 已上线并验收；Loki 单次推送上限的修复与第 2 步待推送
 > 目标: 两个集群和两台 PVE 宿主的日志、追踪先汇到 oracle 上的 OTel 网关，再由它统一写 Loki / Tempo；
 >       网关稳定后，把各节点的采集端逐台换成 Fluent Bit，最后在网关上加脱敏与审计归档。
 >       指标不走网关，仍是 oracle 的 otel-collector 远程写到 homelab（以后按重评方案的 D3 改 Prometheus agent）。
@@ -52,9 +52,14 @@ pve / storage-106 宿主采集端 ───────────→      │
 ## 4. 网关配置的取舍
 
 - **只开 OTLP/HTTP（4318）**：Fluent Bit 的 opentelemetry 输出默认是 HTTP，采集端统一走它；以后给 homelab 和宿主开的也只是这一个端口。
-- **按字节攒批，单批不超过 2MiB**：Loki 前面的 loki-gateway（nginx）限制请求体 4M，超了回 413，是永久错误、整批丢；
-  Loki 默认的突发上限（`ingestion_burst_size_mb`）是 6MB，单批超过它永远 429。用 exporter 的 `sending_queue.batch`（`sizer: bytes`）
-  切批，不用 batch processor（后者只能按条数）。
+- **按字节攒批，单批不超过 1MiB，Loki 那头的上限调大**：单次推送在 Loki 里有两道上限，gRPC 接收上限（默认 4MiB）与突发上限
+  （`ingestion_burst_size_mb`，默认 6MB）。超过任一道，每次都是 503 / 429，重试永远不会成功；在网关的无限重试下，这样一批会一直
+  占着发送、整条管线停住（另有 `OtelExporterStalled` 告警兜底）。网关量的是 OTLP 的未压缩字节，进了 Loki 会变大：没进索引标签的
+  resource 属性被复制到每一行上（本机实测，照 oracle pod 日志的形状约 1.3 倍）。12-29 第 1 步上线当晚就撞上了：oracle 采集器
+  回放积压，一批 5154 条在 Loki 内部是 4.7MB，503 重试 5 分钟后整批丢弃。所以网关切到 1MiB（默认上限下也有好几倍余量），
+  Loki 两道上限调到 16MiB / 16MB（写入速率仍是 4MB/s），给还在直连的采集端用。本机经网关推 9000 条到默认上限的 Loki，全部写入。
+  用 exporter 的 `sending_queue.batch`（`sizer: bytes`）切批，不用 batch processor（后者只能按条数）。
+  请求是 gzip 压缩后发出的，loki-gateway（nginx）的请求体上限 4M 碰不到。
 - **对 Loki 无限重试，队列落盘（上限 1GiB，emptyDir）**：Loki 重启或限流时数据留在队列里；队列满了再拒给采集端，由采集端的落盘队列接着兜。
   emptyDir 跟着 pod 走：滚动更新换了 pod，旧队列里没发完的会丢；平时队列接近空，积压期间别改网关配置。要跨 pod 保住再换 StatefulSet + PVC。
 - **网关和 otel-collector 的自身日志不进 Loki**：它们的报错正发生在这条链断的时候，收进来只会在同一条链上打转。排查看 `kubectl logs` 和自身指标。
@@ -78,5 +83,8 @@ pve / storage-106 宿主采集端 ───────────→      │
 - **Fluent Bit 的标签必须与现在逐个一致**：审计流的 90 天保留期按 `service_name` 选，名字差一点就会悄悄退回 7 天；Loki 规则、面板、
   `hubble-flowlog.py` 也按这些标签查。第 5 步每切一台都要对照，网关上用 groupbyattrs 把扁平字段整理成 resource 属性。
 - **Loki 的写入限速**：采集端断线后回放积压时会撞上默认的 4MB/s，网关会重试，但积压排空变慢。要不要调高，看第 3 步之后的实际情况。
+- **node0 内存挤压**：12-29 23:20 起 node0 突然多占约 2GB 内存，没有 swap，页缓存被挤掉后整机磁盘颠簸约 20 分钟，tailscaled、
+  journald 卡死，k3s 被重启（与本方案的部署无关：早于推送 8 分钟）。网关和 Loki 都在 node0 上，这种时候整条链都停，
+  靠各采集端的落盘队列撑住；homelab 采集端现在重试 5 分钟就丢，第 3 步改成不限重试次数。是谁占的内存没查出来（那段指标与系统日志都丢了）。
 - **oracle 远程写丢指标点**不在本方案内（重评方案 D3），新告警刻意不报它。
 - **Tailscale ACL** 的改动要人跑 `terraform apply`（第 3、4 步）。

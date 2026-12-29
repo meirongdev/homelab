@@ -59,8 +59,10 @@ spec:
               `kubectl --context oracle-k3s -n monitoring logs deploy/otel-gateway --tail=50`。
               被网络策略挡住的样子是「pod 正常、抓取超时」：`just helm netpol-verdicts 1h oracle-k3s`。
 
-        # 有数据被丢掉了：重试用尽，或者后端回了永久错误（400 / 413 等）。网关对 Loki 是无限重试，所以网关上出现
-        # 这条通常是永久错误，比如单批超过 loki-gateway 的 4M 请求体上限。
+        # 有数据被丢掉了：重试用尽，或者后端回了永久错误（400 等）。网关对 Loki 是无限重试，所以网关上出现
+        # 这条一定是永久错误，比如时间戳早于 Loki 收的范围（reject_old_samples_max_age 168h）。
+        # 采集端直连 Loki 时（重试 5 分钟）的典型例子：2026-12-29 一批回放积压在 Loki 内部超过 gRPC 4MiB，
+        # 503 重试 5 分钟后整批丢弃（上限已调大，见 cloud/oracle/values/loki.yaml 文件头）。
         - alert: OtelExporterDroppedLogs
           expr: |
             sum by (cluster, job, exporter) (
@@ -81,7 +83,8 @@ spec:
               原因在发送方日志里，找 `Exporting failed. Dropping data.` 那一行的 error：
               homelab `kubectl --context k3s-homelab -n monitoring logs ds/otel-collector-agent | grep -i dropping`，
               oracle 把 context 换成 oracle-k3s、ds/otel-collector 或 deploy/otel-gateway。
-              429 = Loki 限速（对一下 `loki_discarded_samples_total`），413 = 单批太大，超时 = 后端慢或网络断。
+              429 = Loki 限速（对一下 `loki_discarded_samples_total`）；`received message larger than max` 或 413 = 单批太大；
+              连接错误 / 超时 = 后端不在或网络断。
 
         # 发送队列满了，新数据进不了队列。在采集端 = 直接丢；在网关 = 拒给采集端，由采集端重试。
         - alert: OtelExporterEnqueueFailed
@@ -117,6 +120,26 @@ spec:
             description: |
               {{ $labels.exporter }} 的发送队列过半已超过 15 分钟，下游不在线或跟不上。满了以后：采集端开始丢数据，网关开始拒收。
               网关的队列按字节计（上限 1GiB，emptyDir），滚动更新会丢掉没发完的部分：积压期间别改网关配置。
+
+        # 有积压，却 15 分钟一条都没发出去：下游不在，或者某一批每次都被拒、重试永远成功不了（「毒批次」，
+        # 比如单批超过 Loki 的 gRPC / 突发上限，回的是可重试的 503 / 429）。网关对 Loki 是无限重试，这样一批会
+        # 一直占着发送，而队列有 1GiB，等 OtelExporterQueueFilling 过半要好几个小时，所以单独报。
+        # 按 pod 分：homelab 两个采集器一个卡住、另一个照常发时，合起来算会被掩盖。
+        # `unless ... > 0` 而不是 `rate == 0`：从没成功发过的进程连 sent 计数器都还没有，那种也要报。
+        - alert: OtelExporterStalled
+          expr: |
+            sum by (cluster, job, exporter, pod) (otelcol_exporter_queue_size{data_type="logs"}) > 0
+            unless on (cluster, job, exporter, pod)
+            sum by (cluster, job, exporter, pod) (rate({__name__=~"otelcol_exporter_sent_log_records(_total)?"}[15m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.cluster }} 的 {{ $labels.pod }} 发不出日志（exporter {{ $labels.exporter }}）"
+            description: |
+              {{ $labels.exporter }} 的队列里有积压，但 25 分钟以上没有成功发出过一条。下游不在线，或者有一批每次都被拒。
+              看发送方日志里 `Exporting failed` 那几行的 error：`received message larger than max` / `burst` 是单批太大
+              （Loki 的上限见 cloud/oracle/values/loki.yaml 文件头），连接错误是下游不在。
 
         # 接收端持续拒收：内存到了 memory_limiter 的线，或者下游堵住、错误回传上来。短时拒收是正常回压，
         # 发送方会重试；持续 15 分钟以上说明处理能力或下游有问题。7d 回放（2026-12-29）homelab 采集端为 0。

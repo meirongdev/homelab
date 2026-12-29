@@ -183,3 +183,55 @@ tests:
         cluster: oracle-k3s
         job: otel-gateway
         receiver: otlp
+
+- name: stalled exporter -> a stuck pod fires even while its sibling keeps sending; idle and healthy pods stay quiet
+  interval: 1m
+  input_series:
+  # 网关：队列里一直有东西，sent 计数器从第 10 分钟起不再涨（卡在一批上）
+  - series: otelcol_exporter_queue_size{cluster="oracle-k3s",job="otel-gateway",exporter="otlp_http/loki",data_type="logs",pod="gw"}
+    values: 4096x80
+  - series: otelcol_exporter_sent_log_records_total{cluster="oracle-k3s",job="otel-gateway",exporter="otlp_http/loki",pod="gw"}
+    values: 0+100x10 1000x70
+  # homelab agent-a：照常发，队列偶尔有东西
+  - series: otelcol_exporter_queue_size{cluster="homelab",job="otel-collector",exporter="otlphttp/loki",data_type="logs",pod="agent-a"}
+    values: 2x80
+  - series: otelcol_exporter_sent_log_records{cluster="homelab",job="otel-collector",exporter="otlphttp/loki",pod="agent-a"}
+    values: 0+50x80
+  # homelab agent-b：从没成功发过（连 sent 计数器都没有），队列里有东西
+  - series: otelcol_exporter_queue_size{cluster="homelab",job="otel-collector",exporter="otlphttp/loki",data_type="logs",pod="agent-b"}
+    values: 7x80
+  # oracle 采集器：空闲，队列空、也没发东西
+  - series: otelcol_exporter_queue_size{cluster="oracle-k3s",job="otel-collector",exporter="otlp_http/gateway",data_type="logs",pod="agent"}
+    values: 0x80
+  # 追踪队列有积压不归这条管（只看日志）
+  - series: otelcol_exporter_queue_size{cluster="oracle-k3s",job="otel-gateway",exporter="otlp_grpc/tempo",data_type="traces",pod="gw"}
+    values: 5x80
+  alert_rule_test:
+  - eval_time: 9m
+    alertname: OtelExporterStalled
+    exp_alerts: []
+  # agent-b 一开始就满足条件，第 10 分钟起 for 满足；网关第 10 分钟停发，要等 15 分钟窗口滑过去
+  - eval_time: 12m
+    alertname: OtelExporterStalled
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        cluster: homelab
+        job: otel-collector
+        exporter: otlphttp/loki
+        pod: agent-b
+  - eval_time: 37m
+    alertname: OtelExporterStalled
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        cluster: homelab
+        job: otel-collector
+        exporter: otlphttp/loki
+        pod: agent-b
+    - exp_labels:
+        severity: warning
+        cluster: oracle-k3s
+        job: otel-gateway
+        exporter: otlp_http/loki
+        pod: gw

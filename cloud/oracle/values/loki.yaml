@@ -1,6 +1,17 @@
 loki:
   auth_enabled: false
-  
+
+  # 单次推送的两道上限（2026-12-29）。那天 oracle 采集器在节点恢复后回放积压，一批 5154 条日志在 Loki 内部
+  # 转成 4.7MB 的 gRPC 消息，超过默认 4MiB，Loki 回 503，采集器重试 5 分钟后整批丢弃。
+  # 体积会放大：Loki 把没进索引标签的 resource 属性复制到每一行上，OTLP 里同一 resource 只存一份
+  # （同日本机实测，照 oracle pod 日志的形状约 1.3 倍：OTLP 3.4MB 的 6000 条就撞上 4MiB）。
+  # · gRPC 接收上限（默认 4MiB）：distributor 转给 ingester 的一次推送就是一条 gRPC 消息。
+  # · ingestion_burst_size_mb（见 limits_config）：官方文档要求「至少设到单次推送里预期的最大日志量」，
+  #   比它大的推送每次都 429，重试也没用。
+  # 发送方也按字节切批（OTel 网关每批 ≤1MiB，见 cloud/oracle/values/otel-gateway.yaml），这里留足余量。
+  server:
+    grpc_server_max_recv_msg_size: 16777216
+
   commonConfig:
     replication_factor: 1
   
@@ -17,6 +28,8 @@ loki:
 
   limits_config:
     retention_period: 168h
+    # 只调突发上限（默认 6MB），写入速率不变（默认 4MB/s）。原因见文件头 server 段。
+    ingestion_burst_size_mb: 16
     # 单次查询读取量上限：按索引统计预估，超了在执行前就拒，报错里会提示缩短时间范围。
     # 2026-12-12 15:56Z Loki 被 OOMKill 过一次（上限 512Mi），前后都是临时跑的多天 Tetragon 整段扫描。
     # 被杀的那条没跑完、没留查询日志，但同类查询一次就读到这个上限的数倍。定在这里：告警规则、Grafana 面板
