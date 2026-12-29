@@ -206,15 +206,15 @@ spec:
               protocol: TCP
 ---
 # OTel 网关（2026-12-29，cloud/oracle/values/otel-gateway.yaml）。
-# 第一阶段只有本集群的 otel-collector 往这里发（4318）并抓它的自身指标（8888）；
-# homelab 的采集器与两台 PVE 宿主切过来时，再加它们的 tailnet /32 和 NodePort，同上面 loki-gateway 的写法。
+# 本集群的 otel-collector 往这里发（4318）并抓它的自身指标（8888）；2026-12-30 起 homelab 两个节点的采集器
+# 与两台 PVE 宿主经 NodePort 31318（monitoring-external.yaml）进来，按 tailnet /32 放行，同上面 loki-gateway 的写法。
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
   name: otel-gateway-ingress
   namespace: monitoring
 spec:
-  description: OTel 网关只收本集群 otel-collector 的 OTLP 推送与指标抓取，外加 kubelet 探针
+  description: OTel 网关只收本集群 otel-collector 与 homelab、PVE 宿主采集端的 OTLP 推送，外加自身指标抓取与 kubelet 探针
   log:
     value: otel-gw-ingress
   endpointSelector:
@@ -230,6 +230,17 @@ spec:
             - port: "4318"
               protocol: TCP
             - port: "8888"
+              protocol: TCP
+    # 经 NodePort 31318 从 tailnet 进来，源地址保留为对端的 tailnet IP：
+    # k8s-node、k8s-worker-106（homelab 采集器）、pve、storage-106（宿主审计日志）。只收不查，所以没有 mbp-m5。
+    - fromCIDR:
+        - 100.94.186.7/32
+        - 100.74.162.97/32
+        - 100.118.193.51/32
+        - 100.110.27.111/32
+      toPorts:
+        - ports:
+            - port: "4318"
               protocol: TCP
     - fromEntities:
         - host

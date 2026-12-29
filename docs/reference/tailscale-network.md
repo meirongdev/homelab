@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-12-28
+> Last updated: 2026-12-30
 > Status: 生效事实
 
 ## 速览
@@ -15,7 +15,8 @@
 ## 三层分工
 
 1. **Tailscale（underlay）**：节点间可达。生产东西向一律走 `节点 TS IP + NodePort`：homelab→oracle
-   Loki `:31080` / Tempo `:31317`（Grafana 查 Tempo 走 `:31320`）；oracle→homelab Prometheus remote-write `:31090` /
+   OTel 网关 `:31318`（日志 / 追踪写入，2026-12-30 起，PVE 宿主同）、Loki `:31080`（Grafana 查询）、Tempo `:31317`（旧写入口，迁移收尾时删；
+   Grafana 查 Tempo 走 `:31320`）；oracle→homelab Prometheus remote-write `:31090` /
    Vault `:31952`（ESO）/ K8s API `:6443`（ArgoCD 控制面在 oracle）；ClusterMesh 控制面 `:32379` 双向。
 2. **ClusterMesh（pod 数据面）**：跨集群 pod↔pod 是两节点 IP 之间的 VXLAN（udp/8472），外层包走 Tailscale。
 3. **Cloudflare Tunnel（南北向）**：各集群 cloudflared → 本集群 Cilium Gateway，不经 Tailscale。
@@ -217,7 +218,8 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、Vault、ClusterMesh（2026-12-20 起不含 31400：homelab 的 LiteLLM NodePort 已删） |
 | node0、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 同上第 4 行的反方向 |
 | node0 | storage | tcp 22 | oracle 夜备 restic sftp |
-| pve、storage | node0 | tcp 31080 | 宿主审计日志（`otelcol-host-audit`）→ Loki |
+| pve、storage | node0 | tcp 31318 / 31080 | 宿主审计日志（`otelcol-host-audit`）：2026-12-30 起发给 OTel 网关（31318）；直连 Loki 的 31080 留作回退，迁移收尾时删 |
+| k8s-node、worker | node0 | tcp 31318 | 采集器的日志 / 追踪发给 OTel 网关（2026-12-30 起，与第 4 行是同一条 grant；31080 之后只剩 Grafana 查询，31317 迁移收尾时删） |
 
 - ☠️ **只有 allow、没有 deny**：任何一条 src 覆盖某台服务器的宽规则都会让它收不紧，所以服务器一律按 IP 点名，
   不用 `autogroup:member`（它会把所有用户设备一并放行）。
@@ -317,6 +319,7 @@ kubectl --context oracle-k3s  run t2 --rm -i --restart=Never --image=busybox:1.3
 nc -z 100.94.186.7  6443     # oracle → homelab K3s API (ArgoCD)
 nc -z 100.94.186.7  31090    # oracle → homelab Prometheus remote-write
 nc -z 100.107.166.37 31080   # homelab → oracle Loki
+nc -z 100.107.166.37 31318   # homelab / PVE → oracle OTel 网关
 ```
 
 ## ClusterMesh Reconnect After Rebuild
