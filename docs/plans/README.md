@@ -11,7 +11,7 @@ plan 文件，不再归档。旧方案在 git 历史里：
 
 | 日期 | 方案 | 状态 |
 |------|------|------|
-| 2026-12-29 | [日志管线改走 OTel 网关，节点采集再逐台换成 Fluent Bit](2026-12-29-otel-gateway-and-fluent-bit-migration.md) | 🚧 第 1–4 步 12-29～12-30 已上线：两集群采集器与 PVE 宿主的日志、追踪都经网关；之后换 Fluent Bit、加脱敏与审计归档（待拍板） |
+| 2026-12-29 | [日志管线改走 OTel 网关，节点采集再逐台换成 Fluent Bit](2026-12-29-otel-gateway-and-fluent-bit-migration.md) | 🚧 第 1–4 步 12-29～12-30 已上线：两集群采集器与 PVE 宿主的日志、追踪都经网关；第 5 步换 Fluent Bit 的部署方式 12-30 已定、待试跑；脱敏与审计归档待拍板 |
 | 2026-12-29 | [可观测性架构重评：从需求出发、按一手资料逐项定](2026-12-29-observability-architecture-review.md) | 📐 待拍板（告警核心留 homelab；不换 Prometheus / Loki、不加网关；改进：自监控、SLO 对齐、oracle 改 Prometheus agent、采集器减量、审计锁定归档、Tempo 下线；7 个拍板点） |
 | 2026-12-20 | [多国节点出口代理池：客户端可切换与链路感知选路](2026-12-20-multi-country-egress-proxy-pool.md) | 🚧 DGX 双出口（`vps1-us` / `oracle-jp`）已上线，现状在 `reference/egress-proxy.md`；待做集群单端口 Mihomo 网关、Mac 舰队本机客户端与 DGX 侧遗留项 |
 | 2026-12-19 | [agent-sandbox 试点：在 homelab 给 coding agent 开一次性沙箱](2026-12-19-agent-sandbox-pilot.md) | 📐 设计（场景 A：免确认跑完只交出 patch；前置 homelab enforce 已完成；4 个拍板点；ROADMAP #32） |

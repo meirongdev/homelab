@@ -2,7 +2,8 @@
 
 > 日期: 2026-12-29
 > 状态: 🚧 第 1–4 步 12-29～12-30 已上线并验收：两集群的采集器与两台 PVE 宿主的日志、追踪都经网关写 Loki / Tempo；
->       第 5 步（Fluent Bit）与第 6 步（脱敏、归档）待拍板，第 7 步收尾等观察期
+>       第 5 步（Fluent Bit）12-30 定了部署方式与版本（§5），待在 `k8s-worker-106` 试跑；第 6 步（脱敏、归档）待拍板；
+>       第 7 步收尾等观察期
 > 目标: 两个集群和两台 PVE 宿主的日志、追踪先汇到 oracle 上的 OTel 网关，再由它统一写 Loki / Tempo；
 >       网关稳定后，把各节点的采集端逐台换成 Fluent Bit，最后在网关上加脱敏与审计归档。
 >       指标不走网关，仍是 oracle 的 otel-collector 远程写到 homelab（以后按重评方案的 D3 改 Prometheus agent）。
@@ -31,7 +32,7 @@ homelab                                    oracle-k3s（node0）
   （先是 otel-collector，后换 Fluent Bit）      │  以后：脱敏、审计流另写一份到 R2 锁定桶 └──→ Tempo
 pve / storage-106 宿主采集端 ───────────→      │
                                            本集群采集端 ──集群内──→ ┘
-指标：oracle otel-collector ──远程写──→ homelab Prometheus（不经网关）
+指标：oracle otel-collector ──远程写──→ homelab Prometheus（不经网关；换 Fluent Bit 后它只管指标，等 D3 改 Prometheus agent）
 ```
 
 ## 3. 步骤
@@ -44,11 +45,11 @@ pve / storage-106 宿主采集端 ───────────→      │
 | 2 | oracle 的 otel-collector 把日志、追踪改发网关（`otel-gateway.monitoring.svc:4318`），发送队列改落盘 | 网关 `sent` 计数与采集器 `sent` 计数同步增长；Loki 里 `{cluster="oracle-k3s"}` 各流照常进新行、标签不变；`OtelExporter*` 不响 | revert；入口白名单里采集器直连 Loki / Tempo 的旧条目在第 7 步之前不删，就是为了这里 |
 | 3 | homelab 采集端改发网关：网关加 NodePort（31318），入口白名单加 `k8s-node`、`k8s-worker-106` 的 tailnet /32，Tailscale ACL 的 grant A/B 加端口并补 test（`tailscale/terraform`，要人跑 apply） | 同第 2 步，看 `{cluster="homelab"}`；审计流的保留期归类不变（按 `service_name` 选） | values 改回 31080 / 31317 |
 | 4 | pve、storage-106 的宿主采集端改发网关（`security/host/` 模板，跑 host-security 剧本），ACL grant I 加端口 | `{service_name="host-audit", service_instance_id=~"pve\|storage"}` 照常进新行，审计心跳告警不响 | 模板改回 31080，重跑剧本 |
-| 5 | Fluent Bit 逐台替换节点采集端：先在 `k8s-worker-106` 只读试跑（输出丢弃，看镜像能否在只到 x86-64-v2 的 J4105 上跑、CPU 与内存比 otel-collector 如何、字段长什么样）；再切这一台（该节点不再跑 otel-collector），依次 `k8s-node`、oracle node0、两台宿主 | 每切一台：Loki 标签逐个对照（`cluster`、`service_name`、`service_instance_id`、`k8s_namespace_name`、`k8s_container_name` 等）；保留期归类、Loki 规则、Grafana 面板、`hubble-flowlog.py` 都照常；观察几天再切下一台 | 该节点改回 otel-collector |
+| 5 | Fluent Bit 逐台替换节点采集端（部署方式见 §5）：先在 `k8s-worker-106` 只读试跑（输出丢弃，看镜像能否在只到 x86-64-v2 的 J4105 上跑、CPU 与内存比 otel-collector 如何、字段长什么样、首次启动从哪读）；再切这一台（该节点不再跑 otel-collector），依次 `k8s-node`、两台 PVE 宿主（换掉 otelcol-host-audit）、oracle node0（放最后：只接管日志，otel-collector 留着管指标，最好与 D3 一起做） | 每切一台：Loki 标签逐个对照（`cluster`、`service_name`、`service_instance_id`、`k8s_namespace_name`、`k8s_container_name` 等）；保留期归类、Loki 规则、Grafana 面板、`hubble-flowlog.py` 都照常；观察几天再切下一台 | k8s 节点：revert 改 nodeAffinity 的那个提交；宿主：剧本改回 otelcol 重跑 |
 | 6 | 网关上加脱敏（transform / redaction）与审计归档（awss3 → R2 锁定桶，Terraform 管桶与锁规则，令牌经 Vault → ESO 只给网关） | 脱敏规则用样例日志验；归档桶里有对象、锁规则生效 | 去掉对应处理器 / exporter |
 | 7 | 收尾：删 Loki 的写入口用法（31080 仍留给 Grafana 查询）与 Tempo 的写入 NodePort 31317、删入口白名单与 ACL 里的旧条目；结论回写 reference / decisions，删本方案 | 旧端口无流量（hubble-flows 里没有新连接） | — |
 
-第 5、6 步各有要先拍板的事：Fluent Bit 的部署方式（官方 Helm chart）与版本；归档放 R2 还是 OCI、锁定期、哪些流（重评方案 §7 第 3 条）。
+第 5 步的部署方式与版本 12-30 已定（§5）。第 6 步还要先拍板：归档放 R2 还是 OCI、锁定期、哪些流（重评方案 §7 第 3 条）。
 
 ## 4. 网关配置的取舍
 
@@ -70,7 +71,41 @@ pve / storage-106 宿主采集端 ───────────→      │
   homelab 与 oracle 的采集端一起覆盖。坑写在规则文件头：同一个计数器 homelab 直抓不带 `_total`、经远程写带；失败计数生来就带值，
   `increase()` 数不到第一次，另用「新出现的序列」那一支补上。
 
-## 5. 推送前做过的验证（2026-12-29）
+## 5. Fluent Bit 的部署（2026-12-30 定）
+
+**k8s 节点用官方的 `fluent-bit-collector` chart**，ArgoCD 每个集群一个 App、values 各一份；**两台 PVE 宿主用官方的 Debian 13 安装包**，
+由 host-security 剧本安装。版本统一用 Fluent Bit 5.2.2（chart 1.2.1）。
+
+- **为什么是这个 chart**：Fluent Bit 文档推荐在 Kubernetes 上用 DaemonSet 加官方 chart，但 [fluent/helm-charts](https://github.com/fluent/helm-charts)
+  里原来的 `fluent-bit` chart 已标为被 `fluent-bit-collector`（节点采集，DaemonSet）和 `fluent-bit-aggregator`（汇聚）取代，
+  文档的 Kubernetes 页还停在老 chart。更要紧的是配置格式：classic 格式官方定在 2026 年底弃用
+  （[classic mode](https://docs.fluentbit.io/manual/administration/configuring-fluent-bit/classic-mode)），把日志整理成 OTel 结构要用的
+  processor 只有 YAML 配置支持。老 chart 生成 classic 配置；新 chart 原生 YAML，默认输入已把 Kubernetes 元数据挂成 processor。
+- **不用 Fluent Operator**：它的长处是多个团队各用 CRD 管自己那份配置。这里配置只在 Git 里改、由 ArgoCD 下发，多一个常驻的 operator
+  和一组要手动升级的 CRD 换不来什么，node0 的内存又最紧。
+- **chart 已经提供的**：`/var/log` 只读挂载、根文件系统只读、去掉全部 capability；打开 `storage` 后读取位置和发送缓冲落在宿主目录，
+  pod 重建不丢（相当于现在的落盘队列）；能生成 ServiceMonitor；pod 模板带配置的 checksum，改配置就滚动重启，不开热加载 sidecar；
+  镜像默认从 ghcr.io 拉，碰不到 Docker Hub 的匿名限流。
+- **要自己写的**：
+  - 逐台切换靠 Git：两个 DaemonSet 都按主机名写 nodeAffinity（Fluent Bit 用 `In`，otel-collector 用 `NotIn`），切一台一个提交，
+    回退就是 revert，不给节点手工打标签。
+  - 只接日志：12-30 查过，两个集群节点采集器的 OTLP 接收端近 7 天没收到任何 span 或 OTLP 日志，所以 Fluent Bit 不开 OTLP 输入、不暴露端口。
+  - 输入覆盖现在的五路：容器日志、hubble 的两个文件、apiserver 审计、宿主 auditd。`/var/run/cilium/hubble` 要另挂，其余都在 `/var/log` 下。
+  - oracle 上避开 vps-1：照 otel-collector 只容忍控制面的污点，另加 `node-class NotIn [edge]`。
+  - 网络策略（chart 不带）：出方向放行 apiserver（取 Kubernetes 元数据）、网关（homelab 到 node0:31318，oracle 走集群内 4318）、DNS；
+    入方向只放 Prometheus 抓指标；oracle 网关的入口白名单加上 Fluent Bit 的 pod。
+  - 镜像钉 tag@digest；requests / limits 按试跑实测定。
+- **试跑时定**：
+  - 首次启动从哪读：chart 默认从头读（`read_from_head: true`），切换的那台会把盘上的旧日志重发一遍，逐条对账就对不上；
+    改成从尾读又会漏掉切换的那几秒。
+  - x86-64-v2：源码里 x86 的 SIMD 只用 SSE2（x86-64 基线就有），官方 Dockerfile 没指定更高的指令集，应能在 J4105 上跑，以实测为准。
+- **PVE 宿主**：两台是 PVE 9.3（Debian 13），官方软件源里有 Debian 13 的 5.2.2，与 k8s 侧同版本。不把官方 apt 源加进系统：
+  `install-updates` 跑的是 dist-upgrade，加了源就会在打补丁时被顺手升级，版本不再归 Git 管。照 trivy、otelcol 现在的做法，
+  把 .deb 的版本和 sha256 写进剧本；systemd 资源限制照搬 otelcol-host-audit（`MemoryMax=128M`、`CPUQuota=20%`、`Nice=10`）。
+- **顺序**：`k8s-worker-106` → `k8s-node` → 两台宿主 → oracle node0。node0 的 otel-collector 还在抓整个集群的指标、远程写到 homelab，
+  Fluent Bit 在那台只能接管日志，换完会同时跑两个采集代理，所以放最后，最好与 D3（指标改 Prometheus agent）一起做。宿主上是整个换掉 otelcol，先做。
+
+## 6. 推送前做过的验证（2026-12-29）
 
 - 两份配置（网关的 chart 渲染结果、改过的 oracle 采集器配置）都用现网同一镜像跑过 `validate`。
 - 本机用同一镜像 + Loki 3.6.8（与现网同版本）跑网关：把 Loki 限速压低逼出大量 429，灌入数万条、几十 MB 的审计型日志，
@@ -90,7 +125,7 @@ pve / storage-106 宿主采集端 ───────────→      │
 - 改 exporter 名字时，旧名字的落盘队列里没发完的不会再发（队列按名字存）。这几步切换时队列都是空的，也没查到缺口；
   第 5 步换采集端时同样要在队列为空时切。
 
-## 6. 风险与待查
+## 7. 风险与待查
 
 - **Fluent Bit 的标签必须与现在逐个一致**：审计流的 90 天保留期按 `service_name` 选，名字差一点就会悄悄退回 7 天；Loki 规则、面板、
   `hubble-flowlog.py` 也按这些标签查。第 5 步每切一台都要对照，网关上用 groupbyattrs 把扁平字段整理成 resource 属性。
