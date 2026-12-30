@@ -110,6 +110,10 @@ config:
               regex_parser: kubernetes-tag
               labels: false
               annotations: false
+              # 拉 pod 元数据的 HTTP 缓冲默认 32k：API 返回的 pod 对象带 managedFields，cilium agent 这类超过它，
+              # 就拿不到元数据（试跑头一分钟报了 80 多次 `cannot increase buffer`，之后随这些 pod 的日志零星出现）。
+              # 0 = 按需扩；apiserver 单个对象本来有上限（etcd 请求上限约 1.5MiB）。
+              buffer_size: 0
               k8s-logging.parser: true
               k8s-logging.exclude: true
       # Cilium 流量日志：每行一条 JSON，原样送（过滤规则与字段在 k8s/cilium/values.yaml 的 hubble.export）。

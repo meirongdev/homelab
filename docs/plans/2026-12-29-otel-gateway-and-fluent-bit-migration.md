@@ -145,6 +145,15 @@ pve / storage-106 宿主采集端 ───────────→      │
   `/var/log/kubernetes/audit` 在 worker 上本来没有，是 otel-collector 的 hostPath（DirectoryOrCreate）建的；
   otel-collector 让出一台之后目录还在，但新装的节点上就会一直报，所以 values 里照 otel-collector 也用 DirectoryOrCreate 建这个目录。
 
+### 第 5 步试跑（2026-12-30 起，`k8s-worker-106`）
+
+- 能跑：启动日志里 SIMD 只用 SSE2，J4105 上没有崩溃、没有重启。网络策略的三条都通：kubernetes processor 连上了 apiserver
+  （经 DNS 解析 `kubernetes.default.svc`），Prometheus 抓得到指标。
+- 首次启动把盘上的容器日志与 hubble 流量日志从头读了一遍，一分钟内读完、全部丢弃，没有积压；CPU 峰值远低于 limit。
+- 平稳后 CPU 与内存都只有同节点 otel-collector 的零头。这个比较不对等：试跑没有序列化、压缩和发送，切流量后要再量一次再定 requests / limits。
+- 发现并修了一处：kubernetes processor 拉 pod 元数据的 HTTP 缓冲默认 32k，API 返回的 pod 对象带 managedFields，
+  cilium agent 这类超过它就拿不到元数据（日志里是 `cannot increase buffer`）。改成 `buffer_size: 0`（按需扩）。
+
 ## 7. 风险与待查
 
 - **Fluent Bit 的标签必须与现在逐个一致**：审计流的 90 天保留期按 `service_name` 选，名字差一点就会悄悄退回 7 天；Loki 规则、面板、
