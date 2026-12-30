@@ -471,12 +471,22 @@ receivers:
   #   process_resident_memory_bytes                       → k3s-server 的 RSS
   #   go_gc_heap_live_bytes / go_gc_heap_goal_bytes       → 活对象与下次 GC 的目标；两者之差就是 GOGC=100 的锯齿，定 GOMEMLIMIT 要看前者的峰值
   #   go_gc_gomemlimit_bytes                              → 当前上限（没设时是 int64 最大值）
-  #   go_cpu_classes_{gc_total,total}_cpu_seconds_total   → GC 占的 CPU 比例，设 GOMEMLIMIT 的代价看它。
+  #   go_cpu_classes_{gc_total,total}_cpu_seconds_total   → GC 用掉的 CPU，设 GOMEMLIMIT 的代价看它。
+  #     ⚠️ total 这一类是 GOMAXPROCS × 墙钟（含空闲），两者相除是「GC 占全部核的比例」，不是占 k3s 自己用量的比例；
+  #     后者的分母是下面 12-31 加的 process_cpu_seconds_total。
   #     ☠️ otel 转成 Prometheus 名字时会删掉计数器名中间的 total 词：到 Prometheus 里叫 go_cpu_classes_gc_cpu_seconds_total、
   #     go_cpu_classes_cpu_seconds_total（homelab 直抓仍是原名），见 reference/observability-alerting-slo.md 的指标名一条。
   #   apiserver_resource_objects                          → 每类对象一条，记数量；对照活对象涨在哪类上
   #   kine_sql_time_seconds_{bucket,sum,count}            → kine 访问 SQLite 的耗时，两次卡死断的就是这一环。
-  #     每种 SQL 语句各有一整套桶，照上面 sli 的做法只留 le=1.024 与 +Inf（kine 的桶都带小数，不用写 `(\.0)?`）。
+  #     每种 SQL 语句各有一整套桶（0.001 起每档翻倍，到 8.192 为止），只留 1.024 起的四个桶与 +Inf（kine 的桶都带小数，
+  #     不用写 `(\.0)?`）。2.048 与 8.192 是告警 KineCompactionSlow / KineDatastoreStalled 的线（12-31 前只留 1.024）。
+  #     ☠️ 新留一个桶，要等它攒满 30 分钟再上用它的告警：桶比 _count 年轻的那段，告警会把 _count 多出来的全当成慢的。
+  #
+  # 2026-12-31 加（ADR oracle-node0-kine-db-mlock）：
+  #   process_start_time_seconds                          → k3s 进程的启动时刻，变了就是重启过（告警 K3sServerRestarted）
+  #   process_cpu_seconds_total                           → k3s 自己用掉的 CPU，算 GC 占比的分母
+  #   apiserver_storage_size_bytes                        → kine 库里在用的大小（不含空闲页）；告警 OracleNode0KineDBNotLocked
+  #                                                          拿它和 node0 锁住的内存比
   #
   # TLS 走投射进 pod 的集群 CA 做真校验（不像 cadvisor 那条 insecure_skip_verify）：
   # 部署前用同一份 CA 对 kubernetes.default.svc.cluster.local 实测通过（返回 401 而非证书错误）。
@@ -501,10 +511,10 @@ receivers:
                 cluster: oracle-k3s
           metric_relabel_configs:
             - source_labels: [__name__]
-              regex: 'apiserver_request_total|apiserver_request_terminations_total|apiserver_request_sli_duration_seconds_(bucket|sum|count)|apiserver_resource_objects|process_resident_memory_bytes|go_gc_heap_(live|goal)_bytes|go_gc_gomemlimit_bytes|go_cpu_classes_(gc_total|total)_cpu_seconds_total|kine_sql_time_seconds_(bucket|sum|count)'
+              regex: 'apiserver_request_total|apiserver_request_terminations_total|apiserver_request_sli_duration_seconds_(bucket|sum|count)|apiserver_resource_objects|process_resident_memory_bytes|go_gc_heap_(live|goal)_bytes|go_gc_gomemlimit_bytes|go_cpu_classes_(gc_total|total)_cpu_seconds_total|kine_sql_time_seconds_(bucket|sum|count)|process_start_time_seconds|process_cpu_seconds_total|apiserver_storage_size_bytes'
               action: keep
             - source_labels: [__name__, le]
-              regex: 'kine_sql_time_seconds_bucket;(0\.001|0\.002|0\.004|0\.008|0\.016|0\.032|0\.064|0\.128|0\.256|0\.512|2\.048|4\.096|8\.192)'
+              regex: 'kine_sql_time_seconds_bucket;(0\.001|0\.002|0\.004|0\.008|0\.016|0\.032|0\.064|0\.128|0\.256|0\.512)'
               action: drop
             # 只留 le=1 与 +Inf：其余桶全丢。此刻 le 已是 "2.0" 这种写法，整数桶必须带 `(\.0)?`。
             - source_labels: [__name__, le]
