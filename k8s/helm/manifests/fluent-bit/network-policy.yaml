@@ -1,0 +1,52 @@
+# Fluent Bit 的网络策略（2026-12-30，日志迁移方案第 5 步）
+#
+# monitoring 是基础设施 ns，按网络策略方案 §3.2 本来不加策略（依赖面宽、会漂移）。Fluent Bit 例外：
+# 它以 root 读节点上全部容器日志与审计日志，出口却很窄（apiserver 取 pod 元数据、DNS，切流量后再加 oracle 网关），
+# 收成白名单收益大、漏写的风险小。写法约定见 docs/plans/2026-11-10-cilium-network-policy.md §3.3。
+#
+# 试跑期输出丢弃，出口只有 apiserver 与 DNS。切流量时在 egress 加 100.107.166.37/32:31318（node0 的 OTel 网关；
+# Tailscale IP 在策略里是 world，只能按 CIDR 写），oracle 网关的入口白名单也要加上 homelab 的这一路。
+# 被拒是静默丢包（客户端超时）：`just helm netpol-verdicts` 看明细，CiliumPolicyDrops 会响。
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: fluent-bit
+  namespace: monitoring
+spec:
+  description: Fluent Bit 只连 apiserver 与 DNS，只让 Prometheus 抓指标
+  log:
+    value: fluent-bit
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: fluent-bit-collector
+      app.kubernetes.io/instance: fluent-bit
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  # 指标与健康检查都在 2020。kubelet 探针来自本机 host 身份，Cilium 默认放行，不用写。
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "2020"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY   # 纯 L4，不启用 DNS 代理
+    # kubernetes processor 查 pod 元数据：kubernetes.default.svc 转到 k8s-node:6443，Cilium 认作 kube-apiserver 身份
+    # （2026-12-30 在 106 的 agent 上看过：10.10.10.10 的 identity 是 7 = reserved:kube-apiserver）。
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP

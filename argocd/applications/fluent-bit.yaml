@@ -1,0 +1,43 @@
+---
+# Fluent Bit — homelab 节点日志采集（逐台替换 otel-collector 的日志采集）
+# Chart: fluent/fluent-bit-collector（OCI）· Values: k8s/helm/values/fluent-bit.yaml
+# 本 App 同时管 k8s/helm/manifests/fluent-bit/（网络策略，chart 不带）。
+# 2026-12-30 首次部署，只在 k8s-worker-106 试跑、输出丢弃；
+# 方案与切换顺序见 docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md §5。
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fluent-bit
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: homelab
+
+  sources:
+    # 上游推荐用 OCI 装；repoURL 不带 oci:// 前缀（同 multica、cnpg-operator），本地核对要带：
+    #   helm show chart oci://ghcr.io/fluent/helm-charts/fluent-bit-collector --version <ver>
+    # 升 chart 时 values 里的镜像 tag 与 digest 一起改（tag = chart 的 appVersion）。
+    # ⚠️ App 名就是 Helm release 名，会进 DaemonSet 的 selector（不可变），别改名。
+    - repoURL: ghcr.io/fluent/helm-charts
+      chart: fluent-bit-collector
+      targetRevision: "1.2.1"   # appVersion 5.2.2
+      helm:
+        valueFiles:
+          - $values/k8s/helm/values/fluent-bit.yaml
+    - repoURL: https://github.com/meirongdev/homelab
+      targetRevision: main
+      path: k8s/helm/manifests/fluent-bit
+      ref: values
+
+  destination:
+    server: https://100.94.186.7:6443
+    namespace: monitoring
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false   # monitoring ns 已存在（kube-prometheus-stack 所在）
+      - ServerSideApply=true

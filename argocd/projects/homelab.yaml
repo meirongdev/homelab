@@ -37,6 +37,7 @@ spec:
     # （官方文档原话 "note: the oci:// syntax is not included."）。公开 registry 无需
     # repository Secret —— 私有的才需要 enableOCI。
     - ghcr.io/multica-ai/charts
+    - ghcr.io/fluent/helm-charts                            # fluent-bit（OCI，同上不带前缀）
 
   # 允许管理集群级资源（Namespace、ClusterRole、Kyverno ClusterPolicy 等）
   clusterResourceWhitelist:

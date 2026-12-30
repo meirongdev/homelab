@@ -1,0 +1,162 @@
+# Fluent Bit — homelab 节点日志采集（逐台替换 otel-collector 的日志采集）
+# Chart: fluent/fluent-bit-collector（OCI）· ArgoCD `fluent-bit` App（多源，网络策略在 k8s/helm/manifests/fluent-bit/）
+# 为什么是这个 chart、版本怎么定、切换顺序：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md §5
+#
+# 2026-12-30 起只读试跑：只排到 k8s-worker-106，输出丢弃（null）。要看的是镜像能否在只到 x86-64-v2 的
+# J4105 上跑、CPU 与内存比同节点的 otel-collector 如何、首次启动读多少。这台的日志照旧由 otel-collector
+# 发往网关，Loki 里不会多出重复的流。
+# 试跑也是为切换铺路：读取位置记在宿主的 /var/fluent-bit/data（storage.enabled），试跑期间一直跟到文件末尾；
+# 切这一台时先把输出改成网关、再让 otel-collector 让出这台，Fluent Bit 从记下的位置接着读，不重发盘上的旧日志。
+
+image:
+  repository: ghcr.io/fluent/fluent-bit
+  tag: "5.2.2"   # = chart 1.2.1 的 appVersion；升 chart 时一起改
+  # 多架构 index（amd64 / arm64 / arm/v7），oracle 侧以后用同一个
+  digest: sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
+
+# 不覆盖时对象名是 <release>-fluent-bit-collector；两个集群的 App 名不同（以后 oracle 的叫 fluent-bit-oracle），
+# 对象名统一成 fluent-bit。
+fullnameOverride: fluent-bit
+
+# 逐台切换靠 Git：Fluent Bit 按主机名 In，otel-collector 到时按主机名 NotIn，切一台一个提交，回退就是 revert。
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-worker-106]
+
+# 试跑期非核心，内存吃紧时先让它走；切流量后改 high（同 otel-collector：它是本集群日志的出口）。
+priorityClassName: bulk
+
+# 起步值，按试跑实测再定。CPU limit 与 otel-collector 相同，便于对比；准入要求 requests 与内存 limit。
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+
+# 读取位置（tail 的 db）与发送缓冲落在宿主的 /var/fluent-bit/data，pod 重建不丢、不重读。
+storage:
+  enabled: true
+
+# hubble 流量日志不在 /var/log 下，另挂（同 otel-collector；DirectoryOrCreate：比导出器先起也不卡住）。
+# apiserver 审计（/var/log/kubernetes/audit）与宿主 auditd（/var/log/audit）都在 chart 已挂的 /var/log 里。
+# 审计目录只有控制面上有，目录不存在时 tail 每次扫描都报一条 read error（匹配为空不报），所以照 otel-collector
+# 用 DirectoryOrCreate 在宿主上先建出来，worker 上就是个空目录。
+# 这几处目录与文件的属主都是 root：容器以 root 跑、去掉了全部 capability，靠属主权限读得到。
+extraVolumes:
+  - name: hubble-flowlogs
+    hostPath:
+      path: /var/run/cilium/hubble
+      type: DirectoryOrCreate
+  - name: apiserver-audit
+    hostPath:
+      path: /var/log/kubernetes/audit
+      type: DirectoryOrCreate
+extraVolumeMounts:
+  - name: hubble-flowlogs
+    mountPath: /var/run/cilium/hubble
+    readOnly: true
+  - name: apiserver-audit
+    mountPath: /var/log/kubernetes/audit
+    readOnly: true
+
+# 自身指标 :2020/api/v2/metrics/prometheus。没开 Service，chart 生成的是 PodMonitor（job = release 名 fluent-bit）。
+serviceMonitor:
+  enabled: true
+  additionalLabels:
+    release: kube-prometheus-stack   # podMonitorSelector 采纳所需
+
+config:
+  service:
+    log_level: info
+    http_listen: 0.0.0.0
+    storage.metrics: true   # 指标里带上缓冲 chunk 数，试跑看积压
+  pipeline:
+    # 五路输入对应 otel-collector 现在的五个 filelog（k8s/helm/values/opentelemetry-collector.yaml），
+    # 从哪读也照它：容器日志与 hubble 从头读（chart 默认），两份审计只从末尾读（首次启动不回灌旧事件）。
+    # 之后都从 db 记下的位置接着读。
+    # · refresh_interval 10：新文件 10 秒内发现（默认 60 秒）。
+    # · skip_long_lines：超过 buffer_max_size 的行跳过；不开的话遇到一行超长就整个文件不再读。
+    #   容器日志被 containerd 切成 16KiB 一段，默认 32KiB 够；审计事件可能很大，给到 1MiB（同 otel 的 max_log_size）。
+    inputs:
+      # 容器日志：chart 默认的那段，多排除自己的日志（同 otel-collector 不收自己），元数据不带 pod 标签与注解
+      # （同 otel-collector 的 extractAllPodLabels: false）。
+      - name: tail
+        alias: k8s-logs
+        path: /var/log/containers/*.log
+        exclude_path: /var/log/containers/fluent-bit-*_monitoring_collector-*.log
+        tag_regex: (?<pod_name>[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)_(?<namespace_name>[^_]+)_(?<container_name>.+)-
+        tag: kube.<namespace_name>.<pod_name>.<container_name>
+        read_from_head: true
+        refresh_interval: 10
+        multiline.parser: cri
+        skip_long_lines: true
+        skip_empty_lines: true
+        storage.type: ${STORAGE_TYPE_PREFER_FS}
+        db: ${STORAGE_PATH}/k8s-logs.db
+        processors:
+          logs:
+            - name: kubernetes
+              use_kubelet: ${KUBELET_ENDPOINT}
+              kubelet_host: ${NODE_IP}
+              kubelet_port: 10250
+              kube_tag_prefix: kube.
+              regex_parser: kubernetes-tag
+              labels: false
+              annotations: false
+              k8s-logging.parser: true
+              k8s-logging.exclude: true
+      # Cilium 流量日志：每行一条 JSON，原样送（过滤规则与字段在 k8s/cilium/values.yaml 的 hubble.export）。
+      - name: tail
+        alias: hubble-flows
+        path: /var/run/cilium/hubble/flows.log
+        tag: hubble.flows
+        read_from_head: true
+        refresh_interval: 10
+        buffer_max_size: 1M
+        skip_long_lines: true
+        storage.type: ${STORAGE_TYPE_PREFER_FS}
+        db: ${STORAGE_PATH}/hubble-flows.db
+      - name: tail
+        alias: hubble-verdicts
+        path: /var/run/cilium/hubble/verdicts.log
+        tag: hubble.verdicts
+        read_from_head: true
+        refresh_interval: 10
+        buffer_max_size: 1M
+        skip_long_lines: true
+        storage.type: ${STORAGE_TYPE_PREFER_FS}
+        db: ${STORAGE_PATH}/hubble-verdicts.db
+      # apiserver 审计：只有控制面 k8s-node 上有文件，worker 上匹配为空。带上轮转出的 audit-<时间>.log（轮转是改名）。
+      - name: tail
+        alias: apiserver-audit
+        path: /var/log/kubernetes/audit/audit*.log
+        tag: audit.apiserver
+        read_from_head: false
+        refresh_interval: 10
+        buffer_max_size: 1M
+        skip_long_lines: true
+        storage.type: ${STORAGE_TYPE_PREFER_FS}
+        db: ${STORAGE_PATH}/apiserver-audit.db
+      # 宿主 auditd（host-security 剧本装的）。带上轮转出的 audit.log.N，同上。
+      - name: tail
+        alias: host-audit
+        path: /var/log/audit/audit.log*
+        tag: audit.host
+        read_from_head: false
+        refresh_interval: 10
+        buffer_max_size: 1M
+        skip_long_lines: true
+        storage.type: ${STORAGE_TYPE_PREFER_FS}
+        db: ${STORAGE_PATH}/host-audit.db
+    # 试跑期全部丢弃。切流量时换成 opentelemetry 输出发网关（node0:31318），并在网络策略里放行。
+    outputs:
+      - name: "null"
+        alias: discard
+        match: "*"

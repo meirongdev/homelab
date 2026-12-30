@@ -2,7 +2,8 @@
 
 > 日期: 2026-12-29
 > 状态: 🚧 第 1–4 步 12-29～12-30 已上线并验收：两集群的采集器与两台 PVE 宿主的日志、追踪都经网关写 Loki / Tempo；
->       第 5 步（Fluent Bit）12-30 定了部署方式与版本（§5），待在 `k8s-worker-106` 试跑；第 6 步（脱敏、归档）待拍板；
+>       第 5 步（Fluent Bit）12-30 定了部署方式与版本（§5），同日起在 `k8s-worker-106` 只读试跑（输出丢弃，§6）；
+>       第 6 步（脱敏、归档）待拍板；
 >       第 7 步收尾等观察期
 > 目标: 两个集群和两台 PVE 宿主的日志、追踪先汇到 oracle 上的 OTel 网关，再由它统一写 Loki / Tempo；
 >       网关稳定后，把各节点的采集端逐台换成 Fluent Bit，最后在网关上加脱敏与审计归档。
@@ -49,7 +50,7 @@ pve / storage-106 宿主采集端 ───────────→      │
 | 6 | 网关上加脱敏（transform / redaction）与审计归档（awss3 → R2 锁定桶，Terraform 管桶与锁规则，令牌经 Vault → ESO 只给网关） | 脱敏规则用样例日志验；归档桶里有对象、锁规则生效 | 去掉对应处理器 / exporter |
 | 7 | 收尾：删 Loki 的写入口用法（31080 仍留给 Grafana 查询）与 Tempo 的写入 NodePort 31317、删入口白名单与 ACL 里的旧条目；结论回写 reference / decisions，删本方案 | 旧端口无流量（hubble-flows 里没有新连接） | — |
 
-第 5 步的部署方式与版本 12-30 已定（§5）。第 6 步还要先拍板：归档放 R2 还是 OCI、锁定期、哪些流（重评方案 §7 第 3 条）。
+第 5 步的部署方式与版本 12-30 已定（§5），试跑同日开始（ArgoCD `fluent-bit`）。第 6 步还要先拍板：归档放 R2 还是 OCI、锁定期、哪些流（重评方案 §7 第 3 条）。
 
 ## 4. 网关配置的取舍
 
@@ -93,11 +94,15 @@ pve / storage-106 宿主采集端 ───────────→      │
   - 输入覆盖现在的五路：容器日志、hubble 的两个文件、apiserver 审计、宿主 auditd。`/var/run/cilium/hubble` 要另挂，其余都在 `/var/log` 下。
   - oracle 上避开 vps-1：照 otel-collector 只容忍控制面的污点，另加 `node-class NotIn [edge]`。
   - 网络策略（chart 不带）：出方向放行 apiserver（取 Kubernetes 元数据）、网关（homelab 到 node0:31318，oracle 走集群内 4318）、DNS；
-    入方向只放 Prometheus 抓指标；oracle 网关的入口白名单加上 Fluent Bit 的 pod。
+    入方向只放 Prometheus 抓指标；oracle 网关的入口白名单加上 Fluent Bit 的 pod。homelab 的那条随试跑写好了
+    （`k8s/helm/manifests/fluent-bit/`，试跑期只放 apiserver 与 DNS），切流量时加网关。
   - 镜像钉 tag@digest；requests / limits 按试跑实测定。
 - **试跑时定**：
   - 首次启动从哪读：chart 默认从头读（`read_from_head: true`），切换的那台会把盘上的旧日志重发一遍，逐条对账就对不上；
-    改成从尾读又会漏掉切换的那几秒。
+    改成从尾读又会漏掉切换的那几秒。试跑的做法：读取位置记在宿主目录（`storage.enabled`），试跑期间就一直跟到文件末尾，
+    首次启动的那次从头读发生在输出丢弃的时候。切一台分两个提交：先把这台的输出改成网关（两边同时发，短暂重复），
+    再让 otel-collector 让出这台；Fluent Bit 从记下的位置接着读，不重发旧日志、也不留缺口。
+    从哪读照 otel-collector：容器日志与 hubble 从头读，两份审计从末尾读（首次启动不回灌旧事件）。
   - x86-64-v2：源码里 x86 的 SIMD 只用 SSE2（x86-64 基线就有），官方 Dockerfile 没指定更高的指令集，应能在 J4105 上跑，以实测为准。
 - **PVE 宿主**：两台是 PVE 9.3（Debian 13），官方软件源里有 Debian 13 的 5.2.2，与 k8s 侧同版本。不把官方 apt 源加进系统：
   `install-updates` 跑的是 dist-upgrade，加了源就会在打补丁时被顺手升级，版本不再归 Git 管。照 trivy、otelcol 现在的做法，
@@ -124,6 +129,21 @@ pve / storage-106 宿主采集端 ───────────→      │
 - 第 4 步：host-security 剧本在两台 PVE 宿主上跑完（顺带下发了主线上已提交的几处注释），审计日志重启后照常进 Loki，标签与字段不变。
 - 改 exporter 名字时，旧名字的落盘队列里没发完的不会再发（队列按名字存）。这几步切换时队列都是空的，也没查到缺口；
   第 5 步换采集端时同样要在队列为空时切。
+
+### 第 5 步试跑前的本机验证（2026-12-30）
+
+用试跑同一个镜像（5.2.2，钉 digest）和 chart 渲染出的配置：
+
+- 原样配置 `--dry-run` 通过。去掉 kubernetes processor（本机没有 apiserver）、输出改成 stdout，照集群里的限制跑
+  （只读根文件系统、去掉全部 capability、root）：`/` 与 `/api/v2/health` 都是 200，chart 自带的两个探针能用。
+- containerd 切开的 `P` / `F` 两段合成了一条；Fluent Bit 自己的日志被排除；两份审计只读到启动之后追加的行；
+  读取位置写进了数据目录。
+- 记录长相：容器日志是 `time`、`stream`、`_p`、`log` 四个字段，时间取自 CRI 行首。hubble 与两份审计的记录时间是读到的时刻，
+  otel-collector 现在从审计行里解析事件时间（`msg=audit(…)`、`requestReceivedTimestamp`），切审计流之前要补上同样的解析，
+  否则断线补发的事件时间不对。字段怎么映射到现在的 Loki 标签，要等输出改成 OTLP 时对着网关逐个核。
+- 输入匹配不到文件时不报错，但目录本身不存在时，每次扫描（10 秒）报一条 `read error, check permissions`。
+  `/var/log/kubernetes/audit` 在 worker 上本来没有，是 otel-collector 的 hostPath（DirectoryOrCreate）建的；
+  otel-collector 让出一台之后目录还在，但新装的节点上就会一直报，所以 values 里照 otel-collector 也用 DirectoryOrCreate 建这个目录。
 
 ## 7. 风险与待查
 

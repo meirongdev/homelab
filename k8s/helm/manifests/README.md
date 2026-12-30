@@ -13,6 +13,7 @@
 | `cloudflare/` | `cloudflare` | `cloudflare` | Cloudflare Tunnel（cloudflared） |
 | `databases/` | `databases` | `databases` | homelab 共享 Postgres `apps-pg`（裸 Deployment，非 CNPG） |
 | `external-dns/` | `external-dns` | `external-dns` | Cloudflare token 的 ExternalSecret（与 chart 多源组合） |
+| `fluent-bit/` | `fluent-bit` | `monitoring` | Fluent Bit 的网络策略（与 chart 多源组合；chart 不带策略） |
 | `garage/` | `garage` | `garage` | Garage S3 单实例 + PVC + Vault 口令 ExternalSecret（[runbook](../../../docs/runbooks/garage-s3.md)） |
 | `gateway/` | `gateway` | `kube-system` | `gateway.yaml` + 每条对外路由一个 `route-<service>.yaml`（新子域名 = 新建 HTTPRoute） |
 | `jobs-sg/` | `jobs-sg` | `jobs-sg` | SG 岗位周报应用与 3 个 CronJob（⚠️ kustomize 钉 digest） |
