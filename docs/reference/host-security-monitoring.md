@@ -61,9 +61,9 @@ push 之后才生效。
 - **包列表时间**看 `/var/lib/apt/lists/partial` 的 mtime：普通列表文件的 mtime 是服务器的 Last-Modified，不代表本机刷新过。
 - **Trivy 只扫包库**：每次把发行版标识文件和 `/var/lib/dpkg/status` 拷进 `/var/lib/host-security/trivy-pkgdb/` 再扫，扫完删掉。
   扫 `/` 会遍历整个文件系统；没认出发行版时 Trivy 照样 exit 0、报 0 个漏洞，脚本把这种情况判为失败。
-- **漏洞与 Lynis 的计数失败时沿用上次成功的值**，只把 `success` 置 0。CVE 明细：
-  `sudo jq -r '.Results[].Vulnerabilities[]? | "\(.Severity) \(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion)"' /var/lib/host-security/trivy-rootfs.json`；
-  Lynis 明细：`sudo grep -E '^(warning|suggestion)\[\]=' /var/lib/host-security/lynis-report.dat`。
+- **漏洞与 Lynis 的计数失败时沿用上次成功的值**，只把 `success` 置 0。明细只在宿主上：CVE 在 `/var/lib/host-security/trivy-rootfs.json`，
+  Lynis 在 `/var/lib/host-security/lynis-report.dat`（都是 0600，要 root 读），怎么列见
+  [runbooks/host-security-alert-triage.md §3](../runbooks/host-security-alert-triage.md#3-暴露面host-exposure)。
 
 ## 4. auditd
 
@@ -128,7 +128,8 @@ Loki ruler（`cloud/oracle/manifests/monitoring/loki-rules.yaml` 的 `host-audit
 | `HostAuditLogMissing` | 任一宿主 2h 内没有一条心跳（`text=host-audit-heartbeat`），持续 10m |
 | `HostAuditSensitiveFileChanged` | `identity` / `sudoers` / `sshd` / `ssh-keys` 四类文件被写，按宿主、key、`exe`、操作人（`AUID`）分组 |
 
-全部 `severity: warning`，`component: host`（Loki 那组是 `audit`）。
+全部 `severity: warning`，`component: host`（Loki 那组是 `audit`）。收到告警后怎么查、怎么处理见
+[runbooks/host-security-alert-triage.md](../runbooks/host-security-alert-triage.md)。
 
 ## 6. 已知坑
 

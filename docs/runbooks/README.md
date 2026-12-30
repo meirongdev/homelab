@@ -1,7 +1,7 @@
 # Runbooks
 
 > 可直接执行的运维操作手册（SOP）。**只收针对本 homelab 基础设施、可照抄执行的流程。**
-> Last updated: 2026-12-22
+> Last updated: 2026-12-30
 
 | Runbook | 什么时候用 |
 |---------|-----------|
@@ -31,6 +31,7 @@
 | [add-service.md](add-service.md) | 往任一集群部署新服务：定落点 → 清单 → HTTPRoute（=改 DNS）→ GitOps 注册 → homepage/Uptime Kuma → 验收；含 ☠️ PVC 备份归属、新 ns 的 PSA、ReferenceGrant 版本、路由竞态四类静默失效。skill `add-service` 的真相源 |
 | [suspicious-traffic-investigation.md](suspicious-traffic-investigation.md) | cf-analytics 面板出现认不出来的流量：按 UA/IP 下钻到 path 与状态码、判读四条经验、加白名单还是加 WAF 规则 |
 | [trivy-cve-alert-triage.md](trivy-cve-alert-triage.md) | 收到 `TrivyCriticalCVEStale`（某 CVE 挂满 7 天）：`just helm trivy-critical` 汇总 → 四步分诊（真升 vs 豁免）→ `just helm trivy-rescan` 重扫验收；§7 是交给 agent 时的边界 |
+| [host-security-alert-triage.md](host-security-alert-triage.md) | 收到宿主层安全告警（补丁超期 / CVE / 加固倒退 / 采集器失效 / 审计心跳断或关键文件被写，共 13 条）：先定位宿主、先查采集器，逐条怎么查、怎么修、怎么确认，什么时候静音；§7 是交给 agent 时的边界 |
 
 > 故障复盘见 [records/](../records/README.md)；非基础设施的工具流程见 [guides/](../guides/README.md)。
 
