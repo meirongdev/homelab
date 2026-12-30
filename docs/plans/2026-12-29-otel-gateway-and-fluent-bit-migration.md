@@ -162,5 +162,11 @@ pve / storage-106 宿主采集端 ───────────→      │
 - **node0 内存挤压**：12-29 23:20 起 node0 突然多占约 2GB 内存，没有 swap，页缓存被挤掉后整机磁盘颠簸约 20 分钟，tailscaled、
   journald 卡死，k3s 被重启（与本方案的部署无关：早于推送 8 分钟）。网关和 Loki 都在 node0 上，这种时候整条链都停，
   靠各采集端的落盘队列撑住；第 3、4 步起所有采集端都不限重试次数。是谁占的内存没查出来（那段指标与系统日志都丢了）。
+- **node0 负载叠加时整机卡住**（2026-12-30 15:01–15:17，UTC+8）：每周的 Lynis 审计（host-security 装的
+  `host-lynis-textfile.timer`）刚开跑，第 5 步试跑的推送随即触发 ArgoCD 重新渲染（这次还改了 AppProject）。
+  15:05 起 etcd 请求超时，节点 NotReady 约两分钟，一批容器被探针判死重启，apps-pg 一度拒绝连接，十来分钟后恢复，没有 pod 被驱逐。
+  前两次 Lynis 期间 k3s 日志里一条超时都没有，这次是撞上了推送；两者各占多少分不清（那几分钟的指标有缺口）。
+  两点待定（改 host-security 剧本，要用户拍板）：node0 的磁盘调度器是 `none`，Lynis 单元的 `IOSchedulingClass=idle` 不起作用；
+  发行版自带的 `lynis.timer` 每天另跑一遍、不限资源。
 - **oracle 远程写丢指标点**不在本方案内（重评方案 D3），新告警刻意不报它。
 - **Tailscale ACL** 的 apply 要人批准：第 3、4 步的已在 12-30 apply；第 7 步删旧端口时还要再 apply 一次。
