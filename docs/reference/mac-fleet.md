@@ -1,6 +1,6 @@
 # Mac 舰队架构与运维事实 (Mac Fleet)
 
-> Last updated: 2026-12-29
+> Last updated: 2026-12-31
 > Status: 生效事实
 > Scope: Apple Silicon Mac 舰队（M3 MacBook Pro / Mac Studio / M5 工作站 / 家人 M1 Air；M2 已于 2026-12-22 损坏下线）的角色分工、推理栈（OMLX / mlx-serve / DFlash2）、开发环境边界、`herdr` 远端派活、系统更新与 Homebrew 升级策略、无头 GUI 手动基线。
 > Ansible 配方与操作入口见 [macbook/ansible/README.md](../../macbook/ansible/README.md)，局部红线见 [macbook/AGENTS.md](../../macbook/AGENTS.md)。
@@ -9,7 +9,7 @@
 
 | inventory 主机 | 机器 | 连接 | Prometheus job | 角色 |
 |---|---|---|---|---|
-| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Muse Glimmer 1.5，2026-12-29 起；备用 Qwen4-35B-A3B，试用 NemoChonk Nano）· mlx-serve（LTX-2.5 文生视频，tailnet 内仅个人设备可调、不进网关）· 全权限 + 受限 Multica daemon · herdr 远端 |
+| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `node-exporter-mac-studio`（`cluster=mac-studio`） | 主对话 OMLX（Muse Glimmer 1.5，2026-12-29 起；备用 Qwen4-35B-A3B）· mlx-serve（LTX-2.5 文生视频，tailnet 内仅个人设备可调、不进网关）· 全权限 + 受限 Multica daemon · herdr 远端 |
 | `mbp-m3-pro` | MacBook Pro M3 Pro / 18G，顶替坏掉的 M2（2026-12-22） | `matthew@100.97.3.5` | `node-exporter-macbook`（`cluster=macbook`，`nodename=mbp-m3-pro`） | 软件环境 · agent CLI · herdr 远端 · OMLX（embedding / ASR / TTS）；multica 尚未接入（见下） |
 | `m5` | MacBook Pro M5，日常工作机 | 本地连接 | 无 | 控制端与日常开发（`base`/`dev`/`ops`/`workstation`） |
 | `mba-m1` | MacBook Air M1 / 8G（家人日用，电池/睡眠） | `100.66.141.0`（用户在 gitignored `host_vars/mba-m1.yaml`） | 无 | 精简 brew 包 + `qwen` + `herdr`（不碰 homelab 凭据） |
@@ -103,10 +103,11 @@
 
   稠密模型的代价主要在中文散文与长输入上：中文解码约慢 4 倍，预填充也慢约 4 倍；DFlash 对中文散文的提速本来就最少（见上）。加载后的第一个请求在做深度校准，只有约 28 tok/s，别拿它判速度。同一份文本 Muse 切出的 token 约少 7%。2026-12-29 在 0.8.9 上同法复测略快一些，数字见下一节的三方对比。
 
-### Studio 试用 NemoChonk Nano（2026-12-29 起，没进网关）
+### 试用过 NemoChonk Nano（2026-12-29 → 12-31，已删，没进过网关）
 
-- **ID 与来源**：`mistralai__NemoChonk-Nano-95B-A7B-Preview`，即 2026-12-17 发布的 Mistral 5 Nano 预览版。来源是 [mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp](https://huggingface.co/mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp)：用 OMLX 的 oQ 从 Mistral 原版 checkpoint 直接量化，路由专家保留原版的 MXFP4，其余按层敏感度量化，带视觉编码器与 MTP 头。这个包 12-22 重做过一次（trunk 先舍入到 FP8，与官方部署一致）。许可证是 Mistral 5 Ecosystem Open-Weight License（MIT 改版，年营收超过 10 亿美元的组织或做模型即服务要另签协议）。设置见 `vars/omlx-models.yaml`。
-- **模型形态**：MoE，95.2B 总参数、每个 token 激活 6.7B，线性注意力与稀疏 MQA 混合，收文字和图片（不收视频）。OMLX 0.8.6 起原生支持（[jundot/omlx#6567](https://github.com/jundot/omlx/pull/6567)），类型名是 `mistral_large5`。思考档只有 `low` / `high` / `max`（模板默认 `high`；思考关不掉，`none` / `minimal` 也按 `low`），声明的默认是 `max`。投机解码用包里自带的 MTP 头（Lightning MTP，对它 `mtp_enabled` 默认就是开的），没有 DFlash 草稿。
+- **已撤下**：2026-12-31 用户决定删除，模型目录（约 58 GB）与 `vars/omlx-models.yaml` 里的声明都去掉了；用量库里它只有 12-29 验收与对比那 23 次请求。下面的实测留给以后选型参考，当时的声明在提交 `3b61d0cb` 里。
+- **ID 与来源**：`mistralai__NemoChonk-Nano-95B-A7B-Preview`，即 2026-12-17 发布的 Mistral 5 Nano 预览版。来源是 [mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp](https://huggingface.co/mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp)：用 OMLX 的 oQ 从 Mistral 原版 checkpoint 直接量化，路由专家保留原版的 MXFP4，其余按层敏感度量化，带视觉编码器与 MTP 头。这个包 12-22 重做过一次（trunk 先舍入到 FP8，与官方部署一致）。许可证是 Mistral 5 Ecosystem Open-Weight License（MIT 改版，年营收超过 10 亿美元的组织或做模型即服务要另签协议）。
+- **模型形态**：MoE，95.2B 总参数、每个 token 激活 6.7B，线性注意力与稀疏 MQA 混合，收文字和图片（不收视频）。OMLX 0.8.6 起原生支持（[jundot/omlx#6567](https://github.com/jundot/omlx/pull/6567)），类型名是 `mistral_large5`。思考档只有 `low` / `high` / `max`（模板默认 `high`；思考关不掉，`none` / `minimal` 也按 `low`），当时声明的默认是 `max`。投机解码用包里自带的 MTP 头（Lightning MTP，对它 `mtp_enabled` 默认就是开的），没有 DFlash 草稿。
 - **☠️ 内存：和 Qwen4 合计超过 OMLX 的准入软上限**（2026-12-29 日志）。Nano 加载后实占约 55–59 GB，加上 Qwen4 的约 32–35 GB，超过了当时约 88 GB 的准入软上限。于是 Nano 加载时、以及它预填充要腾空间时（长提示词最明显），OMLX 会把闲着的 Qwen4 踢出去（日志 `Evicting idle model 'Qwen__Qwen4-35B-A3B' for prefill headroom …`），下一个打到 Qwen4 的请求（网关探活或真实请求）要多等它重新载入的 5–7 秒。这几个上限随可用内存浮动：当天测试的头几分钟踢过几次，上限升高以后两个就稳定同时常驻了，全程没有失败的请求，也没有用到换页。所以 Nano 设了闲置 900 秒卸载；Muse 再同时常驻就一定超。要让 Qwen4 不被踢，得给它开 `is_pinned`（没开，开了 Nano 的长提示词会怎样没测）。
 - **2026-12-29 直连验收（OMLX 0.8.9）**：中文问答、`reasoning_content` 单独分出、工具调用、640×240 非方图识图、请求里覆盖思考档、`json_schema` 结构化输出（先推理再出合法 JSON）全部正常。
 - **三个模型对比**（同一台 Studio、OMLX 0.8.9、方法同上一节：采样温度 1.0，速度测试用 `reasoning_effort=low`，热启动，最多生成 768 token；Nano 与 Qwen4 每场景 4 次，Muse 2 次；效果题用 `high`）：
@@ -121,7 +122,7 @@
 | 问「现在最新的 k8s 版本是什么」（实际是 2026-12-16 的 v1.38.0） | 不给版本号，说没法联网核对、不编造，给出查法 | 说知识截止 2026-02、最新 1.36，连带的发布月份与维护状态都说错 | 说只知道到 1.33（2025-04），列的发布月份都对，并提醒已过时 |
 
   投机解码的命中率随每次采样的内容波动，同一场景单次能差到将近 2 倍，别拿一两次判回退。Nano 的中文解码约是 Muse 的 2 倍、Qwen4 的一半多；写代码和 Muse 差不多，约是 Qwen4 的一半。两道效果题区分不出高下；榜单上的差距（AA 智能指数 v5.1.1：Nano 34、Muse 31、Qwen4 24）要拿真实任务去验。
-- **OMLX 还在修它**：约 700K token 之后的文本被忽略、`preserve_thinking: false` 不生效，这两处到 0.8.10.dev1 才修。Studio 停在 0.8.9 正式版，所以先别给它喂超长上下文。
+- **再试之前先升 OMLX**：0.8.9 上约 700K token 之后的文本被忽略、`preserve_thinking: false` 不生效，这两处到 0.8.10.dev1 才修。
 
 ## 3. 指标采集、防火墙与 Multica 隔离
 
