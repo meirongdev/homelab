@@ -467,11 +467,13 @@ receivers:
   # 2026-12-30 加：k3s 自身的内存与 kine 延迟（新增的序列远少于上面三族）。k3s 所有组件跑在一个进程里，这个端点报的
   # process_* / go_* 就是整个 k3s-server。12-29、12-30 两次 node0 卡死，多占内存的嫌疑都是 k3s 自身，
   # 却没有一条时序可查（容器指标不含它）。homelab 那边 kube-prometheus-stack 是按名丢、不是按名留，这几族本来就在，
-  # 两边查询写法一致。见 docs/decisions/oracle-node0-zram-swap.md。
+  # 两边查询写法一致（下面两个 CPU 计数器除外）。见 docs/decisions/oracle-node0-zram-swap.md。
   #   process_resident_memory_bytes                       → k3s-server 的 RSS
   #   go_gc_heap_live_bytes / go_gc_heap_goal_bytes       → 活对象与下次 GC 的目标；两者之差就是 GOGC=100 的锯齿，定 GOMEMLIMIT 要看前者的峰值
   #   go_gc_gomemlimit_bytes                              → 当前上限（没设时是 int64 最大值）
-  #   go_cpu_classes_{gc_total,total}_cpu_seconds_total   → GC 占的 CPU 比例，设 GOMEMLIMIT 的代价看它
+  #   go_cpu_classes_{gc_total,total}_cpu_seconds_total   → GC 占的 CPU 比例，设 GOMEMLIMIT 的代价看它。
+  #     ☠️ otel 转成 Prometheus 名字时会删掉计数器名中间的 total 词：到 Prometheus 里叫 go_cpu_classes_gc_cpu_seconds_total、
+  #     go_cpu_classes_cpu_seconds_total（homelab 直抓仍是原名），见 reference/observability-alerting-slo.md 的指标名一条。
   #   apiserver_resource_objects                          → 每类对象一条，记数量；对照活对象涨在哪类上
   #   kine_sql_time_seconds_{bucket,sum,count}            → kine 访问 SQLite 的耗时，两次卡死断的就是这一环。
   #     每种 SQL 语句各有一整套桶，照上面 sli 的做法只留 le=1.024 与 +Inf（kine 的桶都带小数，不用写 `(\.0)?`）。

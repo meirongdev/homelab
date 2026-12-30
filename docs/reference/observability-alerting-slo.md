@@ -1,6 +1,6 @@
 # Observability — 告警、看板组织与 SLO
 
-> Last updated: 2026-12-27
+> Last updated: 2026-12-30
 > Status: 生效事实
 >
 > 遥测的消费侧：告警路由与覆盖盲区、Grafana 看板组织约定、SLI/SLO 体系。
@@ -288,7 +288,8 @@ App 是 recurse 目录源，无需登记），`git push` 后 ArgoCD 同步。
   `envoy_cluster_upstream_rq_xx{envoy_cluster_name="<gw>/<ns>_<svc>_<port>",envoy_response_code_class="2|3|4|5"}`。
 - ⚠️ oracle 侧指标名多一个 `_total`（otel → remote-write 按 OpenMetrics 给 counter 补后缀）：homelab
   `envoy_cluster_upstream_rq_xx`，oracle `…_xx_total`。别改 exporter 的 `add_metric_suffixes`，那会把
-  oracle 全部既有指标改名。
+  oracle 全部既有指标改名。反过来，名字中间带 `total` 词的 counter 会被删掉这个词（otel 规范化时去掉所有 `total` 词再补后缀，
+  2026-12-30 实测）：homelab `go_cpu_classes_gc_total_cpu_seconds_total`，oracle `go_cpu_classes_gc_cpu_seconds_total`。
 - Sloth：ArgoCD `sloth` App（`k8s/helm/values/sloth.yaml`）。`sloth.extraLabels.release=kube-prometheus-stack`
   让生成的 PrometheusRule 被 operator 选中；`defaultSloPeriod=30d`；关掉 commonPlugins 的 git-sync sidecar。
 - SLO 定义：`k8s/helm/manifests/monitoring/slos.yaml`，`homelab-gateway-availability` 与
