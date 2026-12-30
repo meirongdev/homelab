@@ -307,8 +307,10 @@ mmap/顺序读文件重的负载（TSDB、对象存储缓存、大 SQLite），w
 瞬时工作集会把尖峰型组件显得很闲：ArgoCD controller 某一刻只有七八百 Mi，但 7 天峰值高于它 1300Mi 的 request
 （那个 request 是**有意**抬上去的，决策记录在 `k8s/helm/values/argocd.yaml` 的注释里）。右尺寸前先读该值旁的注释，
 再用 `max_over_time(…[7d])` 并确认该 pod 有足够长的历史（重建过的 pod 看不到旧实例的峰值）。
-另：`sbomreports`（Trivy 生成）是两个集群里体积最大的一类对象，远大于其余右尺寸候选之和，压着 apiserver 与 ArgoCD 的列表缓存；
-`operator.sbomGenerationEnabled` 关掉后对漏洞扫描 / 指标的影响上游文档没写，**改前先在一侧实测**，别盲关。
+另：`sbomreports`（Trivy 生成）是两个集群里体积最大的一类对象，远大于其余右尺寸候选之和，压着 apiserver 与 ArgoCD 的整表重列。
+`operator.sbomGenerationEnabled` 关掉不影响漏洞报告、指标与告警：上游文档没写，2026-12-30 按 trivy-operator v0.31.1 源码核过，
+依据写在 `cloud/oracle/values/trivy-operator.yaml` 该键的注释里。仍按「先在一侧实测」：oracle 先关，homelab 等 oracle 跨过
+一轮报告 TTL、确认漏洞报告与指标照常刷新后再定。已有的 SBOM 报告没有 TTL、operator 也不删，关掉后要手动删。
 
 ### ⚠️ 内存余量别看 `kubectl top node`
 

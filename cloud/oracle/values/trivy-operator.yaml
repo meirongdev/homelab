@@ -76,6 +76,21 @@ operator:
   exposedSecretScannerEnabled: true
   clusterComplianceEnabled: false        # CIS 节点合规交给 kube-bench（homelab 侧）
   builtInTrivyServer: true
+  # 2026-12-30 关 SBOM 生成，先只关这一侧：homelab 等这边跨过一轮报告 TTL（OPERATOR_SCANNER_REPORT_TTL）、
+  # 确认漏洞报告与指标照常刷新后再定。
+  # 为什么：SbomReport 是集群里体积最大的一类对象，ArgoCD 每 10 分钟整表重列时它压在 node0 的 apiserver 上；
+  # 它没有 TTL，挂在已缩到 0 的旧 ReplicaSet 上的会一直攒着。
+  # 对漏洞扫描没影响（按 trivy-operator v0.31.1、trivy v0.72.0 源码核过）：
+  #   - 一次扫描的同一份输出解析出漏洞与暴露密钥报告，SBOM 只在开关打开时另外生成（pkg/plugins/trivy/plugin.go）；
+  #   - 是否重扫只看漏洞 / 暴露密钥报告在不在（pkg/vulnerabilityreport/controller/workload.go）；
+  #   - 指标采集器不读 SBOM（pkg/metrics/collector.go），告警与看板只用指标；
+  #   - 开关附带的 `--list-all-pkgs`（pkg/plugins/trivy/jobspec.go）在 trivy 0.72 已是默认值，扫描输出不变。
+  # 放弃的两样仓库里都没用到：扫 k3s 自身组件的 ClusterVulnerabilityReport（那个控制器只在开着 SBOM 时注册，
+  # pkg/operator/operator.go；已有的也从不刷新），以及在集群里按包反查镜像。
+  # 这个键在 `trivy-operator-config` 里，与上面 excludeNodes 不同：checksum/config 会让 ArgoCD 同步时自动滚动 operator。
+  # 报告按 pod spec 的哈希匹配，滚动不会触发整批重扫。
+  # ⚠️ 已有的 SbomReport / ClusterSbomReport 不会自己消失（没有 TTL，operator 也不删），关掉后要手动删一遍才有收益。
+  sbomGenerationEnabled: false
 
 # 2026-08-10: CPU request 25m→10m（实测 p95 5m）；memory limit 512Mi→640Mi
 # （实测 7d 峰值 420Mi = 82%，又过 80% 判据 —— 与下面那条 2026-07-16 的记录同因，
