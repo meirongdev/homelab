@@ -14,6 +14,12 @@ import '../../versions.just'
 # 与 k8s/helm/justfile 的 eso_version 一致（两集群同版本，实测 helm list 均为 2.6.0）。
 eso_version    := "2.6.0"
 
+# manual-helm 发布留几个历史版本（helm 默认 10）。每个版本都是一个装着整份渲染清单的 Secret，而 ArgoCD 每 10 分钟
+# 把全集群的 Secret 整表重列一次（oracle 上还要逐个解密）：2026-12-30 实测两个集群的 Secret 几乎全是这些历史版本。
+# 全部 values 与版本钉都在 Git 里，更早的状态从 Git 重新部署；这里只给紧急 `helm rollback` 留余地。
+# 旧版本要等该发布下次 `helm upgrade` 才删。k8s/helm/justfile 有同名的一份，改要一起改。
+helm_history_max := "3"
+
 # ─── Node Setup ────────────────────────────────────────────────
 
 # Provision K3s on the Oracle Cloud node
@@ -85,6 +91,7 @@ deploy-cilium:
         --namespace kube-system \
         --kube-context {{ctx}} \
         --version {{cilium_version}} \
+        --history-max {{helm_history_max}} \
         --values values/cilium.yaml \
         --reset-values \
         --wait \
@@ -149,6 +156,7 @@ install-eso:
         --create-namespace \
         --kube-context {{ctx}} \
         --version {{eso_version}} \
+        --history-max {{helm_history_max}} \
         --values values/external-secrets.yaml \
         --wait --timeout 5m
 

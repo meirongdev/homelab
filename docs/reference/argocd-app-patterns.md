@@ -81,6 +81,8 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
   - `resource.exclusions` 在 chart 默认列表之上加了 Trivy 生成的扫描报告（chart 下发的 `ClusterComplianceReport` 除外），
     它们不出自 Git。☠️ 这个键会整体替换 chart 默认值，values 里是照抄的默认列表加我们的一段；升 `argocd_chart_version`
     先拿新版默认值 diff 再合并。
+  - manual-helm 配方的 `helm upgrade` 统一带 `--history-max`（两个 justfile 各有一个 `helm_history_max`），每个发布只留
+    最近几个版本；旧版本要等该发布下次升级才删。从 manual-helm 采纳进 ArgoCD 的发布不再 `helm upgrade`，历史停在采纳时。
 - **同步**：3 分钟轮询，`git push` 后自动同步，改 `argocd/applications/*.yaml` 本身也一样（`root` 自管
   Application 对象）。已纳管资源不可手动 `kubectl apply` 覆盖，selfHeal 会拉回。全部 App 开
   automated + selfHeal + prune，`projects` 例外（`prune: false`）。

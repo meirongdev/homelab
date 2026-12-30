@@ -15,6 +15,12 @@ import '../../versions.just'
 vault_version            := "0.33.0"
 eso_version              := "2.6.0"
 
+# manual-helm 发布留几个历史版本（helm 默认 10）。每个版本都是一个装着整份渲染清单的 Secret，而 ArgoCD 每 10 分钟
+# 把全集群的 Secret 整表重列一次（oracle 上还要逐个解密）：2026-12-30 实测两个集群的 Secret 几乎全是这些历史版本。
+# 全部 values 与版本钉都在 Git 里，更早的状态从 Git 重新部署；这里只给紧急 `helm rollback` 留余地。
+# 旧版本要等该发布下次 `helm upgrade` 才删。cloud/oracle/justfile 有同名的一份，改要一起改。
+helm_history_max         := "3"
+
 # ⚠️ 紧急回滚 / 手动重部署（仅 ArgoCD 不可用时；配置真源仍是 values/<app>.yaml）：
 #   helm -n <ns> rollback <release> <rev>
 #   helm upgrade --install <release> <repo>/<chart> -n <ns> --kube-context k3s-homelab \
@@ -226,6 +232,7 @@ deploy-cilium: add-repos
         --namespace kube-system \
         --kube-context "$ctx" \
         --version {{cilium_version}} \
+        --history-max {{helm_history_max}} \
         --values ../cilium/values.yaml \
         "${ca_args[@]}" \
         --reset-values \
@@ -447,6 +454,7 @@ deploy-vault:
         --namespace {{vault_ns}} \
         --kube-context {{ctx}} \
         --version {{vault_version}} \
+        --history-max {{helm_history_max}} \
         --values values/vault.yaml
 
 # 初始化 Vault (仅第一次运行)
@@ -476,6 +484,7 @@ deploy-eso:
         --create-namespace \
         --kube-context {{ctx}} \
         --version {{eso_version}} \
+        --history-max {{helm_history_max}} \
         --values values/external-secrets.yaml
 
 # 配置 Vault 与 ESO 的连接。ClusterSecretStore 用 ESO 自己的 ServiceAccount 登录 Vault 的 kubernetes/ 挂载，
@@ -536,6 +545,7 @@ deploy-argocd: add-repos
         --create-namespace \
         --kube-context {{argocd_ctx}} \
         --version {{argocd_chart_version}} \
+        --history-max {{helm_history_max}} \
         --values values/argocd.yaml \
         --values values/argocd-oracle.yaml \
         --wait \
@@ -597,7 +607,7 @@ vault-setup-auto-unseal:
         --from-file=unseal-key=/dev/stdin --dry-run=client -o yaml \
         | kubectl --context {{ctx}} apply --server-side --force-conflicts -f -
     echo "⏳ Upgrading Vault Helm chart with auto-unseal postStart hook..."
-    helm upgrade vault hashicorp/vault -n {{vault_ns}} --kube-context {{ctx}} --version {{vault_version}} -f values/vault.yaml
+    helm upgrade vault hashicorp/vault -n {{vault_ns}} --kube-context {{ctx}} --version {{vault_version}} --history-max {{helm_history_max}} -f values/vault.yaml
     echo "✅ Vault auto-unseal configured. Next restart will unseal automatically."
 
 # 重启后健康检查（快速诊断断电恢复状态）
