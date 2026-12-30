@@ -74,8 +74,11 @@ K8s 文档建议控制面节点不配 swap，理由是控制面上跑的主要�
   要永久关掉，删掉剧本里这一段，并在节点上去掉 `/etc/systemd/zram-generator.conf`、`/etc/sysctl.d/99-zram-swap.conf` 和这个包。
 - **这不是根治**：多占内存的来源仍没查出来。zram 只是把冷页压缩起来腾出余量；下次再出现内存挤压时，对比 PSI 内存和 `pgmajfault`，
   看是不是比前两次轻。上线当天在节点上看到 `k3s.service` 的匿名内存几分钟内涨了近 1GB 又自己回落，嫌疑最大的是 k3s 自身。
-  但它没有任何时序指标：容器指标里没有它，apiserver 自带的 `process_*` / `go_memstats_*` 也没采到 Prometheus，事后无从对账。
-  要查来源，得先补上这块指标。还要往前走的话，可以考虑：
+  当时它没有任何时序指标：容器指标里没有它，oracle 采集器抓 apiserver 时也只留了请求类指标。同日已补上
+  k3s 自身的内存、Go 堆和 kine 延迟（[observability-multicluster.md](../reference/observability-multicluster.md) 的 `prometheus/apiserver` 一行）。
+  当时读到的配置：k3s 用 Go 默认的 GOGC=100、没设内存上限，堆要涨到上一轮活对象的约两倍才回收，和看到的涨落对得上。
+  还要往前走的话，可以考虑：
+  - 给 k3s 设 `GOMEMLIMIT`：压住这段锯齿，代价是 GC 更频繁、多花 CPU。值要按攒下的活对象峰值定，落地要重启 k3s；
   - E：给 Burstable 容器开 LimitedSwap。到那时能换出的量会大很多，改用 C（zswap + 专用盘）更合适；
   - MGLRU 的 `min_ttl_ms`：内核文档的说法是保住最近 N 毫秒内用过的页，保不住就触发 OOM killer。
     效果是把长时间的颠簸换成一次 OOM kill；开之前要先想清楚它会杀掉哪个容器。

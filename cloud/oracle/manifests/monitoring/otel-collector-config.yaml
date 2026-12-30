@@ -464,6 +464,18 @@ receivers:
   #     `rate(_sum)/rate(_count)` 会得到 0 的「平均延迟」，比没有更糟。留着则是真值，且 series 数完全一样。
   #   桶值经 otel 往返后与原始 /metrics 逐位一致（离线实验：慢于 1s 225/906001，两边相同）。
   #
+  # 2026-12-30 加：k3s 自身的内存与 kine 延迟（新增的序列远少于上面三族）。k3s 所有组件跑在一个进程里，这个端点报的
+  # process_* / go_* 就是整个 k3s-server。12-29、12-30 两次 node0 卡死，多占内存的嫌疑都是 k3s 自身，
+  # 却没有一条时序可查（容器指标不含它）。homelab 那边 kube-prometheus-stack 是按名丢、不是按名留，这几族本来就在，
+  # 两边查询写法一致。见 docs/decisions/oracle-node0-zram-swap.md。
+  #   process_resident_memory_bytes                       → k3s-server 的 RSS
+  #   go_gc_heap_live_bytes / go_gc_heap_goal_bytes       → 活对象与下次 GC 的目标；两者之差就是 GOGC=100 的锯齿，定 GOMEMLIMIT 要看前者的峰值
+  #   go_gc_gomemlimit_bytes                              → 当前上限（没设时是 int64 最大值）
+  #   go_cpu_classes_{gc_total,total}_cpu_seconds_total   → GC 占的 CPU 比例，设 GOMEMLIMIT 的代价看它
+  #   apiserver_resource_objects                          → 每类对象一条，记数量；对照活对象涨在哪类上
+  #   kine_sql_time_seconds_{bucket,sum,count}            → kine 访问 SQLite 的耗时，两次卡死断的就是这一环。
+  #     每种 SQL 语句各有一整套桶，照上面 sli 的做法只留 le=1.024 与 +Inf（kine 的桶都带小数，不用写 `(\.0)?`）。
+  #
   # TLS 走投射进 pod 的集群 CA 做真校验（不像 cadvisor 那条 insecure_skip_verify）：
   # 部署前用同一份 CA 对 kubernetes.default.svc.cluster.local 实测通过（返回 401 而非证书错误）。
   # 成本：每 60s 解析一次 ~57k 行再丢掉 97%。部署前 collector 基线（2026-11-22）：RSS 1d 峰值 192Mi
@@ -487,8 +499,11 @@ receivers:
                 cluster: oracle-k3s
           metric_relabel_configs:
             - source_labels: [__name__]
-              regex: 'apiserver_request_total|apiserver_request_terminations_total|apiserver_request_sli_duration_seconds_(bucket|sum|count)'
+              regex: 'apiserver_request_total|apiserver_request_terminations_total|apiserver_request_sli_duration_seconds_(bucket|sum|count)|apiserver_resource_objects|process_resident_memory_bytes|go_gc_heap_(live|goal)_bytes|go_gc_gomemlimit_bytes|go_cpu_classes_(gc_total|total)_cpu_seconds_total|kine_sql_time_seconds_(bucket|sum|count)'
               action: keep
+            - source_labels: [__name__, le]
+              regex: 'kine_sql_time_seconds_bucket;(0\.001|0\.002|0\.004|0\.008|0\.016|0\.032|0\.064|0\.128|0\.256|0\.512|2\.048|4\.096|8\.192)'
+              action: drop
             # 只留 le=1 与 +Inf：其余桶全丢。此刻 le 已是 "2.0" 这种写法，整数桶必须带 `(\.0)?`。
             - source_labels: [__name__, le]
               regex: 'apiserver_request_sli_duration_seconds_bucket;(0\.05|0\.1|0\.2|0\.4|0\.6|0\.8|1\.25|1\.5|2(\.0)?|3(\.0)?|4(\.0)?|5(\.0)?|6(\.0)?|8(\.0)?|10(\.0)?|15(\.0)?|20(\.0)?|30(\.0)?|45(\.0)?|60(\.0)?)'
