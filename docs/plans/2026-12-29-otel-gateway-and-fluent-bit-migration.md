@@ -170,6 +170,7 @@ pve / storage-106 宿主采集端 ───────────→      │
   这次前四分钟的 CPU、IO 也和那几次没有两样；垮在 15:03–15:05 可用内存骤降之后（node0 没有 swap，sar 里随即出现大量直接回收和缺页），
   和 12-29 那次内存挤压是同一种死法。ArgoCD controller 只多占了一小部分，其余是谁没查出（k3s 自身不在容器指标里）。
   host-security 剧本随后停用了发行版的每日 `lynis.timer`、采集器改用 `CPUWeight=idle`（原来的 `Nice=19` 挡不住它与 k3s 平分 CPU）、
-  每周的 Lynis 挪到北京时间周四 04:30。这只是减负、错开推送；node0 的内存余量（swap / zram、收紧 limit）另待拍板。
+  每周的 Lynis 挪到北京时间周四 04:30。这只是减负、错开推送。同日 node0 开了 zram，给容器以外的进程（k3s 自身、shim、系统服务）
+  一个换出的去处（[ADR](../decisions/oracle-node0-zram-swap.md)）；多占内存的来源仍没查出，收紧 limit 另议。
 - **oracle 远程写丢指标点**不在本方案内（重评方案 D3），新告警刻意不报它。
 - **Tailscale ACL** 的 apply 要人批准：第 3、4 步的已在 12-30 apply；第 7 步删旧端口时还要再 apply 一次。

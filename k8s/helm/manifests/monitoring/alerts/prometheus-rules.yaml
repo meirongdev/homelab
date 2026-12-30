@@ -830,6 +830,32 @@ spec:
               不是 ARC 占着。106 内存不足会拖慢 restic 夜备与 ZFS。
               Check: `ssh root@192.168.50.106 'free -h; arc_summary | head -30'`。
 
+        # oracle node0（job 是 node-exporter，不在上面的名单里）2026-12-30 开了 zram（ADR oracle-node0-zram-swap）。
+        # kubelet 是 NoSwap，能换出的只有 k3s 自身、containerd-shim 和系统服务，平时只占 zram 的一部分。
+        # 一条规则管两种失效，后果相同：node0 退回没有 swap 的样子（12-29、12-30 两次整机卡死都是这么来的）。
+        #   · zram 快满了：宿主进程的匿名内存在涨，多半是 k3s 自身（它不在容器指标里）。zram 满了不会把旧页挪走，
+        #     只是不再收新页；
+        #   · 根本没有 swap：重启后 zram 没建出来。这时 SwapFree 也是 0，同样低于阈值。
+        # max by 聚合掉 otel_scope_version：采集器一升级就换一条新序列，新旧并存的那几分钟不该报两条。
+        # 单测：scripts/alert-rule-tests/oracle-node0-swap.test.yaml。
+        - alert: OracleNode0SwapLow
+          expr: |
+            max by (cluster, instance) (
+              node_memory_SwapFree_bytes{cluster="oracle-k3s", job="node-exporter"}
+            ) < 1024 * 1024 * 1024
+          for: 15m
+          labels:
+            severity: warning
+            component: infrastructure
+          annotations:
+            summary: "node0 剩余 swap < 1GiB（zram 快满，或没建出来）"
+            description: |
+              剩 {{ $value | humanize1024 }}B。先分是哪种：
+              `ssh -i ~/.ssh/vgio ubuntu@100.107.166.37 'swapon --show; zramctl; free -m'`。
+              没有 /dev/zram0：在仓库根跑 `just oracle apply-zram-swap`（剧本末尾自带核对），再跑 `just oracle verify-node`。
+              zram 在但快满了：看是谁换出去的 `ssh … 'grep -H . /sys/fs/cgroup/system.slice/*/memory.swap.current | sort -t: -k2 -n | tail -5'`。
+              再涨下去只能挤页缓存，接下来就是启动盘颠簸、k3s 访问 kine 超时、节点 NotReady。
+
         # ☠️ 2026-08-09：删掉 `DgxSparkMemoryLow`（MemAvailable < 4GiB / for 30m）。
         # 它 7 天烧了约 10 个窗口（3h~30h 不等），是当期最大的单一噪声源，而**它警示的
         # 危害一次都没发生**。7 天实测：

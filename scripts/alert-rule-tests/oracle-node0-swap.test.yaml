@@ -1,0 +1,86 @@
+# promtool 单元测试：k8s/helm/manifests/monitoring/alerts/prometheus-rules.yaml 里的 OracleNode0SwapLow。
+# 跑法：`uv run --with pyyaml python scripts/test-alert-rules.py`（source 是本仓库加的键，见该脚本文件头）。
+#
+# 2026-12-30 随 node0 的 zram（ADR oracle-node0-zram-swap）加入，覆盖：
+#   · zram 用掉一部分、还剩 3GiB 不报；
+#   · 剩余 < 1GiB 要持续 15 分钟才报，10 分钟时不报；
+#   · 根本没有 swap（重启后 zram 没建出来，SwapFree=0）同样报；
+#   · 采集器升级换序列（otel_scope_version 变了，新旧两条并存几分钟）时只报一条，计时不被打断；
+#   · homelab 的节点（别的 cluster / job）同样低不报。
+# ☠️ 输入序列的 interval 必须 ≤ 5m（PromQL 的 lookback，见 eso-alerts.test.yaml 的说明）。
+source: k8s/helm/manifests/monitoring/alerts/prometheus-rules.yaml
+rule_files:
+- prometheus-rules.rules.yaml
+evaluation_interval: 1m
+tests:
+- name: zram partly used, 3 GiB free -> no alert
+  interval: 1m
+  input_series:
+  - series: node_memory_SwapFree_bytes{cluster="oracle-k3s",instance="10.0.0.26:9100",job="node-exporter",otel_scope_version="0.156.0"}
+    values: 3221225472x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: OracleNode0SwapLow
+    exp_alerts: []
+
+- name: under 1 GiB free fires after 15m, not at 10m
+  interval: 1m
+  input_series:
+  - series: node_memory_SwapFree_bytes{cluster="oracle-k3s",instance="10.0.0.26:9100",job="node-exporter",otel_scope_version="0.156.0"}
+    values: 536870912x40
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: OracleNode0SwapLow
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: OracleNode0SwapLow
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: infrastructure
+        cluster: oracle-k3s
+        instance: 10.0.0.26:9100
+
+- name: no swap at all (zram not set up after a reboot) fires too
+  interval: 1m
+  input_series:
+  - series: node_memory_SwapFree_bytes{cluster="oracle-k3s",instance="10.0.0.26:9100",job="node-exporter",otel_scope_version="0.156.0"}
+    values: 0x40
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: OracleNode0SwapLow
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: infrastructure
+        cluster: oracle-k3s
+        instance: 10.0.0.26:9100
+
+- name: collector upgrade swaps the series mid-way -> one alert, timer not reset
+  interval: 1m
+  input_series:
+  - series: node_memory_SwapFree_bytes{cluster="oracle-k3s",instance="10.0.0.26:9100",job="node-exporter",otel_scope_version="0.156.0"}
+    values: 536870912x10 stale
+  - series: node_memory_SwapFree_bytes{cluster="oracle-k3s",instance="10.0.0.26:9100",job="node-exporter",otel_scope_version="0.157.0"}
+    values: _x8 536870912x32
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: OracleNode0SwapLow
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: infrastructure
+        cluster: oracle-k3s
+        instance: 10.0.0.26:9100
+
+- name: homelab nodes are out of scope even with no swap
+  interval: 1m
+  input_series:
+  - series: node_memory_SwapFree_bytes{cluster="homelab",instance="192.168.50.4:9100",job="node-exporter-metal-nodes"}
+    values: 0x40
+  - series: node_memory_SwapFree_bytes{cluster="homelab",instance="192.168.50.10:9100",job="node-exporter"}
+    values: 0x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: OracleNode0SwapLow
+    exp_alerts: []

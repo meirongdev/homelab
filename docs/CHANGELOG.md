@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-29
+> Last updated: 2026-12-30
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -296,6 +296,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-27 | **`oracle-k3s` 上线日本备用出口 `oracle-egress-proxy`，DGX 升级主 US 备 JP 双节点**：OCI 开 `443/tcp` + 原生 `firewalld` policy（零 direct 规则），GitOps 非 `hostNetwork` `bulk` Pod 叠加 Cilium 拒私网 CNP；DGX 用 `selector` 默认走 US、`proxy_switch jp` 热切，7/7 SSRF 全拒 ([ADR](decisions/oracle-egress-proxy-inbound-443.md)) |
 | 2026-12-27 | **出口代理加固与告警**：`vps-1` 剧本加 Reality 完整性断言（去掉静默默认值）、自管 BBR、内存封顶、内核守卫实连验收；新增 vps-1 sing-box 非 active / 未纳管与 node0 月出站推算超 4 TB 三条告警；`oracle-jp` 去掉 tcpSocket 探针与日志色码 ([ADR](decisions/oracle-egress-proxy-inbound-443.md)) |
 | 2026-12-29 | **`studio/main` 换成 Muse Glimmer 1.5**，也设为 Studio OMLX 的默认模型；Qwen4 留作回退。它关不掉思考，xiaogpt 与 calibre 改带 `reasoning_effort: low`，否则正文为空 ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
+| 2026-12-30 | **node0 开 zram 交换**：两次整机卡死都是没有 swap 时匿名内存挤掉页缓存、在限速的启动盘上颠簸。现在容器以外的进程（k3s 自身、shim、系统服务）可以把冷页压缩进内存，容器仍是 NoSwap，不重启 k3s；剧本 `just oracle apply-zram-swap`，新告警 `OracleNode0SwapLow`，`verify-node` 加查 zram 与 `failSwapOn` ([ADR](decisions/oracle-node0-zram-swap.md)) |
 
 ### 审计与清理（历史）
 

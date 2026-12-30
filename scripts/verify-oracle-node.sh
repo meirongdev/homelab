@@ -68,6 +68,9 @@ echo "oops_have=$(cat /proc/sys/kernel/panic_on_oops 2>/dev/null)"
 echo "oops_want=$(sed -n "s/^[[:space:]]*kernel\.panic_on_oops[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p" /etc/sysctl.d/99-panic-on-oops.conf 2>/dev/null | tail -n 1)"
 echo "oops_timer=$(systemctl is-active panic-on-oops-guard.timer 2>/dev/null)"
 echo "oops_dropin=$(systemctl cat k3s 2>/dev/null | grep -c "panic-on-oops-watch")"
+echo "swap_devices=$(swapon --show=NAME --noheadings --raw 2>/dev/null | tr "\n" " ")"
+echo "zram_algo=$(sed -n "s/.*\[\([^]]*\)\].*/\1/p" /sys/block/zram0/comp_algorithm 2>/dev/null)"
+echo "failswap=$(sudo k3s kubectl get --raw /api/v1/nodes/oracle-k3s/proxy/configz 2>/dev/null | grep -o "\"failSwapOn\":[a-z]*" | cut -d: -f2)"
 ' 2>/dev/null)
 [ -z "$HOST" ] && { bad "SSH 到 ${TS_IP} 失败 —— 后续主机层检查全部跳过"; HOST=""; }
 g() { echo "$HOST" | awk -F= -v k="$1" '$1==k{sub(/^[^=]*=/,""); print}'; }
@@ -145,6 +148,17 @@ if [ -n "$HOST" ]; then
       && ok "panic_on_oops 守卫在位（timer active + k3s drop-in）" \
       || bad "panic_on_oops 守卫缺失（timer=$(g oops_timer) drop-in=$(g oops_dropin)）—— cd cloud/oracle && just apply-panic-on-oops-guard"
   fi
+  # 2026-12-30 起宿主进程有 zram 可换（ADR oracle-node0-zram-swap）。开机时由 zram-generator 建设备；
+  # 没建出来不会有别的症状，要等下一次内存挤压又在启动盘上颠簸才看得出来。
+  case " $(g swap_devices) " in
+    *" /dev/zram0 "*)
+      [ "$(g zram_algo)" = "zstd" ] && ok "swap 在 zram0（zstd）" \
+        || bad "zram0 的压缩算法是 $(g zram_algo)（期望 zstd）—— 改了配置没重建设备？见 setup-k3s.yaml 的 zram-swap 段" ;;
+    *) bad "没有 zram swap（swapon: $(g swap_devices)）—— node0 又回到无 swap；cd cloud/oracle && just apply-zram-swap" ;;
+  esac
+  # ☠️ kubelet 只在启动时查这一项：为 true 且有 swap，下次重启 k3s 时 kubelet 直接退出。读的是生效中的配置。
+  [ "$(g failswap)" = "false" ] && ok "kubelet failSwapOn=false（有 swap 也起得来）" \
+    || bad "kubelet failSwapOn=$(g failswap)（期望 false）—— 有 swap 时下次重启 k3s 会起不来；先查谁改了 kubelet 配置"
 fi
 
 # ── 节点账目 ───────────────────────────────────────────────────────────

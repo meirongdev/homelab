@@ -1,6 +1,6 @@
 # K8s 资源管理与 QoS 策略
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-30
 > Status: 生效事实（本文只定原则，不存具体数值）
 
 本文定 CPU/Memory requests & limits 与 Pod Priority 的原则和判据。**具体数值不在本文维护**，
@@ -106,6 +106,11 @@ homelab `k8s/ansible/playbooks/setup-k3s.yaml`（控制面）与 `setup-k3s-work
 hugetlb 并从 allocatable 扣掉，集群里却没有 pod 申请 hugepages（oracle 的 `setup-k3s.yaml` 会清掉它）。
 残留的判据：`kubectl --context oracle-k3s get node oracle-k3s -o jsonpath='{.status.capacity.hugepages-2Mi}'`
 非 0，且节点上 `grep HugePages_Free /proc/meminfo` 等于 Total。
+
+**swap 只给宿主进程**：oracle node0 有 zram 交换（[ADR](../decisions/oracle-node0-zram-swap.md)），两个集群的 kubelet 都是默认的
+`NoSwap`。容器的 `memory.swap.max` 是 0，开了 swap 也不换出，所以 requests / limits / 驱逐的判断都和没有 swap 时一样。
+能换出的只有 `system-reserved` 覆盖的那块：k3s 自身、`containerd-shim`、系统服务。zram 自己占的内存不记在任何 cgroup 上，
+看 `zramctl` 的 TOTAL。
 
 ## CPU limit 档位
 

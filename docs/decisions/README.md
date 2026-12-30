@@ -45,6 +45,7 @@
 | [multicloud-service-ha](multicloud-service-ha.md) | ❌ 同一服务默认不在两个集群都跑：光部署两份拿不到 HA（一个主机名只进一条隧道，external-dns 先建者占记录）；确需时无状态服务先热备 + 手工切，要自动切再上 Cloudflare LB；global service 只用于东西向；有状态不做双活 |
 | [os-release-upgrade-in-place](os-release-upgrade-in-place.md) | Ubuntu 换发行版走原地升级 + 升级前冷快照 / 启动卷备份，不重建节点；取代 2026-10 方案的「禁止原地」|
 | [oracle-egress-proxy-inbound-443](oracle-egress-proxy-inbound-443.md) | ✅ OCI Security List 开放 `443/tcp` 专供 GitOps `sing-box`（非 `hostNetwork` + `hostPort: 443` + 默认拒私网 CNP + `bulk`），作 DGX 日本出口容灾节点 |
+| [oracle-node0-zram-swap](oracle-node0-zram-swap.md) | ✅ node0 开 zram 交换（zstd、封顶 4GiB、swappiness 100），只给容器以外的进程用，kubelet 仍是 NoSwap；否决启动卷上的 swap（同盘 IO 干扰 + 限速网络盘），zswap 和容器 LimitedSwap 暂不做；刻意偏离上游「控制面不开 swap」 |
 
 ## 写新 ADR
 

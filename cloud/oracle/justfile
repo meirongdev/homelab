@@ -26,6 +26,11 @@ setup-node:
 apply-panic-on-oops-guard *args:
     cd ansible && ansible-playbook playbooks/setup-k3s.yaml --tags panic-on-oops-guard {{args}}
 
+# 只装/更新 node0 的 zram 交换（宿主进程用，容器仍是 NoSwap），不重启 k3s。为什么见 docs/decisions/oracle-node0-zram-swap.md。
+# 预览：`just apply-zram-swap --check --diff`；设备在用时改了大小/算法要加 `-e zram_rebuild=true`（先看剧本里那一步的说明）。
+apply-zram-swap *args:
+    cd ansible && ansible-playbook playbooks/setup-k3s.yaml --tags zram-swap {{args}}
+
 # Fetch kubeconfig and merge into local ~/.kube/config
 fetch-kubeconfig:
     cd ansible && just fetch-kubeconfig

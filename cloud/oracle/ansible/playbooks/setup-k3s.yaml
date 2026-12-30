@@ -908,6 +908,144 @@
         cmd: k3s kubectl -n kube-system rollout restart deployment/coredns
       when: dns_dropin.changed
 
+# ── node0 的内存余量：宿主进程的压缩交换（zram，2026-12-30）────────────────────────────────
+# 为什么开 swap、为什么是 zram 而不是启动盘上的 swap 或 zswap、为什么偏离上游「控制面不开 swap」的建议：
+# docs/decisions/oracle-node0-zram-swap.md。一句话：12-29、12-30 两次整机卡死都是匿名内存一涨、没有 swap 可退，
+# 内核只能挤掉页缓存和程序代码页，再从限速的网络启动盘上读回来；而这台没有空余的盘可放 swap。
+# 只有容器以外的进程会被换出（k3s 自身、containerd-shim、系统服务）：kubelet 是默认的 NoSwap，
+# 给每个容器写 memory.swap.max=0。不改 kubelet、不重启 k3s。
+# 放在 k3s 装好之后：开 swap 前要先确认 kubelet 能容忍 swap。
+# 只跑这段：`just oracle apply-zram-swap`（预览加 --check --diff）。
+- name: Compressed swap in RAM (zram) for host processes
+  hosts: oracle_masters
+  become: true
+  gather_facts: false
+  tags: [zram-swap]
+  tasks:
+    # ☠️ kubelet 启动时若 failSwapOn=true 又看到 swap，会直接退出：单节点集群整个起不来，
+    #    而且要到下次重启 k3s 才发作，不在开 swap 的这一刻。k3s 的默认是 false。
+    #    读的是 kubelet 正在用的配置（默认值、kubelet.conf.d 和 kubelet-arg 合并之后），不是某一个文件。
+    #    节点名见上面 config.yaml 的 node-name（不是主机名 node0）。重建时 k3s 刚装好、节点可能还没注册，所以重试。
+    - name: Read the kubelet's live config
+      ansible.builtin.command: k3s kubectl get --raw /api/v1/nodes/oracle-k3s/proxy/configz
+      register: kubelet_configz
+      until: kubelet_configz.rc == 0
+      retries: 12
+      delay: 10
+      changed_when: false
+      check_mode: false
+
+    - name: Kubelet tolerates swap and keeps containers off it
+      vars:
+        kubelet_live: "{{ (kubelet_configz.stdout | from_json).kubeletconfig }}"
+      ansible.builtin.assert:
+        that:
+          - kubelet_live.failSwapOn is defined
+          - not (kubelet_live.failSwapOn | bool)
+          - (kubelet_live.memorySwap.swapBehavior | default('', true)) in ['', 'NoSwap']
+        fail_msg: >-
+          kubelet failSwapOn={{ kubelet_live.failSwapOn | default('unset') }},
+          swapBehavior={{ kubelet_live.memorySwap.swapBehavior | default('') }}.
+          failSwapOn 不是 false 时开 swap，下次重启 k3s 就起不来；swapBehavior 不是 NoSwap 时容器也会换出，
+          ADR 里的容量估算不再成立。先查是谁改了 kubelet 配置，别在这里放宽断言。
+
+    # 先写配置再装包：包的 postinst 只做 daemon-reload（不建设备），生成器按当时找到的配置生成 unit。
+    # 大小用 zram-generator 的默认公式（内存一半、封顶 4GiB）：只有宿主进程能换出，它们的匿名内存装得下。
+    # 算法用 zstd：这个内核的 zram 没有 lz4，默认是 lzo-rle；zstd 压得更小，换出量不大，多花的 CPU 可以忽略。
+    - name: zram0 swap device config
+      ansible.builtin.copy:
+        dest: /etc/systemd/zram-generator.conf
+        content: |
+          # Managed by Ansible: cloud/oracle/ansible/playbooks/setup-k3s.yaml (tag zram-swap)
+          # Why: docs/decisions/oracle-node0-zram-swap.md
+          [zram0]
+          zram-size = min(ram / 2, 4096)
+          compression-algorithm = zstd
+        owner: root
+        group: root
+        mode: "0644"
+      register: zram_conf
+
+    - name: Install zram-generator
+      ansible.builtin.apt:
+        name: systemd-zram-generator
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      register: zram_pkg
+
+    # swappiness=100：内核文档里 100 表示换出匿名页与丢弃页缓存的代价相同；内存里的交换（zram / zswap）可以超过 100。
+    # 先取 100 不往上调：换出去的大头是 k3s 的 Go 堆，每轮 GC 都要扫一遍活对象，换得太狠会反复换入。
+    # 内核会按两边的回读（refault）代价自己调配比例（这台开着 MGLRU）。只有页缓存仍在颠簸、zram 却还有空时才往上调。
+    # page-cluster=0：一次只从 swap 读回 1 页。预读是给磁盘省寻道的；zram 没有寻道，预读只会多解压用不上的页。
+    - name: Swap tuning for in-memory swap
+      ansible.posix.sysctl:
+        name: "{{ item.name }}"
+        value: "{{ item.value }}"
+        sysctl_file: /etc/sysctl.d/99-zram-swap.conf
+        state: present
+        reload: true
+      loop:
+        - { name: vm.swappiness, value: "100" }
+        - { name: vm.page-cluster, value: "0" }
+
+    # 生成器在 daemon-reload 时自己 modprobe zram（和压缩算法模块），开机时也由它建设备、把 swap unit 挂进
+    # swap.target，不需要 enable。加载模块会在审计流里留一条 kernel-modules 事件，是预期内的。
+    # check 模式下新节点的包没真装、unit 还不存在，跳过。
+    - name: Start zram0 swap
+      ansible.builtin.systemd:
+        name: dev-zram0.swap
+        state: started
+        daemon_reload: "{{ zram_conf is changed }}"
+      when: not (ansible_check_mode and zram_pkg is changed)
+
+    # 设备已在用时改了大小或算法：压缩算法只能在设备复位后换，复位前要 swapoff，而 swapoff 会把换出去的页
+    # 全部解压回内存，内存紧时这一步本身就能把节点推进 OOM。所以不自动做：先在节点上确认 `free -m` 的
+    # available 明显大于 `swapon --show` 的 USED，再显式跑 `just oracle apply-zram-swap -e zram_rebuild=true`；
+    # 不急就等下次重启（开机时生成器按新配置建设备）。
+    # 生成器给 systemd-zram-setup@zram0 写了 BindsTo=dev-zram0.swap：停 swap 时它跟着停（ExecStop 复位设备），
+    # 再启 swap 时先按新配置建设备（Requires=）再 swapon。
+    - name: Rebuild zram0 with the new config (opt-in, see above)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        systemctl stop dev-zram0.swap
+        systemctl start dev-zram0.swap
+      args:
+        executable: /bin/bash
+      when: zram_rebuild | default(false) | bool
+      changed_when: true
+
+    - name: Read the live swap state
+      ansible.builtin.shell: |
+        echo "swap_devices=$(swapon --show=NAME --noheadings --raw | tr '\n' ' ')"
+        echo "algorithm=$(sed -n 's/.*\[\([^]]*\)\].*/\1/p' /sys/block/zram0/comp_algorithm 2>/dev/null)"
+        echo "disksize=$(cat /sys/block/zram0/disksize 2>/dev/null || echo 0)"
+        echo "swappiness=$(cat /proc/sys/vm/swappiness)"
+        echo "page_cluster=$(cat /proc/sys/vm/page-cluster)"
+      args:
+        executable: /bin/bash
+      register: zram_live
+      changed_when: false
+      check_mode: false
+
+    # check 模式下什么都没真改，这一步只会照出改之前的状态，跳过。
+    - name: zram0 is the active swap, with the intended algorithm and tuning
+      vars:
+        live: "{{ dict(zram_live.stdout_lines | map('regex_findall', '^([a-z_]+)=(.*)$') | map('first')) }}"
+      ansible.builtin.assert:
+        that:
+          - "'/dev/zram0' in live.swap_devices.split()"
+          - live.algorithm == 'zstd'
+          - (live.disksize | int) > 0
+          - live.swappiness == '100'
+          - live.page_cluster == '0'
+        fail_msg: >-
+          {{ zram_live.stdout_lines | join('; ') }}.
+          算法或大小不对而 zram0 已在用：是改了配置但设备没重建，见上面 zram_rebuild 那一步的说明。
+          没有 /dev/zram0：看 `journalctl -b -u systemd-zram-setup@zram0`。
+        success_msg: "{{ zram_live.stdout_lines | join('; ') }}"
+      when: not ansible_check_mode
+
 - name: Verify cluster
   hosts: oracle_masters
   become: true
