@@ -1,0 +1,90 @@
+# promtool 单元测试：k8s/helm/manifests/monitoring/alerts/prometheus-rules.yaml 里的 OracleNode0KineDBNotLocked。
+# 跑法：`uv run --with pyyaml python scripts/test-alert-rules.py`（source 是本仓库加的键，见该脚本文件头）。
+#
+# 2026-12-31 随 node0 的 kine 库锁（ADR oracle-node0-kine-db-mlock）加入，覆盖：
+#   · 锁着（整机 Mlocked 比库里在用的大）不报；
+#   · 没锁（Mlocked 只剩别的进程那一小块）要持续 30 分钟才报，20 分钟时不报；
+#   · 每天重锁时那一下没锁，不报；
+#   · 采集器升级换序列（otel_scope_version 变了，新旧两条并存几分钟）时只报一条，计时不被打断；
+#   · homelab 同样的比较不在范围内。
+# 数值取自 2026-12-31 现网：别的进程锁住的约 27.7MB，库里在用的约 148.7MB，库文件约 178.7MB。
+# ☠️ 输入序列的 interval 必须 ≤ 5m（PromQL 的 lookback，见 eso-alerts.test.yaml 的说明）。
+source: k8s/helm/manifests/monitoring/alerts/prometheus-rules.yaml
+rule_files:
+- prometheus-rules.rules.yaml
+evaluation_interval: 1m
+tests:
+- name: database locked -> no alert
+  interval: 1m
+  input_series:
+  - series: node_memory_Mlocked_bytes{cluster="oracle-k3s",instance="10.0.0.26:9100",job="node-exporter",otel_scope_version="0.156.0"}
+    values: 206458880x60
+  - series: apiserver_storage_size_bytes{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",storage_cluster_id="etcd-0",otel_scope_version="0.156.0"}
+    values: 148700000x60
+  alert_rule_test:
+  - eval_time: 45m
+    alertname: OracleNode0KineDBNotLocked
+    exp_alerts: []
+
+- name: not locked fires after 30m, not at 20m
+  interval: 1m
+  input_series:
+  - series: node_memory_Mlocked_bytes{cluster="oracle-k3s",instance="10.0.0.26:9100",job="node-exporter",otel_scope_version="0.156.0"}
+    values: 27725824x60
+  - series: apiserver_storage_size_bytes{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",storage_cluster_id="etcd-0",otel_scope_version="0.156.0"}
+    values: 148700000x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: OracleNode0KineDBNotLocked
+    exp_alerts: []
+  - eval_time: 35m
+    alertname: OracleNode0KineDBNotLocked
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: infrastructure
+        cluster: oracle-k3s
+
+- name: the daily re-lock drops the lock for a moment -> no alert
+  interval: 1m
+  input_series:
+  - series: node_memory_Mlocked_bytes{cluster="oracle-k3s",instance="10.0.0.26:9100",job="node-exporter",otel_scope_version="0.156.0"}
+    values: 206458880x20 27725824x2 206458880x37
+  - series: apiserver_storage_size_bytes{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",storage_cluster_id="etcd-0",otel_scope_version="0.156.0"}
+    values: 148700000x60
+  alert_rule_test:
+  - eval_time: 55m
+    alertname: OracleNode0KineDBNotLocked
+    exp_alerts: []
+
+- name: collector upgrade swaps both series mid-way -> one alert, timer not reset
+  interval: 1m
+  input_series:
+  - series: node_memory_Mlocked_bytes{cluster="oracle-k3s",instance="10.0.0.26:9100",job="node-exporter",otel_scope_version="0.156.0"}
+    values: 27725824x20 stale
+  - series: node_memory_Mlocked_bytes{cluster="oracle-k3s",instance="10.0.0.26:9100",job="node-exporter",otel_scope_version="0.157.0"}
+    values: _x18 27725824x42
+  - series: apiserver_storage_size_bytes{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",storage_cluster_id="etcd-0",otel_scope_version="0.156.0"}
+    values: 148700000x20 stale
+  - series: apiserver_storage_size_bytes{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",storage_cluster_id="etcd-0",otel_scope_version="0.157.0"}
+    values: _x18 148700000x42
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: OracleNode0KineDBNotLocked
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: infrastructure
+        cluster: oracle-k3s
+
+- name: homelab is out of scope
+  interval: 1m
+  input_series:
+  - series: node_memory_Mlocked_bytes{cluster="homelab",instance="10.10.10.10:9100",job="node-exporter"}
+    values: 6700000x60
+  - series: apiserver_storage_size_bytes{cluster="homelab",endpoint="https",instance="10.10.10.10:6443",job="apiserver",namespace="default",service="kubernetes",storage_cluster_id="etcd-0"}
+    values: 168000000x60
+  alert_rule_test:
+  - eval_time: 45m
+    alertname: OracleNode0KineDBNotLocked
+    exp_alerts: []

@@ -1,7 +1,7 @@
 # oracle node0 把 kine 的 SQLite 库锁在内存里：压缩不再等启动盘
 
 > 日期: 2026-12-31
-> 状态: 🚧 剧本已写好，待在 node0 上执行
+> 状态: ✅ 2026-12-31 已在 node0 生效（整个 state.db 锁住并常驻内存，k3s 没有重启）
 > 关联：[oracle-node0-zram-swap](oracle-node0-zram-swap.md) · [k8s-qos-resource-management.md](../reference/k8s-qos-resource-management.md) ·
 > 剧本 `cloud/oracle/ansible/playbooks/setup-k3s.yaml` 的 `kine-db-lock` 段（`just oracle apply-kine-db-lock`）
 
@@ -49,14 +49,24 @@ kine 每 5 分钟压缩一次：删掉早于「当前版本号减 1000」、已�
   k3s 重启时的 startup VACUUM 是原地改写再截短，锁住的还是同一批页，不用跟着重启。
 - `just oracle deploy-cilium` / `just oracle install-eso` 在 `helm upgrade` 之前把库读一遍，锁没在跑时靠这一步兜底。
   要在之前：Helm 存新版本记录时就剪掉超出 `--history-max` 的旧版本，那是升级的第一步，几分钟后的压缩就来回收它们。
-- 盯住它：`just oracle verify-node` 查服务在不在、锁住的长度够不够、每天重锁的 timer 在不在。
+- 盯住它：`just oracle verify-node` 查服务在不在、锁住的长度够不够、每天重锁的 timer 在不在。告警四条，阈值来自 node0
+  12-23 到 12-31 的 kine 慢语句日志：
+  - `OracleNode0KineDBNotLocked`：整机锁住的内存比 kine 库里在用的还少，持续 30 分钟。
+  - `K3sServerRestarted`（两个集群）：k3s 的启动时刻 15 分钟内变过。kine 的退出几秒就被拉起，原有的告警都看不见。
+  - `KineCompactionSlow`（两个集群）：压缩事务里的语句慢于 2 秒，离退出线只差一倍多。这几天里它出现在 12-24 那次退出前
+    一个半小时和 12-28 上午；锁住以后应当一条都不再有。
+  - `KineDatastoreStalled`（两个集群）：任何语句慢于 8 秒，整个库卡住了。这几天里只出现在三段整机出事的时候；
+    零星的 2–4 秒写入（等启动盘 fsync，锁库省不掉）够不着这条线，不单独报。
 
 ## Consequences
 
 - node0 上有一块和 `state.db` 一样大的页缓存不能被回收：`/proc/meminfo` 的 `Mlocked`、kubelet 眼里的 working set 都多出这一块，
   `MemAvailable` 和 kubelet 的驱逐余量相应少了这一块。内存最紧时它挤占的是别的页缓存，这是有意的：保住的是整个控制面。
 - vmtouch 被 OOM killer 杀掉时锁随之释放（锁住的页按 RSS 算在它头上），30 秒后再锁。
-- 锁没在跑、或者库长出了锁住的范围：`verify-node` 按库文件的大小查；后一种由每天的重锁兜住。
+- 锁没在跑：`OracleNode0KineDBNotLocked` 报。库长出了锁住的范围（只锁了一部分）：告警看不出来，由每天的重锁兜住，
+  `verify-node` 按库文件的大小查。
+- oracle 的采集器为这几条多留了几族指标（k3s 的启动时刻与 CPU、kine 库的大小、kine 耗时直方图里 1.024 秒起的几个桶），
+  新增的序列很少。
 - kine「压缩超时就退出」的设计没变，只是压缩不再等盘：CPU 被长时间抢走、或者一次删掉的大对象远多于平时，压缩仍可能超时，
   所以批量删大对象照样要分批，每批之后看一眼 k3s 日志里 `COMPACT deleted … in` 的耗时。
 

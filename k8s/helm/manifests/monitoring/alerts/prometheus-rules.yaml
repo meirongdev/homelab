@@ -856,6 +856,32 @@ spec:
               zram 在但快满了：看是谁换出去的 `ssh … 'grep -H . /sys/fs/cgroup/system.slice/*/memory.swap.current | sort -t: -k2 -n | tail -5'`。
               再涨下去只能挤页缓存，接下来就是启动盘颠簸、k3s 访问 kine 超时、节点 NotReady。
 
+        # node0 的 kine 库应当整个锁在内存里（2026-12-31，ADR oracle-node0-kine-db-mlock）。没锁上没有别的症状：
+        # 要等哪一次压缩碰上冷页、超过 5 秒，整个 k3s 进程退出才看得出来。
+        # 比的是整机锁住的内存（node_memory_Mlocked_bytes，含别的进程锁的一小块）和 kine 库里在用的大小（不含空闲页，
+        # 比库文件小）：锁在时前者比后者大，锁不在时前者只剩别的进程那一小块。「只锁了一部分」（库长出了锁住的范围）
+        # 这里看不出来，那由每天的重锁兜住、`just oracle verify-node` 按库文件大小精确地查。
+        # 两边都按 cluster 聚合：oracle 的 node-exporter 序列只有 node0 一台（2026-12-31 核对），apiserver 的只有一条；
+        # 也顺带聚合掉 otel_scope_version，采集器升级换序列时不报两条、计时不断。
+        # for 30m：重启节点时锁排在 k3s 后面上，每天重锁时有一瞬间没锁，都远短于这个。
+        # 单测：scripts/alert-rule-tests/oracle-node0-kine-lock.test.yaml。
+        - alert: OracleNode0KineDBNotLocked
+          expr: |
+            max by (cluster) (node_memory_Mlocked_bytes{cluster="oracle-k3s", job="node-exporter"})
+              < on (cluster)
+            max by (cluster) (apiserver_storage_size_bytes{cluster="oracle-k3s", job="apiserver"})
+          for: 30m
+          labels:
+            severity: warning
+            component: infrastructure
+          annotations:
+            summary: "node0 的 kine 库没锁在内存里"
+            description: |
+              整机锁住的内存只有 {{ $value | humanize1024 }}B，比 kine 库里在用的还少：kine-db-lock 没在跑，或者没锁上。
+              `ssh -n -i ~/.ssh/vgio ubuntu@100.107.166.37 'systemctl status kine-db-lock.service --no-pager; journalctl -u kine-db-lock --no-pager | tail -20'`
+              在仓库根跑 `just oracle apply-kine-db-lock`（剧本末尾自带核对），再跑 `just oracle verify-node`。
+              锁不在时，压缩一碰上冷页就可能超过 5 秒、整个 k3s 退出（docs/decisions/oracle-node0-kine-db-mlock.md）。
+
         # ☠️ 2026-08-09：删掉 `DgxSparkMemoryLow`（MemAvailable < 4GiB / for 30m）。
         # 它 7 天烧了约 10 个窗口（3h~30h 不等），是当期最大的单一噪声源，而**它警示的
         # 危害一次都没发生**。7 天实测：

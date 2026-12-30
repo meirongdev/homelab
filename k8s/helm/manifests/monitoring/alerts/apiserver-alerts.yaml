@@ -185,3 +185,80 @@ spec:
                 核对 drop 规则没有把 apiserver_request_sli_duration_seconds_bucket 的 le="1.0"（或整族）丢掉。
               · oracle：核对 otel 配置里 `prometheus/apiserver` 的 le drop 正则没有把 `1`/`+Inf` 误伤，
                 `kubectl --context k3s-homelab` 里查 `count by (le) (apiserver_request_sli_duration_seconds_bucket{cluster="oracle-k3s"})` 应只有 `1` 与 `+Inf`。
+
+        # ── k3s 进程与 kine（2026-12-31，ADR oracle-node0-kine-db-mlock）──────────────────────────────
+        # k3s 把 apiserver、控制器、kubelet 和 kine 放在一个进程里。kine 的压缩事务超过 5 秒就让整个进程退出，
+        # systemd 几秒后拉起：断的这几秒，上面几条（for 10m / 15m）都看不见。12-13 到 12-31 node0 这样退出过 5 次，
+        # 没有一条告警直接指向它。下面三条的阈值来自 node0 12-23 到 12-31 的 kine 慢语句日志（kine 把慢于 1 秒的都记下来）。
+        # 单测：scripts/alert-rule-tests/k3s-kine-alerts.test.yaml。
+
+        # k3s 进程重启过。判据是启动时刻在 15 分钟里变过，不用 changes()：这个值由开机时刻加进程启动的 tick 算出来，
+        # 同一个进程也会抖 1 秒。先按序列算再 max by (cluster)：采集器升级换序列（otel_scope_version 变了）时，
+        # 新旧两条是同一个值，不会被当成重启。计划内重启（升级、重启节点）也会报，一次，15 分钟后自己消掉。
+        - alert: K3sServerRestarted
+          expr: |
+            max by (cluster) (
+              max_over_time(process_start_time_seconds{job="apiserver"}[15m])
+                - min_over_time(process_start_time_seconds{job="apiserver"}[15m])
+            ) > 30
+          labels:
+            severity: warning
+            component: apiserver
+          annotations:
+            summary: "{{ $labels.cluster }} 的 k3s server 进程刚重启过"
+            description: |
+              k3s 的启动时刻 15 分钟内变了：apiserver、控制器、kubelet、kine 一起重启过（容器不受影响）。
+              计划内的（升级、重启节点）不用管。不是计划内的，看它是怎么退出的：
+              · oracle：`ssh -n -i ~/.ssh/vgio ubuntu@100.107.166.37 'sudo journalctl -u k3s --since "30 min ago" --no-pager -o short-iso | grep -E "level=fatal|systemd\[1\]" | cut -c1-200'`
+              · homelab：同一条命令，地址换成 `ubuntu@10.10.10.10`。
+              有一行 `level=fatal msg="Transaction commit failed: …"`：kine 压缩超过 5 秒退出的（同一时刻前后会有
+              `name=Compact` 的 Slow SQL）。oracle 上先跑 `just oracle verify-node` 看 kine 的库还锁不锁在内存里，
+              再查刚才有没有一次删掉很多大对象（Helm 历史、Trivy 报告）。见 docs/decisions/oracle-node0-kine-db-mlock.md。
+
+        # kine 的压缩语句慢于 2 秒：离 5 秒的退出线只差一倍多。只数压缩事务里专用的三条语句（取压缩点、记压缩点、
+        # 删旧行），CurrentRev 别的地方也在用，不算。node0 上 12-24 那次退出前一个半小时、12-28 上午都出现过 2–3.4 秒的；
+        # 库锁在内存里之后压缩不读盘，应当一条都不再有。按条数算（_count 减 le=2.048 的桶），30 分钟窗口把零星几次并成一次告警。
+        # kine 的桶都带小数，两个集群的 le 文本一样（不像上面 apiserver 的整数桶）。只认 job="apiserver"：homelab 的
+        # kubelet 端点在同一个进程里，也报这一族，不分 job 会数两遍。
+        # ⚠️ 序列在进程起来后的第一次压缩时才出现，那一次本身慢的话 increase 数不到（新序列生来就是 1）。
+        # ☠️ 采集器新留一个桶时，桶的序列比 _count 年轻：头 30 分钟里 _count 多出来的那段会全被当成慢的，误报一次。
+        #    这两条（以及以后改用别的桶）都要等采集器留满 30 分钟再上线（2026-12-31 就是分两次推的）。
+        - alert: KineCompactionSlow
+          expr: |
+            (
+              sum by (cluster) (increase(kine_sql_time_seconds_count{job="apiserver", name=~"Compact|CompactRev|UpdateCompact"}[30m]))
+                -
+              sum by (cluster) (increase(kine_sql_time_seconds_bucket{job="apiserver", name=~"Compact|CompactRev|UpdateCompact", le="2.048"}[30m]))
+            ) > 0.5
+          labels:
+            severity: warning
+            component: apiserver
+          annotations:
+            summary: "{{ $labels.cluster }} 的 kine 压缩 30 分钟内有慢于 2 秒的（到 5 秒 k3s 就退出）"
+            description: |
+              kine 每 5 分钟压缩一次，事务超过 5 秒整个 k3s 进程退出。慢的几乎都是要删的大行不在页缓存里、要从盘上读。
+              · oracle：`just oracle verify-node` 看 kine 的库是否锁在内存里；没锁上就 `just oracle apply-kine-db-lock`。
+              · 刚刚一次删掉了很多大对象（Helm 历史、Trivy 报告）？剩下的分批删，每个压缩周期不超过 2MiB。
+              · 看是哪几次：节点上 `sudo journalctl -u k3s --since "1 hour ago" --no-pager -o short-iso | grep -F "Slow SQL" | sed -E "s/^([^ ]+) .* (duration=[^ ]+) (name=[A-Za-z]+).*/\1 \2 \3/" | grep -E "name=(Compact|CompactRev|UpdateCompact)$"`
+              见 docs/decisions/oracle-node0-kine-db-mlock.md。
+
+        # kine 有语句慢于 8 秒：整个库卡住了，apiserver 的读写跟着卡，靠租约选主的控制器会丢租约重启。
+        # node0 上 12-23 晚、12-29 晚、12-30 下午出现过（最长几十秒），8 天的日志里慢于 8 秒的只在这三段里；
+        # 零星的 2–4 秒写入（等启动盘 fsync，锁库也省不掉）够不着这条线。窗口与按条数的算法同上一条。
+        - alert: KineDatastoreStalled
+          expr: |
+            (
+              sum by (cluster) (increase(kine_sql_time_seconds_count{job="apiserver"}[30m]))
+                -
+              sum by (cluster) (increase(kine_sql_time_seconds_bucket{job="apiserver", le="8.192"}[30m]))
+            ) > 0.5
+          labels:
+            severity: warning
+            component: apiserver
+          annotations:
+            summary: "{{ $labels.cluster }} 的 kine 30 分钟内有语句慢于 8 秒，数据存储卡住过"
+            description: |
+              整个库卡住时 kine 的读写一起慢，原因多半在节点上：内存挤压（页缓存被挤掉，读要等盘）、磁盘被别的进程占满、CPU 被抢走。
+              先看节点：`ssh -n -i ~/.ssh/vgio ubuntu@100.107.166.37 'uptime; free -m; cat /proc/pressure/memory /proc/pressure/io; vmstat 1 5; top -b -n 1 -o %CPU | head -15'`
+              （homelab 换成 `ubuntu@10.10.10.10`）。node0 上 12-29、12-30 的两次分别是内存挤压和每周 Lynis 撞上推送。
+              看是哪些语句：`sum by (name) (increase(kine_sql_time_seconds_count{cluster="{{ $labels.cluster }}", job="apiserver"}[30m])) - sum by (name) (increase(kine_sql_time_seconds_bucket{cluster="{{ $labels.cluster }}", job="apiserver", le="8.192"}[30m]))`

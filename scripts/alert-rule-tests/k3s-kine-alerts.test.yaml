@@ -1,0 +1,163 @@
+# promtool 单元测试：k8s/helm/manifests/monitoring/alerts/apiserver-alerts.yaml 里 k3s 进程与 kine 的三条
+# （K3sServerRestarted / KineCompactionSlow / KineDatastoreStalled）。
+# 跑法：`uv run --with pyyaml python scripts/test-alert-rules.py`（source 是本仓库加的键，见该脚本文件头）。
+#
+# 2026-12-31 随 node0 的 kine 库锁（ADR oracle-node0-kine-db-mlock）加入，覆盖：
+#   · 启动时刻不变、来回抖 1 秒、采集器升级换序列：都不报重启；真变了就报，15 分钟后自己消；
+#   · 压缩语句有一条慢于 2 秒就报，30 分钟后自己消；全都快、慢的是别的语句、k3s 重启后计数器归零：都不报；
+#     homelab 的 kubelet 端点（同一个进程）也报这一族，只认 job="apiserver"；
+#   · 零星的 3 秒写入不算卡住；一条 20 秒的读报卡住，30 分钟后自己消。
+# 计数器的写法：_count 和 le 桶每分钟各加 1 表示「这一分钟有一条语句、没慢过这个桶」；某一分钟 _count 加了、
+# 桶没加，就是那一分钟有一条慢于这个桶的。
+# ☠️ 输入序列的 interval 必须 ≤ 5m（PromQL 的 lookback，见 eso-alerts.test.yaml 的说明）。
+source: k8s/helm/manifests/monitoring/alerts/apiserver-alerts.yaml
+rule_files:
+- apiserver-alerts.rules.yaml
+evaluation_interval: 1m
+tests:
+- name: k3s start time steady -> no restart alert
+  interval: 1m
+  input_series:
+  - series: process_start_time_seconds{cluster="homelab",endpoint="https",instance="10.10.10.10:6443",job="apiserver",namespace="default",service="kubernetes"}
+    values: 1797699181.98x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: K3sServerRestarted
+    exp_alerts: []
+
+- name: k3s restarted -> fires right away, clears 15m after the old start time left the window
+  interval: 1m
+  input_series:
+  - series: process_start_time_seconds{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",otel_scope_version="0.156.0"}
+    values: 1797000000x10 1797005000x30
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: K3sServerRestarted
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: apiserver
+        cluster: oracle-k3s
+  - eval_time: 26m
+    alertname: K3sServerRestarted
+    exp_alerts: []
+
+- name: start time jitters by 1s within the same process -> no alert
+  interval: 1m
+  input_series:
+  - series: process_start_time_seconds{cluster="homelab",endpoint="https",instance="10.10.10.10:6443",job="apiserver",namespace="default",service="kubernetes"}
+    values: 1797699181 1797699182 1797699181 1797699182 1797699181 1797699182 1797699181 1797699182 1797699181 1797699182 1797699181 1797699182 1797699181 1797699182 1797699181 1797699182 1797699181 1797699182 1797699181 1797699182
+  alert_rule_test:
+  - eval_time: 18m
+    alertname: K3sServerRestarted
+    exp_alerts: []
+
+- name: collector upgrade swaps the series (same start time) -> no alert
+  interval: 1m
+  input_series:
+  - series: process_start_time_seconds{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",otel_scope_version="0.156.0"}
+    values: 1797000000x10 stale
+  - series: process_start_time_seconds{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",otel_scope_version="0.157.0"}
+    values: _x8 1797000000x32
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: K3sServerRestarted
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: K3sServerRestarted
+    exp_alerts: []
+
+- name: compactions all under 2s -> no alert
+  interval: 1m
+  input_series:
+  - series: kine_sql_time_seconds_count{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",name="Compact",otel_scope_version="0.156.0"}
+    values: 0+1x60
+  - series: kine_sql_time_seconds_bucket{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",le="2.048",name="Compact",otel_scope_version="0.156.0"}
+    values: 0+1x60
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: KineCompactionSlow
+    exp_alerts: []
+
+- name: one compaction slower than 2s -> fires, clears once it is out of the 30m window
+  interval: 1m
+  input_series:
+  - series: kine_sql_time_seconds_count{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",name="Compact",otel_scope_version="0.156.0"}
+    values: 0+1x60
+  - series: kine_sql_time_seconds_bucket{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",le="2.048",name="Compact",otel_scope_version="0.156.0"}
+    values: 0+1x10 10+1x50
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: KineCompactionSlow
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: apiserver
+        cluster: oracle-k3s
+  - eval_time: 45m
+    alertname: KineCompactionSlow
+    exp_alerts: []
+
+- name: a slow write (not a compaction, 2-8s) -> neither kine alert
+  interval: 1m
+  input_series:
+  - series: kine_sql_time_seconds_count{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",name="InsertLastInsertID",otel_scope_version="0.156.0"}
+    values: 0+1x60
+  - series: kine_sql_time_seconds_bucket{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",le="2.048",name="InsertLastInsertID",otel_scope_version="0.156.0"}
+    values: 0+1x10 10+1x50
+  - series: kine_sql_time_seconds_bucket{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",le="8.192",name="InsertLastInsertID",otel_scope_version="0.156.0"}
+    values: 0+1x60
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: KineCompactionSlow
+    exp_alerts: []
+  - eval_time: 12m
+    alertname: KineDatastoreStalled
+    exp_alerts: []
+
+- name: homelab kubelet endpoint repeats the family -> only job="apiserver" counts
+  interval: 1m
+  input_series:
+  - series: kine_sql_time_seconds_count{cluster="homelab",endpoint="https",instance="10.10.10.10:6443",job="apiserver",name="Compact",namespace="default",service="kubernetes"}
+    values: 0+1x60
+  - series: kine_sql_time_seconds_bucket{cluster="homelab",endpoint="https",instance="10.10.10.10:6443",job="apiserver",le="2.048",name="Compact",namespace="default",service="kubernetes"}
+    values: 0+1x60
+  - series: kine_sql_time_seconds_count{cluster="homelab",endpoint="https-metrics",instance="10.10.10.10:10250",job="kubelet",name="Compact",namespace="kube-system",service="kube-prometheus-stack-kubelet"}
+    values: 0+1x10 12+1x50
+  - series: kine_sql_time_seconds_bucket{cluster="homelab",endpoint="https-metrics",instance="10.10.10.10:10250",job="kubelet",le="2.048",name="Compact",namespace="kube-system",service="kube-prometheus-stack-kubelet"}
+    values: 0+1x60
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: KineCompactionSlow
+    exp_alerts: []
+
+- name: counters reset when k3s restarts -> no false compaction alert
+  interval: 1m
+  input_series:
+  - series: kine_sql_time_seconds_count{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",name="Compact",otel_scope_version="0.156.0"}
+    values: 500+1x10 0+1x30
+  - series: kine_sql_time_seconds_bucket{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",le="2.048",name="Compact",otel_scope_version="0.156.0"}
+    values: 490+1x10 0+1x30
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: KineCompactionSlow
+    exp_alerts: []
+
+- name: a 20s read -> datastore stalled fires, clears once it is out of the 30m window
+  interval: 1m
+  input_series:
+  - series: kine_sql_time_seconds_count{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",name="GetSingleVal",otel_scope_version="0.156.0"}
+    values: 0+1x60
+  - series: kine_sql_time_seconds_bucket{cluster="oracle-k3s",instance="kubernetes.default.svc.cluster.local:443",job="apiserver",le="8.192",name="GetSingleVal",otel_scope_version="0.156.0"}
+    values: 0+1x10 10+1x50
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: KineDatastoreStalled
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: apiserver
+        cluster: oracle-k3s
+  - eval_time: 45m
+    alertname: KineDatastoreStalled
+    exp_alerts: []

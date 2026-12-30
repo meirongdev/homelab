@@ -97,7 +97,7 @@ yq '.spec' k8s/helm/manifests/monitoring/alerts/<file>.yaml \
 清单在 `k8s/helm/manifests/monitoring/alerts/`（ArgoCD `monitoring-dashboards` App）。这里只记
 各组守什么与刻意的取舍；未列出的文件与组，设计说明在各自的注释里。
 
-- `apiserver-alerts.yaml`（4 条，两集群）：chart 的 `KubeAPIDown` / `KubeAPIInstanceUnreachable` /
+- `apiserver-alerts.yaml`（7 条，两集群；k3s 进程与 kine 三条 2026-12-31 加，见本条末尾）：chart 的 `KubeAPIDown` / `KubeAPIInstanceUnreachable` /
   `KubeAPITerminatedRequests` 管「挂了、过载」；availability / burnrate / Slos 三组因评估太重被有意关掉
   （见 `values/kube-prometheus-stack.yaml`「默认规则裁剪」），5xx 与变慢由这里补：`KubeAPIServerErrorsSustained`
   （5xx 占比 >0.1% 持续 15m）、`KubeAPIServerSlowRequests`（>1s 的请求占比 >5% 持续 15m）、
@@ -111,6 +111,13 @@ yq '.spec' k8s/helm/manifests/monitoring/alerts/<file>.yaml \
     否则整数桶全部漏过；`_sum` 不能丢，丢了 otel 会合成一个全 0 的 `_sum`。
 
   改表达式要同步改单元测试 `scripts/alert-rule-tests/apiserver-alerts.test.yaml`（`just test-alert-rules`，CI 必跑）。
+
+  2026-12-31 加 k3s 进程与 kine 三条（[ADR](../decisions/oracle-node0-kine-db-mlock.md)）：k3s 的 apiserver、控制器、kubelet、kine
+  在一个进程里，kine 压缩超过 5 秒整个进程退出、几秒后被拉起，上面几条都看不见。`K3sServerRestarted`（启动时刻 15 分钟内变过；
+  用最大减最小而不是 `changes()`，同一进程的启动时刻会抖 1 秒）、`KineCompactionSlow`（压缩事务里的语句慢于 2 秒）、
+  `KineDatastoreStalled`（任何语句慢于 8 秒）。两个 kine 阈值是拿 node0 8 天的慢语句日志定的：慢于 8 秒只出现在三段整机出事的时候，
+  零星的 2–4 秒写入够不着；只认 `job="apiserver"`，homelab 的 kubelet 端点在同一进程里也报这一族。
+  单元测试在 `scripts/alert-rule-tests/k3s-kine-alerts.test.yaml`。node0 的库锁另有 `OracleNode0KineDBNotLocked`（在 `prometheus-rules.yaml`）。
 - `eso-alerts.yaml`：`externalsecret`/`(cluster)secretstore` `Ready=False` 即报，堵「Vault 封印或
   token 过期 → Secret 停刷而 app 还在用旧值」。持续 24h 另升一条 critical 的 `ExternalSecretNotReadyLong`：
   数据库动态凭据 7 天过期、48h 刷新，刷新失败满一天时离过期还有约 4 天，这时必须处理（单测 `scripts/alert-rule-tests/eso-alerts.test.yaml`）。前置的一次性 metrics 开关：homelab

@@ -46,7 +46,7 @@
 | [os-release-upgrade-in-place](os-release-upgrade-in-place.md) | Ubuntu 换发行版走原地升级 + 升级前冷快照 / 启动卷备份，不重建节点；取代 2026-10 方案的「禁止原地」|
 | [oracle-egress-proxy-inbound-443](oracle-egress-proxy-inbound-443.md) | ✅ OCI Security List 开放 `443/tcp` 专供 GitOps `sing-box`（非 `hostNetwork` + `hostPort: 443` + 默认拒私网 CNP + `bulk`），作 DGX 日本出口容灾节点 |
 | [oracle-node0-zram-swap](oracle-node0-zram-swap.md) | ✅ node0 开 zram 交换（zstd、封顶 4GiB、swappiness 100），只给容器以外的进程用，kubelet 仍是 NoSwap；否决启动卷上的 swap（同盘 IO 干扰 + 限速网络盘），zswap 和容器 LimitedSwap 暂不做；刻意偏离上游「控制面不开 swap」 |
-| [oracle-node0-kine-db-mlock](oracle-node0-kine-db-mlock.md) | 🚧 node0 用 `vmtouch -l` 把 kine 的 state.db 锁在内存里、每天重锁：kine 压缩超 5 秒会让整个 k3s 退出，大行不在页缓存时就从网络盘逐页读；否决只定时读一遍和给 k3s.service 设 MemoryMin，调参与升级都改不了，内嵌 etcd 另议 |
+| [oracle-node0-kine-db-mlock](oracle-node0-kine-db-mlock.md) | ✅ node0 用 `vmtouch -l` 把 kine 的 state.db 锁在内存里、每天重锁：kine 压缩超 5 秒会让整个 k3s 退出，大行不在页缓存时就从网络盘逐页读；否决只定时读一遍和给 k3s.service 设 MemoryMin，调参与升级都改不了，内嵌 etcd 另议 |
 
 ## 写新 ADR
 
