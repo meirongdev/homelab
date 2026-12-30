@@ -71,6 +71,10 @@ echo "oops_dropin=$(systemctl cat k3s 2>/dev/null | grep -c "panic-on-oops-watch
 echo "swap_devices=$(swapon --show=NAME --noheadings --raw 2>/dev/null | tr "\n" " ")"
 echo "zram_algo=$(sed -n "s/.*\[\([^]]*\)\].*/\1/p" /sys/block/zram0/comp_algorithm 2>/dev/null)"
 echo "failswap=$(sudo k3s kubectl get --raw /api/v1/nodes/oracle-k3s/proxy/configz 2>/dev/null | grep -o "\"failSwapOn\":[a-z]*" | cut -d: -f2)"
+echo "kine_lock=$(systemctl is-active kine-db-lock.service 2>/dev/null)"
+echo "kine_relock=$(systemctl is-active kine-db-lock-refresh.timer 2>/dev/null)"
+echo "kine_db_bytes=$(sudo stat -c %s /var/lib/rancher/k3s/server/db/state.db 2>/dev/null)"
+echo "kine_locked_kb=$(p=$(systemctl show -p MainPID --value kine-db-lock.service 2>/dev/null); if [ "${p:-0}" -gt 0 ]; then awk "/^VmLck:/{print \$2}" /proc/$p/status 2>/dev/null; else echo 0; fi)"
 ' 2>/dev/null)
 [ -z "$HOST" ] && { bad "SSH 到 ${TS_IP} 失败 —— 后续主机层检查全部跳过"; HOST=""; }
 g() { echo "$HOST" | awk -F= -v k="$1" '$1==k{sub(/^[^=]*=/,""); print}'; }
@@ -159,6 +163,16 @@ if [ -n "$HOST" ]; then
   # ☠️ kubelet 只在启动时查这一项：为 true 且有 swap，下次重启 k3s 时 kubelet 直接退出。读的是生效中的配置。
   [ "$(g failswap)" = "false" ] && ok "kubelet failSwapOn=false（有 swap 也起得来）" \
     || bad "kubelet failSwapOn=$(g failswap)（期望 false）—— 有 swap 时下次重启 k3s 会起不来；先查谁改了 kubelet 配置"
+  # 2026-12-31 起 kine 的库锁在内存里（ADR oracle-node0-kine-db-mlock）。没锁上没有别的症状：要等哪一次
+  # kine 压缩碰上冷页、超过 5 秒，整个 k3s 进程退出才看得出来。锁住的长度允许比库文件短一点（上锁后库又长了几页）。
+  if [ "$(g kine_lock)" = "active" ] \
+    && awk -v l="$(g kine_locked_kb)" -v d="$(g kine_db_bytes)" 'BEGIN { exit !(d > 0 && l * 1024 >= d * 0.99) }'; then
+    ok "kine 的库锁在内存里（kine-db-lock 锁住 $(g kine_locked_kb) KiB）"
+  else
+    bad "kine 的库没锁住（kine-db-lock=$(g kine_lock)，锁住 $(g kine_locked_kb) KiB / 库 $(g kine_db_bytes) 字节）—— cd cloud/oracle && just apply-kine-db-lock"
+  fi
+  [ "$(g kine_relock)" = "active" ] && ok "kine 库每天重锁的 timer 在" \
+    || bad "kine-db-lock-refresh.timer 不在（$(g kine_relock)）—— 库长出来的部分不会被锁上；cd cloud/oracle && just apply-kine-db-lock"
 fi
 
 # ── 节点账目 ───────────────────────────────────────────────────────────

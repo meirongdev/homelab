@@ -18,7 +18,14 @@ eso_version    := "2.6.0"
 # 把全集群的 Secret 整表重列一次（oracle 上还要逐个解密）：2026-12-30 实测两个集群的 Secret 几乎全是这些历史版本。
 # 全部 values 与版本钉都在 Git 里，更早的状态从 Git 重新部署；这里只给紧急 `helm rollback` 留余地。
 # 旧版本要等该发布下次 `helm upgrade` 才删。k8s/helm/justfile 有同名的一份，改要一起改。
+# ☠️ 剪掉的旧版本由 kine 几分钟后的压缩回收；那一批里大行多、库又不在页缓存里，压缩会超过 5 秒，整个 k3s 退出
+#    （2026-12-31 deploy-argocd 第一次剪历史就这样退出过一次，见 docs/decisions/oracle-node0-kine-db-mlock.md）。
+#    平时由 node0 上的 kine-db-lock 把库锁在内存里；下面两个 helm upgrade 之前先把库读一遍，锁没在跑时兜底。
+#    要在之前读：Helm 存新版本记录时就剪旧版本（storage.Create → removeLeastRecent），那是升级的第一步，早于 apply 和 --wait。
 helm_history_max := "3"
+
+# 把 kine 的库整个读进页缓存（不锁）。连不上节点只提醒、不拦部署：重建时节点可能还没进 tailnet。
+warm_kine_db := '''ssh -n -o BatchMode=yes -o ConnectTimeout=10 -i ~/.ssh/vgio ubuntu@100.107.166.37 'sudo cat /var/lib/rancher/k3s/server/db/state.db >/dev/null 2>&1' && echo "✅ kine 的库已读进页缓存（helm 接着剪掉的旧版本，几分钟后由压缩回收）" || echo "⚠️ 没能把 kine 的库读进页缓存：先跑 just verify-node 看 kine 锁在不在"'''
 
 # ─── Node Setup ────────────────────────────────────────────────
 
@@ -36,6 +43,11 @@ apply-panic-on-oops-guard *args:
 # 预览：`just apply-zram-swap --check --diff`；设备在用时改了大小/算法要加 `-e zram_rebuild=true`（先看剧本里那一步的说明）。
 apply-zram-swap *args:
     cd ansible && ansible-playbook playbooks/setup-k3s.yaml --tags zram-swap {{args}}
+
+# 只装/更新 node0 的 kine 库内存锁（vmtouch -l，每天重锁一次），不重启 k3s。为什么见 docs/decisions/oracle-node0-kine-db-mlock.md。
+# 预览：`just apply-kine-db-lock --check --diff`
+apply-kine-db-lock *args:
+    cd ansible && ansible-playbook playbooks/setup-k3s.yaml --tags kine-db-lock {{args}}
 
 # Fetch kubeconfig and merge into local ~/.kube/config
 fetch-kubeconfig:
@@ -87,6 +99,7 @@ deploy-cilium:
     kubectl --context {{ctx}} -n kube-system delete job -l k8s-app=hubble-generate-certs --ignore-not-found
     helm repo add cilium https://helm.cilium.io/ || true
     helm repo update cilium
+    @{{warm_kine_db}}
     helm upgrade --install cilium cilium/cilium \
         --namespace kube-system \
         --kube-context {{ctx}} \
@@ -151,6 +164,7 @@ bootstrap: deploy-cilium install-eso deploy-manifests deploy-cloudflare-tunnel
 install-eso:
     helm repo add external-secrets https://charts.external-secrets.io || true
     helm repo update
+    @{{warm_kine_db}}
     helm upgrade --install external-secrets external-secrets/external-secrets \
         --namespace external-secrets \
         --create-namespace \

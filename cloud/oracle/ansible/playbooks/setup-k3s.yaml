@@ -1046,6 +1046,172 @@
         success_msg: "{{ zram_live.stdout_lines | join('; ') }}"
       when: not ansible_check_mode
 
+# ── node0 的 kine 库锁在内存里（2026-12-31）────────────────────────────────────────────
+# 为什么：kine 每 5 分钟压缩一次，每批一个限时 5 秒的事务，超时就让整个 k3s 进程退出（kine 的 MustCommit → Fatalf）。
+# 要删的旧行里有大对象（Helm 发布 Secret、Trivy 报告）时，SQLite 要顺着溢出页链一页一页读；这些页不在页缓存里，
+# 就得从网络启动盘上逐页读回来。12-13 以来 node0 上 k3s 自己的每一次重启都是这一条。
+# 做法：vmtouch 把 state.db 整个 mlock 住。WAL 不锁：kine 每轮压缩后都做一次完整检查点，WAL 里在用的都是刚写的。
+# 取舍与否决的做法：docs/decisions/oracle-node0-kine-db-mlock.md。不重启 k3s。
+# 只跑这段：`just oracle apply-kine-db-lock`（预览加 --check --diff）。
+- name: Keep the kine datastore locked in memory
+  hosts: oracle_masters
+  become: true
+  gather_facts: false
+  tags: [kine-db-lock]
+  vars:
+    kine_db: /var/lib/rancher/k3s/server/db/state.db
+  tasks:
+    - name: Install vmtouch
+      ansible.builtin.apt:
+        name: vmtouch
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      register: vmtouch_pkg
+
+    # 前台跑（不加 -d）：`vmtouch -l` 锁完就一直挂着，进程退出锁就释放，所以交给 systemd 看着。
+    # 排在 k3s 后面：开机时 k3s 先跑完 startup VACUUM（整个库读一遍），这里再锁就不用读盘。
+    # k3s 自己重启不用跟着重启：VACUUM 是原地改写再截短，锁住的还是同一批页。
+    # 只给 CAP_IPC_LOCK：以 root 跑，库所在目录是 root 的 0700，读文件不需要别的能力。
+    # 被 OOM killer 杀掉时锁随之释放（锁住的页算在它的 RSS 里），30 秒后再锁上。
+    # -m 1G：库超过 1GiB 就不锁（vmtouch 自己不设上限）。真长到那么大，告警和 verify-node 会报没锁住，
+    # 那时该重新评估这条路，而不是在 12GB 的机器上锁 1GiB 以上。
+    # ☠️ 别加 -q：它把「打不开文件，跳过」「文件太大，跳过」这类警告也一起吞掉（vmtouch.c 的 warning()），
+    #    vmtouch 照样挂着、服务照样 active，其实什么都没锁。警告走 stderr，不加 -q 就进 journal；
+    #    锁完那行 `LOCKED N pages` 走 stdout，进程不退出就一直憋在缓冲区里，别等它：锁没锁上看下面读的 VmLck。
+    - name: kine-db-lock service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/kine-db-lock.service
+        content: |
+          # Managed by Ansible: cloud/oracle/ansible/playbooks/setup-k3s.yaml (tag kine-db-lock)
+          # Why: docs/decisions/oracle-node0-kine-db-mlock.md
+          [Unit]
+          Description=Keep the k3s datastore (kine SQLite) locked in RAM
+          After=k3s.service
+          ConditionPathExists={{ kine_db }}
+
+          [Service]
+          Type=simple
+          ExecStart=/usr/bin/vmtouch -l -m 1G {{ kine_db }}
+          Restart=on-failure
+          RestartSec=30
+          CapabilityBoundingSet=CAP_IPC_LOCK
+          NoNewPrivileges=yes
+          ProtectSystem=strict
+          ProtectHome=yes
+          PrivateTmp=yes
+          PrivateNetwork=yes
+          ProtectKernelTunables=yes
+          ProtectKernelModules=yes
+          ProtectControlGroups=yes
+          RestrictAddressFamilies=AF_UNIX
+          LockPersonality=yes
+          MemoryDenyWriteExecute=yes
+          CPUWeight=idle
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+      register: lock_unit
+
+    # 库文件在 SQLite 的空闲页用完时才变长，vmtouch 只锁它启动那一刻的长度，长出来的部分不在锁里。
+    # 每天重锁一次就够：新长出来的页本来就是刚写的。重锁时先放后锁，页都还在内存里，不读盘。
+    - name: Daily re-lock
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - name: kine-db-lock-refresh.service
+          content: |
+            # Managed by Ansible: cloud/oracle/ansible/playbooks/setup-k3s.yaml (tag kine-db-lock)
+            [Unit]
+            Description=Re-lock the kine datastore to cover pages added since the last lock
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/bin/systemctl try-restart kine-db-lock.service
+        - name: kine-db-lock-refresh.timer
+          content: |
+            # Managed by Ansible: cloud/oracle/ansible/playbooks/setup-k3s.yaml (tag kine-db-lock)
+            [Unit]
+            Description=Daily re-lock of the kine datastore
+
+            [Timer]
+            OnCalendar=daily
+            RandomizedDelaySec=1h
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: refresh_units
+
+    # check 模式下新装的包和 unit 都没真写，systemd 模块找不到 unit 会报错，跳过。
+    # unit 内容改了要 restarted 才用上；重锁不读盘，也不碰 k3s。
+    - name: Start the lock (restart it when the unit changed)
+      ansible.builtin.systemd:
+        name: kine-db-lock.service
+        enabled: true
+        state: "{{ 'restarted' if lock_unit is changed else 'started' }}"
+        daemon_reload: "{{ lock_unit is changed or refresh_units is changed }}"
+      when: not (ansible_check_mode and (vmtouch_pkg is changed or lock_unit is changed))
+
+    - name: Start the daily re-lock timer
+      ansible.builtin.systemd:
+        name: kine-db-lock-refresh.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ refresh_units is changed }}"
+      when: not (ansible_check_mode and refresh_units is changed)
+
+    # 锁住多长看 vmtouch 的 VmLck（mlock 一开始就记账，不代表页已经读进来），真在内存里没有看 fincore。
+    # 第一次上锁要从盘上把整个库读进来，等它最多一分钟；check 模式下什么都没改，不等。
+    - name: Read the lock state
+      ansible.builtin.shell: |
+        set -euo pipefail
+        db={{ kine_db }}
+        db_bytes=$(stat -c %s "$db")
+        for _ in $(seq 1 {{ ansible_check_mode | ternary(1, 30) }}); do
+          resident=$(fincore -b -n -o RES "$db" | tr -d ' ')
+          [ "$resident" -ge "$db_bytes" ] && break
+          sleep 2
+        done
+        pid=$(systemctl show -p MainPID --value kine-db-lock.service)
+        locked_kb=0
+        if [ "${pid:-0}" -gt 0 ]; then locked_kb=$(awk '/^VmLck:/{print $2}' "/proc/$pid/status"); fi
+        echo "active=$(systemctl is-active kine-db-lock.service || true)"
+        echo "timer=$(systemctl is-active kine-db-lock-refresh.timer || true)"
+        echo "db_bytes=$db_bytes"
+        echo "locked_bytes=$(( locked_kb * 1024 ))"
+        echo "resident_bytes=$resident"
+      args:
+        executable: /bin/bash
+      register: lock_live
+      changed_when: false
+      check_mode: false
+
+    # 锁住的长度允许比库文件短一点点：上锁之后库可能又长了几页。
+    - name: The whole kine database is locked and resident
+      vars:
+        live: "{{ dict(lock_live.stdout_lines | map('regex_findall', '^([a-z_]+)=(.*)$') | map('first')) }}"
+      ansible.builtin.assert:
+        that:
+          - live.active == 'active'
+          - live.timer == 'active'
+          - (live.locked_bytes | int) >= (live.db_bytes | int) * 0.99
+          - (live.resident_bytes | int) >= (live.db_bytes | int) * 0.99
+        fail_msg: >-
+          {{ lock_live.stdout_lines | join('; ') }}.
+          服务没在跑：`systemctl status kine-db-lock.service`、`journalctl -u kine-db-lock`。
+          锁住的比库短：库在上锁后长了，`systemctl restart kine-db-lock.service` 重锁。
+        success_msg: "{{ lock_live.stdout_lines | join('; ') }}"
+      when: not ansible_check_mode
+
 - name: Verify cluster
   hosts: oracle_masters
   become: true

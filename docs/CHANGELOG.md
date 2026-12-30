@@ -302,6 +302,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-29 | **homelab DNS 配置只剩一份**：装机与 `just fix-dns` 共用 `k8s/ansible/tasks/node-dns.yaml`，`homelab-recover` 改为把 CoreDNS 上游恢复成 `/etc/resolv.conf`，不再指向这个网段到不了的公网解析器 ([排障](runbooks/dns-network-failure-recovery.md)) |
 | 2026-12-29 | **采集、备份与 terraform 的小修**：homelab 的 cloudflared 计数器补上 `_total`，与 oracle 同名（[隧道指标](reference/cloudflare-tunnel-observability.md)）；OMLX 内核指标换成现在的名字；oracle 备份补上 `*.db-journal`；Cloudflare 两个 root 的 token 只走环境变量 |
 | 2026-12-30 | **node0 开 zram 交换**：两次整机卡死都是没有 swap 时匿名内存挤掉页缓存、在限速的启动盘上颠簸。现在容器以外的进程（k3s 自身、shim、系统服务）可以把冷页压缩进内存，容器仍是 NoSwap，不重启 k3s；剧本 `just oracle apply-zram-swap`，新告警 `OracleNode0SwapLow`，`verify-node` 加查 zram 与 `failSwapOn` ([ADR](decisions/oracle-node0-zram-swap.md)) |
+| 2026-12-31 | **node0 的 kine 库锁在内存里**：12-13 以来 k3s 自己的每次重启都是 kine 压缩超过 5 秒、整个进程退出（要删的大行不在页缓存里，只能从网络盘逐页读）。`vmtouch -l` 锁住 state.db、每天重锁，cilium / ESO 升级前先读一遍兜底；剧本 `just oracle apply-kine-db-lock`，`verify-node` 加查 ([ADR](decisions/oracle-node0-kine-db-mlock.md)) |
 
 ### 审计与清理（历史）
 
