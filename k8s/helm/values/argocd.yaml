@@ -62,6 +62,86 @@ configs:
         - openid
         - profile
         - email
+    # 2026-12-30：不让 ArgoCD watch Trivy 生成的扫描报告。这些对象没有一个出自 Git（唯一由 chart 管的
+    # aquasecurity.github.io 对象是 ClusterComplianceReport，刻意不在名单里，排除了它 ArgoCD 就不再下发合规规格）。
+    # 代价主要不在 watch 事件，而在整表重列：controller 每 10 分钟把每类资源重新 LIST 一遍（v3.5 源码
+    # controller/cache/cache.go 的 clusterCacheWatchResyncDuration），SBOM 报告单个就大、数量又多，2026-12-30 实测
+    # 是 node0 上 k3s 吐出的 LIST 字节里仅次于 Secret（Helm 发布历史，见 justfile 的 helm_history_max）的一项。
+    # chart 的默认列表已出于同样理由（「减少 watch 事件、提升性能」）排除了 Kyverno 的报告类资源，Trivy 的没在里面。
+    # ☠️ 写这个键会**整体替换** chart 的默认列表，所以上半段是 chart 10.10.5 默认值原样照抄（从现网 argocd-cm 取出）。
+    #    升 argocd_chart_version 时先拿新版 chart 的默认值 diff 一遍再合并，否则新加的默认排除项会被这里静默盖掉。
+    # 部署：改 argocd-cm 会让 controller / server / repo-server 按 checksum/cm 滚动重启，controller 随后把两个集群的
+    # 资源重新列一遍，node0 的 apiserver 会有一阵负载；挑 node0 平静的时候跑 `just helm deploy-argocd`。
+    resource.exclusions: |
+      ### Network resources created by the Kubernetes control plane and excluded to reduce the number of watched events and UI clutter
+      - apiGroups:
+        - ''
+        - discovery.k8s.io
+        kinds:
+        - Endpoints
+        - EndpointSlice
+      ### Internal Kubernetes resources excluded reduce the number of watched events
+      - apiGroups:
+        - coordination.k8s.io
+        kinds:
+        - Lease
+      ### Internal Kubernetes Authz/Authn resources excluded reduce the number of watched events
+      - apiGroups:
+        - authentication.k8s.io
+        - authorization.k8s.io
+        kinds:
+        - SelfSubjectReview
+        - TokenReview
+        - LocalSubjectAccessReview
+        - SelfSubjectAccessReview
+        - SelfSubjectRulesReview
+        - SubjectAccessReview
+      ### Intermediate Certificate Request excluded reduce the number of watched events
+      - apiGroups:
+        - certificates.k8s.io
+        kinds:
+        - CertificateSigningRequest
+      - apiGroups:
+        - cert-manager.io
+        kinds:
+        - CertificateRequest
+      ### Cilium internal resources excluded reduce the number of watched events and UI Clutter
+      - apiGroups:
+        - cilium.io
+        kinds:
+        - CiliumIdentity
+        - CiliumEndpoint
+        - CiliumEndpointSlice
+      ### Kyverno intermediate and reporting resources excluded reduce the number of watched events and improve performance
+      - apiGroups:
+        - kyverno.io
+        - reports.kyverno.io
+        - wgpolicyk8s.io
+        kinds:
+        - PolicyReport
+        - ClusterPolicyReport
+        - EphemeralReport
+        - ClusterEphemeralReport
+        - AdmissionReport
+        - ClusterAdmissionReport
+        - BackgroundScanReport
+        - ClusterBackgroundScanReport
+        - UpdateRequest
+      ### Trivy generated scan reports (added in this repo; see the comment above)
+      - apiGroups:
+        - aquasecurity.github.io
+        kinds:
+        - VulnerabilityReport
+        - ClusterVulnerabilityReport
+        - SbomReport
+        - ClusterSbomReport
+        - ConfigAuditReport
+        - ClusterConfigAuditReport
+        - ExposedSecretReport
+        - RbacAssessmentReport
+        - ClusterRbacAssessmentReport
+        - InfraAssessmentReport
+        - ClusterInfraAssessmentReport
     # ESO 的 ExternalSecret CRD 给 remoteRef 自动填默认值，ArgoCD 的 SSA diff 会
     # 把这视作 drift。这里忽略掉 ESO 自己默认的字段，避免每次写新 ExternalSecret
     # 都得手动复制 conversionStrategy/decodingStrategy/metadataPolicy。

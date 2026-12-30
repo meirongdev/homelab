@@ -75,6 +75,12 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
   `argocd-oracle.yaml`（oracle 增量，如 `crds.install=true`）。`cd k8s/helm && just deploy-argocd`
   （`argocd_ctx := "oracle-k3s"`）只装 chart + bootstrap AppProject。☠️ Application 注册是单独的
   `just deploy-argocd-apps`，只在全新装的 ArgoCD 上、destination 已正确时跑一次；日常不跑。
+- **整表重列**：controller 每 10 分钟把两个集群的每类资源重新 LIST 一遍（`ARGOCD_CLUSTER_CACHE_WATCH_RESYNC_DURATION`
+  的默认值），集群里又大又多的对象因此成了 apiserver 的周期负载；oracle 那一份落在 node0 上，且 Secret 开了静态加密、
+  每次都要全部解密。2026-12-30 实测最大的两项是 Secret 里的 Helm 发布历史和 Trivy 的 SBOM 报告。
+  - `resource.exclusions` 在 chart 默认列表之上加了 Trivy 生成的扫描报告（chart 下发的 `ClusterComplianceReport` 除外），
+    它们不出自 Git。☠️ 这个键会整体替换 chart 默认值，values 里是照抄的默认列表加我们的一段；升 `argocd_chart_version`
+    先拿新版默认值 diff 再合并。
 - **同步**：3 分钟轮询，`git push` 后自动同步，改 `argocd/applications/*.yaml` 本身也一样（`root` 自管
   Application 对象）。已纳管资源不可手动 `kubectl apply` 覆盖，selfHeal 会拉回。全部 App 开
   automated + selfHeal + prune，`projects` 例外（`prune: false`）。
