@@ -44,14 +44,16 @@ push 之后才生效。
 
 ## 3. 采集器与指标
 
-三个采集器都是 `oneshot` 服务 + timer，`Nice=19`、`IOSchedulingClass=idle`、`CPUQuota=50%`、有 `MemoryMax`；
+三个采集器都是 `oneshot` 服务 + timer，`CPUWeight=idle`、`IOSchedulingClass=idle`、`CPUQuota=50%`、有 `MemoryMax`；
 写文件是原子替换，明细报告留在 `/var/lib/host-security/`（0700，root）。
+让路靠 `CPUWeight=idle`：同一 slice 里按 cgroup 权重分 CPU，`Nice` 只排同一个 cgroup 里的进程，挡不住采集器和 k3s 平分 CPU。
+`IOSchedulingClass` 只在带调度器的盘（mq-deadline / BFQ）上生效。lynis 包自带的每日 `lynis.timer` 由剧本停用（与每周的采集器重复，且不限资源）。
 
 | 采集器 | 周期（UTC） | 输出 | 指标 |
 |--------|-------------|------|------|
 | `host-apt-textfile` | 每小时 | `host_apt.prom` | `host_apt_upgrades_pending` · `host_apt_security_upgrades_pending` · 两者的 `*_pending_since_timestamp_seconds`（最早一个待装包的首次出现时间，没有待装时为 0）· `host_reboot_required` 及其 `_since_timestamp_seconds` · `host_apt_lists_updated_timestamp_seconds` · `host_patch_sla_seconds` · `host_patch_mode_info{mode}` |
 | `host-trivy-textfile` | 每天 05:00 + 随机 1h | `host_trivy.prom` | `host_trivy_vulnerabilities{cve_severity,fixable}`（按 CVE+包去重）· `host_trivy_os_info{family,name}` · `host_trivy_os_eosl` · `host_trivy_db_updated_timestamp_seconds` · `host_trivy_scan_duration_seconds` |
-| `host-lynis-textfile` | 每周三 06:30 + 随机 1h | `host_lynis.prom` | `host_lynis_hardening_index` · `host_lynis_warnings` · `host_lynis_suggestions` |
+| `host-lynis-textfile` | 每周三 20:30（北京时间周四 04:30）+ 随机 1h | `host_lynis.prom` | `host_lynis_hardening_index` · `host_lynis_warnings` · `host_lynis_suggestions` |
 
 每个采集器另写三条健康指标：`host_security_collector_success{collector}`、`host_security_collector_last_run_timestamp_seconds{collector}`、
 `host_security_collector_interval_seconds{collector}`；ansible 另写 `host_security_collectors_expected`（本机应有几个）。

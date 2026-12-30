@@ -165,9 +165,11 @@ pve / storage-106 宿主采集端 ───────────→      │
   靠各采集端的落盘队列撑住；第 3、4 步起所有采集端都不限重试次数。是谁占的内存没查出来（那段指标与系统日志都丢了）。
 - **node0 负载叠加时整机卡住**（2026-12-30 15:01–15:17，UTC+8）：每周的 Lynis 审计（host-security 装的
   `host-lynis-textfile.timer`）刚开跑，第 5 步试跑的推送随即触发 ArgoCD 重新渲染（这次还改了 AppProject）。
-  15:05 起 etcd 请求超时，节点 NotReady 约两分钟，一批容器被探针判死重启，apps-pg 一度拒绝连接，十来分钟后恢复，没有 pod 被驱逐。
-  前两次 Lynis 期间 k3s 日志里一条超时都没有，这次是撞上了推送；两者各占多少分不清（那几分钟的指标有缺口）。
-  两点待定（改 host-security 剧本，要用户拍板）：node0 的磁盘调度器是 `none`，Lynis 单元的 `IOSchedulingClass=idle` 不起作用；
-  发行版自带的 `lynis.timer` 每天另跑一遍、不限资源。
+  15:05 起 k3s 访问 kine（SQLite）的请求超时，节点 NotReady 约两分钟，一批容器被探针判死重启，apps-pg 一度拒绝连接，
+  十来分钟后恢复，没有 pod 被驱逐。复盘：Lynis 单独跑的那几次（包括不限资源的发行版每日那份）k3s 日志里一条超时都没有，
+  这次前四分钟的 CPU、IO 也和那几次没有两样；垮在 15:03–15:05 可用内存骤降之后（node0 没有 swap，sar 里随即出现大量直接回收和缺页），
+  和 12-29 那次内存挤压是同一种死法。ArgoCD controller 只多占了一小部分，其余是谁没查出（k3s 自身不在容器指标里）。
+  host-security 剧本随后停用了发行版的每日 `lynis.timer`、采集器改用 `CPUWeight=idle`（原来的 `Nice=19` 挡不住它与 k3s 平分 CPU）、
+  每周的 Lynis 挪到北京时间周四 04:30。这只是减负、错开推送；node0 的内存余量（swap / zram、收紧 limit）另待拍板。
 - **oracle 远程写丢指标点**不在本方案内（重评方案 D3），新告警刻意不报它。
 - **Tailscale ACL** 的 apply 要人批准：第 3、4 步的已在 12-30 apply；第 7 步删旧端口时还要再 apply 一次。

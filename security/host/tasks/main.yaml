@@ -43,6 +43,7 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
+  register: host_security_packages
 
 - name: State directory (reports with CVE / finding details stay root-only)
   ansible.builtin.file:
@@ -148,6 +149,16 @@
       # 不做「Lynis 有没有新版本」的 DNS 查询：版本由发行版的包管
       skip-upgrade-test=yes
 
+# lynis 包自带 lynis.timer：每天全量审计一遍，不限 CPU 和内存，和下面每周的 host-lynis-textfile 重复。
+# 停用后包升级也不会再启用（deb-systemd-helper 见启用链接被删，按管理员停用过处理）。
+# check 模式下新宿主的包没真装、unit 还不存在，跳过。
+- name: Distro lynis.timer is off (host-lynis-textfile runs the audit weekly)
+  ansible.builtin.systemd:
+    name: lynis.timer
+    enabled: false
+    state: stopped
+  when: not (ansible_check_mode and host_security_packages is changed)
+
 # ── 采集器 ───────────────────────────────────────────────────────────────────
 - name: Install collectors
   ansible.builtin.copy:
@@ -173,8 +184,12 @@
       [Service]
       Type=oneshot
       ExecStart={{ item.exec }}
-      # 控制面资源约束：后台低优先级，CPU 封顶，扫描再慢也不抢业务
-      Nice=19
+      # 控制面资源约束：后台低优先级，CPU 封顶，扫描再慢也不抢业务。
+      # 让路靠 CPUWeight=idle：systemd 给每个服务一个 cgroup，同一 slice 里按 cgroup 的权重分 CPU，
+      # Nice 只排自己 cgroup 里的进程，挡不住它与 k3s 平分 CPU（2026-12-30 在 node0 上核对过）。
+      # 标成 idle 后，同 slice 里别的服务要 CPU 时它让开；CPUQuota 再封顶。
+      # IO 优先级只有带调度器的盘认（mq-deadline / BFQ），调度器是 none 的盘（node0 的云盘、pve-1 的 NVMe）上不起作用。
+      CPUWeight=idle
       IOSchedulingClass=idle
       CPUQuota={{ item.cpu_quota }}
       MemoryMax={{ item.memory_max }}
@@ -207,7 +222,9 @@
   loop_control:
     label: "{{ item.name }}"
 
-# 时间都用 UTC 写死、避开夜备（restic 在北京时间 02:00–03:30 = 18:00–19:30 UTC）
+# 时间都用 UTC 写死、避开夜备（restic 在北京时间 02:00–03:30 = 18:00–19:30 UTC）。
+# Lynis 放在北京时间周四 04:30 起：夜备已跑完，node0 与 PVE 的 apt-daily-upgrade（本地 06:00 起）还没开始，
+# 也没人推送。原先在北京时间周三下午，2026-12-30 与一次推送叠加时 node0 卡住过。
 - name: Collector timers
   ansible.builtin.copy:
     dest: "/etc/systemd/system/{{ item.name }}.timer"
@@ -240,7 +257,7 @@
       collector: lynis
       description: Run a Lynis audit weekly
       schedule: |-
-        OnCalendar=Wed *-*-* 06:30:00 UTC
+        OnCalendar=Wed *-*-* 20:30:00 UTC
         RandomizedDelaySec=1h
   when: item.collector in host_security_collectors
   loop_control:
