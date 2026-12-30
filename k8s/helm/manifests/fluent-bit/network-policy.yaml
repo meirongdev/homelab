@@ -5,7 +5,8 @@
 # 收成白名单收益大、漏写的风险小。写法约定见 docs/plans/2026-11-10-cilium-network-policy.md §3.3。
 #
 # 试跑期输出丢弃，出口只有 apiserver 与 DNS。切流量时在 egress 加 100.107.166.37/32:31318（node0 的 OTel 网关；
-# Tailscale IP 在策略里是 world，只能按 CIDR 写），oracle 网关的入口白名单也要加上 homelab 的这一路。
+# Tailscale IP 在策略里是 world，只能按 CIDR 写）。网关那头不用改：pod 出去时源地址换成节点的 tailnet IP，
+# 两个节点的 /32 在迁移第 3 步已进 otel-gateway-ingress（cloud/oracle/manifests/monitoring/network-policy.yaml）。
 # 被拒是静默丢包（客户端超时）：`just helm netpol-verdicts` 看明细，CiliumPolicyDrops 会响。
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

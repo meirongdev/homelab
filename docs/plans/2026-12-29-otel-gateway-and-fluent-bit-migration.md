@@ -94,7 +94,8 @@ pve / storage-106 宿主采集端 ───────────→      │
   - 输入覆盖现在的五路：容器日志、hubble 的两个文件、apiserver 审计、宿主 auditd。`/var/run/cilium/hubble` 要另挂，其余都在 `/var/log` 下。
   - oracle 上避开 vps-1：照 otel-collector 只容忍控制面的污点，另加 `node-class NotIn [edge]`。
   - 网络策略（chart 不带）：出方向放行 apiserver（取 Kubernetes 元数据）、网关（homelab 到 node0:31318，oracle 走集群内 4318）、DNS；
-    入方向只放 Prometheus 抓指标；oracle 网关的入口白名单加上 Fluent Bit 的 pod。homelab 的那条随试跑写好了
+    入方向只放 Prometheus 抓指标；oracle 网关的入口白名单要加上 oracle 本集群 Fluent Bit 的 pod（homelab 的经 NodePort 进来，
+    源地址是节点的 tailnet IP，第 3 步已放行）。homelab 的那条随试跑写好了
     （`k8s/helm/manifests/fluent-bit/`，试跑期只放 apiserver 与 DNS），切流量时加网关。
   - 镜像钉 tag@digest；requests / limits 按试跑实测定。
 - **试跑时定**：
