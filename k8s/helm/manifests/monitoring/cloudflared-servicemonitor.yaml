@@ -37,11 +37,18 @@ spec:
       path: /metrics
       metricRelabelings:
         # 只留判活与容量所需的少量指标；cloudflared 全量约 200 条，其余是 Go runtime。
-        # ⚠️ cloudflared_tunnel_requests_total 实测**恒为 0**（当前版本已废弃：并发为 3
+        # ⚠️ cloudflared_tunnel_total_requests（oracle 侧叫 …_requests_total）实测**恒为 0**（当前版本已废弃：并发为 3
         #    的同时它仍是 0），**故意不收**。隧道侧的请求量/错误率用
         #    cloudflared_tunnel_response_by_code_total{status_code}（实测有数）。
         #    按路由/域名的 RED 仍然只能看 cilium-envoy 的 envoy_cluster_upstream_rq
         #    —— cloudflared 指标不带 hostname 标签（见 cilium-envoy-servicemonitor.yaml）。
+        # cloudflared 吐的计数器原名不带 _total，oracle 那份经 otel → remote-write 会被补上。先在这里补成同名，
+        # 两个集群才能用同一条 PromQL；☠️ 顺序不能反：下面的 keep 按补过的名字匹配。
+        - sourceLabels: [__name__]
+          regex: 'cloudflared_tunnel_(response_by_code|request_errors)'
+          targetLabel: __name__
+          replacement: 'cloudflared_tunnel_${1}_total'
+          action: replace
         - sourceLabels: [__name__]
           regex: 'cloudflared_tunnel_(ha_connections|concurrent_requests_per_tunnel|server_locations|response_by_code_total|request_errors_total)|cloudflared_(tcp|udp)_active_sessions|cloudflared_proxy_connect_latency_(bucket|sum|count)'
           action: keep

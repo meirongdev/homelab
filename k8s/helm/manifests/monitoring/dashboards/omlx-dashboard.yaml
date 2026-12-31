@@ -1924,7 +1924,7 @@ data:
           ],
           "title": "自定义内核 / ANE",
           "type": "stat",
-          "description": "0.6.3rc2 实测 4 个自定义 Metal 内核**全部 import 失败**（缺编译产物 `_ext`），推理走的是通用路径。这里由红转绿说明换了带内核的安装方式。"
+          "description": "自定义 Metal 内核默认**全部 import 失败**（缺编译产物 `_ext`），推理走的是通用路径。这里由红转绿说明换了带内核的安装方式。"
         },
         {
           "gridPos": {

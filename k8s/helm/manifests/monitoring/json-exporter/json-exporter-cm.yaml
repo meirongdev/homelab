@@ -28,7 +28,7 @@
 #    模型时它是 null（filter 只作用于数组），于是每 30s 一条 ERROR、该指标缺席。那是
 #    「这台还没装过模型」的信号，不是配置错误，别为它删指标（详见 reference 陷阱 3）。
 #
-# ⚠️ custom_kernels 是**字典不是数组**，jsonpath 带不出 key 名，所以 4 个内核只能一条条写死；
+# ⚠️ custom_kernels 是**字典不是数组**，jsonpath 带不出 key 名，所以每个内核只能一条条写死；
 #    OMLX 升级新增内核时这里不会自动出现（面板少一格，不报错）。
 apiVersion: v1
 kind: ConfigMap
@@ -81,23 +81,28 @@ data:
           - name: omlx_avg_generation_tps
             help: Lifetime average generation tokens/s since start (NOT instantaneous)
             path: '{ .avg_generation_tps }'
-          # 能力位：这台机器上 4 个自定义内核当前全部 import 失败（面板上一眼可见）。
+          # 能力位：自定义 Metal 内核是否加载成功。名字随 OMLX 版本变（这里是 0.8.8 / 0.8.9 的五个），
+          # 改名后这里会每次抓取打 ERROR 且没有数据：升级 OMLX 后看一眼 /api/status 的 custom_kernels。
           - name: omlx_custom_kernel_available
             help: Whether an OMLX custom Metal kernel loaded successfully
-            path: '{ .custom_kernels.bonsai.available }'
-            labels: { kernel: bonsai }
+            path: '{ .custom_kernels.attention.available }'
+            labels: { kernel: attention }
           - name: omlx_custom_kernel_available
             help: Whether an OMLX custom Metal kernel loaded successfully
-            path: '{ .custom_kernels.glm_moe_dsa.available }'
-            labels: { kernel: glm_moe_dsa }
+            path: '{ .custom_kernels.lowbit.available }'
+            labels: { kernel: lowbit }
           - name: omlx_custom_kernel_available
             help: Whether an OMLX custom Metal kernel loaded successfully
-            path: '{ .custom_kernels.minimax_m3.available }'
-            labels: { kernel: minimax_m3 }
+            path: '{ .custom_kernels.oqh.available }'
+            labels: { kernel: oqh }
           - name: omlx_custom_kernel_available
             help: Whether an OMLX custom Metal kernel loaded successfully
-            path: '{ .custom_kernels.qwen35_prefill.available }'
-            labels: { kernel: qwen35_prefill }
+            path: '{ .custom_kernels.quant_matmul.available }'
+            labels: { kernel: quant_matmul }
+          - name: omlx_custom_kernel_available
+            help: Whether an OMLX custom Metal kernel loaded successfully
+            path: '{ .custom_kernels.sparse_index.available }'
+            labels: { kernel: sparse_index }
           - name: omlx_ane_prefill_patch_available
             help: Whether the Apple Neural Engine prefill patch is available
             path: '{ .ane_prefill.patch_available }'

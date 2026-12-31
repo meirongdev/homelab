@@ -6,9 +6,10 @@
 ## 速览
 
 - **OMLX 节点**：`mac-studio`（M5 Max / 128G 台式机，`100.98.220.75`，登录用户 `matstudio`）与 `mbp-m3-pro`（M3 Pro / 18G，`100.97.3.5`，
-  登录用户 `matthew`）；原来的 `mbp-m2-pro`（M2）2026-12-22 损坏下线。M3 的 `omlx-*` 抓取 target 用 `cluster=macbook` / `nodename=mbp-m3-pro`，要 ACL（k8s-node / worker → m3 `tcp:8000`）放行才抓得到。同一套 Ansible（`macbook/ansible`，inventory 组 `omlx`）、
+  登录用户 `matthew`，抓取标签 `cluster=macbook` / `nodename=mbp-m3-pro`）。Prometheus 够得着要 ACL（k8s-node / worker → 各台 `tcp:8000`）。
+  同一套 Ansible（`macbook/ansible`，inventory 组 `omlx`）、
   同一个 json-exporter、同一把 key、同一张面板，面板顶部 `nodename` **单选**切机器。
-- **OMLX 自己没有 `/metrics`**（0.6.3rc2 实测）。指标靠两条互补链路拼出来，都不改 OMLX 本身：
+- **OMLX 自己没有 `/metrics`**。指标靠两条互补链路拼出来，都不改 OMLX 本身：
 
 | | 链路 A：json-exporter（拉） | 链路 B：textfile（推） |
 |---|---|---|
@@ -19,6 +20,7 @@
 | 独有内容 | 驻留/内存/队列/能力位（实时状态），**随 OMLX 重启归零** | 累计 prefill/generate 秒数、per-model token 账本，**跨重启累加** |
 | 指标前缀 | `omlx_*` | `omlx_alltime_*`（☠️ 抓取时改名，见陷阱 8）|
 
+- **链路 B 目前只有 Studio 有**：M3 上没有 `mlx-learning` 的 venv，还没装（见陷阱 11），面板里它的 `omlx_alltime_*` 那几格是空的。
 - 链路 B 补的是链路 A 拿不到的**分母**：有了累计秒数，`rate(tokens)/rate(seconds)` 才是「最近半小时多快」。
 - 面板：Grafana → **Hardware / Mac OMLX 推理**（uid `omlx-inference`）。头号故障模式是**换模型**
   （换入换出期间对请求回 `is busy`，见 [records/2026-08-22-podcast-tts-unload-pending.md](../records/2026-08-22-podcast-tts-unload-pending.md)），
@@ -49,8 +51,8 @@
   ⚠️ B 的两个 playbook 少跑一个不报错、指标静默不出现；两者都会验收整条链路
   （`node_textfile_scrape_error==0` + `omlx_` 条数 >0），`just site` 已按正确顺序包含两者。
 
-☠️ **exporter 必须钉控制面**（清单里已写 `nodeSelector`）：worker-106 是 tagged-device，netmap 里没有
-Mac 这个源（与 litellm 同一约束）。调度到 worker 的表现是 target down，不是报错。
+⚠️ **exporter 钉在控制面**（清单里已写 `nodeSelector`）：够不着 Mac 时的表现是 target down，不是报错。ACL 现在也放行了
+worker → Mac `tcp:8000`，但没在 worker 上试过，要挪先验证。
 
 ## 数据源：OMLX 暴露了什么
 
@@ -82,21 +84,19 @@ OMLX 0.7 起**不再允许无 API key 监听非回环地址**，没有跳过开�
 
 | 端点 | 无认证 / `Bearer dummy` | `Bearer <key>` | 谁在用 |
 |---|---|---|---|
-| `/v1/models`、`/v1/chat/completions`、`/v1/embeddings`、audio | 200 | 200 | LiteLLM `mac/*` 与 `studio/*`、Open Notebook（都填 `api_key: dummy`）|
+| `/v1/models`、`/v1/chat/completions`、`/v1/embeddings`、audio | 200 | 200 | LiteLLM 网关的 `studio/main` 与 embedding / ASR / TTS 四个别名（都填 `api_key: dummy`）；Open Notebook 等消费方都经网关 |
 | `/api/status`、`/v1/models/status`（管理端点，`verify_api_key`）| 401 | 200 | 链路 A 的 json-exporter |
 
-**监听地址**（2026-10-28 起，同样由 `just omlx` 维护）：`server.host = <Tailscale IP>,127.0.0.1`。
-之前是 `0.0.0.0`，推理又免 key，同一局域网的任何设备都能直接调模型。现在局域网 IP 连 TCP 都被拒
-（playbook 验收实测 curl 退出码 7），上表「无认证 200」的范围只剩 tailnet + 本机。消费方本来就走
-Tailscale（LiteLLM / Open Notebook / json-exporter）或回环（本机 qwen / multica），一个都不用改。
+**监听地址**（同样由 `just omlx` 维护）：`server.host = <Tailscale IP>,127.0.0.1`，不听局域网（推理免 key，上表「无认证 200」的范围
+只该是 tailnet + 本机）。消费方走 Tailscale（LiteLLM / json-exporter）或回环。
 ☠️ **Tailscale IP 必须排第一**：OMLX 只在第一个地址绑不上时退出（`Errno 49`，launchd 10s 后重试直到
 Tailscale 起来）；后面的地址不在网卡上会被**静默跳过**、照常启动。排反了，开机早于 Tailscale 时就只剩
 回环，进程活着、不报错、不自愈（两种顺序都用临时 base path 实测过）。要收紧到 tailnet 上也得有 key，
-就关掉 `allow_unauthenticated_inference`，并给下面这几处换真 key。
+就关掉 `allow_unauthenticated_inference`，并给网关那几条换真 key。
 
 ☠️ **`dummy` 能用全靠 `allow_unauthenticated_inference: true` 这一个开关**。重装 OMLX、在 admin 面板里重置
-设置或有人把它关掉，`mac/*` 别名和 Open Notebook 的对话/嵌入/TTS/STT 会一起 401。修法：开关开回来，或给
-这两处换真 key（网关另见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）。
+设置或有人把它关掉，网关指向那台的别名会一起 401（两台都关 = 对话、嵌入、TTS、STT 全断）。修法：开关开回来，或给
+网关换真 key（另见 [litellm-upstreams.md](litellm-upstreams.md)「Mac Studio 上游」）。
 
 ⚠️ **对不存在的模型名，chat 会回退到默认模型并把它装进来**（触发换入换出）。测鉴权用 `/v1/models` 或
 `/v1/embeddings`（后者对未知模型直接 404）。
@@ -129,7 +129,7 @@ cd macbook/ansible && just omlx
 | `omlx_prompt_tokens_total` / `omlx_completion_tokens_total` / `omlx_cached_tokens_total` | 累计 token |
 | `omlx_cache_efficiency_percent` | 已是百分数（0–100），别再 ×100 |
 | `omlx_avg_prefill_tps` / `omlx_avg_generation_tps` | ⚠️ 自启动以来的累计平均，见陷阱 1 |
-| `omlx_custom_kernel_available{kernel}` / `omlx_ane_prefill_patch_available` / `_configured_models` | 能力位（M2 实测 4 个内核全 0）|
+| `omlx_custom_kernel_available{kernel}` / `omlx_ane_prefill_patch_available` / `_configured_models` | 能力位。内核名随 OMLX 版本变，见陷阱 7 |
 | `omlx_model_loaded{model,engine,source}` | 驻留 0/1（面板的 state-timeline 就是它）|
 | `omlx_model_loading` / `omlx_model_pinned` / `omlx_model_context_length` | 装载中 / 是否 pin 住 / context 长度 |
 | `omlx_model_estimated_size_bytes` | 估算体积（**天花板核算用的就是这个**）|
@@ -189,8 +189,9 @@ rate(omlx_alltime_cached_prompt_tokens_total[30m]) / rate(omlx_alltime_prompt_to
 6. **30s 抓一次，比一次换入换出还慢**（小模型装载 ~1s/GB），时间线可能整段错过；判断有没有换模型用
    `changes(omlx_model_loaded[…])` 的事件计数。间隔刻意不是 15s：OMLX 是单进程 Python，大 prefill 期间
    事件循环卡住，抓超时恰好发生在最该看数据的时候。
-7. **`custom_kernels` 是字典不是数组**，jsonpath 带不出 key 名，4 个内核只能在配置里逐条写死。OMLX 新增
-   内核时这里不会自动出现，面板少一格，不报错。
+7. **`custom_kernels` 是字典不是数组**，jsonpath 带不出 key 名，内核名只能在 `json-exporter-cm.yaml` 里逐条写死。OMLX 改了内核名时
+   面板少几格，不报错，只有 json-exporter 每次抓取刷 ERROR。升级 OMLX 后对一遍 `/api/status` 的 `custom_kernels`；
+   0.8.8 / 0.8.9 是 `attention` / `lowbit` / `oqh` / `quant_matmul` / `sparse_index`。
 8. **链路 B 在抓取时改名**（`omlx_` → `omlx_alltime_`，`kube-prometheus-stack.yaml` 里 `metric_relabel_configs`
    的锚点 `*omlx_alltime_rename`，每个跑 OMLX 的 Mac 的 node-exporter job 都要挂）。不改名的话同名不同义的两份
    序列（自启动 vs 跨重启）只差 `job` 标签，漏写 `job=` 的 `sum()` 得到一条**看起来完全合理的双倍曲线**，
@@ -208,21 +209,15 @@ rate(omlx_alltime_cached_prompt_tokens_total[30m]) / rate(omlx_alltime_prompt_to
 
 ## 物理约束（读面板要知道的）
 
-**mac-studio**（2026-12-22 逐键读自线上，OMLX 0.8.8）：内存天花板是自动档（`balanced`，池上限实测约 105 GB，随可用内存浮动）、并发 8、不设闲置卸载。
-主模型是 `meta-models__Muse-Glimmer-1.5-30B`（2026-12-29 起网关用它，见 [mac-fleet.md](mac-fleet.md)）。备用的 `Qwen__Qwen4-35B-A3B`（12-05 → 12-29 的主模型）实际是 mlx-community 的 oQ4e 混合精度 4-bit 包（权重 35.2 GB、常驻约 36 GB），
-不是未量化原版。`Qwen3.8-27B-MLX-4bit` 当天下线并删除（见 `macbook/ansible/README.md`）。这些设置现在由 `vars/omlx-models.yaml` 声明，见 [mac-fleet.md](mac-fleet.md)。
-下表是**已下线的 mbp-m2-pro 最后的配置**（取自其 `~/.omlx/settings.json` 与 `model_settings.json`），M3 接手后按 18G 重算过（上限 6 GiB、并发 2、TTL 900，见 [mac-fleet.md](mac-fleet.md)）：
+这些设置由 `macbook/ansible/vars/omlx-models.yaml` 声明，模型与内存账见 [mac-fleet.md](mac-fleet.md)。对面板的含义：
 
-| 设置 | 值 | 对面板的含义 |
-|---|---|---|
-| `memory.memory_guard_custom_ceiling_gb` | 30.0 | `omlx_pool_ceiling_bytes` = 32212254720 |
-| `memory.soft_threshold` / `hard_threshold` | 0.85 / 0.95 | 内存占用 stat 的两档阈值 |
-| `scheduler.max_concurrent_requests` | 2 | 在飞到 2 就满，其余进 `waiting` |
-| per-model `ttl_seconds`（语音/嵌入/重排）| 900 | 空闲 15 分钟即卸载；面板的 900s 阈值线 |
-| 全局 `idle_timeout_seconds` | `None` | 大模型没有 TTL，只受内存压力驱逐 |
+| 设置 | mac-studio | mbp-m3-pro | 对面板的含义 |
+|---|---|---|---|
+| 内存天花板 | 自动档（`balanced`），随可用内存浮动，约 100 GB | 6 GiB（`custom`）| `omlx_pool_ceiling_bytes`：Studio 会上下动，M3 固定 6442450944 |
+| `max_concurrent_requests` | 8 | 2 | 在飞到这个数就满，其余进 `waiting` |
+| 空闲卸载 `ttl_seconds` | 只有试用的 NemoChonk Nano 是 900 | 四个模型都是 900 | 面板的 900s 阈值线；没设的只受内存压力驱逐 |
 
-两个大模型同时驻留就顶穿 30G，这是换入换出的物理原因，不是配置失误（网关因此只暴露一个，见
-[decisions/litellm-llm-gateway.md](../decisions/litellm-llm-gateway.md)）。
+模型合计超过天花板就会换入换出，是物理原因，不是配置失误（M3 四个模型合计约 8.5 GiB，上限 6；Studio 三个大模型同时驻留也会超）。
 
 ## 为什么是这两条链路
 
@@ -233,24 +228,24 @@ rate(omlx_alltime_cached_prompt_tokens_total[30m]) / rate(omlx_alltime_prompt_to
   端点全部有用字段（含数组展开成 per-model 标签），零代码、零 E1 内嵌脚本，两处别扭（陷阱 3、7）在配置层
   绕开，所以没有 ADR。
 
-复现（本机 docker，不动集群；在仓库根目录跑）：
+复现（本机 docker，不动集群；在仓库根目录跑）。两个端点都要 key：把 `secret/homelab/omlx` 的 `api_key` 写进一个容器读得到的临时文件
+（用完删），`KEYFILE` 设成它的绝对路径：
 
 ```bash
 python3 -c "import yaml;print(yaml.safe_load(open('k8s/helm/manifests/monitoring/json-exporter/json-exporter-cm.yaml'))['data']['config.yml'])" > /tmp/omlx-jx.yml
-docker run --rm -d --name jx -p 7979:7979 -v /tmp/omlx-jx.yml:/config.yml:ro \
+docker run --rm -d --name jx -p 7979:7979 -v /tmp/omlx-jx.yml:/config.yml:ro -v "$KEYFILE":/secrets/omlx/api-key:ro \
   quay.io/prometheuscommunity/json-exporter:v0.8.0 --config.file=/config.yml
 curl -s "http://127.0.0.1:7979/probe?module=omlx_status&target=http://100.98.220.75:8000/api/status"
 curl -s "http://127.0.0.1:7979/probe?module=omlx_models&target=http://100.98.220.75:8000/v1/models/status"
-docker logs jx 2>&1 | grep -c ERROR    # 必须是 0；非 0 说明又有字段变成了 null
+docker logs jx 2>&1 | grep ERROR | grep -v custom_kernels   # 应为空；有就说明又有字段变成了 null
 docker rm -f jx
 ```
 
-判据：`ERROR` 计数为 0，且 `omlx_model_loaded` 的条数等于 `omlx_pool_model_count`。
+判据：除了内核名那几条（陷阱 7）没有别的 `ERROR`，且 `omlx_model_loaded` 的条数等于 `omlx_pool_model_count`。
 
 ## 验收（链路 B）
 
-`cd macbook/ansible && just omlx-metrics` 会跑完下面这套并打印结论。单独看某一段（以 Studio 为例；M3 上线后换成
-`matthew@100.97.3.5`）：
+`cd macbook/ansible && just omlx-metrics` 会跑完下面这套并打印结论。单独看某一段（以 Studio 为例）：
 
 ```bash
 # 1. node_exporter 在读那个目录吗（缺 flag 时这条指标根本不存在，不是 0）

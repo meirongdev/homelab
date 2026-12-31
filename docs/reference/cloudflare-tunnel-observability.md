@@ -1,11 +1,10 @@
 # Cloudflare Tunnel Observability
 
-> Last updated: 2026-10-28
+> Last updated: 2026-12-29
 > Status: 生效事实
 
 入口路径 `Cloudflare DNS -> Cloudflare Tunnel -> Cilium Gateway API -> Services`（见
 [networking-ingress.md](networking-ingress.md)）。本文讲隧道这一层能观测到什么、看不到什么。
-Traefik 及其按 router 拆域名的指标已移除。
 
 ## 观测范围
 
@@ -41,10 +40,8 @@ colo**，副本数只加 pod 级冗余；而 cloudflared 的重启历来是节�
 
 两侧的 `cloudflared:2000` 指标最终都进 homelab Prometheus，在 Grafana 里看。
 
-> ⚠️ `:2000` 上不只有 `/metrics`，还挂着 `/ready` 和 `/debug/*`，而且整个集群内都能访问
-> （两集群都没有 NetworkPolicy）。2026.10.4 之前，`/debug/vars` 会原样吐出进程的 argv，
-> 当时 token 就写在 argv 里。2026-10-27 起两侧都升到 2026.10.5，token 改由环境变量
-> `TUNNEL_TOKEN` 注入，不再进 argv。原因见两份 `cloudflare-tunnel.yaml` 清单里的注释。
+> ⚠️ `:2000` 上不只有 `/metrics`，还有 `/ready` 和 `/debug/*`。token 只走环境变量 `TUNNEL_TOKEN`，
+> 别写回 argv；cloudflared 版本别低于 2026.10.4。原因见两份 `cloudflare-tunnel.yaml` 清单里的注释。
 
 - **homelab**：`monitoring/cloudflared` ServiceMonitor 抓 `cloudflare` ns 的 `:2000/metrics`
   （`k8s/helm/manifests/monitoring/cloudflared-servicemonitor.yaml`），抓的是 Endpoints，每个 pod 一个
@@ -56,17 +53,19 @@ colo**，副本数只加 pod 级冗余；而 cloudflared 的重启历来是节�
 
 ## 指标名与面板
 
-☠️ 名字以 `/metrics` 实际输出为准（2026-08-13 逐条核过），常见写法有三个根本不存在：
+☠️ 计数器在 `/metrics` 里和在 Prometheus 里不是同一个名字。cloudflared 吐的原名不带 `_total` 后缀，两侧入库时都补上：
+oracle 经 otel → remote-write 按 OpenMetrics 规范改名，homelab 是 Prometheus 直抓、由 `cloudflared-servicemonitor.yaml`
+的 relabel 改成同名（2026-12-29 起，更早的 homelab 数据里没有这两条）：
 
-| 不存在的写法 | 真实的 |
+| `/metrics` 原名 | Prometheus 里的名字 |
 |------|--------|
-| `cloudflared_tunnel_total_requests` | `cloudflared_tunnel_requests_total`（⚠️ 但恒为 0，见下） |
 | `cloudflared_tunnel_request_errors` | `cloudflared_tunnel_request_errors_total` |
-| `cloudflared_tunnel_active_streams` | `cloudflared_tunnel_concurrent_requests_per_tunnel` |
-| `server_locations` 的 `location` 标签 | `edge_location`（另有 `connection_id`） |
+| `cloudflared_tunnel_response_by_code{status_code}` | `cloudflared_tunnel_response_by_code_total{status_code}` |
+| `cloudflared_tunnel_total_requests` | `cloudflared_tunnel_requests_total`（只有 oracle 有；homelab 不收，恒为 0） |
 
-⚠️ **`cloudflared_tunnel_requests_total` 写对了也恒为 0**（当前版本已废弃）。隧道侧真正有数的请求
-计数器是 `cloudflared_tunnel_response_by_code_total{status_code}`。
+gauge 两侧同名：`cloudflared_tunnel_ha_connections`、`cloudflared_tunnel_concurrent_requests_per_tunnel`、
+`cloudflared_tunnel_server_locations`（标签是 `edge_location` 和 `connection_id`，没有 `location`）。
+写面板、规则或 keep 正则前先查实际入库的名字，名字不对只会得到空结果，不报错。
 
 目前没有隧道看板。要做的话只聚焦隧道健康，不做 hostname 维度：up/down、
 `cloudflared_tunnel_ha_connections`、`cloudflared_tunnel_concurrent_requests_per_tunnel`、按 `status_code` 的
@@ -83,7 +82,7 @@ sum by (cluster) (cloudflared_tunnel_ha_connections)
 # 每个集群当前在途请求数
 sum by (cluster) (cloudflared_tunnel_concurrent_requests_per_tunnel)
 
-# 每个集群最近 5 分钟按状态码的响应速率
+# 最近 5 分钟按状态码的响应速率
 sum by (cluster, status_code) (rate(cloudflared_tunnel_response_by_code_total[5m]))
 
 # 错误请求速率

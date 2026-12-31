@@ -31,7 +31,7 @@ spec:
       annotations:
         # json_exporter 只在启动时读 --config.file（没有 reload），ConfigMap 改了不重启 pod
         # 就是静默跑旧模块配置。值由 `just gen-embedded-scripts` 写入（STAMP_ONLY），别手改。
-        checksum/config: "35d425075844dd99"
+        checksum/config: "da67754939d241b9"
     spec:
       # 非核心：控制面内存吃紧时优先被挤掉（面板缺一格 ≪ 业务被 OOM）。
       priorityClassName: bulk
