@@ -71,7 +71,7 @@
   所以吊销 root 之前，必须完整演练一次 generate-root。
 - **权限分级的上限是 homelab 的 cluster-admin**。unseal key 存在 homelab 的 K8s Secret 里（`vault/vault-auto-unseal`、
   `vault/vault-backup-keys`），能读它们的人就能生成 root token，包括持有 homelab cluster-admin 的 oracle ArgoCD
-  （[security.md](../reference/security.md) 已知风险第 9 条）。只该有 operator 权限的人，不能拿 homelab 的 admin kubeconfig。
+  （[security.md](../reference/security.md) 已知风险第 8 条）。只该有 operator 权限的人，不能拿 homelab 的 admin kubeconfig。
 - 本机 `~/.vault-token` 从「永不过期」变成 8h：`scripts/tf-r2.sh`、`macbook/ansible` 的配方和 agent 会话，
   都要先 `vault login -method=oidc`。
 - `vault/terraform` 的 state 里会有 OIDC client secret，与其他 root 的 state 同级处理（[terraform-state.md](../reference/terraform-state.md)）。

@@ -175,7 +175,7 @@ Vault 的 unseal 方式不在本 plan 里改。
 
 ## 11. 完成后回写（删本 plan 之前）
 
-- `reference/security.md`：第 9 条（ArgoCD 凭据）、夜备凭据、阶段 D 之后的 SSH 证书。
+- `reference/security.md`：§11 第 8 条（ArgoCD 凭据）、夜备凭据、阶段 D 之后的 SSH 证书。
 - `reference/storage.md`：夜备目标改为 `restic` 用户 + chroot；`runbooks/backup-recovery.md` 的命令。
 - `runbooks/argocd-control-plane-on-oracle.md` 的 bootstrap 段改指 `argocd/bootstrap/`。
 - 阶段 C 的模式取舍进 `decisions/`；阶段 F 单独立 ADR。

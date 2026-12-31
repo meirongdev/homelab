@@ -23,7 +23,7 @@
 | `media/` | `media` | `media` | Jellyfin / Navidrome / Podcast / `music-bot` 与 106 静态 NFS PV（⚠️ kustomize） |
 | `monitoring/` | `monitoring-dashboards` | `monitoring` | `dashboards/`、`alerts/`、`slos.yaml`、`krr.yaml`、`monitoring-external.yaml` 等 |
 | `namespace-guardrails/` | `namespace-guardrails` | 跨 ns | 轻量应用 ns 的 LimitRange 护栏 |
-| `personal-services/` | `personal-services` | `personal-services` | Open Notebook、Nakama、Godot Web、exam-website、OpenMAIC、SearXNG、xiaogpt 等（完整名单见 [services.md](../../../docs/reference/services.md)） |
+| `personal-services/` | `personal-services` | `personal-services` | Open Notebook、exam-website、OpenMAIC、SearXNG、xiaogpt 等（完整名单见 [services.md](../../../docs/reference/services.md)） |
 | `rbac/` | `rbac` | 跨 ns | 人员/agent RBAC 与 VAP 准入护栏 |
 | `reloader/` | `reloader` | `reloader` | Reloader namespace（chart 本体由 `reloader` App 部署） |
 | `vault-eso/` | `vault-eso` | `external-secrets` | ClusterSecretStore 与共享 ExternalSecret |

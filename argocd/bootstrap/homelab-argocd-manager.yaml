@@ -21,7 +21,7 @@ metadata:
   name: argocd-manager
   namespace: kube-system
 ---
-# cluster-admin 是有意接受的（docs/reference/security.md §11 第 9 条）；2026-12-04 只缩了 token 寿命，没降权。
+# cluster-admin 是有意接受的（docs/reference/security.md §11 第 8 条）；2026-12-04 只缩了 token 寿命，没降权。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:

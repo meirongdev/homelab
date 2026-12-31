@@ -55,8 +55,8 @@ Garage 的鉴权全是它自己的，**不接 ZITADEL**。所有端口都只在 
 **管理 UI 暂不对外开放**（用户 2026-12-07 决定）：
 
 - UI 和管理 API 同源，开放 UI 就等于把整套管理 API（发 key、删桶、改 layout）放上公网，只靠一个 bearer token
-  挡着。公网上只靠应用自带口令的管理面已经有 Nakama 控制台和 Timeslot `/admin/`
-  （[security.md §11](../reference/security.md#11-已知缺口与路线图) 第 7、10 条），不再添一个。
+  挡着。公网上只靠应用自带口令的管理面已经有 Nakama 控制台（2026-12-31 已下线）和 Timeslot `/admin/`
+  （[security.md §11](../reference/security.md#11-已知缺口与路线图) 第 9 条），不再添一个。
 - 要接 ZITADEL，只能在前面加 [per-app oauth2-proxy](../reference/identity.md#无法直连-oidc-的应用per-app-oauth2-proxy)。
   这条路目前没有实例、也没有模板。所有运维又都能用 `kubectl exec deploy/garage -- /garage …` 完成，UI 只是图方便，
   为它新起一套不值得。

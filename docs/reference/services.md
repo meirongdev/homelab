@@ -28,8 +28,6 @@
 | Multica (AI 编码 agent 协作台) | homelab | `personal-services` | `multica.meirong.dev` | ☠️ **服务是两半的**，执行任务的 daemon 在 Mac Studio 上；另有 `/` 重定向坑，见备忘 |
 | LiteLLM (LLM 网关) | oracle-k3s | `litellm` | `llm.meirong.dev` | inference API + 自带认证 admin UI `/ui`；对话模型在 DGX 与 Mac Studio 上，互为兜底。运维事实与坑见 [litellm-gateway.md](litellm-gateway.md) |
 | sing-box (JP 出口代理) | oracle-k3s | `egress-proxy` | 非 HTTP（`<ORACLE_PUBLIC_IP>:443` VLESS+Reality） | DGX 的备用日本出口 `oracle-jp`（主用 `vps1-us` 跑在 `vps-1` 宿主上、不在集群内，主备手动切换）；非 `hostNetwork`，`hostPort: 443` 仅绑 `10.0.0.26`，`bulk` 优先级 + 默认拒绝私网出口 CNP（[现状](egress-proxy.md) · [ADR](../decisions/oracle-egress-proxy-inbound-443.md)） |
-| Nakama (游戏后端) | homelab | `personal-services` | `nakama.meirong.dev` + `nakama-console.meirong.dev` | 控制台用 Nakama 自带口令（不在 ZITADEL 后），见备忘 |
-| 家庭游戏大厅 (Godot Web) | homelab | `personal-services` | `game.meirong.dev` | ☠️ 这个域名下**还挂着 Nakama 的 API**，路由少两条游戏就打不开，见备忘 |
 | exam-website (KET 练习题) | homelab | `personal-services` | `exam.meirong.dev` | 应用自带登录（单管理员 + 学生账号）。题库在 apps-pg 的 `exam` 库（Vault 动态凭据），试卷图片和听力音频在 Garage `exam-assets`（音频在站外合成好再存进去，站点没有上传入口），都在夜备里。☠️ 版权素材：别给 `/api/assets/*` 加 Cloudflare 缓存规则。改了 schema 要先在库上跑迁移再升镜像（Pod 不建表），步骤在应用仓库 `meirongdev/exam-website` 的 `deploy/README.md` |
 | OpenMAIC (多智能体互动课堂) | homelab | `personal-services` | `learn.meirong.dev` | 门禁只有 `ACCESS_CODE`（没接 SSO），单用户模式：过了访问码的人共用一个课程库。课程在 apps-pg 的 `openmaic` 库（Vault 动态凭据），生成的媒体在 Garage `openmaic-assets`，上传素材原件在 PVC `openmaic-data`，都在夜备里。全部模型经 LiteLLM（专用 key `openmaic`），PDF 解析直连 Mac Studio 上的 MinerU 3.4.5（☠️ 不能升 4.x，接口不兼容）。镜像自建（`images/openmaic/`），钉控制面 |
 | jobs-sg (SG 岗位周报) | homelab | `jobs-sg` | `jobs.meirong.dev` | 独立 ns + 3 个 CronJob（[jobs-sg.md](jobs-sg.md)） |
@@ -111,45 +109,6 @@ Studio 上另有一份以专用用户 `multica` 跑的（只读 kubeconfig，接
 ☠️ `/` 由网关 302 到 `/homelab/issues`：上游在 `/` 服务的是 SaaS 营销页，
 chart / feature_flags / 前端 middleware 三处都没有关掉它的开关，只能在 HTTPRoute 层截。
 该 302 由 Envoy 就地应答**不经过 pod**，故 Uptime Kuma 探的是 `/api/config`。
-
-### Nakama — 游戏后端与管理台
-
-客户端 API 走 7350（HTTP+WebSocket），内嵌管理控制台走 7351，7349 的 gRPC API 没暴露。
-**无 PVC**，状态全在共享 Postgres `apps-pg` 的 `nakama` 租户。
-⚠️ `nakama.meirong.dev` 用浏览器打开是**空白页**（`GET /` 返回 200 + `content-length: 0`），
-它是 API 不是网页；给人看的入口是 `game.meirong.dev`。
-
-控制台用 Nakama 自带的口令、没接 ZITADEL（2026-08-25 决定接受），口令是 Vault 里的 32 字节随机值；
-要收紧就在那条 HTTPRoute 前加 oauth2-proxy。见 [security.md §11](security.md) 第 7 条。
-
-**游戏逻辑（服务端 Lua）来自另一个仓库** `meirongdev/godot-games`，由 initContainer 从 OCI
-镜像拷进 `/nakama/data/modules`，发版 = 换 tag。`runtime.lua_{min,max}_count` 按上游契约设成 1/4，
-**两个必须成对**：`min` 默认 16 且校验 `min<=max`，只调 max 直接启动失败。
-
-### 家庭游戏大厅 (Godot Web) — 域名下还挂着 Nakama 的 API
-
-静态 Godot 4 Web 导出 + `nginx-unprivileged:8080`（`/healthz` 探活），**无状态无 PVC**，
-游戏状态全在 Nakama。镜像与游戏源码在 `meirongdev/godot-games`
-（[部署契约](https://github.com/meirongdev/godot-games/blob/main/docs/deployment-contract.md)），
-本仓库只拥有域名/限额/落点。
-
-☠️ Web 客户端从页面自身来源推导服务器地址（镜像里零环境事实），所以 `game.meirong.dev` 的
-HTTPRoute 有三条规则：`/v2/*` 与 `/ws` 打到 `nakama:7350`，其余给静态站。
-**少了那两条游戏就是打不开**，而上游 e2e 工具直连 `nakama.meirong.dev:443`、结构上绕过它们，
-e2e 全绿也证明不了网页能玩，唯一判据是用浏览器真开一次（含"看得见中文"）。上游的自动化替身
-可以直接打线上（在 `meirongdev/godot-games` 仓库根跑）：
-
-```bash
-NAKAMA_HOST=game.meirong.dev NAKAMA_PORT=443 NAKAMA_TLS=1 \
-  python3 tools/web_smoke.py https://game.meirong.dev
-```
-
-- ☠️ **那三个环境变量不是可选的**：脚本先用 `e2e_match` 建"别人的房"供浏览器点，它的 `NAKAMA_HOST`
-  默认 `127.0.0.1:7350`，漏了房就建到本机 compose 上，报「房间列表里没有『别人的房…』这一行」，看着像线上坏了。
-- ⚠️ **必须无头或让标签页可见**：Chrome 对隐藏标签不跑 `requestAnimationFrame`，Godot 主循环挂在
-  rAF 上，标签一隐藏引擎就不转，任何等待都超时，看着像服务端卡住。
-- ⚠️ server key 是**公开常量** `family-lobby-2026`（跟着 web 制品发布），刻意放在 git 里而不是
-  Vault：它必须与上游 `NakamaConfig.SERVER_KEY` 一致，放 Vault 会让这个一致性看不见。
 
 ### homelab 的 `apps-pg` — 与 oracle 同名但形态不同
 

@@ -305,6 +305,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-31 | **node0 的 kine 库锁在内存里**：12-13 以来 k3s 自己的每次重启都是 kine 压缩超过 5 秒、整个进程退出（要删的大行不在页缓存里，只能从网络盘逐页读）。`vmtouch -l` 锁住 state.db、每天重锁，cilium / ESO 升级前先读一遍兜底；剧本 `just oracle apply-kine-db-lock`，`verify-node` 加查 ([ADR](decisions/oracle-node0-kine-db-mlock.md)) |
 | 2026-12-31 | **k3s 重启与 kine 慢语句告警**：`K3sServerRestarted`、`KineCompactionSlow`（压缩语句慢于 2 秒）、`KineDatastoreStalled`（任何语句慢于 8 秒），两个集群；node0 另有 `OracleNode0KineDBNotLocked`。阈值按 node0 8 天的 kine 慢语句日志定；oracle 采集器多留 k3s 启动时刻与 CPU、kine 库大小和 1.024 秒以上的桶 |
 | 2026-12-31 | **RSSHub（连同 browserless、redis）退役**：日志里只剩健康检查，miniflux 里唯一走它的订阅 04-01 起就没再抓过。三个 Deployment、两条入口规则、Tetragon 与 Trivy 里只为它们留的放行一并删掉，miniflux 留着；oracle 少约 1.4Gi requests。要用时 revert 这次提交 |
+| 2026-12-31 | **Nakama 与 Godot 游戏大厅下线**：几乎没有真实访问。两个 Deployment、三个域名的路由、状态页的两个探活、首页的两张卡片和 apps-pg 入口白名单里的 nakama 一并删掉；`nakama` 库、它的 Vault 凭据角色和每晚的 pg_dump 都留着，要用时 revert 这次提交即可原样恢复 |
 
 ### 审计与清理（历史）
 

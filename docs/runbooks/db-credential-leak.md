@@ -29,7 +29,6 @@ CronJob 不重启，下一次运行就用新凭据。**从吊销到消费方重�
 |---|---|---|---|---|
 | `blogstats` | `k3s-homelab` | `monitoring` | `blogstats-db-rw` | blog-stats-rollup（CronJob） |
 | `blogstats-ro` | `k3s-homelab` | `monitoring` | `grafana-datasource-blogstats` | Grafana（datasource sidecar 热加载，不重启） |
-| `nakama` | `k3s-homelab` | `personal-services` | `nakama-config` | nakama |
 | `multica` | `k3s-homelab` | `personal-services` | `multica-secrets` | multica-backend |
 | `exam` | `k3s-homelab` | `personal-services` | `exam-website-env` | exam-website |
 | `openmaic` | `k3s-homelab` | `personal-services` | `openmaic-env` | OpenMAIC |

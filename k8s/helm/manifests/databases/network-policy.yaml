@@ -31,9 +31,6 @@ spec:
             app.kubernetes.io/component: backend
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: personal-services
-            app: nakama
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: personal-services
             app: exam-website                   # 租户 exam（Vault 动态凭据 role `exam`，personal-services/exam-website.yaml）
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: personal-services

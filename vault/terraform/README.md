@@ -10,7 +10,7 @@ Vault 的**结构性配置**：认证方式、policy、audit 设备、secrets �
 just vault plan     # 生成 vault.plan（gitignored，可能含密钥）
 just vault apply    # 只执行刚才那份 plan，成功后删掉它
 just vault tf state list
-just vault db-revoke nakama k3s-homelab personal-services nakama-config   # 库凭据泄漏处置，见 docs/runbooks/db-credential-leak.md
+just vault db-revoke multica k3s-homelab personal-services multica-secrets   # 库凭据泄漏处置，见 docs/runbooks/db-credential-leak.md
 ```
 
 - state 在 R2（`vault/terraform/terraform.tfstate`），凭据经 `scripts/tf-r2.sh` 从 Vault 现取，见
