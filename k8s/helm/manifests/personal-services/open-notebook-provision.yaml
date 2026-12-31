@@ -250,7 +250,8 @@ data:
     # 这个 Job 所在的 ns 按网络策略碰不到 tailnet，而 /v1/audio/voices 是 OMLX 自己的端点、网关不代理。
     # 现取会永远失败、校验永远被跳过，等于死代码，所以改成写死（值是当天从 OMLX 现取的原样）。
     # ☠️ 换 TTS 模型时必须一起更新：从能连 tailnet 的机器跑
-    #      curl -s "http://100.89.15.120:8000/v1/audio/voices?model=$PODCAST_TTS" | jq -c .voices
+    #      curl -s "http://100.97.3.5:8000/v1/audio/voices?model=$PODCAST_TTS" | jq -c .voices
+    #    （M3 的 OMLX；M2 2026-12-22 损坏下线后语音模型由它接手，地址与网关 litellm.yaml 里这个 TTS 的 api_base 一致）
     #    换型号前先读 docs/decisions/omlx-speech-model-selection.md。
     # 下面的值 = 2026-12-08 PODCAST_TTS 换成 Ming 当天现取的全部 36 个音色（旧 CustomVoice 的 9 个作废）。
     # Ming 对非法音色静默回退（200 + 默认音色、不报错），白名单过期不会有任何提示——这张表是唯一的防线。
