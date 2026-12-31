@@ -1,6 +1,6 @@
 # 系统例行补丁（六台 Linux）
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: SOP：2026-12-13 首次按本文执行（见 §6）。流程全在剧本里，本文只讲顺序、停机面和剧本管不到的事。
 > 触发条件：`apt list --upgradable` 有积压（尤其宿主，它们没有任何自动升级）；或节点欠重启
 > （`/var/run/reboot-required` 在，运行的内核比已装的旧）。
@@ -112,3 +112,4 @@ just vps-ansible os-patch apply
 | 日期 | 范围 | 结果 |
 |------|------|------|
 | 2026-12-13 | 五台全量（当时还没有 `vps-1`） | 两台宿主 PVE 9.2.11 → 9.3.1、内核 7.0.14-14 → 7.0.14-33（ZFS 2.4.4 不变），三台节点同批补齐。停机：控制面 VM 关机到 k3s 起来不到 2 分钟，worker 关机到 uncordon 约 3 分钟。踩到一个剧本 bug：控制面节点重启后 Ready 是重启前遗留的，oracle 的内核核对读到旧值误判失败（节点实际已换上新内核），已改为先等 `bootID` 变化，剩余验收补跑通过 |
+| 2026-12-31 ～ 2027-01-01 | 六台全量，逐台重启、一台验完再下一台（pve → 106 → oracle → `vps-1`） | 宿主内核 7.0.14-37-pve，两台 VM 7.0.0-56，oracle 7.0.0-1020 → 7.0.0-1021，`vps-1` 7.0.0-48 → 7.0.0-56，系列都没变。踩到四处：① k8s-node 装着 `-edge` 内核元包，自动升级会把它抬到别的系列，剧本加了「先模拟清掉 edge 轨道」和内核系列闸门；② oracle 开机时锁库在 startup VACUUM 之后，库长大的部分没锁上，锁库计时器加了开机 30 分钟重锁，`just oracle verify-node` 开机 40 分钟内只报 warn；③ `vps-1` 验收报 `networking.service` 失败：12-27 服务商侧关机再开机把镜像的 `/etc/network/interfaces` 写回、eth1 又回来了，重跑 `just vps-ansible host-hygiene` 修好；验收另补上出口代理（sing-box 是 Restart=always，崩溃循环进不了 failed），从关机到代理重新监听不到半分钟；④ 重启潮之后 Lynis 的「有未装安全更新」要等它下一次跑完才回分，`HostHardeningRegressed` 会一直响，手动跑一次即可；`TetragonAppSpawnedShell` 也被容器入口的 shebang 跳转触发过（apps-pg、calibre-web），已精确放行，见 [tetragon-runtime-detection.md](../reference/tetragon-runtime-detection.md) |
