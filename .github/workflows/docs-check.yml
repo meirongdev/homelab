@@ -22,7 +22,6 @@ on:
       # 术语、docs/ 引用与全仓 markdown 链接扫以下全部代码与脚本目录
       - "**/*.md"
       - "**/justfile"
-      - aiven/**
       - argocd/**
       - backup/**
       - cloud/**
@@ -50,7 +49,6 @@ on:
       - .github/workflows/docs-check.yml
       - "**/*.md"
       - "**/justfile"
-      - aiven/**
       - argocd/**
       - backup/**
       - cloud/**

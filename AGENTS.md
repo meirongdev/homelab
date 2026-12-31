@@ -33,7 +33,7 @@
 - **☠️ 升 Cilium 必须配套两条命令**：同步跑 `just deploy-gateway-api-crds`（缺 CRD 时旧路由照常 200、新路由静默 503，验收唯一判据是新建 HTTPRoute 拿到 `.status`），且任一侧 `deploy-cilium` 后必跑 `just connect-clustermesh <homelab-ts>:32379 <oracle-ts>:32379`。
 - **新子域名只写一条 HTTPRoute**：由 external-dns 自动建 DNS + 隧道通配路由转发，不动 `cloudflare/terraform`。
 - **☠️ `stack.meirong.dev` 不归本仓库**：由 `home-stack` 仓部署到 Cloudflare Workers，本仓既不声明也不当游离记录清理（[ADR](docs/decisions/home-stack-repo-boundary.md)）。
-- **应用数据只有一个家**：集群内 `apps-pg` + `local-path`（`aiven/` 是外部额外库，不在集群也不在 restic 备份面，往外挪先立 ADR → [aiven/README.md](aiven/README.md)）。**SQLite 绝不上 NFS**；新增有状态 PVC 必须显式加入 restic 三套 CronJob 白名单（H4）。
+- **应用数据只有一个家**：集群内 `apps-pg` + `local-path`（往集群外的托管库挪先立 ADR：restic 备不到那边）。**SQLite 绝不上 NFS**；新增有状态 PVC 必须显式加入 restic 三套 CronJob 白名单（H4）。
 - **硬件与安全基线**：homelab 控制面是内存紧、靠降频控温的 5600H 笔记本（[实测事实](docs/reference/homelab-host-power-thermal.md)），所有安全组件 **fail-open + 控 CPU**；判断内存余量看 `free -m` 的 available 或 `rssBytes`，不信 `kubectl top node`。第 9 层网络策略两集群均已 enforce（私网 / IMDS 被拒立即失败，pod 间被拒是静默丢包会超时；止血 `just helm netpol-brake <ctx>`）。
 - **☠️ 密钥与公网 IP 红线**：
   - 不提交密钥（gitleaks 全量扫）与公网 IP（`check-public-ips.py`；文档写 `<ORACLE_PUBLIC_IP>`，第三方 anycast DNS 写 `public-ip-ok: <理由>`）。
