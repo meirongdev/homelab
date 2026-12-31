@@ -1,29 +1,23 @@
 # Cilium 网络策略：双集群定向收口
 
 > 日期: 2026-11-10
-> 状态: 🚧 实施中（推翻了 ROADMAP「集群级网络默认拒绝：刻意延后」的前提，但那条结论本身不变：**仍不做集群级默认拒绝**）
+> 状态: 🚧 两集群都已翻 enforce（homelab 2026-12-19、oracle 2026-12-20），观察期到 2026-12-27 已满；剩收尾项，见下（**仍不做集群级默认拒绝**，ROADMAP 那条结论不变）
 > 结论: 不追求零信任，只堵一类现实攻击：**公网应用被打穿或被当作 SSRF 跳板之后能摸到哪里**。
 >       三个必做阶段：①私网出口护栏 ②皇冠资产入口白名单 ③抓取类负载出口白名单；④对外 ns 入口隔离为可选。
 >       全部用 `CiliumNetworkPolicy` 走 GitOps。每个集群开一次全局 audit 窗口，soak 至少 8 天、零 audit 判决才翻 enforce。
 >       先做 homelab，稳定一周后再做 oracle。
 >       例外：oracle 的 IMDS 不等 audit 窗口，单独先做（关 IMDSv1，加一条只拦 TCP 80 的 CCNP，见 §5.1）。
-> 进度（2026-11-10）：
->       ✅ §5.1 oracle IMDS 已完成。
->       ✅ homelab 阶段 0 已部署（helm rev 20，connect-clustermesh 后 rev 21）：两个 agent 都是 `PolicyAuditMode: Enabled`，Hubble 指标已被抓取。
->       ✅ homelab 阶段 1–3 的 10 条 CNP 已上线（`8ffceae`），全部 `Valid=True`，16 个 endpoint 都处于 audit（`audit-egress` / `audit-ingress` / `audit-both`）。
->       ✅ PoC（§7.1）完成，证伪了 §3.3-3。
->       ⏳ homelab soak 中，最早 2026-11-18 翻 enforce。
->       🚧 oracle 提前开始（2026-11-10，为尽早收住 rss-system 这个头号 SSRF 面；audit 期的行为和写法陷阱已在 homelab 验完）：
->          阶段 0 已部署（helm rev 21，agent `PolicyAuditMode: Enabled`），12 条阶段 1–3 策略随后并入 main（`93957da`）。
->          ⚠️ 那次 `just oracle deploy-cilium` 卡在 hubble 证书上（配方漏删旧 certgen Job），已修。
->          oracle 翻 enforce 仍排在 homelab 之后。
->       §11 的 4 条按默认处理：tailnet 例外照表开，2b 和阶段 4 不做。
->       ⏳ 2026-12-02 核对：两集群仍是全局 audit，已过最早翻 enforce 日，等拍板；近 7 天的判决都已解释（§7.3）。
->       ⏳ 2026-12-09：exam-website → apps-pg 漏进入口白名单（12-07 上线起告警反复响），已补并核实；homelab 的 72h 零判决从同步后重新计时（§7.3）。
+> 还剩什么（2026-12-29，ROADMAP #24）：
+>       ① 翻 enforce 后第一次计划内重启时，核 kube-system 的 `reserved:init` 流量有没有拖慢 coredns 启动；
+>       ② 手动触发 `calibre-metadata-*` 验出口（会改书库元数据，先问用户）；③ 对外应用的入口白名单（§7.6 第二批）未推；
+>       ④ 按 §10 回写并删除本文件，再重评节点间加密。
+> 进度：
+>       ✅ 2026-11-10 §5.1 oracle IMDS；两集群阶段 0（观测与刹车）与阶段 1–3 的策略先后上线，先全局 audit；PoC（§7.1）证伪了 §3.3-3。
+>       ✅ 2026-12-09 补上 audit 期发现的遗漏：exam-website → apps-pg 漏进入口白名单（§7.3）。§11 的拍板点：tailnet 例外照表开；2b 与阶段 4 起初不做，12-20 改为做（§7.6）。
 >       ✅ 2026-12-19 homelab 翻 enforce（`a47838e4`，helm rev 30 → connect-clustermesh → 滚 agent；两个 agent `PolicyAuditMode: Disabled`，
->          ClusterMesh 两侧 `retrieved=true`，oracle agent 未被滚动、仍是 audit）。§7.4 正反向检查全过，结果见 §7.4 末。oracle 最早 12-26 翻。
+>          ClusterMesh 两侧 `retrieved=true`，oracle agent 未被滚动、仍是 audit）。§7.4 正反向检查全过，结果见 §7.4 末。
 >       ✅ 2026-12-20 oracle 翻 enforce（用户拍板，早于原定的 12-26）：`deploy-cilium` → `connect-clustermesh` → agent 两次被滚动，两个 agent（oracle-k3s、vps-1）`PolicyAuditMode: Disabled`，
->          ClusterMesh 两侧 `1/1 remote clusters ready`。§7.4 正反向检查全过，结果见 §7.4 末。⏳ 剩 7 天观察期与 `reserved:init` 那一项，做完回写 security.md 后删本文件。
+>          ClusterMesh 两侧 `1/1 remote clusters ready`。§7.4 正反向检查全过，结果见 §7.4 末。
 >       ✅ 2026-12-20 oracle 入口白名单（§7.6）已写好并用 30 天调用边预检通过；第一批（观测链 + opencost）12-24 已转 enforce；第二批（对外应用）未推。
 > 关联: [security.md §8 / §11-2](../reference/security.md) · [security-hardening 末节](../runbooks/security-hardening.md) ·
 >       [tailscale-network.md](../reference/tailscale-network.md) · [networking-ingress.md](../reference/networking-ingress.md)
@@ -36,7 +30,9 @@
 真正该问的是另一件事：**某个公网应用被打穿，或者被当成 SSRF 跳板之后，它能碰到什么**。
 2026-11-10 实测的答案是几乎什么都能碰到：
 
-| 路径 | 现状 | 依据 |
+（下表是实施前的状态；tailnet ACL 已于 2026-12-19 收紧，现状见 [security.md §8](../reference/security.md#8-网络安全-network--cilium--hubble)。）
+
+| 路径 | 实施前（2026-11-10） | 依据 |
 |---|---|---|
 | pod → tailnet 全部设备的全部端口 | Tailscale ACL 写的是 `tag:homelab`/`tag:oracle → *:*`；pod 的出口经节点 SNAT 进入 tailscale0，于是继承了节点在 tailnet 里的全部权限（两台 Mac、DGX、pve、106、MacBook） | `tailscale/terraform/main.tf`；Hubble 中 pod → `100.x` 的流量全部是 `world` 且 FORWARDED |
 | homelab pod → LAN | `192.168.50.0/24`（pve :8006、106 的 sftp 即 restic 仓库、路由器）与 `10.10.10.0/24` 全部可达 | 两集群自建 CNP 为 0 |
@@ -48,6 +44,8 @@ SSRF 跳板并非假设。下面这些负载的本职工作就是「按外部输
 miniflux（抓任意 feed）、readlist-ingest、calibre-metadata-*、open-notebook、jobs-sg/ingest。
 
 ## 2. 现状实测（2026-11-10）
+
+实施前的快照，策略与 Cilium 参数都已变，现在的值见 [security.md §8](../reference/security.md#8-网络安全-network--cilium--hubble) 与两份 values。
 
 **策略面**：homelab 一条都没有。oracle 有 6 条标准 NetworkPolicy：argocd chart 自带 4 条，readlist 的 no-egress 2 条。
 两个集群的 CNP 和 CCNP 都是 0。
@@ -226,7 +224,7 @@ oracle 版本把 except 改成 `10.52.0.0/16` 和 `10.53.0.0/16`。
 |---|---|---|---|
 | homelab | `personal-services` | 无（2026-11-11 前是 `100.89.15.120` `100.97.87.120`） | open-notebook 的推理改走 LiteLLM（§11-3） |
 | homelab | `jobs-sg` | 无（2026-11-11 前是 `100.97.87.120`） | enrich 的推理改走 LiteLLM（§11-3） |
-| homelab | `litellm` | `100.97.87.120` `100.89.15.120` `100.98.220.75` | 推理后端：DGX、M2、Studio |
+| oracle | `litellm` | `100.97.87.120` `100.97.3.5` `100.98.220.75` | 推理后端：DGX、M3、Studio。2026-12-20 随 LiteLLM 从 homelab 迁来，homelab 的 `litellm` ns 已没有 pod |
 | homelab | `media` | 无 | NFS 是 kubelet 挂载，不走 pod 网络，不受影响 |
 | homelab | `cloudflare` | 无 | 只连 Cloudflare 边缘和 Gateway ClusterIP（后者走 Envoy 重定向，不经出口策略） |
 | homelab | `vault` | 无 | Vault 自己没有私网出口需求 |
@@ -234,7 +232,7 @@ oracle 版本把 except 改成 `10.52.0.0/16` 和 `10.53.0.0/16`。
 | oracle | `homepage` | 无 | widget 走 k8s API（`kube-apiserver` 实体，不是 CIDR） |
 | oracle | `zitadel` | 无 | |
 | oracle | `cloudflare` | 无 | |
-| oracle | `personal-services` | 用 `endpointSelector` 排除 `app=uptime-kuma` 和 `app=calibre-metadata,role=llm` | uptime-kuma 的本职就是探内部；llm job 要访问 litellm NodePort 和 DGX，交给阶段 3 用端口精确的白名单 |
+| oracle | `personal-services` | 用 `endpointSelector` 排除 `app=uptime-kuma` 和 `app=calibre-metadata,role=llm` | uptime-kuma 的本职就是探内部；llm job 要访问 LiteLLM，交给阶段 3 用端口精确的白名单 |
 
 2026-11-10 落地时核对的补充：
 - personal-services 还有 **xiaogpt**（在 worker 上）。它走集群内的 `litellm.litellm.svc`，不需要 tailnet 例外。
@@ -359,8 +357,8 @@ spec:
 
 | 对象 | 放行来源 |
 |---|---|
-| homelab `databases/apps-pg` :5432 | `litellm`；`personal-services` 的 multica-backend、nakama、exam-website；`monitoring` 的 grafana（blogstats 只读）和 blog-stats-rollup；`backup/restic-backup`（pg_dump） |
-| homelab `garage/garage`（2026-12-07） | :3900（S3）← `personal-services` 的 exam-website；:3903（管理 API）← `backup/restic-backup`（拍元数据快照）。别的都不该连 3903，那里只靠 token 挡 |
+| homelab `databases/apps-pg` :5432 | （上线时的清单，现在以 `k8s/helm/manifests/databases/network-policy.yaml` 为准）`personal-services` 的 multica-backend、nakama、exam-website；`monitoring` 的 grafana（blogstats 只读）和 blog-stats-rollup；`backup/restic-backup`（pg_dump） |
+| homelab `garage/garage` | 来源与进度见 [ADR](../decisions/self-hosted-s3-garage.md) |
 | oracle `databases/apps-pg`（CNPG） | :5432 ← `rss-system/miniflux`、`backup`；:8000 ← `cnpg-system` operator（实测有这条） |
 | oracle `zitadel/zitadel-pg`（CNPG） | :5432 ← `zitadel` ns 内的 zitadel 及 init/setup Job、`backup`；:8000 ← `cnpg-system` |
 | （2b，可选）oracle Loki gateway / Tempo | `monitoring` ns 内部；homelab 节点的 Tailscale IP `100.94.186.7/32` `100.74.162.97/32`（otel 写入、Grafana 查询） |
@@ -395,13 +393,12 @@ spec:
 ```
 
 - 访问自家公网域名（`*.meirong.dev`）会出公网，经 Cloudflare 和 WAF 绕回来，这是允许的，也正好让 SSRF 无法绕开 WAF。
-- `calibre-metadata` 的 llm job 另加一条端口精确的 `toCIDR`：`100.94.186.7/32:31400`（litellm NodePort）和 `100.97.87.120/32:8000`。
+- `calibre-metadata` 的 llm job 另加一条端口精确的规则，只放 LiteLLM（2026-12-20 起是本集群 `litellm` ns 的 `:4000`，此前是 homelab 的 NodePort）。
 - readlist-snapshot/score 已经有 no-egress NP，保持不动。
 
 **2026-11-10 oracle 落地时的调整**（依据：清单里的连接串、5 分钟 Hubble 采样、oracle agent 的 conntrack 全表）：
-- calibre-metadata 的 llm job 只连 litellm NodePort `:31400`，清单里没有直连 DGX，所以没开 `100.97.87.120`。
 - 新增两条入口规则：`rsshub-browserless`（没有 TOKEN）和 `rsshub-redis`（没有密码）只接受 rsshub。
-- `calibre-metadata-enrich`、`calibre-metadata-updater`、`ebook-sync-monitor`、`open-notebook-ingest` 的 pod 没有标签，只受 ns 护栏约束。
+- `calibre-metadata-updater`、`ebook-sync-monitor`、`open-notebook-ingest` 的 pod 没有标签，只受 ns 护栏约束。
 - ⚠️ oracle 的 `open-notebook-ingest` 指向 `open-notebook.personal-services.svc:5055`，而 oracle 上没有这个 Service（open-notebook 在 homelab），
   这个手动 Job 本来就跑不通，与策略无关；§7.3 的手动触发清单里它可以跳过。
 

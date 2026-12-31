@@ -1,6 +1,6 @@
 # Dead-man's switch — 目的、链路与覆盖边界
 
-> Last updated: 2026-10-28
+> Last updated: 2026-12-31
 > Status: 生效事实
 >
 > 死人开关的**唯一真相源**：为什么存在、链路每一跳、覆盖与不覆盖什么、怎么验证。
@@ -15,7 +15,7 @@
 死人开关反过来：**对心跳的缺席告警，且报警方与被监控方不共命运。**被监控方是 homelab
 （Prometheus + Alertmanager + 节点 + 出网路径），报警方是 oracle-k3s 的 Uptime Kuma。
 
-仓库里另有十来条 `absent()` 规则（`OracleTelemetryAbsent`、`ClusterMeshMetricsAbsent*`、
+仓库里另有一批 `absent()` 规则（`OracleTelemetryAbsent`、`ClusterMeshMetricsAbsent*`、
 `ReadlistMetricsAbsent`…）也判缺席，但全跑在 homelab 自己的 Prometheus 里，homelab 一死就不评估。
 死人开关的价值全在判定方的位置，所以它与被监控方一起挂掉时（第四节）就完全归零。
 
@@ -55,7 +55,7 @@ Cloudflare / 隧道断（2026-08-01 实录 `No heartbeat in the time window`）�
 
 | 盲区 | 机制 | 现状 |
 |---|---|---|
-| 接收方与发送方一起挂（oracle 重启 / uptime-kuma 下线） | 检查跑在 uptime-kuma 进程内，它下线就没人检查；重启后约 45s 内新推送已到，看上去「一直 UP」。缺口远超 120s 也不转 DOWN、库里不留痕迹（[2026-08-14](../records/2026-08-14-oracle-reboot-loop-and-blind-dead-mans-switch.md)） | `DeadMansSwitchReceiverDown`（homelab 侧 webhook 持续失败）只让失明可见，没有消除 |
+| 接收方与发送方一起挂（oracle 重启 / uptime-kuma 下线） | 检查跑在 uptime-kuma 进程内，它下线就没人检查；重启后约 45s 内新推送已到，看上去「一直 UP」。缺口远超 120s 也不转 DOWN、库里不留痕迹（[2026-08-14](../records/2026-08-14-oracle-reboot-loop-and-blind-dead-mans-switch.md)） | `DeadMansSwitchReceiverDown`（homelab 侧 webhook 持续失败）只让失明可见，没有消除。⚠️ 它按 `integration="webhook"` 判，Trivy 分诊的 Multica webhook 也算在内，响了先看 Alertmanager 日志里失败的是哪个 receiver |
 | uptime-kuma 的通知发不出去 | `/metrics` 要 API key（401）且没人采集，Prometheus 里没有任何 uptime-kuma 指标。9 月真发生过，一半通知丢失，含死人开关那条（[2026-09-30](../records/2026-09-30-uptime-kuma-telegram-happy-eyeballs.md)） | 那次成因已修（`uptime-kuma.yaml` 的 `NODE_OPTIONS` 带 `--no-network-family-autoselection`，别删）；「发送失败没告警」仍开放 |
 | oracle pod 出网坏（DNS 或出站连接） | 通知直连 `api.telegram.org`，要能解析也要能出站 | 2026-08-01 发生过（当时判为 DNS，[10-01 更正](../records/2026-10-01-oracle-firewalld-flushes-cilium-iptables.md)为 firewalld 清掉 Cilium masquerade），靠 homelab Alertmanager 的独立 Telegram 链路救场 |
 
@@ -74,7 +74,11 @@ Cloudflare / 隧道断（2026-08-01 实录 `No heartbeat in the time window`）�
 也证明不了「制造一个缺口会转 DOWN」，失明窗口就是这样漏过去的。**安全网只能用触发它来验证**：
 制造缺口，看约 2 分钟内是否收到 Telegram。
 
-### 演练程序（⚠️ 尚未实测，会真发一条 Telegram 告警）
+真实故障已经验过一次全链路：2026-12-12 homelab 整机断网，断网约 2 分钟后转 DOWN 并发出 Telegram，homelab 自己的
+Alertmanager 同一条上行、一条都发不出（[复盘](../records/2026-12-12-pve-usb-nic-tx-eproto.md)）。
+改过链路上任何一跳（路由、push token、monitor 参数、通知）之后要重新验，用下面的演练。
+
+### 演练程序（⚠️ 这套步骤本身还没跑过，会真发一条 Telegram 告警）
 
 用 Alertmanager 静默停掉心跳（可逆、不碰 git、不惊动 ArgoCD），等它转 DOWN、确认 Telegram 到达，
 再撤销静默。在本机跑（`date -v` 是 macOS 写法）：
@@ -114,4 +118,4 @@ curl -s localhost:19093/api/v2/silences | \
    未实施。这个缺口已经兑现过一次（丢一半持续至少一个月，只有 pod 日志留痕），下一种成因出现时
    依然没人知道。补上之前排查用
    `kubectl --context oracle-k3s -n personal-services logs deploy/uptime-kuma | grep -c 'Cannot send notification'`。
-3. **演练从未真正做过**（第六节）。做完一次之前，「这条链路有效」仍是未经验证的断言。
+3. **主动演练还没做过**（第六节）。链路有效目前靠真实故障佐证，不是定期验证的结果。

@@ -6,18 +6,18 @@
 > **成功判定**：§ 5 校验全绿 + § 6 域名切换后业务可用。
 > **回滚**：源端保留到 § 7 之前：§ 6 域名切换未完成前可整体回切；§ 7 后源端已退役，需走
 > [backup-recovery.md](backup-recovery.md) 的 restic 恢复。
-> Last updated: 2026-11-10
+> Last updated: 2026-12-31
 >
-> 本文由 2026-08-03 的 calibre 迁移（书库 23G / 2061 本 / 3 个 sqlite）反推而成，
-> **下一个用户大概率是 Vault**（可用性议题而非容量议题，内存收益仅 ~160Mi，尚未立项）。
+> 本文由 2026-08-03 的 calibre 迁移（书库 + 3 个 sqlite）反推而成。库在共享 Postgres 里、
+> 或搬完后两侧要靠 ClusterMesh 互通的服务，另看 [litellm-gateway.md](../reference/litellm-gateway.md) 坑 D 的教训。
 
 ## 0. 动手前必须核实的三件事
 
 | 核实项 | 怎么查 | 踩过的坑 |
 |---|---|---|
 | **镜像支持目标架构** | `docker manifest inspect <image>@<digest>` 看有没有 `linux/arm64` | oracle 是 aarch64。calibre 那次 digest 原样复用**是安全的**（核实过是多架构 manifest list）；但此前的 oauth2-proxy 样例就栽过：那次 pin 的是**单架构 digest**，搬过去直接起不来 |
-| **目标集群容量** | `kubectl --context <target> get node -o wide`；`df -h` | 别只看 `kubectl top` 的百分比，页缓存会骗人（见迁移文档 §5） |
-| **是否真的能搬** | 依赖是否跨 tailnet / 是否必须贴着抓取目标 | open-notebook 搬不了：模型后端 DGX/Mac 是**按人共享**的节点，oracle 的 tagged-device 在 netmap 里看不到它们 |
+| **目标集群容量** | `kubectl --context <target> get node -o wide`；`df -h` | 别只看 `kubectl top` 的百分比，页缓存会骗人；看节点上 `free -m` 的 available |
+| **是否真的能搬** | 依赖是否跨 tailnet / 是否必须贴着抓取目标 | DGX 是**按人共享**进来的节点，带 tag 的 tailnet 设备看不到它；还要过 ACL 与目标 ns 的出口策略。在目标节点上实连一次再决定（[tailscale-network.md](../reference/tailscale-network.md)）。调模型的服务走 LiteLLM，不受这条限制 |
 
 ## 1. 建空壳，让 PVC 落地
 
@@ -77,7 +77,7 @@ rsync -aHAX --info=progress2 <src>/ <dst>/
 ```
 
 **第 1 遍拿到的 DB 是不可用的**：sqlite 处于 WAL 模式、库是活的
-（calibre 那次 `metadata.db` 带 152KB 未 checkpoint 的 `-wal`）。所以：
+（`metadata.db` 旁边带着没 checkpoint 的 `-wal`）。所以：
 
 ```bash
 # 停源端实例（切换窗口从这里开始计时），让 sqlite 干净关闭
@@ -85,8 +85,8 @@ rsync -aHAX --info=progress2 <src>/ <dst>/
 rsync -aHAX --info=progress2 <src>/ <dst>/
 ```
 
-第 2 遍按 `size+mtime` 跳过已传文件。calibre 那次 2000+ 书籍文件全部跳过，
-**实际只传了 811KB（speedup 29772）**。停机窗口因此是秒级而非小时级。
+第 2 遍按 `size+mtime` 跳过已传文件，calibre 那次书籍文件全部跳过、只传了变化的数据库。
+停机窗口因此是秒级而非小时级。
 
 ## 5. 校验（进域名切换前必须全绿）
 
@@ -98,9 +98,8 @@ sqlite3 <db> 'PRAGMA integrity_check;'        # 期望 ok
 sqlite3 metadata.db 'SELECT count(*) FROM books; SELECT count(*) FROM authors;'
 ```
 
-calibre 那次的验收线：`metadata.db` 2043 本 / 2578 作者、`app.db` 2 个用户账号
-（**登录凭据保住**）、`cwa.db` 的 `auto_convert=0`（init 容器要改的设置已在）、
-文件数 2061、`/login` HTTP 200。
+calibre 那次的验收线：两端书数、作者数、文件数一致，`app.db` 的用户账号都在
+（**登录凭据保住**）、`cwa.db` 的 `auto_convert=0`（init 容器要改的设置已在）、`/login` HTTP 200。
 
 ## 6. 域名两步切换
 
@@ -151,8 +150,6 @@ grep '^kind:' <要删的每个文件>
 
 ⚠️ `crictl rmi --prune` 会刷一屏 `DeadlineExceeded`（默认 RPC 超时 2s，控制面那台笔记本
 的 containerd 跟不上），**但删除其实在后台完成了**。别看见报错就重跑，先 `df -h` 复核。
-
-2026-08-03 那次实跑：containerd 一项释放 9GB（37G→28G）。
 
 ## 相关
 

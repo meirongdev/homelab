@@ -1,12 +1,9 @@
 # terraform-storage — storage-106 上的 VM
 
-管 storage-106（Proxmox VE）上的虚机。目前只有一台（**2c/4G/30G**，VMID 200，
-名字 `k3s-exp`；4G 是 2026-08-16 由 3G 抬上来的，见 `variables.tf` 里的分配链注释）。
+管 storage-106（Proxmox VE）上的虚机。目前只有一台（**2c/4G/30G**，VMID 200）：homelab 集群的
+worker `k8s-worker-106`。⚠️ 它在 PVE 上的名字是 `k3s-exp`（历史名，改名要 destroy/recreate，不值得）。
 
-⚠️ **它的角色 2026-08-13 变过一次**：先是「独立单节点 k3s 实验田（k3s-exp）」，
-同日改为 **homelab 集群的 worker `k8s-worker-106`**。VM 的 terraform 定义没变
-（名字仍是 `k3s-exp`，改名要 destroy/recreate，不值得），变的是里面装什么。
-- 现行决策：[storage106-as-homelab-worker](../../docs/decisions/storage106-as-homelab-worker.md)
+- 为什么放在 106 上：[storage106-as-homelab-worker](../../docs/decisions/storage106-as-homelab-worker.md)
 - 8G 内存怎么分（ARC / 宿主 / VM）及历次调整：`variables.tf` 的 `vm_memory` 注释
 
 ## 用法
@@ -21,11 +18,10 @@ just apply
 
 ```bash
 cd proxmox/terraform-storage && just plan && just apply
-cd ../ansible && just storage-arc-limit    # 若 ARC 还没降到 2G（apply VM 前该先做）
+cd ../ansible && just storage-arc-limit    # 把 ZFS ARC 压到剧本里的上限，给 VM 让内存（apply VM 前该先做）
 
-# 以下在 k8s/ansible/ —— 原 proxmox/ansible 的 exp-k3s/exp-kubeconfig 已随实验田退役
 cd ../../k8s/ansible
-just setup-tailscale-worker    # 入网 key 由配方从 tailscale/terraform 现取
+just setup-tailscale-worker    # 未入网时打印登录链接，用 meirongdev@ 批准
 just join-worker
 ```
 
@@ -38,7 +34,7 @@ just join-worker
 
 - **本机直连 PVE :8006 不通**（SSH 22 正常，`../terraform` README 里那个
   terraform "no route to host" 是同一件事）。`just plan/apply` 会自动起 SSH 隧道
-  （`_tunnel`，10 分钟自动收），endpoint 默认即隧道地址，无需手工处理。
+  （`_tunnel`，15 分钟自动收），endpoint 默认即隧道地址，无需手工处理。
 - **与 `../terraform`（pve 那个 root）刻意分离**：state 各管各的 API，
   任一台 PVE 失联不影响另一个 root 可操作。别合并。
 - ☠️ **provider 0.85.1 送不出既有盘的 discard/ssd/iothread 改动**：apply 报成功、下次 plan 同样的 diff 又回来。

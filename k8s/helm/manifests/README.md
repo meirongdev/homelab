@@ -19,7 +19,7 @@
 | `jobs-sg/` | `jobs-sg` | `jobs-sg` | SG 岗位周报应用与 3 个 CronJob（⚠️ kustomize 钉 digest） |
 | `kube-bench/` | `kube-bench` | `kube-bench` | CIS 周巡检 CronJob |
 | `kyverno-policies/` | `kyverno-policies` | `kyverno` | Kyverno ValidatingPolicy（CEL） |
-| `litellm/` | `litellm` | `litellm` | LiteLLM LLM 网关、配置 ConfigMap 与兼容 hook（[litellm-gateway.md](../../../docs/reference/litellm-gateway.md)） |
+| `litellm/` | `litellm` | `litellm` | 只剩 Namespace 与指向 oracle 网关的 ClusterMesh 全局影子 Service；网关本体在 `cloud/oracle/manifests/litellm/`（[litellm-gateway.md](../../../docs/reference/litellm-gateway.md)） |
 | `media/` | `media` | `media` | Jellyfin / Navidrome / Podcast / `music-bot` 与 106 静态 NFS PV（⚠️ kustomize） |
 | `monitoring/` | `monitoring-dashboards` | `monitoring` | `dashboards/`、`alerts/`、`slos.yaml`、`krr.yaml`、`monitoring-external.yaml` 等 |
 | `namespace-guardrails/` | `namespace-guardrails` | 跨 ns | 轻量应用 ns 的 LimitRange 护栏 |
@@ -32,4 +32,4 @@
 
 - App 定义在 `argocd/applications/<app>.yaml`；`monitoring/` 对应历史 App 名 `monitoring-dashboards`。
 - homelab Helm 应用的 values 在 `../values/<app>.yaml`；oracle 应用的在 `../../../cloud/oracle/values/<app>.yaml`（CI H2 强制一棵集群一棵树）。
-- oracle-k3s 集群的清单在 [cloud/oracle/manifests/](../../../cloud/oracle/manifests/README.md)（其中 5 个业务目录已拆为目录源 App，其余地基目录仍走根 `kustomization.yaml`）。
+- oracle-k3s 集群的清单在 [cloud/oracle/manifests/](../../../cloud/oracle/manifests/README.md)（业务目录各自是独立 App，地基目录与全部 Namespace 走根 `kustomization.yaml`，归属见那边的表）。

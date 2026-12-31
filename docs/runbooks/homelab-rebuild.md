@@ -1,29 +1,24 @@
 # Homelab Control-Plane Rebuild (Ubuntu LTS cloud image)
 
-> **触发条件**：控制面 VM 需要从干净镜像重来：系统层坏到修不动，或当年那种 Cilium 数据面变更后节点不稳定、
-> `dmesg` 出现开发内核上的 `cilium-agent` BPF verifier bug（见 § When to Use）。
-> 镜像是当前 LTS（2026-12-13 起 26.04）；文件名不带版本，换代时改的是镜像变量，不是这份文档。
+> **触发条件**：控制面 VM 需要从干净镜像重来：系统层坏到修不动，或 Cilium 数据面变更后节点不稳定（见 § When to Use）。
+> 镜像是当前 LTS（26.04）；文件名不带版本，换代时改的是镜像变量，不是这份文档。
 > **成功判定**：K3s 起来 + Cilium 健康 + Gateway 通，见 § Validation。
-> **回滚**：本文本身就是恢复流程；Cilium 侧回退用 `just deploy-cilium` 重装。
->
-> ⚠️ **Phase 4 不要照抄**：其中的保守模式（`kubeProxyReplacement: false`、`gatewayAPI.enabled: false`）
-> 是当年为绕开那个 BPF bug 的临时手段。**标准配置是 `kubeProxyReplacement: true` + Cilium Gateway API**，
-> 见 `k8s/cilium/README.md` 与 `just deploy-cilium`。
-> Last updated: 2026-12-13
+> **回滚**：本文本身就是恢复流程；Cilium 侧回退见 § Rollback 的保守模式。
+> 换宿主机（不只是重装 VM）看 [vm-host-migration.md](vm-host-migration.md)，两篇的恢复步骤相同。
+> Last updated: 2026-12-31
 
 ## Goal
 
 Rebuild the homelab **control-plane** VM (`k8s-node`, on `pve`) from the current Ubuntu LTS cloud image
-(26.04 since 2026-12-13), reinstall K3s, and restore a stable baseline.
+(26.04), reinstall K3s, restore the data from the nightly backup, and reconnect it to oracle.
 
 The image only matters when a VM is created. Existing VMs are moved to a new release in place
 ([os-release-upgrade.md](os-release-upgrade.md)); the VM resource ignores image changes
 (`lifecycle.ignore_changes = [disk[0].file_id]`) because the provider would otherwise plan a full VM replacement.
 
-⚠️ **自 2026-08-13 homelab 是双节点**：本文只重建控制面。worker `k8s-worker-106`
-（106 上的另一台 VM）不在本流程内：它会在控制面消失期间变 `NotReady`，控制面回来后
-用 `cd k8s/ansible && just join-worker` 重新入编（新集群 = 新 token，必须重跑）。
-worker 上的 PVC（`navidrome-data-local` / `jellyfin-config-local`）**不随控制面重建丢失**。
+⚠️ **本文只重建控制面**。worker `k8s-worker-106`（106 上的另一台 VM）不在本流程内：它会在控制面消失期间变
+`NotReady`，控制面回来后用 `cd k8s/ansible && just join-worker` 重新入编（新集群 = 新 token，必须重跑）。
+worker 上的 local-path 数据**不随控制面重建丢失**。
 
 ## When to Use
 
@@ -34,28 +29,24 @@ Use this runbook when the homelab node becomes unstable after Cilium datapath ch
 At the end of this runbook:
 
 - Proxmox VM `k8s-node` is recreated from the Ubuntu LTS cloud image (26.04).
-- `k3s-homelab` is reachable again.
-- Cilium is reinstalled in conservative mode on homelab.
-- The node is stable enough to continue with `cilium-gateway-cutover.md` later.
+- `k3s-homelab` is reachable again, with the standard Cilium config (`kubeProxyReplacement: true` + Gateway API).
+- Vault, `apps-pg` and the other backed-up local-path volumes are restored from restic.
+- ClusterMesh, the ArgoCD spoke registration and the worker are reconnected.
 
 ## Important Notes
 
-- ☠️ **本条 2026-08-20 更正：原文写的是"有状态数据在 NFS 后端上，重建 VM 不会删掉它"，
-  那个前提已经在 2026-07-11 消失了。** 现在控制面上所有应用数据都在 **`local-path`**，
-  也就是**这台 VM 自己的盘上**：重建 VM = 这些数据全没。控制面上现有 12 个 local-path PVC
-  （vault raft、prometheus/alertmanager/grafana、open-notebook、jobs-sg、apps-pg（2026-08-25 起共享实例，含 litellm/multica 两个库）、
-  multica ×2、trivy-server；清单见 [reference/storage.md](../reference/storage.md)）。
+- ☠️ 控制面上所有应用数据都在 **`local-path`**，也就是**这台 VM 自己的盘上**：重建 VM = 这些数据全没
+  （Vault raft、监控、`apps-pg`、Garage 等，清单见 [reference/storage.md](../reference/storage.md)）。
   **唯一安全网是 106 上的 restic 夜备**：开工前先确认仓库里有当天的新快照，恢复步骤见
   [backup-recovery.md](backup-recovery.md)。
-  （`media` ns 的 5 个只读 NFS PV 确实不受影响，它们的真身在 106 的 ZFS 上；
-  worker 上那 2 个 local-path PVC 也不受影响。）
+  （`media` ns 的静态 NFS PV 不受影响，它们的真身在 106 的 ZFS 上；worker 上的 local-path PVC 也不受影响。）
+- ☠️ **`k8s/helm/vault-keys.json` 要另存一份**：恢复出来的 raft 快照只认旧 unseal key，而 `just vault-init` 会直接覆盖这个文件。
 - This does destroy the homelab cluster control plane and all in-cluster resources on the VM.
 - The repo's active Proxmox task runner is `proxmox/terraform/justfile`.
 - Homelab no longer relies on `ufw`; Cilium owns the datapath and the node should keep host firewalling disabled to avoid reboot-time loss of SSH / kube-apiserver reachability.
 - `qemu-guest-agent` is part of the homelab baseline so Proxmox can inspect the guest even when SSH is unavailable.
-- The Cilium config source of truth is `k8s/cilium/values.yaml` (applied by `just deploy-cilium`; see `k8s/cilium/README.md`). If the node is on an unstable kernel, temporarily run Cilium in conservative mode by setting in that file:
-  - `kubeProxyReplacement: false`
-  - `gatewayAPI.enabled: false`
+- The Cilium config source of truth is `k8s/cilium/values.yaml` (applied by `just deploy-cilium`; see `k8s/cilium/README.md`).
+- ArgoCD does not live here (its control plane is on oracle). Do not run `just deploy-argocd` for a homelab rebuild.
 
 ## Phase 0: Preflight
 
@@ -119,9 +110,6 @@ just plan
 just apply
 ```
 
-(Before 2026-09-09 this section used `just destroy-vm` / `just apply-vm`; those recipes no <!-- just-ok: 2026-09-09 已删除的旧配方，这里是历史说明 -->
-longer exist.)
-
 Validate the VM on Proxmox:
 
 ```bash
@@ -130,12 +118,17 @@ ssh -i ~/.ssh/vgio root@100.118.193.51 'qm status 100 && qm config 100 | sed -n 
 
 ## Phase 3: Reinstall K3s
 
-Remove any stale local kubeconfig entries first:
+Remove any stale local kubeconfig entries, then join the new VM to Tailscale:
 
 ```bash
 cd /Users/matthew/projects/homelab/k8s/ansible
 just remove-kubeconfig
+just setup-tailscale
 ```
+
+⚠️ The recipe prints a login link; approve it as `meirongdev@` so the node becomes an **untagged** user device
+(a tagged one cannot see the shared DGX machines), then disable key expiry in the console. If the Tailscale IP is
+no longer `100.94.186.7`, replace it across the repo and push before anything on oracle can reach homelab again.
 
 Install K3s on the rebuilt VM:
 
@@ -150,6 +143,9 @@ without it the release's default stacks container profiles and processes cannot 
 Check after Phase 4 that `journalctl -k -b --no-pager -o cat | grep -c 'apparmor="DENIED" operation="signal"'` (on the node) is 0;
 "all pods ready" stays green even when it is not.
 
+It also writes the node DNS config pods depend on (`k8s/ansible/tasks/node-dns.yaml`) and resolves a name through it at the end.
+If that check fails, see [dns-network-failure-recovery.md](dns-network-failure-recovery.md).
+
 Fetch kubeconfig back to the local machine:
 
 ```bash
@@ -157,22 +153,20 @@ cd /Users/matthew/projects/homelab/k8s/ansible
 just fetch-kubeconfig
 ```
 
-Validate the cluster:
+Validate the cluster (the node stays `NotReady` until Phase 4 installs the CNI):
 
 ```bash
 kubectl --context k3s-homelab get nodes -o wide
-kubectl --context k3s-homelab get pods -A
 ```
 
-## Phase 4: Reinstall Cilium in Conservative Mode
+## Phase 4: Reinstall Cilium
 
-If the node is on an unstable kernel, first apply the conservative-mode settings above to `k8s/cilium/values.yaml` to avoid the verifier bug; otherwise deploy the standard config.
-
-Deploy Cilium:
+Deploy Cilium, then the Gateway API CRDs (that recipe restarts the operator, so Cilium has to exist first):
 
 ```bash
 cd /Users/matthew/projects/homelab/k8s/helm
 just deploy-cilium
+just deploy-gateway-api-crds
 ```
 
 Validate Cilium:
@@ -183,50 +177,52 @@ just cilium-status
 kubectl --context k3s-homelab -n kube-system get pods -l k8s-app=cilium
 ```
 
-Confirm the problematic flags are disabled on homelab:
+Confirm the running config (`KubeProxyReplacement: True`):
 
 ```bash
 kubectl --context k3s-homelab -n kube-system exec ds/cilium -- cilium-dbg status --verbose | sed -n '1,30p'
 ```
 
-Expected direction:
+## Phase 5: Restore Vault, ESO and the Data
 
-- `KubeProxyReplacement: False`
-- No Gateway API programming on homelab yet
-
-## Phase 5: Reinstall Homelab Platform Components
-
-Once the node is stable, reinstall the base platform pieces in the usual order.
-
-Examples:
+Install Vault and ESO by hand (both are manual-helm); everything else on homelab comes back through ArgoCD in Phase 6.
 
 ```bash
 cd /Users/matthew/projects/homelab/k8s/helm
-just deploy-argocd
-# 各 App 的 manifests（cloudflare/gateway/personal-services 等）由 ArgoCD 随 git push 同步，无需手动 kubectl apply
-# LGTM 栈（kube-prometheus-stack/loki/tempo/sloth/otel-collector）由 ArgoCD 自动同步，无需手动 helm
+just deploy-vault
 ```
 
-Then verify critical namespaces:
+⚠️ `vault-0` stays in `ContainerCreating` until the `vault-auto-unseal` Secret exists. Create it from the saved
+`vault-keys.json`: `just vault-backup-keys`, then `just vault-setup-auto-unseal`. Then initialise Vault, restore the raft
+snapshot and unseal with the **old** key as described in [backup-recovery.md](backup-recovery.md), and put the old
+`vault-keys.json` back in place.
 
 ```bash
-kubectl --context k3s-homelab get pods -A
-kubectl --context k3s-homelab get pvc -A
+just deploy-eso
+just setup-vault-eso
 ```
 
-## Phase 6: Resume Gateway / ClusterMesh Work Later
+## Phase 6: Reconnect to oracle and the Worker
 
-Do not immediately re-enable Cilium Gateway API on homelab.
+1. Bootstrap the identity ArgoCD uses to manage homelab, and write the new cluster CA back
+   ([argocd-control-plane-on-oracle.md § bootstrap 依赖](argocd-control-plane-on-oracle.md)). ArgoCD on oracle then
+   re-creates the homelab Applications' resources; nothing needs `kubectl apply`.
+2. Restore the remaining data (`apps-pg` dumps, SurrealDB, sqlite, Garage) once the workloads exist
+   ([backup-recovery.md](backup-recovery.md)).
+3. Reconnect the mesh and the worker, then verify:
 
-Only resume after the rebuilt node is stable.
+```bash
+cd /Users/matthew/projects/homelab/k8s/helm
+just homelab-recover
+just connect-clustermesh 100.94.186.7:32379 100.107.166.37:32379
 
-When ready:
+cd ../ansible
+just join-worker
+just verify-node
+```
 
-1. Re-enable `kubeProxyReplacement` in `k8s/cilium/values.yaml`
-2. Re-deploy Cilium and validate node stability
-3. Re-enable `gatewayAPI.enabled`
-4. Resume `docs/runbooks/cilium-gateway-cutover.md`
-5. Only after both clusters are stable, continue ClusterMesh connect steps
+4. Check the ingress path with [cilium-gateway-cutover.md](cilium-gateway-cutover.md) Phase 4 / 5. Old hostnames answering 200
+   is not proof: a **new** HTTPRoute must get a `.status`.
 
 ## Validation Checklist
 
@@ -235,11 +231,12 @@ kubectl --context k3s-homelab get nodes
 kubectl --context k3s-homelab get pods -A
 kubectl --context k3s-homelab -n kube-system get pods
 kubectl --context k3s-homelab -n kube-system exec ds/cilium -- cilium-dbg status --brief
+kubectl --context oracle-k3s -n argocd get applications
 ```
 
 Success means:
 
-- node is `Ready`
+- both nodes are `Ready`, and the homelab Applications are Synced / Healthy
 - no recurring `cilium-agent` crash loops
 - kube-apiserver is stable over repeated checks
 - no new verifier bug in `dmesg`
@@ -249,9 +246,12 @@ Success means:
 If the rebuilt node is still unstable:
 
 1. Stay on the LTS image (do not switch to a development kernel to chase a fix)
-2. Keep homelab Cilium in conservative mode
-3. Do not re-enable Gateway API or KPR yet
-4. Capture fresh `dmesg` and `journalctl -u k3s -u tailscaled` output before any further changes
+2. Capture fresh `dmesg` and `journalctl -u k3s -u tailscaled` output before any further changes
+3. If `dmesg` shows the `cilium-agent` BPF verifier bug, fall back to Cilium's **conservative mode**: set
+   `kubeProxyReplacement: false` and `gatewayAPI.enabled: false` in `k8s/cilium/values.yaml` and re-run
+   `just deploy-cilium`. ⚠️ k3s runs with `disable-kube-proxy: true` (`/etc/rancher/k3s/config.yaml`), so with KPR off you must
+   also drop that line and restart k3s, or no ClusterIP works. Every homelab hostname stays down in this mode (ingress is
+   the Cilium Gateway); it is only a way to get a stable node, so revert all three once the kernel is fixed
 
 ## Follow-up
 
@@ -259,4 +259,4 @@ After the rebuild succeeds, add a short timeline and root-cause note under `docs
 
 - why the node had to be rebuilt
 - which image it was rebuilt from
-- when Cilium Gateway / ClusterMesh was resumed
+- anything the restore missed

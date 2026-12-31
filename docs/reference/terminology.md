@@ -1,6 +1,6 @@
 # Terminology — 术语与命名正典
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-31
 > Status: 生效事实
 >
 > **全仓库技术用语的唯一真相源。** 写文档、注释、commit message 前对一下这里。
@@ -21,13 +21,13 @@
 | ArgoCD 里注册的 cluster name | `homelab` → `https://100.94.186.7:6443` | `in-cluster` | argocd cluster secret |
 | 承载它的 Secret / ExternalSecret 名 | `homelab-cluster` | —（in-cluster 无需 secret） | `argocd` ns 实测 |
 | 指标/日志的 `cluster=` 标签 | `homelab` | `oracle-k3s` | kube-prometheus-stack.yaml · otel-collector-config.yaml |
-| K8s 节点名 | `k8s-node` / `k8s-worker-106` | `oracle-k3s` | `kubectl get nodes` |
+| K8s 节点名 | `k8s-node` / `k8s-worker-106` | `oracle-k3s` / `vps-1` | `kubectl get nodes` |
 | 正文散文 | homelab | oracle-k3s | 本表 |
 
 1. **`k3s-homelab` 只在 kubectl context 这一层成立**，其余各层都叫 `homelab`。写脚本的默认
    context 时最容易错（真出过事：[records/2026-08-18-calibre-dedup-stale-paths.md](../records/2026-08-18-calibre-dedup-stale-paths.md)）。
-2. ⚠️ **`oracle-k3s` 同时是集群名、context 名和那台节点的名字。** 指节点时（如
-   `kubectl describe node oracle-k3s`）写"oracle-k3s **节点**"。
+2. ⚠️ **`oracle-k3s` 同时是集群名、context 名和 server 节点的名字**（那台机器的主机名与 Tailscale 名是 `node0`）。
+   指节点时（如 `kubectl describe node oracle-k3s`）写"oracle-k3s **节点**"或 "node0"。
 
 **不存在的写法，写了就是错**（CI 拦）：`homelab-k3s` · `k3s-oracle` · `k8s-homelab` · `oracle-k8s`。
 
@@ -42,7 +42,8 @@
 |---|---|---|---|
 | `k8s-node` | homelab **控制面**节点（VM on `pve`） | k3s-homelab · amd64 | `10.10.10.10` · TS `100.94.186.7` |
 | `k8s-worker-106` | homelab **worker** 节点（VM on `storage-106`） | k3s-homelab · amd64 · 2c/4G | `192.168.50.107` · TS `100.74.162.97` |
-| `oracle-k3s` | oracle 的**唯一节点**（与集群同名） | oracle-k3s · arm64 | `10.0.0.26` · TS `100.107.166.37` |
+| `oracle-k3s` | oracle 的 **server** 节点（与集群同名；主机名 / Tailscale 名 `node0`） | oracle-k3s · arm64 | `10.0.0.26` · TS `100.107.166.37` |
+| `vps-1` | oracle 的 **edge agent**（公网 VPS，带 `meirong.dev/edge` 污点，不跑业务） | oracle-k3s · amd64 | TS `100.127.205.116` |
 | `pve` | Proxmox VE **宿主**（Ryzen 5600H 笔记本），不是 k8s 节点 | — | `192.168.50.4` |
 | `storage-106` | NAS **宿主**（Celeron J4105）：备份目标 + 承载 worker VM + 媒体 NFS 源（5 只读 + `/storage/music` 仅 worker 可写） | — | `192.168.50.106` · TS `100.110.27.111` |
 
@@ -54,7 +55,7 @@
 
 | 该写 | 别写 | 理由 |
 |---|---|---|
-| **控制面** | 控制平面 · master · 主节点 | 定正典时全仓 `控制面` 97 : `控制平面` 1。`master` 是 K8s 弃用术语，且本仓库另有含义（`master key`） |
+| **控制面** | 控制平面 · master · 主节点 | `控制面` 是全仓一贯的写法。`master` 是 K8s 弃用术语，且本仓库另有含义（`master key`） |
 | **worker** | 工作节点 · 从节点 | 与节点名 `k8s-worker-106` 一致 |
 | **宿主** / **宿主机** | 物理机 · 母机 | 指 `pve` / `storage-106` 这层 |
 | **storage-106** | storage106 · 106 号机 | 带连字符才是主机名 |
@@ -101,7 +102,7 @@
 
 | 该写 | 别写 | 说明 |
 |---|---|---|
-| **ArgoCD** | Argo CD（带空格） | 上游拼法是 "Argo CD"，本仓库统一 `ArgoCD`（定正典时全仓 455 : 0），不改 |
+| **ArgoCD** | Argo CD（带空格） | 上游拼法是 "Argo CD"，本仓库统一 `ArgoCD`，不改 |
 | **Application** | — | ArgoCD 的 CRD 对象本身，首次出现或强调对象类型时用全称 |
 | **App** | — | ✅ 同一个东西的简称，表格/列举里用没问题 |
 | **GitOps 托管** | 自动部署 | 指 push 后 ArgoCD 3 分钟轮询自动同步 |
@@ -123,7 +124,7 @@ provisioner 已卸载。** 它不等于"哪儿都没有 NFS"，也不等于"运�
 
 | 还在用 NFS 的地方 | 状态 |
 |---|---|
-| `media` ns 的 6 个静态 NFS PV（5 只读 + 仅对 `k8s-worker-106` 可写的 `media-music-rw`，2026-12-17 修订） | **运行时挂着** |
+| `media` ns 的 6 个静态 NFS PV（5 只读 + 仅对 `k8s-worker-106` 可写的 `media-music-rw`） | **运行时挂着** |
 | `/storage`、`/storage/calibre` 两个遗留 export | 仍在（Ansible 管理），无人挂载 |
 | PVE 的 `backups` storage | 一直是 NFS |
 

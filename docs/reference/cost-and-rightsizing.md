@@ -1,6 +1,6 @@
 # 成本归因与资源右尺寸
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-31
 > Status: 生效事实
 
 两套互补的工具：**OpenCost** 回答「钱花在哪」（常驻，出指标 → Grafana），
@@ -47,6 +47,7 @@ bind :9003，重放窗口 = 最长那档 retention（`retention1d`），所以 r
 - 单价不随节点数或 shape 变，**月度合计会变**（oracle 缩 shape 后看板上它的优势跟着缩水，这是有意的：
   余量确实少了，见 [runbooks/oracle-k3s-shape-downsize.md](../runbooks/oracle-k3s-shape-downsize.md)）。
   别把合计当常量，现取：`sum by (cluster)(node_total_hourly_cost) * 730`。
+- ⚠️ `cluster=oracle-k3s` 的合计含 vps-1，它也按这份 A1 单价计，不是它的真实价格。比较落点时按 `node` 拆开看。
 - ⚠️ homelab 单价是占位推导值（按整机 45W 估算，偏保守；实测空闲功耗更低，见
   [homelab-host-power-thermal.md](homelab-host-power-thermal.md)）。校准步骤见下方「运维操作」。
 
@@ -123,7 +124,7 @@ oracle 的这两个指标由 otel `prometheus/cadvisor` receiver 提供（见
 | `--prometheus-label` | 标签键（`cluster`） | 与下一行容易搞反 |
 | `-l` / `--prometheus-cluster-label` | 标签值（`homelab`） | **短选项不支持 `-l=value`**，会被当成值 `"=homelab"`，必须拆成两个 argv 项 |
 | `--cluster` / `-c` | kubeconfig context | 集群内跑时用不上 |
-| `--history-duration` | 小时数 | 默认 336(14d) > Prometheus retention 7d，**不传不会报错、只会静默用不足的数据**，故显式传 `168` |
+| `--history-duration` | 小时数 | 默认 336（14d），清单里显式传 `168`（7d），`mem-profile` 附表也按 7d 算，两处要一起改，否则两张表不可比。⚠️ 窗口超过 Prometheus 实际保留的数据时**不会报错，只会静默用不足的数据** |
 | `--width` | 输出宽度 | 180 会把 namespace 截断成 `personal…`；附件不是终端，用 300 |
 
 ### 内存构成附表（RSS / PSS / USS）
@@ -198,7 +199,7 @@ RAM 单价 = 节点小时成本 × 0.175 / 12.66
 
 KRR 只读不改，采纳需手工改 git（`krr-enforcer` 刻意未部署，原因见 decisions）。
 推荐值口径：CPU 取 p95；内存取窗口内 max + 15%（`峰值 ≈ 推荐 ÷ 1.15`）；内存 100Mi、CPU 10m 有地板，
-**恰好等于地板的推荐不是测量结果**。内存窗口 7d（对齐 Prometheus retention），跨周尖峰会落在窗外
+**恰好等于地板的推荐不是测量结果**。内存窗口 7d，跨周尖峰会落在窗外
 （如每周备份 CronJob），这类工作负载要自行留余量。
 
 **拿到报告之后怎么处理 → [runbooks/krr-report-triage.md](../runbooks/krr-report-triage.md)**
@@ -216,7 +217,7 @@ kubectl --context k3s-homelab create job --from=cronjob/krr krr-manual -n monito
 | 症状 | 原因与处理 |
 |---|---|
 | 看板 `sum by (cluster)` 出现空标签序列 | 采集侧没打上 `cluster`。homelab 查 `prometheusSpec.scrapeClasses` 默认类是否还在；oracle 查 otel `prometheus/opencost` receiver 的 `static_configs[].labels` |
-| oracle 的成本/用量指标消失 | 八成是 otel-collector 跑着旧配置：改 ConfigMap **不会**触发 DaemonSet 重启，且 ArgoCD 全程 Synced/Healthy。见 [observability-multicluster.md](observability-multicluster.md#otel-collector-配置改了不生效) |
+| oracle 的成本/用量指标消失 | 先看 oracle otel-collector 的日志有没有抓取或 remote-write 报错，再核对它跑的是不是最新配置，命令见 [observability-multicluster.md](observability-multicluster.md#otel-collector-配置改了不生效) |
 | KRR 报 `Label =xxx does not exist` | `-l=xxx` 写法错误（值里混进了 `=`），拆成两个 argv 项 |
 | KRR 大量 `(Not enough data)` | 窗口内历史不足（新工作负载，或 cAdvisor 采集刚启用），约 7 天后推荐值才有意义 |
 

@@ -1,7 +1,7 @@
 # Homelab VM 跨宿主机迁移
 
-> Last updated: 2026-12-20
-> Status: SOP（方案归档；待按需执行）
+> Last updated: 2026-12-31
+> Status: SOP（还没执行过，按需取用）
 >
 > **触发条件**：需要将 homelab 的控制面 VM（`k8s-node`）或 worker VM（`k8s-worker-106` / PVE VM 名 `k3s-exp`）迁移到其他物理宿主机，或通过新增节点渐进迁走负载。
 > **成功判定**：目标宿主承载对应节点并稳定运行，集群两节点 `Ready`、全量 Pod 就绪，且跨集群链路（ArgoCD / ClusterMesh / OTel / Vault / restic / vzdump）与 `just ansible verify-node`（涉及控制面时）验收通过。
@@ -20,8 +20,8 @@
 
 1. **目标机必须是 `x86_64`**：homelab 负载包含大量仅支持 `linux/amd64` 的镜像（[tech-stack.md](../reference/tech-stack.md)），不能直接平移到 Apple Silicon Mac 等 ARM64 机器。
 2. **保住 `k8s-node` 的 Tailscale IP（`100.94.186.7`）与「无 tag」身份**：
-   - oracle-k3s 侧 19 个 ArgoCD Application、ESO 访问 Vault（`:31952`）、OTel remote-write & KRR（`:31090`）、Loki Alertmanager（`:31093`）、`calibre-metadata-llm`（`:31400`）与 ClusterMesh（`:32379`）全硬编码了 `100.94.186.7`。
-   - 共享进来的两台 DGX Spark 只对**个人用户设备**（无 tag）可见，对 `tagged` 设备完全不可见（[tailscale-network.md](../reference/tailscale-network.md)）。若为 `k8s-node` 重注册 Tailscale，**不要**导出带 tag 的 `TS_AUTHKEY`（直接走交互登录即可，见 [tailscale-network.md](../reference/tailscale-network.md)）。
+   - oracle-k3s 侧指向 homelab 的全部 ArgoCD Application、ESO 访问 Vault（`:31952`）、OTel remote-write & KRR（`:31090`）、Loki Alertmanager（`:31093`）与 ClusterMesh（`:32379`）全硬编码了 `100.94.186.7`。
+   - 共享进来的两台 DGX Spark 只对**个人用户设备**（无 tag）可见，对 `tagged` 设备完全不可见（[tailscale-network.md](../reference/tailscale-network.md)），而 homelab 的 Prometheus 要从 `k8s-node` 抓它们的推理与主机指标。若为 `k8s-node` 重注册 Tailscale，**不要**导出带 tag 的 `TS_AUTHKEY`（直接走交互登录即可，见 [tailscale-network.md](../reference/tailscale-network.md)）。
 3. **`k8s-node` 的 `10.10.10.0/24` NAT 子网去留**：搬离旧 `pve` 时，需先决定是在新宿主复刻 `10.10.10.1/24` NAT（改动最小），还是借机将其直接迁入 LAN `192.168.50.0/24`（即落实 [ROADMAP #17](../ROADMAP.md#开放项)）。
 4. **`k8s-worker-106` 离开 `storage-106` 后的 NFS 源 IP 陷阱**：家用路由器（`192.168.50.1`）会把经它转发的局域网连接 MASQUERADE 成 `.1`（[storage.md](../reference/storage.md)）。目前 worker 挂在 `106` 本机网桥不经过路由器；搬到新物理机后，若新宿主与 `106` 不在同一台二层交换机上、`music-bot` 写 `106:/storage/music` 会因源 IP 变成 `.1` 而失去 `rw` 权限。
 
@@ -92,7 +92,7 @@ qm start <vmid>
 
 若选择放弃 `10.10.10.0/24`，至少需同步修改以下位置（建议先在仓库立 ADR 后实施）：
 
-1. **VM 内网络与 DNS**：将 `k8s-node` 的 `/etc/netplan/` 改为 `192.168.50.x/24`（网关 `192.168.50.1`）；若直连 LAN 后公网 53 可达，修改 [fix-dns-fallback.yaml](../../k8s/ansible/playbooks/fix-dns-fallback.yaml) 与 `/etc/rancher/k3s/resolv.conf` 指向 `1.1.1.1` / `8.8.8.8`（不再绑 `10.10.10.10:53` stub）。
+1. **VM 内网络与 DNS**：将 `k8s-node` 的 `/etc/netplan/` 改为 `192.168.50.x/24`（网关 `192.168.50.1`）；若直连 LAN 后公网 53 可达，修改 [node-dns.yaml](../../k8s/ansible/tasks/node-dns.yaml) 与 `/etc/rancher/k3s/resolv.conf` 指向 `1.1.1.1` / `8.8.8.8`（不再绑 `10.10.10.10:53` stub）。
 2. **K3s 与 Cilium**：更新 `/etc/rancher/k3s/config.yaml` 与 [setup-k3s.yaml](../../k8s/ansible/playbooks/setup-k3s.yaml) 中的 `tls-san`；更新 [k8s/cilium/values.yaml](../../k8s/cilium/values.yaml) 的 `k8sServiceHost` 并重跑 `cd k8s/helm && just deploy-cilium`（跑完必跑 `just connect-clustermesh`）。
 3. **Worker 连接**：更新 [setup-k3s-worker.yaml](../../k8s/ansible/playbooks/setup-k3s-worker.yaml) 中 `K3S_URL` 与 worker 节点上的 `/etc/systemd/system/k3s-agent.service.env`，并移除不再需要的 `/etc/netplan/60-k3s-controlplane-route.yaml` 及 [setup-tailscale.yaml](../../k8s/ansible/playbooks/setup-tailscale.yaml) 中的 `5240` ip rule 断言。
 4. **Tailscale 子网**：新 PVE 通告 `192.168.50.0/24` 供 `oracle-k3s` 经 underlay 访问；☠️ `k8s-node` **依然不能通告自己的 LAN `/32`**，否则与另一台通告 `192.168.50.0/24` 的 subnet router 产生路由投毒。
@@ -159,19 +159,19 @@ qm start <vmid>
      ```bash
      cd k8s/ansible
      just setup-tailscale
-     just setup-k3s
+     just setup-k8s
      just fetch-kubeconfig
 
      cd ../helm
      just deploy-cilium
      just deploy-gateway-api-crds
-     just deploy-vault
+     just deploy-vault          # vault-0 要等 vault-auto-unseal Secret 才起得来，见 homelab-rebuild.md Phase 5
      just deploy-eso
      just setup-vault-eso
      ```
 
 3. **恢复状态与重连双集群**：
-   - 按 [backup-recovery.md](backup-recovery.md) 恢复 Vault raft snapshot（并用旧 `vault-keys.json` 解封；如换了 Vault 根配置还需按 `argocd-control-plane-on-oracle.md` 跑 `just vault apply` 与更新集群 CA 到 `secret/homelab/argocd-homelab-cluster`）、`apps-pg` 6 个数据库 dump、SurrealDB export、sqlite（`open-notebook` / `jobs-sg`）、文件目录与 Garage 元数据及数据块。
+   - 按 [backup-recovery.md](backup-recovery.md) 恢复 Vault raft snapshot（并用旧 `vault-keys.json` 解封，☠️ 先另存一份，`just vault-init` 会覆盖它；如换了 Vault 根配置还需按 `argocd-control-plane-on-oracle.md` 跑 `just vault apply` 与更新集群 CA 到 `secret/homelab/argocd-homelab-cluster`）、`apps-pg` 各租户库的 dump、SurrealDB export、sqlite（`open-notebook` / `jobs-sg`）、文件目录与 Garage 元数据及数据块。
    - 重建 `oracle-k3s` ArgoCD 纳管 homelab 所需的 bootstrap 身份与凭据（见 [argocd-control-plane-on-oracle.md](argocd-control-plane-on-oracle.md)），然后重连 ClusterMesh 与 worker：
 
      ```bash
@@ -236,4 +236,4 @@ cd k8s/helm && just backup-run
 cd ../.. && just check
 ```
 
-若迁过控制面，另需验证 `k8s-node` 到两台共享 DGX Spark 的直连可达（`curl -sf http://100.97.87.120:8888/v1/models`）。验收全部稳定后，再回收旧宿主上的停机 VM 与临时快照。
+若迁过控制面，另需验证 `k8s-node` 还看得见共享的 DGX Spark（在节点上 `curl -sf http://100.97.87.120:8000/metrics >/dev/null && echo OK`，Prometheus 的 `dgx-inference` 抓的就是它）。验收全部稳定后，再回收旧宿主上的停机 VM 与临时快照。

@@ -6,7 +6,7 @@
 > 消费方已重启（Deployment）且 `pg_stat_activity` 里只剩新用户的会话。
 > **回滚**：无需回滚：吊销只作废凭据，数据不受影响。若新凭据迟迟领不到，按文末「领不到新凭据」排查。
 >
-> Last updated: 2026-12-20
+> Last updated: 2026-12-31
 > Status: 生效 SOP（2026-12-02 用 blogstats 完整演练过一次：吊销 → force-sync → 新用户 → 作业成功）
 
 应用的库凭据都是 Vault 动态凭据（[ADR](../decisions/vault-dynamic-db-credentials.md)）：泄漏后不需要生成口令、
@@ -31,11 +31,14 @@ CronJob 不重启，下一次运行就用新凭据。**从吊销到消费方重�
 | `blogstats-ro` | `k3s-homelab` | `monitoring` | `grafana-datasource-blogstats` | Grafana（datasource sidecar 热加载，不重启） |
 | `nakama` | `k3s-homelab` | `personal-services` | `nakama-config` | nakama |
 | `multica` | `k3s-homelab` | `personal-services` | `multica-secrets` | multica-backend |
-| `litellm` | `k3s-homelab` | `litellm` | `litellm-db-secret` | LiteLLM |
+| `exam` | `k3s-homelab` | `personal-services` | `exam-website-env` | exam-website |
+| `openmaic` | `k3s-homelab` | `personal-services` | `openmaic-env` | OpenMAIC |
 | `backup-homelab` | `k3s-homelab` | `backup` | `backup-pg` | homelab 夜备（CronJob） |
 | `miniflux` | `oracle-k3s` | `rss-system` | `miniflux-db-secret` | miniflux |
-| `litellm-oracle` | `oracle-k3s` | `litellm` | `litellm-db-secret` | LiteLLM（迁入 oracle 后；Vault role 名带 `-oracle`，与 homelab 的 `litellm` 区分） |
+| `litellm-oracle` | `oracle-k3s` | `litellm` | `litellm-db-secret` | LiteLLM |
 | `backup-oracle` | `oracle-k3s` | `backup` | `backup-pg` | oracle 夜备（CronJob） |
+
+`<role>` 只影响它自己：Vault 服务端会给前缀补上结尾的 `/`，吊销 `blogstats` 不会带上 `blogstats-ro`。
 
 ## 验收
 
@@ -48,8 +51,8 @@ kubectl --context k3s-homelab -n reloader logs deploy/reloader-reloader --since=
 
 ## 领不到新凭据
 
-- ExternalSecret 不 Ready：`kubectl describe externalsecret <名> -n <ns>` 看报错。常见是 Vault 封着 / 不可达，
+- ExternalSecret 不 Ready：`kubectl --context <ctx> -n <ns> describe externalsecret <名>` 看报错。常见是 Vault 封着 / 不可达，
   或消费方的 ServiceAccount 被改名（Vault 侧 role 绑定的是 `vault-db-<消费方>`，见 `vault/terraform/database.tf`）。
-- oracle 的两项还依赖 ClusterMesh：Vault 经 global service `apps-pg-vault` 连 oracle 的库
+- oracle 的三项还依赖 ClusterMesh：Vault 经 global service `apps-pg-vault` 连 oracle 的库
   （`kubectl --context k3s-homelab -n vault exec vault-0 -- nc -z -w5 apps-pg-vault.databases.svc.cluster.local 5432`）。
 - 旧凭据已经吊销、新凭据又领不到时，应用会一直连不上库：先修 Vault / ESO，别去 PG 里手工建用户。

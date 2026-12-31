@@ -27,6 +27,6 @@
 | [`vault-rekey.sh`](vault-rekey.sh) | 轮换 Vault unseal key 并同步更新两处 Secret 与本机文件（`just helm vault-rekey`，仅由人执行） |
 | [`hubble-flowlog.py`](hubble-flowlog.py) | 查询 Loki 中 Cilium 流量日志（`edges` / `verdicts`；入口 `just helm netpol-callgraph` / `just helm netpol-verdicts`） |
 | [`trivy-cve.py`](trivy-cve.py) | 双集群 Trivy Critical CVE 汇总与重扫（`just helm trivy-critical` / `just helm trivy-rescan`，SOP 见 [trivy-cve-alert-triage.md](../docs/runbooks/trivy-cve-alert-triage.md)） |
-| [`sync-ebooks.sh`](sync-ebooks.sh) | calibre-web 电子书同步（`--check` / `--upload`；真相源见 [ebook-sync.md](../docs/guides/ebook-sync.md)） |
+| [`sync-ebooks.sh`](sync-ebooks.sh) | 本机电子书 → oracle 的 calibre-web（`--check` / `--upload`；真相源见 [ebook-sync.md](../docs/guides/ebook-sync.md)） |
 | [`sync-music.sh`](sync-music.sh) | 本机音乐入库与 YouTube 搜索/下载 → 106 → Navidrome（真相源见 [music-ingest.md](../docs/guides/music-ingest.md)） |
-| [`cleanup-duplicates.py`](cleanup-duplicates.py) | 清理 calibre 重复书目（`just helm cleanup-calibre-dry-run` 先核对计划） |
+| [`cleanup-duplicates.py`](cleanup-duplicates.py) | 清理 calibre 重复书目：合并同一本书的 EPUB/PDF，经 `calibredb` 删除（`just helm cleanup-calibre-dry-run` 先核对计划） |

@@ -1,6 +1,6 @@
 # Homelab 宿主机功耗与散热 (Homelab Host Power & Thermal)
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-31
 > Status: 生效事实
 > Scope: homelab 的物理宿主（Proxmox `pve`，Ryzen 5600H 笔记本）。homelab 温度/功耗/内存容量约束的
 > **唯一真相源**，AGENTS/ARCHITECTURE/security 里的硬约束从这里引用，别在别处再写一份数字。
@@ -46,10 +46,10 @@ governor / EPP / min-freq 已是该平台的最优档位，**不需要再往下�
 （`cpu-epp-power` / `amdgpu-dpm-low` 两个 unit）与 `power-optimize.yaml`（关 turbo boost），
 `cd proxmox/ansible && just power-tune-pve1` 可重复执行。
 
-实测稳态（2026-12-18，2.8GHz 封顶 + 重负载分流至 `k8s-worker-106` / `oracle-k3s` 后）：CPU Tctl 稳态 ~55°C
-（7 天均值 54.9°C、P95 58.4°C、峰值 69.9°C）、iGPU edge ~49–50°C、NVMe ~43°C；CPU RAPL package ~6–7W，
-整机墙上估算 ≈ 25W。温度距 5600H 降频线（95°C）/ crit（105°C）余量充足，**已不构成日常瓶颈**——但前提是
-保持 2.8GHz 封顶与工作负载显式 CPU limits；**当前首要硬件硬约束是 16GB 内存余量**（宿主 available 仅 ~560MB）。
+实测稳态（2026-12-18，2.8GHz 封顶 + 重负载分流至 `k8s-worker-106` / `oracle-k3s` 后）：CPU Tctl 稳态 ~55°C、
+峰值约 70°C，iGPU edge ~50°C、NVMe ~43°C；CPU RAPL package ~6–7W，整机墙上估算 ≈ 25W。
+温度距 5600H 降频线（95°C）/ crit（105°C）余量充足，**已不构成日常瓶颈**——但前提是
+保持 2.8GHz 封顶与工作负载显式 CPU limits；**当前首要硬件硬约束是 16GB 内存余量**（见上表「宿主余量」）。
 
 ## 降温度抓手（若未来温度反弹，按收益排序）
 

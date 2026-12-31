@@ -145,15 +145,13 @@ D 类那条判据不能省：本库尾括号有三种互斥含义（作者名 / 
 `calibre-metadata-llm`：只用于**外部数据库里根本没有**的书：自出版、Kindle 独占、
 zine（如 wizardzines）。前三层都查不到它们，因为它们客观上不在任何公开书目库里。
 
-**前置：DGX 必须活着。** oracle 直连不到 DGX，作业经 LiteLLM 网关调用（2026-12-20 起网关就在 oracle，走集群内
-`litellm.litellm.svc:4000`；此前经 homelab 的 tailnet NodePort `100.94.186.7:31400`），2026-08-29 起已接通（见 `metadata-llm.yaml` 文件头）。`calibre-metadata-llm`
-是挂起的手动模板（`suspend: true` 是设计如此），用 `create job --from` 派生；第一次跑或改了依赖后先跑一轮
-`DRY_RUN=1`（见下节）。
+**前置：Mac Studio 与 DGX 至少一个在线。** 作业走同集群的 LiteLLM 网关（`litellm.litellm.svc:4000`）的
+`studio/main`，这把 key 是 Studio 首选、DGX 兜底。☠️ 2026-12-29 起 Studio 上换成了 Muse Glimmer 1.5，它的思考
+关不掉，所以请求带 `chat_template_kwargs {"reasoning_effort": "low"}`；去掉它，默认档会把 `max_tokens` 全花在
+思考上，`content` 为空。换模型后还没有拿真书库重验过护栏，**下一次跑之前先走一轮 `DRY_RUN=1`**（见下节）。
 
-原委见 [reference/tailscale-network.md](../reference/tailscale-network.md)
-的「Tagged devices cannot reach shared nodes」。
-
-恢复后手动跑一轮：
+它是挂起的手动模板（`suspend: true` 是设计如此）。⚠️ 清单里的 `DRY_RUN` 是 `"0"`，直接派生就会写库。
+手动跑一轮：
 
 ```bash
 kubectl --context oracle-k3s -n personal-services create job llm-1 \
@@ -214,5 +212,5 @@ kubectl --context oracle-k3s -n personal-services create job llm-1 \
 - [reference/calibre-metadata.md](../reference/calibre-metadata.md)：覆盖率现状、
   已知污染、各作业内部设计与判据全文
 - [guides/ebook-sync.md](ebook-sync.md)：把书导进书库（本文的上游）
-- [reference/tailscale-network.md](../reference/tailscale-network.md)：第 4 层
-  跨集群入口的机制与退役经过
+- [reference/litellm-gateway.md](../reference/litellm-gateway.md)：第 4 层用的网关别名、
+  key 白名单与兜底顺序

@@ -1,12 +1,12 @@
 # Ubuntu 发行版原地升级（三台 k3s 节点）
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-31
 > Status: SOP：2026-12-13 三台 24.04 → 26.04 按本文执行（见 §7）。流程全在剧本里，本文只讲顺序、停机面、回滚和剧本管不到的事。
 > 触发条件：新 LTS 出了第一个点版本（节点上 `do-release-upgrade -c` 提示 `New release 'XX.04.1 LTS'`），
 > 且 Cilium、Tetragon、k3s 在那一代内核上已有人跑通（26.04 那次，7.0 内核先在 `k8s-node` / oracle 上跑了几周）。
 > 成功判定：每台的 `apply` 配方退出 0（含重启后的 k8s 验收、节点侧核对与 `verify-node` / `verify-oracle-node.sh`）。
 > 回滚：VM 回到升级前的冷快照，oracle 换回启动卷备份（§5）。
-> ⛔ 不适用于：例行补丁（[os-patching.md](os-patching.md)）· PVE 宿主（Debian，[proxmox-host-upgrade.md](proxmox-host-upgrade.md)）·
+> ⛔ 不适用于：例行补丁（[os-patching.md](os-patching.md)）· `vps-1`（没有发行版升级剧本）· PVE 宿主（Debian，[proxmox-host-upgrade.md](proxmox-host-upgrade.md)）·
 > 节点重建（[homelab-rebuild.md](homelab-rebuild.md)、[oracle-k3s-rebuild.md](oracle-k3s-rebuild.md)）。
 
 为什么原地升级而不重建节点：[os-release-upgrade-in-place.md](../decisions/os-release-upgrade-in-place.md)。
@@ -61,7 +61,7 @@ just oracle-terraform apply
 | 节点 | 停什么 | 多久 |
 |------|--------|------|
 | worker | 钉在它上面的服务（media、external-dns 等）从 drain 到 uncordon 一直 Pending | 整个升级期间，几十分钟 |
-| oracle | 升级期间 k3s 照跑；重启时整个 oracle 集群停（ArgoCD 控制面、Loki/Tempo、oracle 应用与隧道） | 重启到全部 pod 就绪约 5–8 分钟 |
+| oracle | 升级期间 k3s 照跑；重启时整个 oracle 集群停（ArgoCD 控制面、ZITADEL、LiteLLM、Loki/Tempo、oracle 应用与隧道） | 重启到全部 pod 就绪约 5–8 分钟 |
 | `k8s-node` | homelab 整个停两次：冷快照（关机 → 拍 → 开机）和最后的重启 | 每次几分钟 |
 
 ## 5. 回滚与收尾
@@ -120,22 +120,19 @@ ssh -i ~/.ssh/vgio root@<宿主> 'qm delsnapshot <vmid> <快照名>'
 但同一用户另有不限参数的 `systemctl` 授权，功能不受影响；26.04 给主机 `who` 命令的 AppArmor profile 不让读
 `/etc/passwd`，是发行版打包问题，与集群无关。
 
-## 7. 执行记录：2026-12-13，24.04 → 26.04.1（+08）
+## 7. 执行记录：2026-12-13，24.04 → 26.04.1
 
-| 时间 | 事件 |
-|------|------|
-| 15:09 | worker 冷快照，15:15 升级器启动，15:34 完成；剧本卡在 async 轮询（§6 第一条），16:18 人工停掉 |
-| 16:22 | worker 续跑：重启进 7.0.0-48。jellyfin 启动 SIGSEGV 两次，dmesg 61 条 AppArmor DENIED |
-| 16:32 | 写 AppArmor 兼容设置后再重启 worker；16:37 验收通过，信号拒绝 0 |
-| 16:35 | oracle 启动卷备份（45 秒）；16:40 升级器启动，约 16:55 完成，剧本因解释器路径失败（§6 第二条） |
-| 16:59 | oracle 续跑重启；17:07 k8s 验收过、节点侧查出 3 个失败 unit；修完 17:13 再重启验证，17:20 `verify-oracle-node.sh` 37/37 |
-| 17:24 | `k8s-node` 冷快照；17:26 升级器启动，17:41 完成。控制机 17:35 合盖睡眠，轮询被挂起，18:53 才重启 |
-| 18:57 | `k8s-node` 验收通过、`verify-node` 8/8。三台都是 26.04.1：全部 pod 就绪、ArgoCD 全 Synced/Healthy、ClusterMesh 双向就绪、Vault 已解封、公网入口正常 |
-| 20:30 | 先做不影响回滚的那部分收尾（§5）：三台节点与两台宿主的残留配置包、apt 缓存，oracle 与 `k8s-node` 上没人用的镜像，两台宿主的 6.14 内核，比对后删掉被换掉的配置。上一代的包留到删回滚点时一起清 |
+三台同一天按 §2 的顺序做完，验收全过（全部 pod 就绪、ArgoCD 全 Synced/Healthy、ClusterMesh 双向就绪、Vault 已解封、公网入口正常）。
+估时间用：每台升级器本身跑 15–20 分钟，oracle 启动卷备份不到 1 分钟；其余时间都花在 §6 的坑上，剧本修过之后不会再花。
 
-12-14 起三台的 `logrotate.service` 每天失败（§5 最后一条），一周后收尾时才看到。**12-20 收尾**（升级后第 7 天，三台一直稳定），按顺序：
+- worker：升级器跑完后剧本卡在 async 轮询（§6 第一条），人工停掉再续跑；重启后 jellyfin 被 AppArmor 拦到 SIGSEGV（§6），写兼容设置后又重启一次才过。
+- oracle：剧本因解释器路径失败（§6 第二条），续跑时节点侧核对又查出 3 个失败 unit（`host-hygiene` 那几个），修完再重启验证。
+- `k8s-node`：控制机中途合盖睡眠，轮询被挂起，重启晚了一个多小时（§2）。
 
-1. 盘点：worker 还有 6.8 内核系 6 个包与 `libpython3.12*` 3 个；`k8s-node` 只有 26.04 上的上一个内核（要留）；oracle 的 `libpython3.12t64` 被 `linux-tools` 依赖（要留）。
-2. 新写 `os-release-cleanup`，三台上先 `check`；用「清正在跑的内核」「点名不全」两个反例确认它拒绝执行；再 `apply`：worker 清掉 9 个包，三台各删一份重复的 logrotate 配置，`logrotate.service` 实跑成功，failed unit 归零，运行内核不变。
-3. 删两台 VM 的冷快照 `pre-2604-20261213`（`qm delsnapshot`），宿主 thin pool 占用回落；两个集群的节点仍 Ready，`/readyz` ok。
-4. oracle 启动卷备份 `pre-2604-20261213`：从 `boot_volume_backups` 删名字，`just oracle-terraform plan`（只有这 1 个销毁）再 `apply`，之后再 plan 为 `No changes`。
+**收尾在 12-20**（升级后第 7 天，三台一直稳定），按这个顺序：
+
+1. 盘点上一代的包，区分「要清的」和「要留的」（回滚内核、oracle 的 `libpython3.12t64`，见 §5）。
+2. 三台先 `os-release-cleanup check`，用「清正在跑的内核」「点名不全」两个反例确认它会拒绝，再 `apply`。
+   三台的 `logrotate.service` 从升级次日起天天失败，也是这一步才看到并修掉的（§5）。
+3. 删两台 VM 的冷快照（`qm delsnapshot`），确认两个集群的节点仍 Ready。
+4. 从 `boot_volume_backups` 删掉 oracle 那份备份的名字，`just oracle-terraform plan` 只有 1 个销毁再 `apply`，之后再 plan 为 `No changes`。

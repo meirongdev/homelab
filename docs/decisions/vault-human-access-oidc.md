@@ -1,7 +1,7 @@
 # Vault 人员访问：ZITADEL OIDC + 两档 policy，root token 只留作 break-glass
 
 > 日期: 2026-12-02
-> 状态: 🚧 实施中（执行步骤与进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md) 阶段 0–2）
+> 状态: 🚧 已上线（2026-12-02 人员走 OIDC、两边 ESO 走 ServiceAccount；剩 break-glass 演练后吊销 root，见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md) §9.2）
 > 关联：[identity.md](../reference/identity.md) · [security.md](../reference/security.md) ·
 > [vault-dynamic-db-credentials](vault-dynamic-db-credentials.md)（同一批决定的另一半）
 

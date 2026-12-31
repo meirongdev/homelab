@@ -1,6 +1,6 @@
 # Cloudflare Tunnel Observability
 
-> Last updated: 2026-12-29
+> Last updated: 2026-12-31
 > Status: 生效事实
 
 入口路径 `Cloudflare DNS -> Cloudflare Tunnel -> Cilium Gateway API -> Services`（见

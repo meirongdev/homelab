@@ -1,6 +1,6 @@
 # Identity — ZITADEL / OIDC 接入
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-31
 > Status: 生效事实
 >
 > 身份面的部署形态与各应用接入细节。安全视角的摘要在 [security.md §3](security.md)；
@@ -111,11 +111,9 @@ Vault 侧配置全在 `vault/terraform/`（`oidc.tf`、`policies/`），入口 `
   跑 `just vault login-token` 粘贴。
   Tailscale NodePort 上的 UI 不在回调白名单里，只能用 token 登录。
 - **加人 / 撤人**：在 ZITADEL 的 `Vault` 项目里授予或收回角色。已签出的 token 最长还能用 8h。
-- 2026-12-02 实测：GitHub 登录落到 `zitadel-admin@zitadel.auth.meirong.dev`，拿到 `default` + `vault-admin`，
-  audit 里的 `display_name` 是 `oidc-<ZITADEL 用户 ID>`，元数据带 username。
-- 机器身份已经不用 root：两边 ESO 走 ServiceAccount 认证（homelab `kubernetes/`、oracle `jwt-oracle/`），
-  夜备的 raft 快照用一枚只带 `backup` policy 的 orphan token。root token 只剩一枚（2026-12-02 核实），
-  audit 观察期满后吊销，进度见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)。
+- audit 里人员请求的 `display_name` 是 `oidc-<ZITADEL 用户 ID>`，元数据带 username。
+- 机器身份不用 root：两边 ESO 走 ServiceAccount 认证（homelab `kubernetes/`、oracle `jwt-oracle/`），夜备的 raft 快照用自己的 SA
+  现登录换 15 分钟 token（role `backup-snapshot`），拍完即 revoke-self。收尾项见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md) §9。
 
 ## Kubernetes API（kubectl）
 
@@ -148,8 +146,10 @@ apiserver 用原生结构化认证，配置在 `k8s/ansible/files/apiserver/auth
 
   | 执行端 | 服务用户 | 角色 | 范围 |
   |---|---|---|---|
-  | Studio 登录用户（全权限 profile） | `svc-agent-studio`（M2 的 `svc-agent-m2` 随机器下线退役，待在 ZITADEL 清理） | `k8s-viewer` | 两个集群只读，看不到 Secret |
+  | Studio 登录用户（全权限 profile） | `svc-agent-studio` | `k8s-viewer` | 两个集群只读，看不到 Secret |
   | Studio 受限用户 `multica`（接 Telegram / 告警 webhook） | `svc-agent-triage` | `k8s-viewer-homelab` | 只在 homelab 绑定，oracle 上没有任何权限 |
+
+  新机器各建一个，别复用；机器下线时在 ZITADEL 停用对应的服务用户（Git 管不到）。
 
   建 / 对齐 / 换 secret：`AGENT=<名> [ROLE=…] [ROTATE=1] ./zitadel/scripts/configure-k8s-agent.sh`（secret 只进 Vault
   `secret/homelab/k8s-agent/<名>`）；下发到主机：`macbook/ansible` 的 `just k8s-agent-access` 与 `just multica-studio`。
@@ -170,7 +170,6 @@ apiserver 用原生结构化认证，配置在 `k8s/ansible/files/apiserver/auth
 2026-12-02 起 instance 默认登录策略 `forceMfa` + `forceMfaLocalOnly`：**用户名/密码登录必须有第二因子**
 （OTP 或 U2F，首次登录时引导注册，不能跳过）；经 GitHub 这类外部 IdP 登录的不要求，靠 GitHub 自己的 2FA。
 由 `zitadel/scripts/configure-login-policy.sh` 幂等下发（只改这两个字段，其余原样回写）。
-起因是 Vault 的人员登录改走 ZITADEL 后，`vault-admin` 几乎等于 root，而 Vault 在公网。
 
 ## GitHub 社交登录（联邦 IdP）
 
@@ -188,8 +187,7 @@ apiserver 用原生结构化认证，配置在 `k8s/ansible/files/apiserver/auth
 ## 配置脚本为何走 REST 而非 Terraform
 
 `zitadel/scripts/*.sh`（`configure-project-roles.sh` / `configure-oidc-app.sh` / `configure-github-idp.sh` /
-`configure-login-policy.sh` / `configure-smtp.sh` / `bootstrap-service-user.sh`）统一用 REST API 幂等下发，
+`configure-login-policy.sh` / `configure-smtp.sh` / `configure-k8s-agent.sh` / `bootstrap-service-user.sh`）统一用 REST API 幂等下发，
 是 ZITADEL 实例配置的唯一代码化入口：**Terraform/gRPC 的写操作过 Cloudflare edge 会坏**（丢 trailers；
 直连又过不了实例域名检查），而这些脚本从任何机器经公网 `auth.meirong.dev` 都能跑。
 配置（服务用户 PAT、SMTP、GitHub IdP 凭据）读 `zitadel/.env`，模板见 `zitadel/.env.example`。
-曾经的 `zitadel/terraform/` 只有一个 SMTP 资源、从未 apply 成功，2026-12-04 删除。

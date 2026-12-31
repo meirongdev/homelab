@@ -4,7 +4,7 @@
 
 ## 1. 集群定位与硬边界
 
-- `oracle-k3s` 主节点 node0 是 ARM64（2 OCPU / 12GB，单向缩容不可逆），承载公网服务、**ArgoCD 控制面**、Loki/Tempo、ZITADEL。
+- `oracle-k3s` 主节点 node0 是 ARM64（2 OCPU / 12GB，单向缩容不可逆），承载公网服务、**ArgoCD 控制面**、Loki/Tempo、ZITADEL、LiteLLM。
   另有 **edge agent `vps-1`**（amd64、2 vCPU / 2GB、带污点，约束见 [k3s-agent.yaml](../vps-1/ansible/playbooks/k3s-agent.yaml) 文件头）：
   连 apps-pg 与有状态的负载**绝不能放过去**。☠️ 隔离靠**污点**（节点改不了自己的污点，标签却能改）：新增 DaemonSet **禁写无 key 的 `operator: Exists`**（容忍一切），控制面须显式容忍；新节点名先进 `rbac/admission-policies.yaml` 的 `node-registration-allowlist`，否则注册被拒。
 - **架构要求**：任何新镜像必须确认支持 `linux/arm64` 并钉**多架构 index digest**；requests 按实测填，非核心挂 `priorityClassName: bulk`。
@@ -15,9 +15,9 @@
 
 完整映射见 [manifests/README.md](manifests/README.md)：
 
-- **5 个工作负载目录为目录源 App**（`personal-services/`、`rss-system/`、`uptime-kuma/`、`zitadel/`，外加 kustomize 独立 App `monitoring/`、`calibre-metadata/`）：新增 yaml 放入目录即生效，**不要**再登记到根 `kustomization.yaml`。
-- 只有仍归 `oracle-k3s` 根树的目录（`base/`、`databases/`、`homepage/`、`tetragon/`、`opencost/`、`argocd/`）才需登记进根 `kustomization.yaml`；`monitoring/` 必须保留 `kustomization.yaml`（`otel-collector` 靠 `configMapGenerator` 滚动）。
-- ☠️ **全部 `namespace.yaml` 留在 `oracle-k3s` App**：5 个目录源 App 用 `directory.exclude: namespace.yaml` 排除。切勿把 `namespace.yaml` 移入业务 App（会触发级联 prune）。
+- **目录源 App**（`personal-services/`、`rss-system/`、`uptime-kuma/`、`zitadel/`、`litellm/`、`egress-proxy/`）：yaml 放入目录即生效，**不要**登记到根 `kustomization.yaml`。
+- 其余目录归 `oracle-k3s` 根树，须登记进根 `kustomization.yaml`；例外是独立 kustomize App `monitoring/`、`calibre-metadata/`，登记进各自的（`monitoring/` 不能改成目录源：`otel-collector` 靠 `configMapGenerator` 滚动）。
+- ☠️ **全部 `namespace.yaml` 留在 `oracle-k3s` App**，目录源 App 用 `directory.exclude` 排除。切勿移入业务 App（会触发级联 prune）。
 
 ## 3. 网络、IMDS 与节点验证
 

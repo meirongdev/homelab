@@ -1,6 +1,6 @@
 # Runbook — 新增一个服务
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-31
 >
 > **触发条件**：要往 homelab 或 oracle-k3s 部署一个新的自研 / 自托管服务（会带一个新子域名）。
 > **成功判定**：五条同时成立——① `rollout status` 完成且 pod `Running`；② 该 HTTPRoute 的
@@ -45,6 +45,10 @@
 - ☠️ **要经 tailnet 跨节点 / 跨集群访问**（对端集群的 NodePort、Mac 上的服务、任何 `100.x` 地址）：
   先在 `tailscale/terraform/main.tf` 加 grant 和 test，`just validate` 过了再 `just apply`，否则连接直接超时。
   规则表见 [tailscale-network.md](../reference/tailscale-network.md#tailscale-tags-and-acl)。
+- ☠️ **两集群的 `personal-services` 都默认拒绝私网出口**（局域网、`100.x`、别的私网段）：要访问就在该集群
+  `personal-services/network-policy.yaml` 里开例外。调模型不用开，走 `litellm.litellm.svc:4000`；
+  用共享 Postgres 的要加进 `databases/` 那份入口白名单。被拒的表现与排查见
+  [security.md](../reference/security.md)。
 
 两集群的文件规矩不同，先对一眼：
 
@@ -53,7 +57,7 @@
 | 清单 | `k8s/helm/manifests/<app>/<service>.yaml` | `cloud/oracle/manifests/<app>/<service>.yaml` |
 | HTTPRoute 放哪 | **单独一个** `k8s/helm/manifests/gateway/route-<service>.yaml` | 与服务清单同一个文件 |
 | Gateway parentRef | `homelab-gateway` @ `kube-system`，**port 80** | `oracle-gateway` @ `kube-system`，**port 80** |
-| 注册 | 无——目录即 App，推上去自动同步 | ☠️ 必须登记进 `cloud/oracle/manifests/kustomization.yaml` |
+| 注册 | 无——目录即 App，推上去自动同步 | `personal-services/` 等业务目录同左；☠️ 地基目录要登记（步骤 4） |
 | 密钥 | `secret/homelab/<service>` | `secret/oracle-k3s/<service>` |
 
 ## 步骤 2 — Deployment + Service
@@ -204,13 +208,10 @@ kubectl --context $CTX -n <namespace> annotate httproute <service-name> reconcil
 **homelab**：什么都不用做。`personal-services` App 同步整个目录（一目录 ↔ 一 App，
 所有权地图见 [manifests/README.md](../../k8s/helm/manifests/README.md)），推上去自动接手。
 
-**oracle-k3s**：☠️ 它的 kustomize 树仍是**显式列表**，没登记的文件静默不生效：
-
-```bash
-cd /Users/matthew/projects/homelab
-# 编辑 cloud/oracle/manifests/kustomization.yaml，在 resources: 下加一行
-#   - personal-services/<service-name>.yaml
-```
+**oracle-k3s**：放进 `personal-services/` 的也什么都不用做，它和其它业务目录一样是目录源 App。
+☠️ 走 kustomize 的目录仍是**显式列表**，没登记的文件静默不生效：地基目录与全部 `namespace.yaml` 登记进
+`cloud/oracle/manifests/kustomization.yaml`，`monitoring/`、`calibre-metadata/` 登记进各自目录里那份。
+哪个目录归谁见 [cloud/oracle/manifests/README.md](../../cloud/oracle/manifests/README.md)。
 
 换逻辑分组（比如基础设施）就放进对应的 `k8s/helm/manifests/<app>/`；全新的一组则要新建目录
 **加** `argocd/applications/<app>.yaml`（`root` App-of-Apps 推上去自动发现）。新建 App 时
@@ -285,8 +286,8 @@ Application 应是 `Synced + Healthy`。
 
 ## 退役一个服务
 
-1. 删清单与 `route-<service>.yaml`（或该服务的 HTTPRoute），oracle 侧同时从
-   `kustomization.yaml` 摘掉；push，ArgoCD prune。
+1. ☠️ 先 `grep '^kind:' <file>`，确认文件里没有 `Namespace`。再删清单与 `route-<service>.yaml`
+   （或该服务的 HTTPRoute），登记过 `kustomization.yaml` 的同时摘掉；push，ArgoCD prune。
 2. ☠️ **PVC 不会被 prune**（`Prune=false` + `Prune` 语义），要手工清；备份里的数据按
    [backup-recovery.md](backup-recovery.md) 处理。
 3. **DNS 记录手删**：external-dns 是 `upsert-only`。

@@ -1,7 +1,7 @@
 # Homelab 文档组织规则 (R1–R8)
 
-> Last updated: 2026-12-18
-> 2026-08-14 从 [docs/README.md](README.md)（门户）拆出：门户只做导航，写文档的规则集中在本页。
+> Last updated: 2026-12-31
+> [docs/README.md](README.md)（门户）只做导航，写文档的规则集中在本页。
 >
 > 以下 8 条是强制的。新增或改动文档前先对照，违反的按下面的处理方式修。
 

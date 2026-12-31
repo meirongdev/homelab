@@ -1,6 +1,6 @@
 # Observability — 告警、看板组织与 SLO
 
-> Last updated: 2026-12-30
+> Last updated: 2026-12-31
 > Status: 生效事实
 >
 > 遥测的消费侧：告警路由与覆盖盲区、Grafana 看板组织约定、SLI/SLO 体系。
@@ -29,19 +29,19 @@
   webhook 到 Multica autopilot，自动建分诊 issue；URL 含 token，走 Vault → ESO。⚠️ 它的投递失败被
   watchdog 那条 `integration="webhook"` 的 null 路由一并静默（Telegram 照常到），见该文件头。
 - 运行时检测（两集群 Tetragon）走 **Loki ruler → 本 Alertmanager → Telegram**（`loki-rules.yaml` 的 tetragon-runtime 组，
-  4 条：策略命中 / 应用起 shell / 无文件执行 / 攻击工具命令行），见 [tetragon-runtime-detection.md](tetragon-runtime-detection.md)。2026-11-24 之前 oracle 的
-  Falco 经 Falcosidekick 绕过 Alertmanager 直推，那条独立通路已随 Falco 退役。
-- apiserver 审计（两集群，2026-12-08）同走 Loki ruler：`loki-rules.yaml` 的 `k8s-audit` 组 4 条，数据源与查询见
-  [security.md §7](security.md#7-cis-合规与节点加固)。其中 `K8sAuditLogMissing` 管管道本身：审计 30 分钟没进 Loki 就报。
+  4 条：策略命中 / 应用起 shell / 无文件执行 / 攻击工具命令行），见 [tetragon-runtime-detection.md](tetragon-runtime-detection.md)。
+- 两类审计日志（两集群）同走 Loki ruler，数据源与查询见 [security.md §7](security.md#7-cis-合规与节点加固)：
+  - `k8s-audit` 组 4 条，apiserver 审计。`K8sAuditLogMissing` 管管道本身：审计 30 分钟没进 Loki 就报。
+  - `host-audit` 组 2 条，宿主 auditd（含 pve）：`HostAuditSensitiveFileChanged` 报敏感文件被改，
+    `HostAuditLogMissing` 报某台宿主的审计心跳 2 小时没进 Loki。
 
 ☠️ 判投递健康只看指标，不看 AM 日志：默认 `info` 级别下首次投递成功只打 DEBUG（重试成功才 INFO，
 失败打 WARN），日志连日空白只说明没有投递失败，别据此重启 AM。
 
 ☠️ 指标也有一个盲区：消息超长。一条消息渲染后超过 4096 rune 时，AM（v0.33，`parseMode: HTML`）不截断，
 而是把整条换成一句「Alertmanager notification could not be sent: message length exceeds Telegram
-limits.」照常发出：`total` 照涨、`failed` 不涨、无日志，标题里的 alertname 也一起没了。2026-12-07 之前，
-`TrivyCriticalCVEStale` 两组（40 / 121 条）每天收到的都是这句（11-22 即 Prometheus 保留期起点时已超限）。
-模板现在按上限设计：组内 >3 条只列 summary、最多 15 条并注明总数、全组相同的 description 只印一次、
+limits.」照常发出：`total` 照涨、`failed` 不涨、无日志，标题里的 alertname 也一起没了（条数多的
+`TrivyCriticalCVEStale` 组真踩过）。模板按上限设计：组内 >3 条只列 summary、最多 15 条并注明总数、全组相同的 description 只印一次、
 单段逐个截断。改模板前读 `alertmanager-config.yaml` 里 `message` 上方的注释，别改回逐条全量展开。
 
 ```bash
@@ -97,37 +97,32 @@ yq '.spec' k8s/helm/manifests/monitoring/alerts/<file>.yaml \
 清单在 `k8s/helm/manifests/monitoring/alerts/`（ArgoCD `monitoring-dashboards` App）。这里只记
 各组守什么与刻意的取舍；未列出的文件与组，设计说明在各自的注释里。
 
-- `apiserver-alerts.yaml`（4 条，两集群，2026-11-22）：chart 的 `KubeAPIDown` / `KubeAPIInstanceUnreachable` /
-  `KubeAPITerminatedRequests` 管「挂了、过载」，但 availability / burnrate / Slos 三组因评估太重被有意关掉
-  （见 `values/kube-prometheus-stack.yaml`「默认规则裁剪」），所以 **apiserver 自身 5xx 升高、变慢原本没有告警**；
-  oracle 的 apiserver 更是一条指标都没有（ArgoCD 控制面就在它上面）。现在：`KubeAPIServerErrorsSustained`
-  （5xx 占比 >0.1% 持续 15m，两集群）、`KubeAPIServerSlowRequests`（>1s 的请求占比 >5% 持续 15m，两集群）、
-  `OracleKubeAPIServerDown`（critical，10m）、`KubeAPIServerMetricsAbsent`（三种静默失效的守卫）。
-  oracle 数据源是 otel `prometheus/apiserver`：`apiserver_request_total` / `…_terminations_total`，加 sli 直方图里
-  只留 `le=1` 与 `+Inf` 两个桶并丢掉 CONNECT（共约 1.8k 条；duration 直方图要 1.1 万条，没抓）。阈值来自 homelab 7 天回放：5xx 基线是 0，慢请求峰值 0.57%（都出在 k3s 升级重启那一刻）；
-  `for: 15m` 正是为了让 ~2–6 分钟的计划内重启不响。☠️ 三个坑：① chart 的 `KubeAPIDown` 是
-  `absent(up{job="apiserver"})`、不带 cluster，homelab 的 up 在，它对 oracle 恒为空；② **p99 在这里不可用**：
-  只剩 7 个 `le` 桶（0.05/0.1/1/5/10/30/60），p99 在 0.1–1s 间线性插值、常态就是 0.8–0.9s，「p99>0.5」回放 114 段误报，
-  所以改用「慢于 1s 的占比」；③ 同一个桶的 `le` 文本两个集群不一样：homelab 直抓是 `"1.0"`，oracle 经 otel 过来是 `"1"`（relabel 阶段又是 `"1.0"` 写法），
-  规则写 `le=~"1|1\\.0"`，只写一种则另一个集群的分子静默为空、恒不触发；otel 里 drop 桶的正则对整数桶要带 `(\\.0)?`，
-  否则整数桶全部漏过（离线实验实测：留下 4424 个桶而不是 632 个）；`_sum` 不能丢，丢了 otel 会合成一个全 0 的 `_sum`。
-  `apiserver_request_sli_duration_seconds` 不含 webhook 与 APF 排队时间，慢的只可能是 apiserver 自己或存储。
-  单元测试在 `scripts/alert-rule-tests/apiserver-alerts.test.yaml`（23 组，`just test-alert-rules`，CI 必跑）。
-  已知缺口：oracle 的慢请求阈值沿用 homelab 的 5%，
-  已用它自己上线后 9.5 小时的数据复核：慢请求占比最大 0.21%（p99 0.11%）、5xx 全程为 0、流量 p50 约 4.1 req/s，余量约 23 倍；
-  样本仍只有半天，遇到升级重启或长时间负载后再看一次。
+- `apiserver-alerts.yaml`（4 条，两集群）：chart 的 `KubeAPIDown` / `KubeAPIInstanceUnreachable` /
+  `KubeAPITerminatedRequests` 管「挂了、过载」；availability / burnrate / Slos 三组因评估太重被有意关掉
+  （见 `values/kube-prometheus-stack.yaml`「默认规则裁剪」），5xx 与变慢由这里补：`KubeAPIServerErrorsSustained`
+  （5xx 占比 >0.1% 持续 15m）、`KubeAPIServerSlowRequests`（>1s 的请求占比 >5% 持续 15m）、
+  `OracleKubeAPIServerDown`（critical，10m；ArgoCD 控制面在它上面）、`KubeAPIServerMetricsAbsent`（三种静默失效的守卫）。
+  `for: 15m` 是为了让计划内的 k3s 重启不响；阈值怎么回放出来的写在该文件头注释。☠️ 三个坑：
+  - chart 的 `KubeAPIDown` 是 `absent(up{job="apiserver"})`、不带 cluster，homelab 的 up 在，它对 oracle 恒为空。
+  - p99 在这里不可用：直方图只剩 7 个 `le` 桶（0.05/0.1/1/5/10/30/60），p99 在 0.1–1s 间线性插值，常态就是 0.8–0.9s，
+    所以用「慢于 1s 的占比」。sli 直方图不含 webhook 与 APF 排队时间，慢的只可能是 apiserver 自己或存储。
+  - 同一个桶的 `le` 文本两个集群不一样：homelab 直抓是 `"1.0"`，oracle 经 otel 过来是 `"1"`（relabel 阶段又是 `"1.0"` 写法）。
+    规则写 `le=~"1|1\\.0"`，只写一种则另一个集群的分子静默为空、恒不触发；otel 里 drop 桶的正则对整数桶要带 `(\\.0)?`，
+    否则整数桶全部漏过；`_sum` 不能丢，丢了 otel 会合成一个全 0 的 `_sum`。
+
+  改表达式要同步改单元测试 `scripts/alert-rule-tests/apiserver-alerts.test.yaml`（`just test-alert-rules`，CI 必跑）。
 - `eso-alerts.yaml`：`externalsecret`/`(cluster)secretstore` `Ready=False` 即报，堵「Vault 封印或
-  token 过期 → Secret 停刷而 app 还在用旧值」。持续 24h 另升一条 critical 的 `ExternalSecretNotReadyLong`
-  （2026-12-02 起）：数据库动态凭据 7 天过期、48h 刷新，刷新失败满一天时离过期还有约 4 天，
-  这时必须处理（单测 `scripts/alert-rule-tests/eso-alerts.test.yaml`）。前置的一次性 metrics 开关：homelab
+  token 过期 → Secret 停刷而 app 还在用旧值」。持续 24h 另升一条 critical 的 `ExternalSecretNotReadyLong`：
+  数据库动态凭据 7 天过期、48h 刷新，刷新失败满一天时离过期还有约 4 天，这时必须处理（单测 `scripts/alert-rule-tests/eso-alerts.test.yaml`）。前置的一次性 metrics 开关：homelab
   `cd k8s/helm && just deploy-eso`（`serviceMonitor.enabled`）、oracle
   `cd cloud/oracle && just install-eso`（`--set metrics.service.enabled=true`）。
 - `clustermesh-alerts.yaml`：抓 clustermesh-apiserver 的 kvstoremesh 容器 `:9964`（homelab
   `clustermesh-servicemonitor.yaml`，oracle otel `prometheus/clustermesh`）。刻意不抓 cilium-agent：
   agent 只连本集群缓存，跨集群那一跳是 kvstoremesh，开 agent 指标还要对 Cilium 做 helm upgrade。
   三种互不蕴含的故障分开写：`readiness_status == 0`（配了连不上）、`remote_clusters == 0`
-  （peer 配置消失，前者此时无序列可判）、`absent(...)`（看不见了）。其中 NotReady / PeerConfigMissing / Flapping 三条「mesh 坏了」的规则是 critical（2026-12-20 起 `litellm/litellm` 全局 Service 承载 homelab 消费方的推理流量，mesh 断了直接失败）。→ [tailscale-network.md](tailscale-network.md)
-  · 起因 [records/2026-08-05-…](../records/2026-08-05-clustermesh-up-but-stuck.md)
+  （peer 配置消失，前者此时无序列可判）、`absent(...)`（看不见了）。NotReady / PeerConfigMissing / Flapping 三条
+  「mesh 坏了」是 critical：`litellm/litellm` 全局 Service 承载 homelab 消费方的推理流量，mesh 断了直接失败。
+  → [tailscale-network.md](tailscale-network.md) · 起因 [records/2026-08-05-…](../records/2026-08-05-clustermesh-up-but-stuck.md)
 - `readlist-alerts.yaml`（9 条，指标经 oracle otel `prometheus/readlist`）：夜间管道（UTC 01:05
   snapshot → 01:20 ingest → 01:40 score）全挂时 web 仍回 200，HTTP 探测原理上看不见。三条新鲜度互不
   蕴含：score >36h、snapshot >36h（score 会对旧快照照常打分）、ingest >3d（证据约 180 天才刷新）。
@@ -176,9 +171,9 @@ yq '.spec' k8s/helm/manifests/monitoring/alerts/<file>.yaml \
 ### ⚠️ 告警覆盖 ≠ 抓取覆盖
 
 node-exporter mixin 规则（`NodeMemoryHighUtilization` / `NodeFilesystemAlmostOutOfSpace` / CPU 组）
-全部硬编码 `job="node-exporter"`，只覆盖两个 K3s 节点；裸机与外部主机（`node-exporter-metal-nodes`
-= pve + 106、`node-exporter-dgx-spark`、`node-exporter-macbook`）一条都不匹配。它们由
-`prometheus-rules.yaml` 的 `metal-nodes-resources` 组按主机定阈值，刻意不统一放宽成
+全部硬编码 `job="node-exporter"`，只覆盖 homelab 两个节点与 oracle node0；裸机与外部主机（`node-exporter-metal-nodes`
+= pve + 106、`node-exporter-dgx-spark`、`node-exporter-macbook`、`node-exporter-mac-studio`、`node-exporter-vps-1`）
+一条都不匹配。它们由 `prometheus-rules.yaml` 的 `metal-nodes-resources` 组按主机定阈值，刻意不统一放宽成
 `job=~"node-exporter.*"`（几台机的正常态差太多）：
 
 - pve 用绝对下限（`MemAvailable` <300Mi）：ZFS ARC ≈ 0，低 `MemAvailable` 是 K3s VM 的分配，百分比
@@ -201,26 +196,25 @@ node-exporter mixin 规则（`NodeMemoryHighUtilization` / `NodeFilesystemAlmost
 
 - 全部主机过去 24h 的 CPU / 内存（均值 / 最忙 5 分钟）、最满分区与 7 天变化、温度峰值，Mac 另带 GPU；
   两个 K8s 集群另带 requests 占可分配的比例与容器重启数。
-- 推理引擎用量（2026-12-21 起，「🤖 推理」一节，滚动 24h）：DGX 的请求数、输入 / 输出 token、缓存命中、
+- 推理引擎用量（「🤖 推理」一节，滚动 24h）：DGX 的请求数、输入 / 输出 token、缓存命中、
   首 token 与整请求延迟（p50 / p95）、并发与 KV 占用峰值；每台 Mac 的 OMLX 按模型列请求、token、缓存命中与
   解码速度，embedding / ASR / TTS 这类没有 token 产出的只数请求。DGX 有失败或被引擎拒绝的请求、OMLX 用量快照
   超过 30 分钟没渲染、某个引擎一个指标都没有，才进「需要注意」。**不在这一节里的**：LiteLLM 网关（没有
-  Prometheus 指标，用量只在 `LiteLLM_SpendLogs`，见 [litellm-gateway.md](litellm-gateway.md)）与 mlx-serve（无指标；原在 M2，现在 M3）。
+  Prometheus 指标，用量只在 `LiteLLM_SpendLogs`，见 [litellm-gateway.md](litellm-gateway.md)）与 mlx-serve（无指标）。
 - 各子域名的疑似真人访客 IP（`cf_analytics_daily_client_ips_human`，口径见
   [public-traffic-analysis.md](public-traffic-analysis.md)），与前 7 天均值比。
-- Cloudflare 流量（2026-12-20 起，「📡 流量」一节）：全站回给访客的字节与请求数（与前 7 天均值比）、
+- Cloudflare 流量（「📡 流量」一节）：全站回给访客的字节与请求数（与前 7 天均值比）、
   缓存命中（按字节与按请求）、最吃流量的 5 个域名；指标与口径见 [public-traffic-analysis.md](public-traffic-analysis.md)。
-  全站字节 ≥ 前 7 天均值 ×3 且多出 ≥ 5 GB 才进「需要注意」（线上 14 天实测日流量 0.9–5.1 GB，最高一天仅 2.5 倍）。
+  全站字节 ≥ 前 7 天均值 ×3 且多出 ≥ 5 GB 才进「需要注意」。
 - 顶部「需要注意」汇总越线项，并列出 Alertmanager 里未静默、未抑制的活跃告警名。
 
-日报脚本只读 Prometheus 与 Alertmanager、自己不采集（流量一节的指标是 2026-12-20 在 cf-analytics-exporter 里新增的，
-没有新组件）。主机清单从 `up` 的 7 天窗口列出，新机器进了 Prometheus
+日报脚本只读 Prometheus 与 Alertmanager、自己不采集。主机清单从 `up` 的 7 天窗口列出，新机器进了 Prometheus
 就自动出现，掉线的显示「离线」而不是消失。脚本是 `k8s/helm/manifests/monitoring/daily-digest.py`
 （文件头列了每条会静默说谎的查询与阈值依据），改完在 `k8s/helm/` 跑 `just gen-embedded-scripts`。
 
 - ⚠️ 「需要注意」的内存判据是 PSI 停顿与 OOM 次数，不是占比：pve（内存分给了 K3s VM）和 DGX
   （模型常驻统一内存）的占比长期在 85% 以上，对会不会 OOM 没有预测力，只作参考数字展示。
-- ⚠️ DGX 引擎的指标前缀随换栈变（`vllm:*` ↔ `tensorfold:*`，2026-12-19/20 刚换过一次）。推理一节两族都查、
+- ⚠️ DGX 引擎的指标前缀随换栈变（现在是 `tensorfold:*`，之前是 `vllm:*`）。推理一节两族都查、
   哪族 24h 内有请求就出哪族（换栈当天两族各出一行）；两族都没有就在「需要注意」里点名，不会静默消失。
   换到第三种引擎要在 `daily-digest.py` 的 `DGX_ENGINES` 里加一族。「请求数」不能跨引擎相加：OMLX 的
   embedding / ASR / TTS 也算请求，但没有 token。

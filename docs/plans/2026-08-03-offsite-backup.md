@@ -27,11 +27,15 @@
 ## 方案
 
 **`restic copy`**（官方子命令，跨仓库忠拷贝快照，连密码不同都行）在 homelab 每晚备份**之后**跑一趟，
-把 homelab 今天的快照增量复刻到云仓库。oracle 侧同理（oracle 已有一份 106 仓库的操作，但 offsite 先只做 homelab，
-避免一次铺两套云成本）。
+把 homelab 今天的快照增量复刻到云仓库。
+
+⚠️ 动手前先定范围：立项时打算「先只做 homelab」，但现在 ZITADEL、LiteLLM 虚拟 key、Miniflux 和书库的备份
+都在 `--host oracle-k3s` 那份快照里，worker 上的在 `homelab-worker`。三份快照同在一个仓库，homelab 这个 Job
+就能把它们一起 copy 走，不用在 oracle 另铺一套；代价是书库体积大，先核云桶的免费额度够不够。
 
 - 保持 `restic forget --prune` 只作用于本地 106 仓库；`restic copy` 只读源、只写目标，互不干扰。
-- 云仓库保留策略单独设宽松些（每天快照本来就小，几十 MB 级别）：`--keep-daily 14 --keep-weekly 8 --keep-monthly 12`。
+- 云仓库保留策略单独设宽松些：`--keep-daily 14 --keep-weekly 8 --keep-monthly 12`。`restic copy` 不带保留参数，
+  要对云仓库另跑一次 `restic forget`。
 
 ## 实施步骤
 
@@ -43,10 +47,11 @@ oci os bucket create --name homelab-restic-offsite --namespace <ns>   # 用 -c (
 # 或 B2：在网页建 private bucket，生成 application key（读写 bucket）
 
 # 云仓库凭据 + restic 主密码继续复用现有 secret/homelab/restic 的 repo_password。
-# 新建 offsite 专用凭据（云 key + 可选 rclone.conf）写进 Vault：
-vault write secret/homelab/offsite-restic \
-    restic_password="$(cat /path/to/local-restic-password)" \
-    rclone_conf_b64="$(base64 -w0 rclone.conf)"
+# 新建 offsite 专用凭据（云 key + 可选 rclone.conf）写进 Vault。口令用 @文件 传，不进命令行参数：
+base64 < rclone.conf | tr -d '\n' > rclone.conf.b64
+vault kv put secret/homelab/offsite-restic \
+    restic_password=@/path/to/local-restic-password \
+    rclone_conf_b64=@rclone.conf.b64
 ```
 
 ### 2) ExternalSecret（接 ESO）
@@ -68,9 +73,10 @@ if [ -z "$RCLONE_CONF" ]; then
   echo "[warn] offsite restic creds absent — skipping offsite copy (local backup intact)"
 else
   restic snapshots >/dev/null 2>&1 || restic init   # 首次建云仓库
-  restic copy --from-repo "sftp:restic@192.168.50.106:/repo" \
-      --host homelab --tag nightly \
-      --keep-daily 14 --keep-weekly 8 --keep-monthly 12
+  # 源仓库的口令要另给（这里两边同一个）；--host 按上面定的范围增减
+  RESTIC_FROM_PASSWORD="$RESTIC_PASSWORD" restic copy \
+      --from-repo "sftp:restic@192.168.50.106:/repo" --host homelab --tag nightly
+  restic forget --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --prune
 fi
 ```
 
@@ -90,11 +96,12 @@ fi
 # 首次成功 → 云仓库有快照
 kubectl --context k3s-homelab -n backup logs -l app=restic-backup --tail=50
 # 异地可恢复性抽查（从工作机直连云仓库，非经集群）：
-restic -r rclone:offsite:homelab-offsite -p <repo_password> snapshots --host homelab --latest 1
-restic -r rclone:offsite:homelab-offsite -p <repo_password> restore latest:/ --target /tmp/offsite-restore-test
+read -rs RESTIC_PASSWORD; export RESTIC_PASSWORD   # 口令不进命令行参数
+restic -r rclone:offsite:homelab-offsite snapshots --host homelab --latest 1
+restic -r rclone:offsite:homelab-offsite restore latest --host homelab --target /tmp/offsite-restore-test
 ```
 
-通过判定：云仓库 `snapshots --latest` 能看到今天 homelab 快照；restore 出来 `/tmp/offsite-restore-test` 有 `vault.snap` 等文件。
+通过判定：云仓库 `snapshots --latest` 能看到今天 homelab 快照；restore 出来 `/tmp/offsite-restore-test/work/` 有 `vault.snap` 等文件。
 再在 Vault 里配一条 restic 云目标不可达的告警（复用现有 `storage-alerts.yaml` 模式，或 dead-man's switch 链路）。
 
 ## 回滚

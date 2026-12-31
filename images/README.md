@@ -5,9 +5,9 @@
 （产物是 ghcr 上的镜像），消费方是各自的清单——清单里 pin 的是 digest，改这里不会
 改到任何 Deployment。新自建镜像就在这里加目录 + 加一条 workflow。
 
-⚠️ **`ghcr.io/meirongdev/*` 不等于本目录**：清单里还引用着 `jobs-sg`、`it-tools`、
-`godot-games-web`、`godot-games-nakama-modules`，它们的构建不在本仓库（这里的 workflow
-只构建上面这几个），本仓库只 pin digest 或 tag。
+⚠️ **`ghcr.io/meirongdev/*` 不等于本目录**：清单里还引用着 `jobs-sg`、`it-tools`、`timeslot`、`trends`、
+`readlist`、`exam-website`、`godot-games-web`、`godot-games-nakama-modules`，它们的构建不在本仓库
+（这里的 workflow 只构建下表那几个），本仓库只 pin digest 或 tag。
 其余服务用的都是上游官方镜像。
 
 ☠️ **外部仓库的定时重建会被 GitHub 悄悄停掉**：仓库 60 天没有提交，GitHub 就把它的

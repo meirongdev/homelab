@@ -1,6 +1,6 @@
 # 宿主层安全监控：补丁状态 · auditd · Lynis · Trivy rootfs
 
-> Last updated: 2026-12-30
+> Last updated: 2026-12-31
 > Status: 生效事实
 > Scope: 五台 Linux 宿主（两台 PVE + 三台 k8s 节点）的补丁状态、关键文件审计、加固基线与 OS 包 CVE 指标，
 > 以及它们的告警与运维入口。为什么这么选见 [decisions/host-security-monitoring.md](../decisions/host-security-monitoring.md)；
@@ -23,7 +23,7 @@
   `just ansible os-patch`（k8s 节点）。**manual** = 两台 PVE 不自动装，补丁走 `just proxmox-ansible install-updates`
   的维护窗口（重启 pve = homelab 控制面停机）。
 - Trivy 只在两台 PVE 上跑：Trivy 0.72 处理 Ubuntu 26.04 的包列表内存失控（[ADR](../decisions/host-security-monitoring.md#trivy-只扫包库只在-pve)）。
-- 不在范围内：DGX Spark 两台、两台 Mac。`HostSecurityCollectorMissing` 只看 `cluster=~"homelab|oracle-k3s"`。
+- 不在范围内：DGX Spark 两台、Mac 舰队，以及 vps-1（补丁、SSH 与防火墙由 `cloud/vps-1/ansible` 管，`just vps-ansible …`）。`HostSecurityCollectorMissing` 只看 `cluster=~"homelab|oracle-k3s"`。
 
 ## 2. 部署
 

@@ -1,13 +1,12 @@
 # k3s 集群版本升级（两集群）
 
-> Last updated: 2026-12-20
-> Status: SOP：已按本文完整执行过三次（2026-09 三节点 v1.34.5+k3s1 → v1.35.8+k3s1；2026-11-19 补丁升到
-> v1.35.10+k3s1；2026-11-20 minor 升到 v1.36.6+k3s1，§9 全部通过），顺序均为 oracle → homelab 控制面 → worker。
-> 除 §10 回滚外，每条命令都是实跑验证过的：回滚命令没在线上执行过，2026-11-20 只做了静态核对，
-> 并修掉了其中的 glob 提权 bug（见 §5.2）；2026-12-08 加了加密密钥那一环，并在 k3s 容器里演练过 DB + 密钥的还原。
-> 触发条件：要把 `k3s-homelab`（`k8s-node` + `k8s-worker-106`）或 `oracle-k3s` 升到新的
-> k3s/Kubernetes 版本；或发现三处 `k3s_version` pin 与现网跑的版本对不上。
-> 成功判定：三个节点 `kubectl get nodes` 全 `Ready` 且 `VERSION` 是目标版本 ·
+> Last updated: 2026-12-31
+> Status: SOP：已按本文完整执行过三次（最近一次 2026-11-20，minor 升到 v1.36.6+k3s1），顺序均为 oracle → homelab 控制面 → worker。
+> **当前决定：停在 1.36，等 Cilium 1.21 正式版再升 1.37**（§3.2）。
+> 没在线上实跑过的两段：§10 回滚（2026-12-08 在 k3s 容器里演练过 DB + 密钥的还原）、§8 的 `vps-1`（它在最近一次升级之后才入编）。
+> 触发条件：要把 `k3s-homelab`（`k8s-node` + `k8s-worker-106`）或 `oracle-k3s`（`oracle-k3s` + `vps-1`）升到新的
+> k3s/Kubernetes 版本；或发现四处 `k3s_version` pin 与现网跑的版本对不上。
+> 成功判定：四个节点 `kubectl get nodes` 全 `Ready` 且 `VERSION` 是目标版本 ·
 > 两集群无 `CrashLoopBackOff`/非 `Completed` 的未就绪 pod ·
 > `just argocd-status`（`cd k8s/helm`）全 Synced/Healthy ·
 > `just clustermesh-status`（`cd cloud/oracle`）双集群 connected ·
@@ -22,7 +21,7 @@
 版本号每周都在动，本文**不写死任何目标版本**。
 
 ```bash
-# 现网跑什么（三个节点）
+# 现网跑什么（四个节点）
 kubectl --context k3s-homelab get nodes -o wide
 kubectl --context oracle-k3s   get nodes -o wide
 
@@ -30,8 +29,8 @@ kubectl --context oracle-k3s   get nodes -o wide
 curl -sS https://update.k3s.io/v1-release/channels \
   | python3 -c 'import json,sys; [print(c["id"].ljust(14), c.get("latest")) for c in json.load(sys.stdin)["data"]]'
 
-# 仓库里钉的是什么（三处必须一致，CI 强制）
-grep -rn "k3s_version:" k8s/ansible/playbooks/ cloud/oracle/ansible/playbooks/
+# 仓库里钉的是什么（四处必须一致，CI 强制）
+grep -rn "k3s_version:" k8s/ansible/playbooks/ cloud/oracle/ansible/playbooks/ cloud/vps-1/ansible/playbooks/
 ```
 
 > ⚠️ 上面三条命令的输出才是判据。**别把版本号写进任何常青文档**。它每周都在动，
@@ -46,10 +45,10 @@ minor versions when upgrading"。1.34 → 1.36 是**两次**升级，中间必�
 `k8s-node`（server）+ `k8s-worker-106`（agent）：顺序永远是 server → agent。
 worker 剧本里 `k3s_version` 的注释写的就是这条。
 **oracle 的 edge agent `vps-1`**（`cloud/vps-1/ansible/playbooks/k3s-agent.yaml`）同理：先升 oracle server，再升它；
-它的 `k3s_version` 与三处 server / worker 剧本由 V2 一起强制。升级步骤同 worker（cordon → 升级 → uncordon，只是它没有业务 pod，通常无需 drain）。
+步骤见 §8 末尾。
 
-**③ ☠️ 不能降级。** 两集群的数据库都是 SQLite/kine（`/var/lib/rancher/k3s/server/db/state.db`，
-2026-08-30 实测 homelab 142MB / oracle 179MB，同目录的 `etcd/` 里只有一个空的 `name` 文件）。
+**③ ☠️ 不能降级。** 两集群的数据库都是 SQLite/kine（`/var/lib/rancher/k3s/server/db/state.db`；
+同目录的 `etcd/` 里只有一个空的 `name` 文件，别被它误导）。
 两个后果：
 
 - **`k3s etcd-snapshot` 系列命令在这里全部不可用**。那是 etcd 后端专属的。
@@ -100,7 +99,7 @@ grep -rn "gitRepo:\|externalIPs:" --include="*.yaml" k8s/ cloud/ argocd/ backup/
 
 只列**会因 k8s 版本而拒绝工作或失去支持**的组件。查的是各上游自己的兼容表，不是猜的。
 
-| 组件 | 在哪 | 怎么查 | 2026-08-30 结论 |
+| 组件 | 在哪 | 怎么查 | 结论（2026-11-20 核） |
 |---|---|---|---|
 | Cilium | 两集群 1.20.5 | `docs.cilium.io/en/v<ver>/network/kubernetes/requirements/` | 1.20 线官方只测 k8s 1.33–1.36，**不含 1.37**；1.21 在 2026-11-20 仅有 pre 版 |
 | Kyverno | 仅 homelab（现 v1.20.0）| `kyverno.io/docs/installation/releases/` | v1.20（2026-11-12）支持 k8s v1.34–v1.37。⚠️ 升到 v1.20 要先把策略迁到 `policies.kyverno.io`，见下 |
@@ -120,17 +119,16 @@ done
 
 #### ☠️ Kyverno 越界的失败形态是**静默的**
 
-`kyverno-resource-validating-webhook-cfg` 的 `failurePolicy` 是 **`Ignore`**（2026-08-30 实测），
+`kyverno-resource-validating-webhook-cfg` 的 `failurePolicy` 是 **`Ignore`**，
 符合 [security.md](../reference/security.md) 的 fail-open 设计。所以 Kyverno 与 apiserver
-版本不兼容时，**不会有任何东西报错或告警**。4 条 ValidatingPolicy
+版本不兼容时，**不会有任何东西报错或告警**。几条 ValidatingPolicy
 （`disallow-latest-tag` / `require-probes` / `require-requests-limits` /
 `restrict-image-registries`）只是悄悄不再生效。
 
 这和 [2026-08-11 的 Gateway API CRD stall](../records/2026-08-11-gateway-api-crd-stall.md)
 是同一类死法，验收方式也一样：**别看 pod 是不是 Running，要主动打一发该被拦的请求**（§9）。
 
-**结论（2026-11-19）：Kyverno 已升到 v1.20（支持 k8s 1.34–1.37），可以上 1.36。**
-升 Kyverno 本身有三个坑，下次再升大版本照此排雷：
+Kyverno 已升到 v1.20（支持 k8s 1.34–1.37），不再是天花板。升 Kyverno 本身有三个坑，下次再升大版本照此排雷：
 
 - ☠️ **v1.20 不再执行 legacy `kyverno.io` 策略**（`ClusterPolicy`/`Policy`/`CleanupPolicy`/
   `ClusterCleanupPolicy`/`PolicyException`），源码里的准入路径已删；chart 3.10 在集群里还有 legacy
@@ -194,9 +192,9 @@ kubectl 与集群同 minor 即可，所以只有升 minor 时才需要动它）�
 
 | 动作 | 谁受影响 | 实测/预期 |
 |---|---|---|
-| 升 **oracle-k3s** | ArgoCD 控制面（GitOps 暂停）· ZITADEL（全站 SSO 登录）· Loki/Tempo（日志与追踪断档）· Calibre | 单节点，全集群短暂不可用 |
+| 升 **oracle-k3s** | ArgoCD 控制面（GitOps 暂停）· ZITADEL（全站 SSO 登录）· LiteLLM（两集群与各 Mac 经网关的 LLM 调用）· Loki/Tempo（日志与追踪断档）· Calibre | 业务只有 node0 能接，全集群短暂不可用 |
 | 升 **homelab 控制面** | Vault（→ oracle 侧 ExternalSecret 报错）· Prometheus/Grafana/Alertmanager · 该节点上的全部应用 | 同上 |
-| 升 **homelab worker** | jellyfin / navidrome / podcast（媒体）· external-dns · sloth · opencost · cf-analytics-exporter | ☠️ 这些**硬钉在 worker 上、迁不走**，drain 只会让它们 Pending，停机时长 = 整个 worker 升级窗口，见 §8 陷阱 ② |
+| 升 **homelab worker** | jellyfin / navidrome / podcast / music-bot（媒体）· xiaogpt · external-dns · sloth · opencost · cf-analytics-exporter | ☠️ 这些**硬钉在 worker 上、迁不走**，drain 只会让它们 Pending，停机时长 = 整个 worker 升级窗口，见 §8 陷阱 ② |
 
 三条已知的连带反应，**都是预期内、不要去修**：
 
@@ -216,8 +214,8 @@ kubectl 与集群同 minor 即可，所以只有升 minor 时才需要动它）�
 
 ### 5.1 两台 homelab VM：`qm snapshot`
 
-两台的磁盘都在 **lvm-thin**（`local-lvm`），支持快照，2026-08-30 核实容量充足
-（pve 剩 242G / 106 剩 129G，thin 快照只占增量）。
+两台的磁盘都在 **lvm-thin**（`local-lvm`），支持快照
+（thin 快照只占增量；打之前 `lvs` 看一眼 thin pool 余量）。
 
 ```bash
 # ① 先在**节点上**停 k3s 并把脏页刷到虚拟磁盘（qm snapshot 不带 --vmstate 是纯磁盘快照，
@@ -240,7 +238,9 @@ ssh -i ~/.ssh/vgio root@100.110.27.111 \
 
 ### 5.2 oracle-k3s：没有 VM 快照层，拷 DB
 
-OCI 侧没有做 boot volume 备份策略，所以 oracle 的回滚点只能自己造：
+回滚点就是自己拷一份 DB。想再加一层，可以先打一份启动卷全量备份（在
+[boot-volume-backups.tf](../../cloud/oracle/terraform/boot-volume-backups.tf) 里按名字声明，做法见
+[os-release-upgrade.md §3](os-release-upgrade.md)）；它换回来的是整个启动卷，比还原 DB 慢得多，不能代替下面这步。
 
 ```bash
 ssh -i ~/.ssh/vgio ubuntu@100.107.166.37 '
@@ -274,12 +274,12 @@ homelab 两台走 VM 快照（§5.1），`server/cred/` 跟着整机回滚，不
 
 ## 6. 执行 A：oracle-k3s（先升，当金丝雀）
 
-先升 oracle 的理由：单节点、爆炸半径自包含、没有 Kyverno（少一个变量）、且有成型的重建 runbook。
+先升 oracle 的理由：爆炸半径自包含、没有 Kyverno（少一个变量）、且有成型的重建 runbook。edge agent `vps-1` 排在它后面（§8 末尾）。
 
 ```bash
 ssh -i ~/.ssh/vgio ubuntu@100.107.166.37
 
-# 单节点集群 drain 没有意义（无处可迁），而且 databases/apps-pg-primary 与
+# drain node0 没有意义（业务无处可迁，vps-1 带污点不接），而且 databases/apps-pg-primary 与
 # zitadel/zitadel-pg-primary 两个 PDB 都是 minAvailable=1 / ALLOWED DISRUPTIONS=0，
 # drain 一定卡死。直接停服务升级。
 sudo systemctl stop k3s
@@ -329,7 +329,7 @@ sudo systemctl status k3s --no-pager
   且日志是 sysctl 相关，去 [security-hardening.md](security-hardening.md) 复核，
   别怀疑版本。
 - **`vault` PDB 是 `maxUnavailable: 0`（ALLOWED DISRUPTIONS = 0）**：真要 drain 本节点
-  的话会**永久卡在 Vault 上**。单节点控制面本来也无处可迁，所以本流程不 drain；
+  的话会**永久卡在 Vault 上**。控制面上的负载本来也无处可迁，所以本流程不 drain；
   万一有别的原因必须 drain，用 `kubectl drain … --disable-eviction`（走 delete 而非
   eviction，绕开 PDB）。
 
@@ -398,8 +398,9 @@ worker 上这几个 Deployment 全部**硬钉**在本节点：
 nodeSelector: {kubernetes.io/hostname: k8s-worker-106}
 ```
 
-`jellyfin` · `navidrome` · `podcast` · `external-dns` · `sloth` · `opencost`
-（外加 `cf-analytics-exporter`）。drain 把它们赶下来之后**无处可去**，症状是
+`jellyfin` · `navidrome` · `podcast` · `music-bot` · `xiaogpt` · `external-dns` · `sloth` · `opencost` ·
+`cf-analytics-exporter`（现查：`kubectl --context k3s-homelab get deploy -A -o json | jq -r '.items[]|select(.spec.template.spec.nodeSelector["kubernetes.io/hostname"]=="k8s-worker-106")|.metadata.name'`）。
+另有几个 CronJob（worker 夜备、krr、blog-stats-rollup）也钉在这里，窗口别压着它们的时刻。drain 把它们赶下来之后**无处可去**，症状是
 
 ```
 0/2 nodes are available: 1 node(s) didn't match Pod's node affinity/selector,
@@ -410,15 +411,29 @@ nodeSelector: {kubernetes.io/hostname: k8s-worker-106}
 升级窗口，直到 `uncordon`。计划维护窗口时按这个算，别按"迁走了就没事"算。
 （好消息是 `uncordon` 之后它们会自己回来，不需要 `rollout restart`。）
 
-> 为什么钉死：媒体三件套要就近读 106 的 ZFS（worker VM 就跑在 106 上），
+> 为什么钉死：媒体服务要就近读 106 的 ZFS（worker VM 就跑在 106 上），
 > 其余几个是刻意从热控制面挪开。→ [ADR](../decisions/storage106-as-homelab-worker.md)
+
+### oracle 的 edge agent `vps-1`
+
+oracle server 升完并验收过之后升它。它没有业务 pod（污点挡着），cordon 即可，不用 drain，也不用做回滚点：
+agent 没有本地数据库，坏了就把版本换回旧的重跑同一条命令。它与剧本首装用的是同一条，但**还没用它做过升级**：
+
+```bash
+kubectl --context oracle-k3s cordon vps-1
+# K3S_URL 照样要重传（陷阱 ①）；token 不用，它由 /etc/rancher/k3s/config.yaml 的 token-file 提供
+ssh -n -i ~/.ssh/vgio root@100.127.205.116 \
+  'curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=<目标版本> K3S_URL=https://100.107.166.37:6443 sh -s - agent'
+kubectl --context oracle-k3s get node vps-1 -o wide      # 目标版本、Ready
+kubectl --context oracle-k3s uncordon vps-1
+```
 
 ## 9. 验收
 
 前四条是常规的，第五、六条是**本仓库特有的静默失效点，必须主动打请求验证**。
 
 ```bash
-# ① 三节点版本与就绪
+# ① 四节点版本与就绪
 kubectl --context k3s-homelab get nodes -o wide
 kubectl --context oracle-k3s   get nodes -o wide
 
@@ -480,12 +495,10 @@ io.cilium/gateway-controller  Accepted=True ResolvedRefs=True
 > ⚠️ **两条会被误判成"升坏了"的既有基线，先记下来**（都在 2026-08-30、升级前就是这样）：
 > - `oracle-gateway` 的 `PROGRAMMED` 一直是 **False**（`reason=AddressNotAssigned`,
 >   "Gateway waiting for address"）。oracle 禁了 servicelb、没有 LoadBalancer 给它派地址，
->   而入口流量走 Cloudflare Tunnel 直接进 Service，不依赖这个地址。**86 天来一直如此，
+>   而入口流量走 Cloudflare Tunnel 直接进 Service，不依赖这个地址。**一直如此，
 >   不是升级造成的。** homelab 侧是 `True`（地址 `10.10.10.10`）。
-> - `cilium-operator` 日志里**没有** `Required GatewayAPI resources` 这句
->   （Cilium 1.20 的日志格式已变，只有 `--enable-gateway-api='true'` 这类启动参数行）。
->   AGENTS.md 里那句"验收看 operator 日志"是旧版本的判据，**现在 grep 它两集群都是空的**，
->   照抄会自己吓自己。以本节的金丝雀为准。
+> - `cilium-operator` 日志里 grep 不到 `Required GatewayAPI resources` **不等于健康**：健康时本来就什么都不打，
+>   只有缺 CRD 时才有这句。以本节的金丝雀为准。
 
 **⑥ Kyverno 策略还在拦**（仅 homelab；G5 判定越界时更要查）。`--dry-run=server` 走完整准入
 链但不落地，不会真建出 Pod：
@@ -564,23 +577,24 @@ cd cloud/oracle && just verify-node   # 静态加密那一项必须 Enabled / ha
 
 ## 11. 收尾（做完才算完）
 
-1. **改三处 `k3s_version` pin**，一次改齐：
+1. **改四处 `k3s_version` pin**，一次改齐：
 
    ```
    k8s/ansible/playbooks/setup-k3s.yaml            # homelab 控制面
    k8s/ansible/playbooks/setup-k3s-worker.yaml     # homelab worker
    cloud/oracle/ansible/playbooks/setup-k3s.yaml   # oracle
+   cloud/vps-1/ansible/playbooks/k3s-agent.yaml    # oracle 的 edge agent
    ```
 
-   ⚠️ **升完节点再改，不是先改再升**：这三个值描述的是「现网正在跑什么」，
+   ⚠️ **升完节点再改，不是先改再升**：这几个值描述的是「现网正在跑什么」，
    它们唯一的消费者是**重建节点**时的 `INSTALL_K3S_VERSION`。指向一个还没升到的版本 =
    重建出来的节点和集群其余部分不是一个 minor。
 
    ```bash
-   uv run --with pyyaml python scripts/check-version-pairs.py   # V2 组 k3s_version 强制三处一致
+   uv run --with pyyaml python scripts/check-version-pairs.py   # V2 组 k3s_version 强制四处一致
    ```
 
-   ⚠️ **还有第四处不在 V2 里**：`scripts/render-manifests.py` 的 `KUBE_VERSION`（CI 的 render 任务用它做 schema
+   ⚠️ **还有第五处不在 V2 里**：`scripts/render-manifests.py` 的 `KUBE_VERSION`（CI 的 render 任务用它做 schema
    校验与 `helm --kube-version`）。上次补丁升级就漏改了它。改之前确认 kubeconform 有该版本的 schema：
    `curl -sI https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/v<版本>-standalone-strict/pod-v1.json`。
 
@@ -590,11 +604,11 @@ cd cloud/oracle && just verify-node   # 静态加密那一项必须 Enabled / ha
    k3s_version: v1.35.8+k3s1  # version-pair-ok: 分阶段升级，oracle 先行，homelab <日期> 跟上
    ```
 
-2. **删快照**（等至少一轮夜间 restic（02:00/03:00/03:30 UTC）在新版本上跑成功再删：回滚点是唯一能回到升级前的东西，不必抢在验收当晚删）：`qm delsnapshot 100 pre-k3s-upgrade`（pve）、`qm delsnapshot 200 pre-k3s-upgrade`（106）；
+2. **删快照**（等至少一轮夜间 restic（02:00 / 03:00 / 03:30，`Asia/Shanghai`）在新版本上跑成功再删：回滚点是唯一能回到升级前的东西，不必抢在验收当晚删）：`qm delsnapshot 100 pre-k3s-upgrade`（pve）、`qm delsnapshot 200 pre-k3s-upgrade`（106）；
    oracle 上 `sudo rm -rf /root/k3s-preupgrade`（里面是 DB + 加密密钥，等于全部 Secret 的明文，别留着）。thin 快照留着会持续吃增量。
 
 3. **回来补本文的 §3 表格**（新的兼容性核查结果）与 Status 行，并把踩到的坑写进
    [records/](../records/README.md)。
 
-4. 若升级过程中把某个组件也升了（比如为过 Kyverno 那道闸而升到 v1.19），
+4. 若升级过程中把某个组件也升了（比如为过 G5 那道闸），
    记得它多半是 GitOps 或 manual-helm 管的，按 [AGENTS.md](../../AGENTS.md) 的分工走。

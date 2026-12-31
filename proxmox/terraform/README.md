@@ -23,7 +23,7 @@ token、export 三个变量，再跑上面的配方。
 ☠️ `terraform plan` 出现 `-/+`（replace）就停：VM 盘上有 homelab 全部 local-path PVC。
 VM 已设 `protection = true`，PVE API 会拒绝删 VM/删盘，`just destroy` 也会被挡。
 
-## ⚠️ 四个坑
+## ⚠️ 坑
 
 - **改动分两类**：description/tags/protection/ostype/tablet 立即生效；cores/memory/磁盘选项
   （discard/ssd/iothread）/scsihw/vga **pending 到下次 VM 重启**，`qm pending 100` 可查。

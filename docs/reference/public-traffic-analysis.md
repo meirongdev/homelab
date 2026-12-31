@@ -1,6 +1,6 @@
 # 公网访问分析：谁在访问我的服务
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-31
 > Status: 生效事实
 > Scope: 「有多少人访问了哪个域名、其中多少是真人 / 爬虫 / 我自己的机器」，以及
 > 「博客的哪几篇文章被读了」：口径定义、可信度分级、已知失真、查询配方。数据由
@@ -12,11 +12,12 @@
 
 ## 先读这一条
 
-☠️ **原始访问量里约 45% 不是访客，是你自己的机器**（2026-08-14 实测）。
+☠️ **原始访问量里有两到五成不是访客，是你自己的机器。**占比随爬虫量浮动，当天的值用下面
+[PromQL](#常用问题--promql) 里「自建监控占了多少请求」那条查。
 
 Uptime Kuma、Alertmanager 这些自建组件访问公网域名时，请求绕出公网再回来（本机 → 公网出口 →
-Cloudflare 边缘 → Tunnel → 服务），Cloudflare 把它们当正常访客记下。同日实测 `argocd` / `vault` /
-`auth` 三个域名的请求 99–100% 是它、真人 IP 0–1 个，`grafana` 44%，主站 `meirong.dev` 0%。
+Cloudflare 边缘 → Tunnel → 服务），Cloudflare 把它们当正常访客记下。只给自己用的域名（`argocd` / `vault` /
+`auth` / `grafana`）绝大部分请求是它，真人 IP 只有个位数；主站 `meirong.dev` 占比最低。
 每个被探的域名每天约 1440 次，就是 Uptime Kuma 每 60 秒一次。
 
 ⚠️ **所以「某某域名昨天有 N 个访客」不指明口径就是错的。** 面板默认展示「疑似真人 IP」，要原始数字
@@ -63,7 +64,7 @@ exporter 把每一条 `(clientIP, host, verifiedBotCategory, userAgent)` 分组�
 `cf_analytics_daily_client_ips_human` = 发过至少一次 `browser` / `tool` / `unknown` 请求的独立 IP 数。
 
 ☠️ **不是「按 class 分别去重再相减」**：`cf_infra`（Early Hints）携带的是真实访客的 IP，自建监控
-只有 2 个 IP，45% 的失真几乎全在请求数上、不在 IP 数上。按 class 排除 IP 的写法几乎减不掉任何东西，
+只有几个 IP，失真几乎全在请求数上、不在 IP 数上。按 class 排除 IP 的写法几乎减不掉任何东西，
 是个看起来在工作、实际什么也没做的指标。
 
 ## 指标清单
@@ -141,7 +142,7 @@ kubectl --context k3s-homelab exec -n databases deploy/apps-pg -- \
 
 ## 常用问题 → PromQL
 
-在 Grafana 的 Prometheus 数据源里直接用。`$date` 换成 `2026-08-14` 这样的完整 UTC 日。
+在 Grafana 的 Prometheus 数据源里直接用。`$date` / `$prev` 换成 `YYYY-MM-DD` 格式的完整 UTC 日（按域名、按 path 的只有最近约 8 天）。
 
 ```promql
 # 昨天全站有多少真人访客？
@@ -174,13 +175,13 @@ cf_analytics_daily_page_requests_browser{date="$date"}
   / cf_analytics_daily_page_requests{date="$date"}
 
 # 某域名流量涨了，是真人还是爬虫？（对比两天）
-max by (host) (cf_analytics_daily_client_ips_human{date="2026-08-14"})
-  - max by (host) (cf_analytics_daily_client_ips_human{date="2026-08-13"})
+max by (host) (cf_analytics_daily_client_ips_human{date="$date"})
+  - max by (host) (cf_analytics_daily_client_ips_human{date="$prev"})
 
 # 哪个域名最吃流量？（字节降序；每日概览的「最大头」就是这条）
 topk(10, max by (host) (cf_analytics_daily_host_bytes{date="$date"}))
 
-# 缓存命中率：按字节与按请求差很多（12-19 实测字节 87%、请求 26%），两个都看
+# 缓存命中率：按字节与按请求差很多，两个都看
 max(cf_analytics_daily_zone_cached_bytes{date="$date"}) / max(cf_analytics_daily_zone_bytes{date="$date"})
 max(cf_analytics_daily_zone_cached_requests{date="$date"}) / max(cf_analytics_daily_zone_requests{date="$date"})
 
@@ -240,16 +241,16 @@ zone `meirong.dev` 是 Free 套餐（`plan id = 0feeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 访客。和 restic 备份白名单同一类陷阱：漏了不报错，只是数字悄悄变胖。改完在 `k8s/helm/` 跑
 `just gen-embedded-scripts`（E1 会拦住忘记重新生成的情况）。
 
-`unknown` 占比是这套分类法的体检指标（2026-08-15 基线 2.0%）。明显上涨说明来了新的客户端类型，
+`unknown` 占比是这套分类法的体检指标（平时在 2% 以内）。明显上涨说明来了新的客户端类型，
 值得看一眼 top UA：
 
 ```bash
-# 仓库根目录；token 从集群里取，不落盘
+# 任意目录；token 从集群里取，不落盘。<DAY> 填 YYYY-MM-DD，只能查 8 天内的完整 UTC 日
 TOKEN=$(kubectl --context k3s-homelab get secret cf-analytics-cloudflare -n monitoring \
   -o jsonpath='{.data.api-token}' | base64 -d)
 curl -s -X POST https://api.cloudflare.com/client/v4/graphql \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"query":"query { viewer { zones(filter: {zoneTag: \"<ZONE_ID>\"}) { httpRequestsAdaptiveGroups(limit: 15, filter: {date_geq: \"2026-08-14\", date_leq: \"2026-08-14\"}, orderBy: [count_DESC]) { dimensions { userAgent } count } } } }"}'
+  -d '{"query":"query { viewer { zones(filter: {zoneTag: \"<ZONE_ID>\"}) { httpRequestsAdaptiveGroups(limit: 15, filter: {date_geq: \"<DAY>\", date_leq: \"<DAY>\"}, orderBy: [count_DESC]) { dimensions { userAgent } count } } } }"}'
 ```
 
 ⚠️ **拿真实 token 测第三方软件时别开 debug 日志**：lablabs 那个 exporter 会把

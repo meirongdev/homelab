@@ -1,8 +1,7 @@
 # Vault break-glass：用 unseal key 临时生成 root token
 
 > **触发条件**：需要 Vault 的管理权限，但人员登录（ZITADEL OIDC）用不了：ZITADEL 或 oracle 挂了、
-> `oidc/` 挂载配置坏了、`vault-admin` policy 被改坏；或者计划内必须用 root 做的事
-> （吊销全部 root token 之前最后一次核对）。Vault 本身**必须是已解封**的：封着的话先解封，见文末。
+> `oidc/` 挂载配置坏了、`vault-admin` policy 被改坏；或者计划内必须用 root 做的事。Vault 本身**必须是已解封**的：封着的话先解封，见文末。
 > **成功判定**：`vault token lookup` 显示 `policies [root]`；事做完后该 token 已吊销
 > （`vault token lookup` 报 `permission denied` / `bad token`）。
 > **回滚**：本流程只新增一枚临时 token。中途放弃就 `vault operator generate-root -cancel`；
@@ -10,16 +9,16 @@
 > **执行者**：只能是人。agent（任何执行端）不得发起，也不得为此读 unseal key 所在的文件或 Secret；
 > agent 的 token 过期不是触发条件，请用户自己 `just vault login`（[凭据地图](../reference/credentials.md)）。
 >
-> Last updated: 2026-12-13
+> Last updated: 2026-12-31
 > Status: 生效 SOP（⚠️ 尚未实际演练，演练记录见文末）
 
 日常不需要 root：人员走 `just vault login`（[identity.md](../reference/identity.md)），
-机器身份各有自己的认证方式。root token 在 2026-12-09 观察期之后会全部吊销
-（[plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)），此后**这是唯一**拿 root 的路。
+机器身份各有自己的认证方式。需要 root 时一律走本流程临时生成，用完吊销
+（收尾项见 [plan](../plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md) §9）。
 
 ## unseal key 在哪
 
-本 Vault 是 1 份 key、门限 1（`k8s/helm/justfile` 的 `vault-init`），所以一个人、一把 key 就够。三处副本：
+本 Vault 是 1 份 key、门限 1（`k8s/helm/justfile` 的 `vault-init`），一个人就能走完本流程。存放处：
 
 | 位置 | 说明 |
 |---|---|
@@ -27,8 +26,7 @@
 | `vault/vault-backup-keys`（homelab Secret） | `vault-keys.json` 的完整副本（`just vault-backup-keys` 写入） |
 | `vault/vault-auto-unseal`（homelab Secret） | postStart 自动解封用的那份 |
 
-⚠️ 这也意味着：能读 `vault` ns 里 Secret 的人（homelab 的 cluster-admin，包括 oracle 上的 ArgoCD）
-都能走这条路。Vault 的权限分级以此为上限（[ADR](../decisions/vault-human-access-oidc.md)）。
+权限分级与这几份副本的关系见 [ADR](../decisions/vault-human-access-oidc.md)。
 
 ## 步骤
 
@@ -100,12 +98,12 @@ kubectl --context k3s-homelab -n vault exec vault-0 -c vault -- vault status | g
 - 写 Secret 用 `kubectl apply --server-side`，写前先删 `last-applied-configuration` 注解：客户端 `kubectl apply`
   会把整份 data 另存进这个注解。`just vault-backup-keys`、`just vault-setup-auto-unseal` 同样用 server-side apply。
 - ☠️ Vault 2.x 取消 rekey **必须带 nonce**：`vault operator rekey -cancel -nonce=<nonce>`。不带回 400，那一轮原样挂着。
-- 2026-12-13 在本地 `hashicorp/vault:2.0.2` + kubectl 替身上端到端测过 20 项：正常轮换、写 Secret 时注入失败后还原、
-  还原后再轮换、旧 postStart 时拒绝执行；采样 argv 约 7000 行，没出现过 key 或 token。
+- 2026-12-13 在本地 `hashicorp/vault:2.0.2` + kubectl 替身上端到端测过：正常轮换、写 Secret 时注入失败后还原、
+  还原后再轮换、旧 postStart 时拒绝执行，argv 里没出现过 key 或 token。
 - 别处若还有离线副本（密码管理器等），一并换掉。
 
 ## 演练记录
 
 | 日期 | 谁 | 结果 |
 |---|---|---|
-| — | — | ⏳ 未演练。吊销 root（plan 阶段 2 第 7 步）之前必须完整走一遍 |
+| — | — | ⏳ 待演练：plan 阶段 2 第 7 步之前必须完整走一遍 |

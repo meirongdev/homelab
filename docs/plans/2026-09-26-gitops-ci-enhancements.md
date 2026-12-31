@@ -12,7 +12,7 @@
    - 顺序：ESO → ArgoCD 自管 → Vault → Cilium 最后（oracle 的 Cilium 同步出错会切断 ArgoCD 自身网络）。
 2. **k3s 升级交 `system-upgrade-controller`**：
    - 收益：Plan CR 版本改一处、执行交给控制器。
-   - 边界：先试 oracle 与 worker；控制面为单节点，仍有 API 停机窗口。
+   - 边界：先试 oracle 与 worker；两个集群都只有一个 server，仍有 API 停机窗口。现在的做法是照 [k3s-cluster-upgrade.md](../runbooks/k3s-cluster-upgrade.md) 逐台手动升。
 3. **PR 评论贴渲染 diff**：
    - 做法：`render-manifests.py --out` 跑 base/head 两遍再 diff（同 Mafyuh 的 flux-diff）。
    - 前置：当前主要直推 `main`、几乎无 PR，待改走 PR 流程再实施，否则无读者。

@@ -1,6 +1,6 @@
 # KRR 报告分诊与采纳
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-31
 > Status: 生效 SOP
 > 触发条件：周一收到 KRR 推送到 Telegram 的两份报告（homelab 09:00 / oracle-k3s 09:15）；
 > 或改 shape、加服务、扩容之后主动跑一次核对。
@@ -18,10 +18,8 @@ KRR 部署拓扑、依赖指标、命令行参数见
 ## 0. 先破除一个误读
 
 报告末尾那个 `NN points - D` 是 KRR 按「你的配置离我的推荐有多远」算的分，
-**不等于"浪费严重"**。2026-08-10 那轮两份报告都是 D，但实测：
-
-- homelab 节点 CPU requests 只占 20%、内存 39%：没有任何可省的必要
-- 真正值钱的信息藏在最不起眼的 `unset -> 10m` 行里（那是 BestEffort，见 §2 分类 B）
+**不等于"浪费严重"**。两份报告都得过 D，当时 homelab 的 CPU requests 才占两成，根本没有可省的必要；
+真正值钱的信息藏在最不起眼的 `unset -> 10m` 行里（那是 BestEffort，见 §2 分类 B）。
 
 **分数低不代表要减配，分数高也不代表安全。** 报告的价值在分类，不在总分。
 
@@ -59,13 +57,13 @@ curl -s --data-urlencode 'query=max by (namespace,container) (max_over_time(cont
 
 ### ☠️ 第四条最贵：working_set 含页缓存，定 request 时会骗你
 
-**分开看两件事**（2026-09-09 补，此前本文全程用 working_set，是个盲点）：
+**分开看两件事**：
 
 - 定 **limit** → 看 `working_set`。撞 limit 就 OOM，这个基准是对的（分类 C 的查询不用改）。
 - 定 **request** → 看 `container_memory_rss`（cgroup anon）。request 是调度与驱逐的账面，
   页缓存可回收、不该记进去。
 
-差距有多大（对齐 KRR 同窗口实测）：
+差距有多大（2026-09-09 对齐 KRR 同窗口实测，LiteLLM 当时还在 homelab）：
 
 | 容器 | KRR 建议 | RSS 峰 | 页缓存 |
 |---|---|---|---|
@@ -74,8 +72,8 @@ curl -s --data-urlencode 'query=max by (namespace,container) (max_over_time(cont
 | oracle `monitoring/otel-collector` | 471Mi | 130Mi | **70%** |
 | homelab `litellm/litellm` | 1425Mi | 1133Mi | 9%（**这条是真的**）|
 
-前三行和第四行在 KRR 表里长得**完全一样**。机械照抄整份报告 = homelab 内存 requests
-净 +2345Mi、oracle 净 +3468Mi，而 oracle allocatable 8869Mi 已用 75% —— **直接排不下**。
+前三行和第四行在 KRR 表里长得**完全一样**。机械照抄整份报告，两集群的内存 requests 会各多出两三个 GiB，
+oracle **直接排不下**。
 
 **不用自己算**：报告尾部已经附了一张构成表（WS / RSS / PSS / USS / 页缓存占比 /
 按 RSS 重算的建议值 / Δ），按「要改动的绝对量」降序。机制见
@@ -90,8 +88,7 @@ curl -s --data-urlencode 'query=max by (namespace,container) (max_over_time(cont
 
 ### A. `(No data)` / `(Not enough data)` — 直接忽略
 
-当前没有运行 Pod 的 Job/CronJob。2026-08-10 两份报告里合计 21 行属于此类。
-不是问题，不要为它们改任何东西。
+当前没有运行 Pod 的 Job/CronJob。不是问题，不要为它们改任何东西。
 
 ### B. `unset -> 10m` / `unset -> 100Mi` — **最高优先级**
 
@@ -100,8 +97,8 @@ curl -s --data-urlencode 'query=max by (namespace,container) (max_over_time(cont
 为什么最要紧：kubelet 驱逐先按「用量是否超 request」分桶、再按 Pod Priority 排序。
 BestEffort 的 request 恒为 0，**永远落在"超"那一桶**，于是排在守规矩的 `bulk`(-10)
 应用**前面**被驱逐：与 [k8s-qos-resource-management.md](../reference/k8s-qos-resource-management.md)
-的分档意图正好相反。2026-08-10 最刺眼的例子：external-dns 的 values 里写着
-`priorityClassName: high`(900)，却是 BestEffort，那行 priority 根本轮不到生效。
+的分档意图正好相反。external-dns 就出过这种事：values 里写着 `priorityClassName: high`(900)，
+却是 BestEffort，那行 priority 根本轮不到生效。
 
 处置：按 §1 查实测值 → 补 `resources` → 按 §4 下发 → 按 §5 验证。
 
@@ -116,11 +113,10 @@ kubectl --context <ctx> -n <ns> get pod <pod> \
   -o custom-columns='QOS:.status.qosClass,PRIO:.spec.priority,CLASS:.spec.priorityClassName'
 ```
 
-2026-08-10 据此**放弃**了 oracle 侧的 cilium 全家（agent/envoy/operator 都是
-system-*-critical）：补 requests 会把 oracle 内存 requests 从 85% 推到 **95%**
-（+896Mi / 9080Mi allocatable），把新服务的调度空间吃光，换来的驱逐收益却接近零。
+oracle 侧的 cilium 全家（agent/envoy/operator 都是 system-*-critical）据此**刻意不补**：补 requests 会把
+oracle 内存 requests 再推高约 10 个点，吃掉新服务的调度空间，换来的驱逐收益却接近零。
 同一集群里真正裸奔的是 `hubble-relay` / `hubble-ui`（priority **0**、无 class），
-但那是纯观测组件，掉了不影响服务。于是也一并搁置。
+但那是纯观测组件，掉了不影响服务，也一并搁置。
 
 **判据一句话**：BestEffort + priority 0 + 掉了会出事 = 必补；
 BestEffort + system-critical = 可以不补；BestEffort + priority 0 + 纯观测 = 看余量再说。
@@ -152,13 +148,11 @@ curl -s --data-urlencode 'query=sum by (namespace,container) (rate(container_cpu
   | jq -r '.data.result[] | select((.value[1]|tonumber)>0.02) | "\((.value[1]|tonumber*100)|floor)% \(.metric.namespace)/\(.metric.container)"' | sort -rn
 ```
 
-> oracle 也能用这条查询（把 `cluster=` 换成 `oracle-k3s`）：2026-08-30 起 oracle 的 otel-collector 放行了
-> `container_cpu_cfs_{,throttled_}periods_total`（`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`）。
-> ⚠️ 返回空结果与「节流率为 0」外观一致，先 `count by (cluster) (container_cpu_cfs_periods_total)` 确认有数据。
+> oracle 把 `cluster=` 换成 `oracle-k3s` 即可。⚠️ 返回空结果与「节流率为 0」外观一致，曾据此误下「oracle 无节流」
+> 的结论：先 `count by (cluster) (container_cpu_cfs_periods_total)` 确认有数据。
 
 ⚠️ **补完 BestEffort 后节点的 requests 百分比会上涨，这是正确的**，不是变差。
-那些 Pod 本来就在用这些资源，只是之前对调度器隐身。2026-08-10 oracle 实测
-CPU 76%→83%、内存 66%→86%。上涨后要顺手做分类 D 把 CPU 收回来。
+那些 Pod 本来就在用这些资源，只是之前对调度器隐身。上涨后要顺手做分类 D 把 CPU 收回来。
 
 ### C. `MEMORY DIFF` 为正、且推荐值 > 100Mi — 查是不是在逼近 limit
 
@@ -181,13 +175,13 @@ curl -s --data-urlencode 'query=max by (cluster,namespace,container) (max_over_t
 
 这类问题不会自己暴露：容器撞 limit 被 OOMKill 后**干净重启、不进 CrashLoopBackOff**，
 `KubePodCrashLooping` 结构上抓不到。集群已有三条规则兜底（`ContainerOOMKilled` /
-`ContainerOOMKilledCadvisor` / `ContainerMemoryNearLimit`），说明见
+`OOMKillNotAttributedToContainer` / `ContainerMemoryNearLimit`），说明见
 [k8s-qos-resource-management.md § 检测 OOMKill](../reference/k8s-qos-resource-management.md)。
 **但告警是兜底，不是替代**：周报分诊要在告警响之前发现它。
 
 ### D. `CPU DIFF` 为负 — 只在 oracle 上值得做
 
-homelab 的 CPU requests 长期在 20% 左右，回收没有收益，改动反而是风险。
+homelab 的 CPU requests 长期只有二三成，回收没有收益，改动反而是风险。
 
 oracle 不同：allocatable 只有 **1800m**（不是 2 OCPU 整数，k3s 预留 200m），
 requests 是那里真正稀缺的东西。逐容器按实测 p95 下调，能一次回收数百 m。
@@ -196,8 +190,8 @@ requests 是那里真正稀缺的东西。逐容器按实测 p95 下调，能一
 
 - **DNS / 延迟敏感组件**（coredns）：request 是 CPU 竞争时的 shares 底线，
   省那几十 m 不值得拿 DNS 延迟换。
-- **CPU 真在干活的安全组件**（当年的 falco；现在两集群的 tetragon 是内核态过滤，稳态 2~4m）：降过头会在事件尖峰被邻居挤掉，
-  与「fail-open」的本意相反。
+- **CPU 真在干活的安全组件**：降过头会在事件尖峰被邻居挤掉，与「fail-open」的本意相反。
+  （两集群的 tetragon 是内核态过滤，稳态只有几 m，不属于这类。）
 
 ⚠️ **k3s 内置组件（coredns / metrics-server / local-path-provisioner）不在本仓库**，
 `grep` 不到。要改得在节点上覆盖 `/var/lib/rancher/k3s/server/manifests/`，
@@ -205,27 +199,16 @@ requests 是那里真正稀缺的东西。逐容器按实测 p95 下调，能一
 
 ### E. 批处理 CronJob 的 CPU 建议 — 忽略
 
-对一次性任务取 p95 没有意义。2026-08-10 报告里 `enrich` 建议
-`100m → 501m`、`calibre-metadata-backfill` 建议 `100m → 158m`，且那行还标着 `(0 pods)`。
-批处理的 request 应按「不饿死、不挤占」定，不按分位数定。
+对一次性任务取 p95 没有意义（这类行往往还标着 `(0 pods)`）。批处理的 request 应按「不饿死、不挤占」定，不按分位数定。
 
 ### F. `CPU LIMITS: unset` 整列 — 不采纳
 
 KRR 无条件建议移除所有 CPU limit。本环境两个理由都不接受：
 
 - **homelab** 控制面是资源紧凑的 5600H 笔记本（2.8GHz 封顶控温、内存紧），AGENTS.md 的硬约束是「所有安全组件 fail-open + 控 CPU」
-- **oracle** 只有 2 OCPU，limits 已超卖 1200%+，那是唯一阻止单个 Pod 吃满整机的护栏
+- **oracle** 只有 2 OCPU，limits 已超卖到 allocatable 的数倍，那是唯一阻止单个 Pod 吃满整机的护栏
 
-真要判断该不该放宽 limit，看**节流率**而不是听 KRR：
-
-```bash
-curl -s --data-urlencode 'query=sum by (namespace,container) (rate(container_cpu_cfs_throttled_periods_total{cluster="homelab"}[24h])) / sum by (namespace,container) (rate(container_cpu_cfs_periods_total{cluster="homelab"}[24h]))' \
-  http://localhost:19090/api/v1/query | jq -r '.data.result[] | select((.value[1]|tonumber)>0.02) | "\((.value[1]|tonumber*100)|floor)% \(.metric.namespace)/\(.metric.container)"'
-```
-
-> ⚠️ oracle 自 2026-08-30 起也采节流计数器，把 `cluster=` 换成 `oracle-k3s` 即可。在那之前 oracle 上这条查询
-> 恒为空结果，2026-08-10 曾据此误下「oracle 无节流」的结论：**空结果先查有没有数据**
-> （`count by (cluster) (container_cpu_cfs_periods_total)`），再下「节流为 0」的结论。
+真要判断该不该放宽 limit，看**节流率**而不是听 KRR：用分类 B 里那条查询，把窗口 `[1h]` 换成 `[24h]`。
 
 ---
 
@@ -242,7 +225,7 @@ KRR 只报「当前 spec 的数值」与「实测用量」的差。有三类问�
 | 某行的 CPU 建议高得离谱（如 `10m -> 1.168`） | **读到了已死副本的历史用量**：窗口内换过 pod，旧 pod 的尖峰仍在 7d 里 | 按 **pod** 分组复查，别只看聚合值：<br>`max_over_time(rate(container_cpu_usage_seconds_total{...}[2m])[7d:1m])` 然后 `jq` 按 `.metric.pod` 分组。⚠️ 写 jq 时别只取 `result[0]`：多 pod 时会**静默只显示一个系列**，看起来完全正常 |
 | 某容器 7 天里换过十几个 pod，p95 被启动尖峰抬高 | **不是稳态需求**，是每次重建时的冷启动（扫库/建索引/加载规则） | 数窗口内的 pod 数（上式的分组数）；pod 多且大部分只有 1–2 个样本 = 冷启动占了分位数。按稳态定 request，不按 p95 |
 
-三种都在 2026-08-10 实际命中过。第一种最隐蔽：
+前三种都实际命中过。第一种最隐蔽：
 `kubeStateMetrics.resources` 写在了父 chart 的开关键下（正确位置是子 chart 别名
 `kube-state-metrics.resources`），chart 静默忽略、不报错，配置在 git 里躺了几个月。
 
@@ -263,15 +246,14 @@ kubectl --context <ctx> -n <ns> get deploy <name> \
 
 | 结果 | 归属 | 下发方式 |
 |---|---|---|
-| 非空 | ArgoCD | 改 values/manifest → `git push`（3 分钟轮询；急用 `kubectl -n argocd patch app <app> --type merge -p '{"metadata":{"annotations":{"argocd.argoproj.io/refresh":"hard"}}}'`） |
+| 非空 | ArgoCD | 改 values/manifest → `git push`（3 分钟轮询；急用 `kubectl --context oracle-k3s -n argocd patch app <app> --type merge -p '{"metadata":{"annotations":{"argocd.argoproj.io/refresh":"hard"}}}'`） |
 | 空 | 手动 helm | 改 values → 跑对应 `just deploy-*`；**git push 不生效** |
 
 ⚠️ **别用 `helm list` 判断归属**：ArgoCD 接管之前装过的 release 会一直留在那里。
-2026-08-10 就因此把 kube-prometheus-stack 误判成手动 helm（它其实是 ArgoCD 管的）。
+kube-prometheus-stack 就这样被误判成过手动 helm（它其实是 ArgoCD 管的）。
 
-⚠️ 手动 helm 的 recipe 跑之前**先确认它带 `--version` pin**。2026-08-10 一次只为改
-resources 的 `just deploy-cilium`，因为 oracle 那份 recipe 缺 pin，把 Cilium 从 1.19.1
-静默升到了 1.20.0，并连带冲掉 ClusterMesh 的跨集群 CA 信任。
+⚠️ 手动 helm 的 recipe 跑之前**先确认它带 `--version` pin**。有一次只为改 resources 跑 `just deploy-cilium`，
+因为 recipe 缺 pin，把 Cilium 静默升了一个 minor，并连带冲掉 ClusterMesh 的跨集群 CA 信任。
 Cilium 相关的额外必跑步骤见 `k8s/cilium/values.yaml` 与
 `cloud/oracle/values/cilium.yaml` 的文首注释。
 
@@ -279,7 +261,7 @@ Cilium 相关的额外必跑步骤见 `k8s/cilium/values.yaml` 与
 
 ## 5. 验证（这一步不能省）
 
-**「push 了」和「生效了」是两回事**，本轮三种失效模式全都命中过（见 §3）。
+**「push 了」和「生效了」是两回事**（失效模式见 §3）。
 每次改完必须实测：
 
 ```bash
@@ -290,9 +272,8 @@ kubectl --context <ctx> -n <ns> get pods -o json | jq -r \
 
 # 2) 分类 B 的收敛判据 —— ☠️ 必须按**容器**扫，不能数 BestEffort **Pod**
 #    QoS 是 Pod 级的：主容器有 requests 就整个 Pod 记作 Burstable，
-#    同 Pod 里裸奔的 sidecar 一个都不体现。2026-08-24 就是这样漏掉两个的
-#    （loki-0/loki-sc-rules 实测 101Mi、falco/falcoctl-artifact-follow 50Mi，
-#    两个 ns 都没有 LimitRange 兜底 → 对调度器隐身 ~151Mi）。
+#    同 Pod 里裸奔的 sidecar 一个都不体现（loki-0 的 loki-sc-rules 就这样漏过一次；
+#    ns 没有 LimitRange 兜底时，它的用量对调度器隐身）。
 for ctx in oracle-k3s k3s-homelab; do
   echo "== $ctx"
   kubectl --context $ctx get pods -A -o json | jq -r '.items[]
@@ -312,8 +293,7 @@ kubectl --context <ctx> describe node | sed -n '/Allocated resources/,/Events/p'
 ```
 
 ⚠️ **内存余量不要看 `kubectl top node`**，它报 workingSet（含可回收页缓存）会虚高到
-90%+。2026-08-10 实测 oracle `top` 报 96%，而节点 `free -m` 的 **available** 还有 3.5GB。
-判余量看 `free -m` 的 available：
+90%+，而此时节点上可能还有三分之一可用。判余量看 `free -m` 的 available：
 
 ```bash
 kubectl --context <ctx> -n kube-system exec ds/cilium -c cilium-agent -- sh -c "free -m | head -2"
@@ -323,15 +303,14 @@ kubectl --context <ctx> -n kube-system exec ds/cilium -c cilium-agent -- sh -c "
 
 ## 6. 一轮完整分诊的产出长什么样
 
-2026-08-10 那轮（homelab 42 行 + oracle 70 行）的归类与结果，作为颗粒度的参照。
-下表只列**实测确认过**的数字：
+2026-08-10 那轮的归类与结果，作为颗粒度的参照（组件清单是当时的，不代表现状）：
 
 | 类 | 结果 |
 |---|---|
-| A 忽略 | 29 行（homelab 8 + oracle 21），无动作 |
-| B BestEffort | Pod 数 oracle 15→5、homelab 9→3；剩下的是 cilium 全家与 k3s 内置组件 |
-| C 逼近 limit | 抬了 11 个（grafana 98% / kyverno ×2 / prometheus 93% / redpanda 94% / karakeep / opencost / argocd ×2 / trivy / uptime-kuma / restic / otel-homelab）；**剩 4 个刻意留到下一轮**，cilium-operator 与 cilium-agent（改它们要再跑一轮 `deploy-cilium` + `connect-clustermesh`）、oracle 的 otel-collector、restic（CronJob，limit 已改但要等下次运行才反映到指标）。同批补上**事前**告警 `ContainerMemoryNearLimit` |
-| D CPU 回收 | 只做 oracle：requests **83%→71%**（补完 B 之后的 83% 起算） |
+| A 忽略 | 约四分之一的行，无动作 |
+| B BestEffort | 补掉大半；剩下的是 cilium 全家与 k3s 内置组件 |
+| C 逼近 limit | 抬了十来个；**少数刻意留到下一轮**：cilium-operator 与 cilium-agent（改它们要再跑一轮 `deploy-cilium` + `connect-clustermesh`）、CronJob（limit 已改，但要等下次运行才反映到指标） |
+| D CPU 回收 | 只做 oracle：requests **83%→71%**（从补完 B 之后算起） |
 | E/F 不采纳 | 记录理由，不改 |
 
 顺带照出 3 个「配置在 git 里但从未生效」的问题（§3），这部分的价值超过资源本身。

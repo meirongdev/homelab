@@ -1,6 +1,6 @@
 # 清单安全规则 (Manifest Safety Checks)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-31
 > Status: 生效事实
 > Scope: CI 强制的仓库规则，本文是 source of truth。四个检查器：
 > `scripts/check-manifests.py` 的 **H1-H6**（清单结构）、
@@ -18,7 +18,7 @@
 
 ### H1：`Namespace` / `CustomResourceDefinition` 必须独占文件
 
-- 判据：GitOps 同步树（`k8s/helm/manifests`、`cloud/oracle/manifests`、`backup`、`argocd`）里，文件含
+- 判据：GitOps 同步树（`GITOPS_TREES`：`k8s/helm/manifests`、`cloud/oracle/manifests`、`backup`、`argocd`、`security/tetragon/policies`）里，文件含
   `Namespace` 或 CRD 且还有别的 kind，即违规。
 - 为什么：ArgoCD 按目录同步，删文件 = prune 文件里的全部对象。内嵌 Namespace 会连带删光该 ns 下其它应用（含 PVC），
   内嵌 CRD 会删光集群内该类型的全部 CR。2026-08-03 真删过一次：[records](../records/2026-08-03-namespace-prune-cascade.md)。
@@ -87,6 +87,7 @@
 | `open-notebook-surreal-local` | SurrealDB HTTP `/export` 逻辑导出 |
 | `calibre-books-local` | `BOOKS_DIR` 整目录纳入 restic |
 | `garage-data` | Garage（S3）整目录纳入 restic：夜备先触发 Garage 自己的一致元数据快照（`backup-script.yaml` 2g）再拷，月度演练恢复最新快照并 `integrity_check`（[runbook](../runbooks/garage-s3.md)） |
+| `openmaic-data` | OpenMAIC 的上传原件，`OPENMAIC_DATA_DIR` 整目录纳入 restic（课程在 apps-pg、媒体在 Garage，各由那两项覆盖） |
 | `apps-pg-data-local` | homelab 共享 Postgres 逐库 `pg_dump`（数据目录无 WAL 自恢复，不能原样拷贝） |
 | `media-{movie,tv,anime,music,podcast}` | 只读 NFS，真身在 106 的 ZFS（raidz1+sanoid），再进 restic 无跨机冗余意义（[ADR](../decisions/multimedia-repository-nfs-readonly.md)） |
 | `media-music-rw` | 仅 `k8s-worker-106` 使用的 `/storage/music` 写入 NFS（`music-bot`），真身同在 106 ZFS；Pod 本地 SQLite 状态在 `local-path` `music-bot-data` 进 restic（[ADR](../decisions/multimedia-repository-nfs-readonly.md)） |
@@ -208,7 +209,7 @@ otel-collector，见 [observability-multicluster.md](observability-multicluster.
 H/V/E 查文件与归属，读不到「ArgoCD 最终会 apply 出什么」。只活在渲染层的三类静默失效：values 写错嵌套层级
 （chart 静默忽略，如 Tempo 的 `persistence` 写在 `tempo.` 下 → 一直跑 emptyDir）；多源 `$values` 渲染成空操作
 （见 [argocd-app-patterns.md](argocd-app-patterns.md)「Synced 也可能是空操作」）；kustomize 漏登记 / 目录源混进非清单
-（如 calibre-metadata 漏登记 `metadata-enrich.yaml`）。
+（calibre-metadata 就漏登记过一次）。
 
 判据：以 `argocd/applications/*.yaml` 为唯一输入，目录源照 ArgoCD 的 recurse/exclude 拼接、kustomize 源走
 `kubectl kustomize`、chart 源走 `helm template`（带 `--version` pin 与 `$values` 文件），再 `kubeconform -strict` 逐对象校验。
@@ -256,7 +257,7 @@ terraform -chdir=<root> providers lock -platform=linux_amd64 -platform=darwin_ar
 | 文档与集群漂移 | 格式可以完美而内容全错 | 改了架构就手动核对，用 `kubectl` 照 |
 | `command` / `args` 里的 `$$` | kubelet 容器启动时把 `$$` 展开成 `$`，git、live 对象、`just check`、渲染检查看到的都还是对的 | `blog-stats-rollup` 的 PL/pgSQL `DO $$` 收到 `DO $` 而语法错（[ADR](../decisions/blog-pageview-rollup-store.md)）。含 `$$` 的脚本 / SQL 放 ConfigMap 挂进去；shell 的 `$$`（PID）同理 |
 | operator 动态创建的 PVC 逃出 H4 | CNPG 的卷由 operator 按 `instances` 生成，仓库里没有 PVC 对象 | `apps-pg-1` / `zitadel-pg-1` 的备份全靠 `backup/overlays/oracle/backup-script.yaml` 的逐库 `pg_dump` 行，**apps-pg 加租户必须手工加一行**（[ADR](../decisions/shared-postgres-platform.md)） |
-| 清单外创建的 ns 逃出 H5 | Helm chart 自带、`CreateNamespace=true`、operator 自建的 ns 在仓库里没有对象 | oracle 的 `external-secrets` / `cnpg-system` / `trivy-system` / `default` / `cilium-secrets` 至今无 PSA 标签。只能 `kubectl --context <ctx> get ns -L pod-security.kubernetes.io/enforce` 眼看（`just psa-status` 固定 `k3s-homelab` context）。无开放项跟踪；逐层状态见 [security.md](security.md) |
+| 清单外创建的 ns 逃出 H5 | Helm chart 自带、`CreateNamespace=true`、operator 自建的 ns 在仓库里没有对象 | 标签由 `just helm harden-psa` / `just oracle harden-psa` 打，ns 重建后要重跑；漏没漏跑 `just helm psa-check` / `just oracle psa-check`（有 Pod 却无标签 → 非零退出）。等级矩阵见 [admission-control.md](admission-control.md) |
 | CRD 字段放错层级 | `--validate=strict` 对 CRD 照样放行，到 ArgoCD SSA 建 typed patch 才报 `field not declared in schema`，且重试会钉住 revision | 如 CNPG `postImportApplicationSQL`（[ADR](../decisions/shared-postgres-platform.md)）。预检 `kubectl --context <ctx> apply --server-side --dry-run=server -f <file>`，字段位置以 `kubectl explain` 为准 |
 
 **删任何清单文件前**先 `grep '^kind:' <file>`：H1 只覆盖 Namespace/CRD，ReferenceGrant 这类「语法对、位置错」的仍靠眼睛。

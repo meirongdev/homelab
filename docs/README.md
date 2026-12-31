@@ -1,6 +1,6 @@
 # Homelab Docs Portal
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-31
 > 这是入口索引。运行态事实都在下面链接的文档里，本页不复制副本。
 > 写文档的强制规则（R1–R8）见 [RULES.md](RULES.md)，本页只做导航。
 
@@ -13,7 +13,7 @@
 | 怎么在这个 repo 里干活 | [AGENTS.md](../AGENTS.md)：全局常驻入口（硬约束、路由表、验收纪律；`CLAUDE.md`/`.gemini.md`/copilot 软链至此），各子树有局部 `AGENTS.md`，组件细节按域在 [reference/](reference/README.md) |
 | 现在跑着哪些服务 | [reference/services.md](reference/services.md)：**服务清单的唯一真相源** |
 | 还剩什么没做 | [ROADMAP.md](ROADMAP.md)：开放项 + 明确不做 + **待重评**（触发条件已满足但没重看的结论） |
-| 做过什么 | [CHANGELOG.md](CHANGELOG.md)：已完成条目，一条一行（2026-09-02 从 ROADMAP 拆出） |
+| 做过什么 | [CHANGELOG.md](CHANGELOG.md)：已完成条目，一条一行 |
 | 出事了怎么办 | [runbooks/](runbooks/README.md)：可直接执行的 SOP |
 | 为什么是这个方案 | [decisions/](decisions/README.md)：轻量 ADR |
 | 安全做到哪一层 | [reference/security.md](reference/security.md)：逐层状态 + 威胁覆盖矩阵 |
@@ -51,7 +51,7 @@
 8. [reference/networking-ingress.md](reference/networking-ingress.md) — 南北向：外部流量怎么进来
 9. [reference/tailscale-network.md](reference/tailscale-network.md) — 东西向：跨集群，最容易踩坑的一层
 10. [reference/observability-multicluster.md](reference/observability-multicluster.md) — 日志/指标/追踪怎么汇总（注意遥测是双向的）
-11. [reference/security.md](reference/security.md) — 纵深防御 11 层（注意第 9 层只到「可见性」）
+11. [reference/security.md](reference/security.md) — 纵深防御 11 层（第 9 层只做定向拦截，默认拒绝刻意延后）
 12. [reference/storage.md](reference/storage.md) + [runbooks/backup-recovery.md](runbooks/backup-recovery.md) — 数据在哪、怎么恢复
 
 **第 4 阶段 · 读事故**

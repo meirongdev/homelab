@@ -1,18 +1,15 @@
 # Cloudflare — 外部接入（DNS + Tunnel + WAF）
 
 对外流量一律走 `Internet → Cloudflare DNS → Cloudflare Tunnel → Cilium Gateway → Service`。
-Terraform 管 DNS 记录、隧道与 WAF；集群侧 ingress 入口是 Cilium Gateway API（见 `k8s/cilium/`）。
+Terraform 管隧道路由、WAF / 限流 / 缓存规则与集群外站点的 DNS；集群内服务的子域名记录由 external-dns 建。
 
 ## 目录
 
 ```
 cloudflare/
 ├── zones.yaml     # 服务哪些顶级域名：本目录与 cloud/oracle/cloudflare 的 terraform 共读
-└── terraform/     # DNS + Tunnel + WAF（入口见 terraform/README.md）
+└── terraform/     # homelab 隧道 + 全部 zone 的 WAF 与缓存（入口见 terraform/README.md）
 ```
-
-> 这里只剩 terraform 一个子目录。曾有过的 `workers/`（Sink 短链，submodule）
-> 已于 2026-05-27 整体退役。
 
 ## 快速上手
 

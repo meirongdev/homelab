@@ -1,6 +1,6 @@
 # Mac OMLX 推理指标（采集口径与陷阱）
 
-> Last updated: 2026-12-29
+> Last updated: 2026-12-31
 > Status: 生效事实
 
 ## 速览
@@ -215,9 +215,9 @@ rate(omlx_alltime_cached_prompt_tokens_total[30m]) / rate(omlx_alltime_prompt_to
 |---|---|---|---|
 | 内存天花板 | 自动档（`balanced`），随可用内存浮动，约 100 GB | 6 GiB（`custom`）| `omlx_pool_ceiling_bytes`：Studio 会上下动，M3 固定 6442450944 |
 | `max_concurrent_requests` | 8 | 2 | 在飞到这个数就满，其余进 `waiting` |
-| 空闲卸载 `ttl_seconds` | 只有试用的 NemoChonk Nano 是 900 | 四个模型都是 900 | 面板的 900s 阈值线；没设的只受内存压力驱逐 |
+| 空闲卸载 `ttl_seconds` | 都没设 | 四个模型都是 900 | 面板的 900s 阈值线；没设的只受内存压力驱逐 |
 
-模型合计超过天花板就会换入换出，是物理原因，不是配置失误（M3 四个模型合计约 8.5 GiB，上限 6；Studio 三个大模型同时驻留也会超）。
+模型合计超过天花板就会换入换出，是物理原因，不是配置失误（M3 四个模型合计约 8.5 GiB，上限 6）。
 
 ## 为什么是这两条链路
 

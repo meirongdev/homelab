@@ -15,13 +15,14 @@ argocd/
 ├── projects/       # AppProject，每集群一个（homelab.yaml / oracle-k3s.yaml），各只允许
 │                   #   一条 destination；由 applications/projects.yaml 那个 App 托管，push 即生效。
 │                   #   root / projects 两个元 App 挂内置 `default`（CI 规则 H2 强制）。
-└── install/        # 安装期 patch（argocd-cm-patch.yaml，注入 config）
+├── bootstrap/      # homelab 侧的 `argocd-manager` SA / RBAC（oracle 纳管 homelab 的活凭据，不进 GitOps）
+└── install/        # 旧的安装期 patch，已由 k8s/helm/values/argocd.yaml 取代，没有东西引用它
 ```
 
 ## 快速上手
 
 - 安装控制面: `cd k8s/helm && just deploy-argocd`（幂等；装 chart + bootstrap 两个 AppProject，**不含** Application 注册）
-- 注册 Application: `just deploy-argocd-apps`（单独一步）
+- 注册 Application: `just deploy-argocd-apps`（只在全新装的 ArgoCD 上跑一次；日常改 `applications/*.yaml` 后 push 即可）
 - 登录: 只走 ZITADEL SSO，本地 `admin` 账号 2026-12-07 起关闭；SSO 坏了用 kubectl（见 `k8s/helm/values/argocd.yaml` 里 `admin.enabled` 的注释）
 - 加服务: 走 skill `.agents/skills/add-service/SKILL.md`（SOP 见 [docs/runbooks/add-service.md](../docs/runbooks/add-service.md)，homelab 局部约束见 [k8s/AGENTS.md](../k8s/AGENTS.md)）
 

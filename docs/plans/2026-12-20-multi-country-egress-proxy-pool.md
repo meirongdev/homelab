@@ -360,7 +360,7 @@ rules:
 
 | # | 待确认项 | 默认建议 |
 |---|---|---|
-| 1 | **首批出口节点清单**：有哪些现成或计划采购的地区 VPS？是否复用现网 `vps-1`（若是，需确认是跑主机 `systemd` 还是迁出 K3s agent）？ | 新增出口 VPS 一律独立不入 K3s，目录按 `cloud/<vps-name>/ansible`（或合并为 `cloud/egress/ansible` 多主机 inventory）管理 |
+| 1 | **首批出口节点清单**：有哪些现成或计划采购的地区 VPS？是否复用现网 `vps-1`（它已在跑 DGX 的 `vps1-us` 出口：主机 `systemd`，同时仍是 K3s agent）？ | 新增出口 VPS 一律独立不入 K3s，目录按 `cloud/<vps-name>/ansible`（或合并为 `cloud/egress/ansible` 多主机 inventory）管理 |
 | 2 | **信誉分层（`clean-*` vs `rot-*`）**：首期节点够不够拆成“浏览器/登录态专用”和“搜索/抓取轮换专用”两组？ | 节点少时先按国家各 1 台跑 `clean-*` 只供个人终端与低频任务；高频抓取单独买廉价机房 IP 进 `rot-*` |
 | 3 | **集群内首批接入方**：P2 先给谁用？（`searxng` / `music-bot` `yt-dlp` / 仅留给一次性任务？） | 先在 P1 跑通个人终端（M5）+ 网关空载验收，P2 第一个切 `searxng` 验证 CAPTCHA 改善效果 |
 | 4 | **是否有无法装 Tailscale 的出口环境**（例如纯容器托管或受限网络）？ | 默认全走 Tailscale 内网 HTTP CONNECT；出现非 Tailnet 节点时再按单节点启用 `sing-box` `VLESS + Reality/TLS` |

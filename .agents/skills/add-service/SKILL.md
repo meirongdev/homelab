@@ -15,6 +15,6 @@ allowed-tools: Read, Edit, Write, Glob, Grep, Bash(kubectl *), Bash(dig *), Bash
 执行时最易漏的四条：
 
 - **新子域名不动 DNS**：写 `HTTPRoute` 即自动建 DNS，不要改 `cloudflare/terraform`。
-- **落点与目录源**：homelab 与 oracle 的 5 个业务目录（如 `personal-services/`）均是目录源；仅 `oracle-k3s` 根树目录（`base/`、`databases/`、`homepage/` 等）与 `monitoring/` 需登记进对应 `kustomization.yaml`（见 `cloud/oracle/manifests/README.md`）。
+- **落点与目录源**：homelab 与 oracle 的业务目录（如 `personal-services/`）都是目录源，不用登记；只有 `oracle-k3s` 根树目录（`base/`、`databases/`、`homepage/` 等）、`monitoring/` 与 `calibre-metadata/` 要登记进对应 `kustomization.yaml`（见 `cloud/oracle/manifests/README.md`）。
 - **CI 护栏**：新 PVC 必进 restic 备份白名单（H4）· 新 ns 必写 PSA 等级（H5）· ESO 引用的 SA 同文件带 `eso-token-<sa>` Role（H6）。
 - **验收**：提交前跑 `just check`；线上看 `HTTPRoute` 的 `ResolvedRefs=True`，不看旧域名。

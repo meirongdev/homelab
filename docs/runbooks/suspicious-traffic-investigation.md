@@ -6,7 +6,7 @@
 > **成功判定**：能回答三个问题：①是不是我自己的 ②有没有真读到东西 ③要不要拦。
 > **回滚**：§1–§3 是纯查询，无需回滚；§4 若改了 WAF，回滚 = revert 那次提交后重新
 > `just apply`（⚠️ apply 前必看 plan，见 §4 的告警框）。
-> Last updated: 2026-10-22
+> Last updated: 2026-12-31
 >
 > 口径、来源分类法、免费版能力边界、指标清单是
 > [reference/public-traffic-analysis.md](../reference/public-traffic-analysis.md) 的地盘，
@@ -22,7 +22,7 @@ exporter 刻意不导出客户端 IP（PII + 基数爆炸，见 reference 的「
 TOKEN=$(kubectl --context k3s-homelab get secret cf-analytics-cloudflare -n monitoring \
   -o jsonpath='{.data.api-token}' | base64 -d)
 ZONE=9469bfb589d48156a8a5690e7e3d9d80
-DAY=2026-08-14          # ⚠️ 只能查完整 UTC 日，且不能早于 8 天前
+DAY=$(date -u -v-1d +%F)   # 昨天（macOS 写法）。⚠️ 只能查完整 UTC 日，且不能早于 8 天前
 ```
 
 ⚠️ **两条硬限制会让你误判「没发生过」**：`httpRequestsAdaptiveGroups` 单次跨度 ≤ 1 天，
@@ -133,7 +133,7 @@ just plan     # ⚠️ 先看 plan，见下方告警框
 just apply
 ```
 
-- 免费版自定义规则上限 5 条，**当前 4/5、还剩 1 个槽位**（2026-08-26 删掉死的威胁分规则后腾出来的）。
+- 免费版自定义规则上限 5 条，**当前 4/5、还剩 1 个槽位**。
   新路径**默认仍并进第 2 条**：同类判据放一处便于整体验收，而不是因为没槽位了。
   真要单独成条（比如需要不同 action、或想在 Security Events 里单独看命中数）是可以的，
   但**用掉就没有了**，且 Free 档没有别的来源能再腾一个。
@@ -144,10 +144,9 @@ just apply
   （`book.meirong.dev` 要下载书）、裸 `..`（书名里出现连续点并非不可能）。
 
 > ☠️ **`just apply` 前必须看 plan 的 destroy 计数。** `cloudflare/terraform` 与 external-dns
-> 共管同一个 zone，state 会漂：2026-08-15 就发现 state 里还留着 5 条早已交给 external-dns 的
-> 记录（argocd/book/grafana/llm/vault）+ 1 条线上存在却没 import 的 `playgrounds`，
-> 裸 apply 会**删掉活的 DNS 记录**。当时已用 `terraform state rm` × 5 + `terraform import`
-> 清干净，正常情况下 plan 应该只剩你自己那一处 change。再出现 destroy 就停下来查，别 apply。
+> 共管同一个 zone，state 会漂：曾有 5 条早已交给 external-dns 的记录还留在 state 里，裸 apply 会
+> **删掉活的 DNS 记录**（当时用 `terraform state rm` + `terraform import` 清干净）。
+> 正常情况下 plan 只剩你自己那一处 change；出现 destroy 就停下来查，别 apply。
 
 **验收**（只有改了 WAF 才需要）：
 

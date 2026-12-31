@@ -1,11 +1,11 @@
 # 平台凭据动态化：夜备 SSH key 与 Vault token、ArgoCD 纳管 token 及其余长期凭据
 
 > 日期: 2026-12-04
-> 状态: 🚧 阶段 A–C 已于 2026-12-04 切换，待跨过期边界复验（见下表）；F 已转入 [K3s 身份与权限](2026-12-07-k8s-identity-and-access.md)（人员 OIDC 12-08 上线）；D、E、G 未开始，G 里 multica-agent 那一行已由该方案做完（ROADMAP #26）
-> 结论: apps-pg 之外，还有几把高权限、永不过期的平台凭据。按「先收权限，再缩寿命」的顺序处理：
-> ① 夜备的 SSH key 实际上能登 106 的 root shell，先改成非 root、只许 sftp、chroot 的专用用户；
-> ② 夜备拍 Vault 快照用的 periodic token 改为每次用 SA 登录；
-> ③ oracle 上 ArgoCD 持有的 homelab cluster-admin token，改由 Vault Kubernetes secrets 引擎每 24h 签发；
+> 状态: 🚧 阶段 A–C 完成（2026-12-04 切换，2026-12-29 复核都已跨过过期边界，见 §2）；F 已转入 [K3s 身份与权限](2026-12-07-k8s-identity-and-access.md)（人员 OIDC 12-08 上线）；D、E、G 未开始，G 里 multica-agent 那一行已由该方案做完（ROADMAP #26）
+> 结论: apps-pg 之外的平台凭据也逐步换成短时的，按「先收权限，再缩寿命」的顺序：
+> ① 夜备 SSH 改用非 root、只许 sftp、chroot 的专用用户；
+> ② 夜备拍 Vault 快照改为每次用 SA 登录；
+> ③ oracle 上 ArgoCD 纳管 homelab 的 token 改由 Vault Kubernetes secrets 引擎每 24h 签发；
 > ④ 再把夜备 SSH 换成 Vault 签的短期证书。人员 kubectl、k3s 入网 token 等其余项按前提排在后面。
 > 关联: [动态数据库凭据](../decisions/vault-dynamic-db-credentials.md) ·
 > [Vault 人员访问](../decisions/vault-human-access-oidc.md) ·
@@ -13,29 +13,24 @@
 
 ## 1. 现状（2026-12-04 实测）
 
-| 凭据 | 存放 / 物化到 | 权限 | 寿命 | 问题 |
-|---|---|---|---|---|
-| 夜备 SSH 私钥（`secret/homelab/restic` → `ssh_private_key_b64`） | **两个集群**的 `backup` ns | 106 的 **root shell**：`/root/.ssh/authorized_keys` 里 `restic-backup@homelab` 那行没有任何选项，sshd 是 `prohibit-password` | 永久 | oracle 被拿下 = 106 root：`zfs destroy` 掉 restic 数据集连同 sanoid 快照，控制 worker VM，读全部 `/storage` |
-| 夜备 Vault token（同一路径的 `vault_token`） | homelab `backup` ns | `sys/storage/raft/snapshot` 读 | period 720h，每晚 renew-self，等于永不过期 | orphan token，#23 吊销 root 不会连带吊销它；之后它是全库唯一的长期机器 token |
-| ArgoCD 纳管 homelab 的 `bearerToken`（`secret/homelab/argocd-homelab-cluster`） | oracle `argocd` ns | homelab **cluster-admin** | 旧式 SA token Secret，不过期 | 见下面的攻击链 |
-| 人员 kubeconfig（两个 context） | 本机 | `system:masters` 客户端证书 | k3s 自动续期 | 吊销不了，只能轮换 CA（12-08 起人员另有 OIDC context，见阶段 F） |
-| k3s worker 入网 token | 控制面 `/var/lib/rancher/k3s/server/node-token` | 能以 **server** 身份加入集群 | 永久 | `just join-worker` 把它拼进 shell 任务，进了 worker 上 `/bin/sh -c` 的 argv（Tetragon → Loki）；安装脚本还把它写进 worker 的 `k3s-agent.service.env` |
-| trends 的 GitHub PAT、OCI Terraform 的 API 私钥、multica-agent 只读 SA token、Proxmox `root@pam` 口令、apps-pg 超管口令 | 各处 | 中低 | 长期 | 见阶段 G |
+| 凭据 | 存放 / 物化到 | 处理 |
+|---|---|---|
+| 夜备 SSH 私钥（`secret/homelab/restic` → `ssh_private_key_b64`） | 两个集群的 `backup` ns | 阶段 A 收权限（✅），阶段 D 换短期证书 |
+| 夜备的 Vault 登录 | homelab `backup` ns 的 SA | 阶段 B（✅） |
+| ArgoCD 纳管 homelab 的 token | oracle `argocd` ns | 阶段 C（✅） |
+| 人员 kubeconfig（两个 context） | 本机 | 阶段 F |
+| k3s worker 入网 token | 控制面 `/var/lib/rancher/k3s/server/node-token` | 阶段 E |
+| trends 的 GitHub PAT、OCI Terraform 的 API 私钥、Proxmox `root@pam` 口令、apps-pg 超管口令等 | 各处 | 阶段 G |
 
-**攻击链**（阶段 C 优先的原因）：oracle 被拿下 → 用 `argocd-manager` token 拿到 homelab cluster-admin →
-读 `vault/vault-auto-unseal`（auto-unseal 只用一把 key 就能解封，说明门限是 1）→ `vault operator generate-root`
-→ Vault 全部密钥。token 不过期，所以这条链在 oracle 失陷之后一直有效。
-
-**范围外但同源**：unseal key 和 Vault 在同一个集群的 K8s Secret 里，这让 #23「吊销 root」的收益打了折扣：
-任何 homelab cluster-admin 都能重新生成 root。unseal 方式本身不在本 plan 里改。
+Vault 的 unseal 方式不在本 plan 里改。
 
 ## 2. 阶段总览
 
 | 阶段 | 内容 | 依赖 | 状态 |
 |---|---|---|---|
-| A | 106 上的夜备改用非 root、只许 sftp、chroot 的 `restic` 用户 | — | 已切换，root 那行 key 已删；⏳ 12-05 三条夜备、01-01 恢复演练 |
-| B | 夜备的 Vault 快照 token 改为每次用 SA 登录（15 分钟） | — | 已切换，旧 periodic token 已吊销，KV 的 `vault_token` 已删；⏳ 12-05 夜备 |
-| C | ArgoCD 纳管 homelab 的 token 改由 Vault Kubernetes secrets 引擎签发（24h） | — | 已切换，旧 token Secret 已删（实测 401）；⏳ 12-05 05:40Z 后复验 |
+| A | 106 上的夜备改用非 root、只许 sftp、chroot 的 `restic` 用户 | — | ✅ 三条夜备正常（12-29 复核），12-06 手动恢复演练通过；下一次自然演练 01-01 |
+| B | 夜备的 Vault 快照 token 改为每次用 SA 登录（15 分钟） | — | ✅ 夜备都这样登录，登不上脚本会直接失败 |
+| C | ArgoCD 纳管 homelab 的 token 改由 Vault Kubernetes secrets 引擎签发（24h） | — | ✅ ESO 每 8h 换一枚，早已跨过 24h 边界，homelab 的 App 照常同步 |
 | D | 夜备 SSH 改用 Vault SSH CA 签的短期证书 | A、B | 📐 |
 | E | k3s worker 入网改用短期引导 token，token 不进 argv | 下次重装 worker | 📐 |
 | F | 人员 kubectl 改走 ZITADEL OIDC | 先立 ADR | 已转入 [K3s 身份与权限](2026-12-07-k8s-identity-and-access.md)：两集群 apiserver 12-08 接 OIDC，剩 M5 去掉 admin 证书 |
@@ -43,7 +38,7 @@
 
 ## 3. 阶段 A：106 上的夜备改用非 root、只许 sftp 的专用用户
 
-它不算动态化，但决定了泄漏的后果，所以排第一。换成非 root 用户后，即便 key 泄漏、仓库被删，
+它不算动态化，但先收权限再谈寿命，所以排第一。换成非 root 用户后，即便仓库被误删，
 也能从 sanoid 快照找回（`mrstorage` 递归快照，hourly 24 / daily 14 / weekly 4 / monthly 3，
 `restic` 用户没有 `zfs` 权限，删不掉快照）。
 
@@ -55,7 +50,7 @@
   `/storage` 是 `nobody:nogroup 777`（NFS 共享根），不满足，所以不能直接 chroot 到 `/storage/restic`。
   做法是建 `/srv/restic`（root 0755）作 chroot，再用 systemd mount 单元把 `/storage/restic` bind 到
   `/srv/restic/repo`（`Requires=` / `After=zfs-mount.service`）。仓库地址变成 `sftp:restic@<106>:/repo`。
-  - 不 chroot 不行：`/storage` 下 family-photos、obsidian、vzdump 等目录对其他用户可读，key 泄漏就等于这些全部可读。
+  - 不 chroot 不行：备份用户只该看得到自己的仓库。
   - ZFS 没挂上时，bind 过去的是根盘上的空目录，restic 打不开 `config` 会直接报错，不会悄悄把备份写到根盘。
 - sshd drop-in `/etc/ssh/sshd_config.d/10-restic-sftp.conf`：`Match User restic` 里设 `ChrootDirectory`、
   `ForceCommand internal-sftp`、`AuthorizedKeysFile`，并关掉 TTY 与全部转发。
@@ -148,7 +143,7 @@
   传 `K3S_TOKEN`，不再拼进 shell 文本。
 - **先验证再改**（下次重装 worker 时，或在实验 VM 上）：引导 token 过期后，`systemctl restart k3s-agent`
   和整机重启都能回到 Ready。不通过就只做 argv 那一半。
-- 待评估：`k3s token rotate` 换掉现有的 server token（它在过去入网时进过 argv）。
+- 待评估：`k3s token rotate` 换掉现有的 server token。
 
 ## 8. 阶段 F：人员 kubectl 改走 ZITADEL OIDC
 
@@ -162,7 +157,7 @@
 | trends 的 GitHub PAT | GitHub App + ESO `GithubAccessToken` 生成器，每次领 1h 的 installation token | 你在 GitHub 上建 App；一个 installation 的额度起步约 5000 次/h，现在用多个 PAT 轮询就是为了凑额度，先看实际用量 |
 | OCI Terraform 的 API 签名私钥 | `oci session authenticate` 领会话 token（1h，最长可刷新到 24h），provider 配 `auth = "SecurityToken"` | 每次跑 Terraform 前要浏览器登录 |
 | multica-agent 只读 kubeconfig 的旧式 SA token | ✅ 12-08 由 [K3s 身份与权限](2026-12-07-k8s-identity-and-access.md) P3 ② 做完：改用 ZITADEL 服务用户 `svc-agent-triage`（换 12h 的 JWT），旧 token 已删 | — |
-| Tailscale 入网 key | 现在是 `tailscale/terraform` 里的 3 个 `tailscale_tailnet_key` 资源（一次性、90 天），值存在 state 里，用过一次就成了废资源。改为 `just setup-tailscale` 用时经 Tailscale OAuth client 现签一枚（带 tag、一次性、几分钟过期），Terraform 只留 ACL / DNS。2026-12-04 已先把 key 移出 argv（环境变量 + `--auth-key=file:`） | OAuth client 要有 `auth_keys` 写权限和对应 tag 的所有权；这枚 client secret 本身是长期凭据，放 Vault |
+| Tailscale OAuth client | 只剩把它的 secret 挪进 Vault。原设想「用它现签入网 key」不成立：OAuth client 签不出无 tag 的 key，入网改走浏览器登录或人工签的 key（[节点入网](../reference/tailscale-network.md#节点入网与重新入网)） | — |
 | Proxmox `root@pam` 口令 | 即 ROADMAP #16 ①，不在这里重复 | — |
 | apps-pg 超管口令 | Vault static role 定期轮换。ADR 否掉 static role 的理由是应用会遇到认证空窗，超管没有在线使用方，这条理由不成立 | 先确认 Vault 不在时的 break-glass 路径（pod 内本地 socket 登录） |
 
@@ -170,13 +165,13 @@
 
 | 凭据 | 原因 |
 |---|---|
-| Cloudflare 的两把 token | 2026-09-08 决定暂不轮换 |
+| Cloudflare 的两把 token | 2026-09-08 另行决定，不在本方案范围 |
 | Telegram bot、OpenRouter、Google Books、小米账号、OMLX `api_key` | 第三方没有签发 API，只能手工轮换 |
 | LiteLLM 虚拟 key | `key_alias` 必须唯一，白名单和 aliases 都在 Postgres 里，自动换 key 会打乱花费统计，还会重演「Synced 但调用全挂」 |
 | restic 仓库口令、ZITADEL master key、nakama / multica / open-notebook 的加密与会话密钥 | 数据密钥，换了就丢数据或者全员掉线，不属于凭据 |
 | zitadel-pg、SurrealDB | 前者会形成依赖环（[ADR](../decisions/vault-dynamic-db-credentials.md)），后者 Vault 没有插件 |
 | 各应用的本地管理员口令 | 方向是有 SSO 的关掉密码登录、留作 break-glass，不是动态化 |
-| Tailscale 入网 key、CI | 已经一次性 / 90 天；CI 只用 `GITHUB_TOKEN` |
+| Tailscale 入网 key、CI | 入网走浏览器登录，或人在控制台临时签 key；CI 只用 `GITHUB_TOKEN` |
 
 ## 11. 完成后回写（删本 plan 之前）
 

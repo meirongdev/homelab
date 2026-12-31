@@ -1,6 +1,6 @@
 # jobs-sg — LLM 富化（enrich）
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-31
 > Status: 生效事实
 > Scope: `enrich` 阶段经 LiteLLM 网关调 DGX 的接线与取舍、耗时与超时、提速与封顶旋钮、归档读取。
 > 2026-11-25 从 [jobs-sg.md](jobs-sg.md) 拆出；部署形态、备份、告警等仍在那篇。DGX 栈本身的事实在
@@ -9,22 +9,21 @@
 ## LLM 富化：经 LiteLLM 网关打 DGX
 
 2026-11-11 起 `enrich` 的 `LLM_BASE_URL` 是集群内的 `http://litellm.litellm.svc.cluster.local:4000`，
-`LLM_MODELS` 是网关别名 `dgx/main`（2026-12-05 起，名字不带模型，DGX 换模型这里和 key 白名单都不用改；此前是 `custom_dgx/DeepSeek-V4.1-Flash-1017`，同日从网关删掉。DGX 实际跑什么见下方链接），带虚拟 key（`key_alias=jobs-sg`，
+`LLM_MODELS` 是网关别名 `dgx/main`（名字不带模型，DGX 换模型这里和 key 白名单都不用改），带虚拟 key（`key_alias=jobs-sg`，
 Vault `secret/homelab/jobs-sg` 的 `llm_api_key` → ExternalSecret `jobs-sg-llm` → env `LLM_API_KEY`）。
-此前直连 DGX 的 Tailscale IP；改走网关是为了让 jobs-sg ns 的网络策略碰不到 tailnet。
+走网关而不直连 DGX，是为了让 jobs-sg ns 的网络策略碰不到 tailnet。
 DGX 栈本身（模型、端口、引擎、档位）的唯一真相源是 [litellm-upstreams.md](litellm-upstreams.md) 的「DGX 主力栈」；
 换栈照 [runbooks/dgx-model-swap-homelab-followup.md](../runbooks/dgx-model-swap-homelab-followup.md) 走。
 
 - ☠️ **用 `dgx/main`，不用 `homelab/dgx-first`**：后者配了兜底，DGX 出错时网关静默换成 Studio
   作答；而模型名同时是 enrich 缓存键和 `job_tech` 的出处，别的模型的结果会挂着 DGX 的名字进缓存。
-  前缀这条没有兜底，DGX 不通就如实报错，岗位留在积压里第二天再试。
+  `dgx/main` 没有兜底，DGX 不通就如实报错，岗位留在积压里第二天再试。
 - ☠️ 换别名要同时改 key 的白名单（[litellm-gateway.md](litellm-gateway.md) 坑 A），这把 key 只认这一个别名。
 - ⚠️ 走集群内 Service，不走 `llm.meirong.dev`：后者经 Cloudflare，有 100s 上限。网关自身不会先于
   `LLM_TIMEOUT` 超时（2026-11-11 查 30 天：15 个 >300s 的请求经网关成功，最长 1267s）。
-- ⚠️ 2026-11-11 换名（裸引擎名 → 网关别名）只让缓存对重复描述多算一次：积压按处理层（`source='llm'`）判断，
-  与模型名无关，不重跑历史。
+- 换别名只让缓存对重复描述多算一次：积压按处理层（`source='llm'`）判断，与模型名无关，不重跑历史。
 - 经网关时思维链在 `reasoning_content`（直连时是 `message.reasoning`）。判「思考关没关」看
-  `usage.completion_tokens_details.reasoning_tokens`（关思考时为 0），2026-11-11 经网关实测为 0。
+  `usage.completion_tokens_details.reasoning_tokens`（关思考时为 0）。
 
 enrich 要模型回严格 JSON（上游 `ExtractPrompt`，六个 key），换模型要连这条一起验。
 
@@ -62,19 +61,18 @@ LLM_LIVE_URL=http://100.107.166.37:31400 LLM_LIVE_MODEL=dgx/main \
 - 进度逐条落库，中途被 deadline 杀掉不丢；`enrich_cache` 按 `description_sha256` 去重。
   baseline 积压 2026-09-03 前已排空。
 - ⚠️ 并发和 CPU 都不是提速的答案：LLM 阶段 CPU 只有 1m（在等推理），加 CPU 只加速一次性的归档
-  扫描；旧模型实测 8× 并发只换来 3.3× 吞吐，DGX 已接近饱和，再加只会加深排队并挤占 Open Notebook。
-  清单的 `LLM_CONCURRENCY` 现为 4：11-15 为 TensorFold 的 `max_batch_size: 4` 从 8 降下来，11-17 DGX 换回
-  vLLM 后没调回，回调多少合适未实测（待办在 [ROADMAP.md](../ROADMAP.md)）。真正的杠杆是减少 token（下两节）。
+  扫描。清单的 `LLM_CONCURRENCY=4` 正好占满 DGX 引擎的 4 路并发（[litellm-upstreams.md](litellm-upstreams.md) 的
+  `tensorfold:lanes`），别调高：第 5 路起在引擎里排队，排队时间也算进 `LLM_TIMEOUT`，还会挤占别的消费方。
+  真正的杠杆是减少 token（下两节）。
 
 ## 真正的提速杠杆：关掉 reasoning（`LLM_THINKING=false`）
 
 reasoning 占这类模型约 95% 的 output token。`LLM_THINKING=false` 时发 `chat_template_kwargs`，
-键名是 `LLM_THINKING_KWARG`，默认 `enable_thinking`（Qwen 栈 2026-10-04 实测生效）。
+键名是 `LLM_THINKING_KWARG`，默认 `enable_thinking`（现行 DGX 栈认它）。
 
-- ☠️ 旧键名 `{"thinking": false}` 回 200 但**静默**不生效。设了 `LLM_THINKING=false` 而模型仍在
+- ☠️ 键名写错时回 200 但**静默**不生效，而哪个键有效每次换栈都可能变。设了 `LLM_THINKING=false` 而模型仍在
   推理时，客户端每进程打一条 `reasoning was not disabled` 的 WARN，并点名要改的键。
-- 旧栈上 4 条真实岗位实测：平均 60.5s → 3.2s（18.8×），completion token 降一个数量级。键名别照抄
-  旧栈，倍率可参考。
+- 旧栈上 4 条真实岗位实测：平均 60.5s → 3.2s，completion token 降一个数量级。倍率可参考，现行栈没重测。
 - 质量代价小且不是单向变差：裸输出更松（"wear many hats" 会抽出 "hats"），但每个词都过
   `tech_taxonomy` 白名单，没命中的进 `unmapped_tech`、进不了 `job_tech`。白名单才是质量闸门。
 - **用法定位**：只用来啃积压，不用于稳态。清单不设它（= 开推理），啃积压走下一节的一次性 Job；
@@ -82,8 +80,8 @@ reasoning 占这类模型约 95% 的 output token。`LLM_THINKING=false` 时发 
 
 ## 一次性积压回填
 
-当前无积压，需要时照这个做。实测 26–29 条/分钟：8 并发照样把 DGX 推满，别拿「DGX 空闲时单条
-3.2s」推成 150 条/分钟。
+当前无积压，需要时照这个做。别拿「DGX 空闲时单条 3.2s」去推整轮速度：旧栈实测整轮只有 26–29 条/分钟，
+引擎的并发上限先到。
 
 ```bash
 # 先停掉正在跑的 enrich：两个进程会争同一个 SQLite 库，且读到同一份积压、把每次 LLM 调用做两遍
@@ -103,17 +101,16 @@ kubectl --context k3s-homelab -n jobs-sg apply -f <一次性 Job yaml>
 
 - ☠️ partial 了起手别查「DGX 是不是慢了」：先比每输出 token 耗时、排队、抢占这些引擎读数与前夜
   有没有变，没变就是跑飞。
-- 生效的是顶层 `reasoning_effort`：能封顶（2026-09 那个栈上它关不掉推理；现行栈的 `none` 能关，11-18 实测）。`chat_template_kwargs` 里的推理预算键
+- 生效的是顶层 `reasoning_effort`。`chat_template_kwargs` 里的推理预算键
   （`thinking_budget` / `reasoning_max_tokens` / `max_thinking_tokens`）**静默**无效。
-- 档位集合以 [litellm-upstreams.md](litellm-upstreams.md) 的 DGX 一节为准（11-18 实测 `none` / `low` / `medium` / `xhigh`）。默认档是 `xhigh`，
-  封顶键不能省。⚠️ 直连时集合外的档位整轮 400 全挂；经 `dgx/main` 时网关的 `upstream_compat` 会把它换成
-  不低于它的最小档（坑 E），不报错。档位集合每次换栈都变过，换栈后先核。
+- 档位集合以 [litellm-upstreams.md](litellm-upstreams.md) 的 DGX 一节为准。⚠️ 网关现在不改写 DGX 的档位，
+  写了集合外的值，整轮 400 全挂。档位集合每次换栈都变过，换栈后先核。
 - 经 LiteLLM 网关也能传，但两级组上传错档位会被兜底吞掉、换模型回 200（见
   [litellm-upstreams.md](litellm-upstreams.md) 的 DGX 一节）。本作业用的是不带兜底的 `dgx/main`，不受影响。
 - 封顶只能封推理。调大 `LLM_TIMEOUT` 没用（生成长度没有实际上界，只受 `max_model_len` 约束）；
   `LLM_MAX_TOKENS` 更糟，模型先把推理写满、`content` 返回 null，慢成功变硬失败，清单刻意不设。
 - 封顶效果是在 qwen38-flash-next 上测的（前夜超时的 5 条全部 8–22s 完成，8 条正常岗位合计
-  244s → 82s、抽词几乎不变）；之后的栈（含现行 v5.4）都没拿真实提示词重测过。
+  244s → 82s、抽词几乎不变）；之后的栈都没拿真实提示词重测过。
 - `LLM_RETRIES=0`，理由是封顶后本来就不该有超时。⚠️ 别写成「重试几乎没用」：同一岗位每次都是
   重新抽签（`temperature: 0` 挡不住连续批处理的抖动），超时的岗位隔天重跑 76% 一次过。若封顶后
   仍有残留超时，改成 1 是便宜的保险（待办在 [ROADMAP.md](../ROADMAP.md)）。

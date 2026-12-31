@@ -1,6 +1,6 @@
 # Multi-Cluster Observability Architecture
 
-> Last updated: 2026-12-30
+> Last updated: 2026-12-31
 > Status: 生效事实
 >
 > 遥测的**采集与汇聚侧**：三条管线怎么跨集群流动、应用怎么接日志/追踪、坏了怎么查。
@@ -15,7 +15,8 @@
   （2026-12-30 起，PVE 宿主的审计日志也经网关，见 [OTel 网关](#otel-网关oracle)）。
 - **指标**汇聚在 homelab（Prometheus/Alertmanager）：oracle 经 `prometheusremotewrite` 跨 Tailscale 写入。
 - **Grafana** 留在 homelab 贴着 Prometheus，经 NodePort 跨 Tailscale 查 oracle 的 Loki/Tempo。
-- **外部主机**（非 K8s）：dgx-spark ×2、macbook、mac-studio 只有指标，由 homelab Prometheus 经 Tailscale 拉取。
+- **外部主机**：dgx-spark ×2、macbook、mac-studio 只有指标，由 homelab Prometheus 经 Tailscale 拉取。vps-1 也这样拉：
+  它虽是 oracle-k3s 的 edge 节点，但两个采集 DaemonSet（otel-collector、node-exporter）不上去。
 
 Loki/Tempo 放 oracle：homelab 是内存与磁盘吃紧的笔记本 VM，而 Loki/Tempo 是纯「写入-存储」组件，
 不像 Prometheus 要贴着抓取目标，是 LGTM 里唯一能安全切出去的子集。附带收益：homelab 整机故障时
@@ -42,23 +43,24 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
 | homelab 宿主（pve、storage-106） | `additionalScrapeConfigs`，逐 target 写 | `cluster=homelab` |
 | oracle-k3s（全部指标） | OTel `resource` processor + `prometheusremotewrite` `external_labels` | `cluster=oracle-k3s` |
 | dgx-spark（2× GB10 裸机） | `additionalScrapeConfigs`（Tailscale 拉取） | `cluster=dgx-spark` |
-| macbook / mac-studio | 同上 | `cluster=macbook` / `cluster=mac-studio` |
+| macbook / mac-studio / vps-1 | 同上 | `cluster=macbook` / `cluster=mac-studio` / `cluster=vps-1` |
 
 - 默认类是 `default: true`，对所有 ServiceMonitor 自动生效，新组件不用自己补 `relabelings`（判据：chart 自带的
   kube-state-metrics ServiceMonitor 没有任何 relabeling，指标照样带 `cluster="homelab"`）。
 - ⚠️ `additionalScrapeConfigs` 原样注入，scrapeClasses 不作用于它们，`cluster` / `nodename` 必须逐 target 写。
 - ⚠️ Prometheus `externalLabels` 只作用于 remote_write/federation，本地查询看不到，靠它给 homelab 打 `cluster` 无效。
 - ⚠️ `cluster` 表示「谁报的这个指标」，不是集群成员：pve 与 storage-106 承载 homelab 的节点 VM，
-  也标 `cluster=homelab`。按 cluster 数节点、算节点内存时要钉 `job="node-exporter"`。
+  也标 `cluster=homelab`；vps-1 是 oracle-k3s 的节点，宿主指标却标 `cluster=vps-1`。
+  按 cluster 数节点、算节点内存时要钉 `job="node-exporter"`。
 
 ## Log Pipeline
 
 ### oracle-k3s → OTel 网关 → Loki（集群内）
 
 配置在 `cloud/oracle/manifests/monitoring/otel-collector-config.yaml`（receivers/pipelines 全在这里，同目录
-`otel-collector.yaml` 只有 RBAC/Service/DaemonSet）。管道 `filelog → k8sattributes → resource → batch → otlphttp`：
+`otel-collector.yaml` 只有 RBAC/Service/DaemonSet）。管道 `filelog → memory_limiter → k8sattributes → resource → batch → otlphttp`：
 
-1. filelog 读 `/var/log/pods/*/*/*.log`，从文件路径提取 namespace / pod / uid / container，提升为 `resource["k8s.*"]`
+1. filelog 读 `/var/log/pods/*/*/*.log`，`container` operator 从文件路径提取 namespace / pod / uid / container，写进 `resource["k8s.*"]`
 2. k8sattributes 按 `k8s.pod.uid` 查 K8s API，补 `k8s.deployment.name`、`k8s.node.name` 等
 3. resource 打 `cluster: oracle-k3s`
 4. 发到 OTel 网关 `http://otel-gateway.monitoring.svc.cluster.local:4318`（exporter `otlp_http/gateway`，发送队列落盘、不限重试次数），
@@ -121,17 +123,32 @@ Cilium agent（hubble 动态导出器）→ /var/run/cilium/hubble/{flows,verdic
   改它是 manual-helm（`deploy-cilium` + `connect-clustermesh`）；之后 agent 约 60 秒内自动重载，不重启。
 - 只留十来个字段，不带 pod labels。非 pod 端靠 identity 号区分：1 host · 2/9 world · 4 health ·
   6 remote-node · 7 kube-apiserver · 8 ingress · ≥16777216 是 CIDR 身份（按 IP 看）。
-- 量：2026-11-15 短窗口采样估算两集群合计约 13 万行 / 天，约为 Loki 现有日写入行数的八分之一。
 - ⚠️ 公网目标只有 IP 没有域名：没开 DNS 代理，Hubble 看不到 DNS 应答。
 - ⚠️ 调用图的「次数」是观测次数：跨节点连接被源、目的两个节点各记一次，只当量级看。
 - ⚠️ 文件在 tmpfs（`/var/run`）：每个导出器 10MB × 3 份轮转，每节点最多占 60MB 内存。
 - 自检：节点上 `ls -la /var/run/cilium/hubble/` 有两个 `.log` 且在长；Loki 里
   `{service_name="hubble-flows"}` 有新行。都没有就先看 agent 日志里的 `exporter` 报错。
 
+### 审计日志（两集群 → Loki）
+
+节点上的两份审计文件由同一个 collector 读走，各自一条 filelog，两侧配置要同步改：
+
+| 流 | 来源 |
+|----|------|
+| `{service_name="kube-apiserver-audit"}` | apiserver 审计，`/var/log/kubernetes/audit/audit*.log`，每行一条 JSON，查询时 `\| json` |
+| `{service_name="host-audit", service_instance_id="<节点名>"}` | 宿主 auditd，`/var/log/audit/audit.log*`。pve 不是 K8s 节点，由宿主上单独的 otelcol 送（`security/host/`） |
+
+两条都有 Loki 规则告警，见 [observability-alerting-slo.md](observability-alerting-slo.md)。
+
+### 保留期
+
+默认 7 天，`hubble-flows` / `hubble-verdicts` 30 天，两条审计流 90 天。真相源是 `cloud/oracle/values/loki.yaml`
+的 `retention_period` 与 `retention_stream`。
+
 ### Loki 标签
 
 Loki 3.x 原生收 OTLP（`/otlp/v1/logs`），把 OTel resource attributes 提升为 stream label。
-索引标签全集（2026-07-31 对 `/loki/api/v1/labels` 实测）：
+常用的索引标签（全集现查 `/loki/api/v1/labels`，命令见[常用命令](#常用命令)）：
 
 | Label | 来源 | 示例 |
 |-------|------|------|
@@ -139,8 +156,9 @@ Loki 3.x 原生收 OTLP（`/otlp/v1/logs`），把 OTel resource attributes 提�
 | `k8s_namespace_name` | container operator + k8sattributes | `personal-services` |
 | `k8s_pod_name` | 同上 | `calibre-web-569cc4444d-rfw67` |
 | `k8s_container_name` | 同上；同 pod 多容器各成一路 | `calibre-web` / `permission-fixer` |
-| `k8s_deployment_name` | k8sattributes | `calibre-web` |
-| `service_name` | OTel resource attr（SDK 上报的服务；Cilium 流量日志由 filelog 写死） | `calibre-web` / `hubble-flows` |
+| `k8s_deployment_name` | k8sattributes；其余工作负载是同名规律的 `k8s_statefulset_name` / `k8s_daemonset_name` / `k8s_cronjob_name` / `k8s_job_name` | `calibre-web` |
+| `service_name` | OTel resource attr（SDK 上报的服务；Cilium 流量日志与审计日志由 filelog 写死） | `calibre-web` / `hubble-flows` |
+| `service_instance_id` | 只对 `host-audit` 有意义：节点名 | `k8s-node` |
 
 `k8s.node.name`、`log.iostream` 等在 structured metadata 里，不是索引标签，用管道过滤：
 `{k8s_namespace_name="x"} | log_iostream="stderr"`。
@@ -150,7 +168,7 @@ Loki 3.x 原生收 OTLP（`/otlp/v1/logs`），把 OTel resource attributes 提�
 `binary=~".*/sh"` 命中 `/usr/share/grafana/bin/grafana`，`.*/(sh|bash)` 命中 `/usr/bin/sha1sum`，`foo.*` 也命中 `xfoo`。
 `!~` 的排除项同样被放大，结果是漏报。`{…}` 流选择器走索引匹配，不受影响；纯字面量（`"/bin/sh"`）按整串相等比较。
 本意是整串匹配时补上另一头的锚：`.*X` 写成 `.*X$`，`X.*` 写成 `^X.*`。简化器不认识 `^`、`$`，整条会回退到
-`^(?:…)$` 锚定的正则。本意就是「包含」的写成 `.*X.*`。2026-12-13 按此修正了 `loki-rules.yaml` 里两条 Tetragon 规则。
+`^(?:…)$` 锚定的正则。本意就是「包含」的写成 `.*X.*`。
 
 filelog 有 `file_storage` checkpoint，collector 重启后从断点续读，不重复不漏采；只有首次部署因
 `start_at: end` 只采新增行。
@@ -166,9 +184,8 @@ filelog 有 `file_storage` checkpoint，collector 重启后从断点续读，不
 
 ### 模式 B：文件日志 + log-exporter sidecar
 
-☠️ 这个模式的失败是静默的，不验证等于没加。当前没有在用的实例：唯一那个（calibre-web）2026-08-29
-删除，它 tail 的文件在镜像里根本不存在，`tail -F` + `2>/dev/null` 永久无输出，无告警无报错
-（`cloud/oracle/manifests/personal-services/calibre-web.yaml` 里留有删除注释）。
+☠️ 这个模式的失败是静默的，不验证等于没加：tail 的文件在镜像里不存在时，`tail -F` + `2>/dev/null` 永久无输出，
+无告警无报错。当前没有在用的实例，唯一用过的 calibre-web 就是因此删掉的。
 
 只给日志只写容器内文件、不写 stdout 的应用用。⚠️ 别按镜像血统预设：linuxserver.io 系列（含 Calibre-Web）
 如今输出 stdout。先看 `kubectl logs` 有没有东西，有就用模式 A。做法是同 Pod 加一个 `busybox` sidecar，
@@ -231,9 +248,10 @@ collector（同一份 `otel-collector-config.yaml`）抓本集群的 exporter，
 | `prometheus/clustermesh` | `clustermesh-apiserver-metrics.kube-system.svc:9964` | 60s | 只 keep `cilium_kvstoremesh_remote_cluster*` |
 | `prometheus/trivy-operator` | `trivy-operator.trivy-system.svc:8080` | 60s | |
 | `prometheus/readlist` | `readlist.personal-services.svc:8080` | 300s | 数据一天才变一次 |
-| `prometheus/tetragon` | `tetragon.tetragon.svc:2112` | 60s | 只 keep 告警用的三个指标 + `build_info`；静态打 `node=oracle-k3s` 与 homelab 的 ServiceMonitor 对齐（2026-11-24 起，取代 falco / falcosidekick 两条） |
+| `prometheus/tetragon` | `tetragon.tetragon.svc:2112` | 60s | 只 keep 告警用的三个指标 + `build_info`；静态打 `node=oracle-k3s` 与 homelab 的 ServiceMonitor 对齐 |
+| `prometheus/hubble` | `hubble-metrics.kube-system.svc:9965` | 60s | 只 keep `hubble_drop_total` / `hubble_policy_verdicts_total`；消费者是 `alerts/cilium-policy-alerts.yaml` 与 `just helm netpol-audit` |
 | `prometheus/argocd` | pod 发现：`argocd` ns 里 application-controller 的 `metrics`(8082) 端口 | 60s | 只 keep `argocd_app_info` / `argocd_cluster_connection_status`；ArgoCD 是 manual-helm，不开 chart 的 metrics Service |
-| `prometheus/apiserver` | `kubernetes.default.svc:443/metrics` | 60s | https + SA token + 投射 CA 真校验；只 keep `apiserver_request_total` / `…_terminations_total` / sli 直方图的 `le=1`、`+Inf` 两个桶（该端点 ~5.7 万行，留约 1.8k 条；原先只留前两族约 520 条）；2026-12-30 起另留 k3s 自身的内存（`process_resident_memory_bytes`、`go_gc_heap_{live,goal}_bytes`、`go_gc_gomemlimit_bytes`、GC 占的 CPU，两个计数器到 Prometheus 里被 otel 改名为 `go_cpu_classes_gc_cpu_seconds_total` / `go_cpu_classes_cpu_seconds_total`）、`apiserver_resource_objects` 和 kine 的 `kine_sql_time_seconds`（只留 `le=1.024`、`+Inf`），新增的序列远少于原有三族。k3s 所有组件在一个进程里，这就是 node0 上 k3s-server 的内存曲线（[ADR](../decisions/oracle-node0-zram-swap.md)）；homelab 那边按名丢，这几族本来就有；ClusterRole 需 `nonResourceURLs: ["/metrics"]`；job 名 `apiserver` 与 homelab 一致，使 chart 的 `KubeAPIInstanceUnreachable` 自动覆盖 oracle。成本（实测）：collector CPU / 节流不变、RSS 均值 +~46Mi（151 → 197Mi），见表下 |
+| `prometheus/apiserver` | `kubernetes.default.svc:443/metrics` | 60s | https + SA token + 投射 CA 真校验；只 keep `apiserver_request_total` / `…_terminations_total` / sli 直方图的 `le=1`、`+Inf` 两个桶（该端点几万行，留下约 3%）；2026-12-30 起另留 k3s 自身的内存（`process_resident_memory_bytes`、`go_gc_heap_{live,goal}_bytes`、`go_gc_gomemlimit_bytes`、GC 占的 CPU，两个计数器到 Prometheus 里被 otel 改名为 `go_cpu_classes_gc_cpu_seconds_total` / `go_cpu_classes_cpu_seconds_total`）、`apiserver_resource_objects` 和 kine 的 `kine_sql_time_seconds`（只留 `le=1.024`、`+Inf`），新增的序列远少于原有三族。k3s 所有组件在一个进程里，这就是 node0 上 k3s-server 的内存曲线（[ADR](../decisions/oracle-node0-zram-swap.md)）；homelab 那边按名丢，这几族本来就有；ClusterRole 需 `nonResourceURLs: ["/metrics"]`；job 名 `apiserver` 与 homelab 一致，使 chart 的 `KubeAPIInstanceUnreachable` 自动覆盖 oracle。成本见表下 |
 
 `prometheus/cadvisor` 直连 kubelet：
 
@@ -242,20 +260,12 @@ collector（同一份 `otel-collector-config.yaml`）抓本集群的 exporter，
 - keep 正则只留少数容器指标（清单与各自的消费者写在配置里正则旁的注释），并 drop `container=""` 的 Pod 级汇总。
 - 不够给 OpenCost 当 Prometheus 数据源（缺 `container_fs_*` / `container_network_*`），见 [cost-and-rightsizing.md](cost-and-rightsizing.md)。
 
-`prometheus/apiserver` 的成本（2026-11-22 实测，collector 滚动前后取同口径窗口；分两次滚动：先只留 `request_total` / `terminations_total`，后加 sli 直方图的 `le=1` / `+Inf` 两个桶）：
+`prometheus/apiserver` 的成本（2026-11-22 滚动前后同口径对比）：collector 的 CPU 与 CFS 节流没有变化，RSS 均值多了几十 Mi
+（151 → 197Mi），30 分钟与 9 小时的均值持平，没有随时间增长，离 768Mi limit 很远。
 
-- 抓取：一次约 5.6 万个样本、耗时 0.75s，keep 后留 1785 条（`scrape_samples_post_metric_relabeling`），其中 sli 桶 634 + count 317 + sum 317，其余是 request_total（515）等。直接数该 job 的 series 为准；Prometheus 的 head series 总数会随其它序列波动，不能拿来做这条的差值。
-- collector（oracle，2 OCPU）三个阶段的同口径对比：
-
-  | 阶段 | RSS 均值 | CPU | CFS 节流 |
-  |------|---------|-----|----------|
-  | 没有 apiserver 抓取（旧 pod，30m / 6h） | 151 / 153Mi（峰值 164 / 169Mi） | 66.8 / 67.2m | 0.5% |
-  | 只留 request_total 等（25m） | 约 185Mi（179–192） | 66.2m | 0.5% |
-  | 加 sli 两个桶（30m / 9h） | 197 / 198Mi（峰值 216 / 227Mi） | 66.6 / 66.9m | 0.5% / 0.4% |
-
-  CPU 和节流**始终没有变化**；RSS 累计增加约 46Mi（151 → 197Mi），其中 sli 两个桶约占 12Mi。30 分钟与 9 小时的均值几乎相同（197.2 vs 197.6Mi），**不随时间增长**，没有泄漏迹象。9 小时峰值 227Mi，约为 768Mi limit 的 30%，oracle 侧 `ContainerMemoryNearLimit` / `ContainerCPUThrottlingSustained` 都没有触发。
-- ⚠️ 这是**不干净的对照**：旧 pod 已跑数天、新 pod 刚起，而且没有「同一个新 pod 不带这条抓取」的版本，RSS 增量无法严格归因给这条抓取。判断依据是量级吻合（每分钟解析约 5.7 万行再丢掉 97%）且持平不增长。以后若要精确归因，临时去掉这条 receiver 重滚一次，取同样窗口再比。
-- 部署前的参照（旧 pod 1 天 RSS 峰值 192Mi、7 天峰值 447Mi，见 `otel-collector.yaml` 的内存注释）：本次增量没有改变那个结论，limit 不需要动。
+- ⚠️ 对照不干净：旧 pod 已跑数天、新 pod 刚起，RSS 增量不能严格归因给这条抓取，只能说量级吻合（每分钟解析几万行再丢掉 97%）。
+  要精确归因就临时去掉这条 receiver 重滚一次，取同样窗口再比。
+- 量这条抓取留下多少序列，看该 job 的 `scrape_samples_post_metric_relabeling`；Prometheus 的 head series 总数随其它序列波动，不能拿来做差。
 
 ### homelab Prometheus（集群内抓取）
 
@@ -276,15 +286,16 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 
 | Job | Target | Labels / 备注 |
 |-----|--------|---------------|
-| `node-exporter-metal-nodes` | `192.168.50.106:9100`（storage-106）· `192.168.50.4:9100`（pve） | `cluster=homelab` |
+| `node-exporter-metal-nodes` | `192.168.50.106:9100`（storage-106）· `192.168.50.4:9100`（pve） | `cluster=homelab`；pve 的 `nodename` 是 `proxmox-pve` |
 | `node-exporter-dgx-spark` | `100.97.87.120:9100` / `100.67.164.92:9100` | `cluster=dgx-spark` |
-| `node-exporter-macbook` | `100.97.3.5:9100`（M3） | `cluster=macbook` / `nodename=mbp-m3-pro`（原 M2 的 target 于 2026-12-22 随机器下线删除）；`metric_relabel_configs` 把 `omlx_*` 改名 `omlx_alltime_*` |
+| `node-exporter-macbook` | `100.97.3.5:9100`（M3） | `cluster=macbook` / `nodename=mbp-m3-pro`；`metric_relabel_configs` 把 `omlx_*` 改名 `omlx_alltime_*` |
 | `node-exporter-mac-studio` | `100.98.220.75:9100` | `cluster=mac-studio` / `nodename=mac-studio`；YAML 锚点共用同一条改名规则 |
-| `node-exporter-vps-1` | `100.127.205.116:9100`，30s | `cluster=vps-1` / `nodename=vps-1`；`node_uname_info` 自带的系统主机名被改名为 `exported_nodename`。只并进 `MetalNodeFilesystemLow/Critical` 两条规则，其余靠 `TargetDown` 兜底 |
+| `node-exporter-vps-1` | `100.127.205.116:9100`，30s | `cluster=vps-1` / `nodename=vps-1`；`node_uname_info` 自带的系统主机名被改名为 `exported_nodename`。消费它的规则：`MetalNodeFilesystemLow/Critical` 与 `alerts/egress-proxy-alerts.yaml`，抓不到由 `TargetDown` 报 |
 | `macmon` | 每台 Mac 的 `:9090` | 同上；`metric_relabel_configs` 丢掉坏读数（见下） |
 | `omlx-status` / `omlx-models` | 每台 Mac 的 `:8000` 一个 target，relabel 进 `?target=`，实际抓 `json-exporter.monitoring.svc:7979/probe` | 同上，`instance` = Mac 的 URL |
 | `smartctl-storage-106` / `smartctl-proxmox-pve` / `smartctl-dgx-spark` | `:9633`，120s | `nodename` 与 node-exporter job 对齐 |
-| `dgx-inference` | DGX 推理引擎 `/metrics`；target、端口、引擎以 values 里该 job 的注释为准 | `cluster=dgx-spark`。☠️ 端口与指标前缀（`vllm:*` / `sglang:*`）随上游换栈而变，过期不报错，只是 target 掉线、规则恒空；告警/面板对两个前缀取 `or` 并集。job 名刻意中性（原 `vllm-dgx-spark`），换引擎不用改 |
+| `cf-analytics-exporter` | `cf-analytics-exporter.monitoring.svc:9901`，60s | `cluster=homelab`；指标含义见 [public-traffic-analysis.md](public-traffic-analysis.md) |
+| `dgx-inference` | DGX 推理引擎 `/metrics`；target、端口、引擎以 values 里该 job 的注释为准 | `cluster=dgx-spark`。☠️ 端口与指标前缀随上游换栈而变（现在是 TensorFold 的 `tensorfold:*`，之前是 `vllm:*`），过期不报错，只是 target 掉线、规则恒空；告警/面板对新旧前缀取 `or` 并集。job 名刻意中性，换引擎不用改 |
 
 改抓取 / relabel（`values/kube-prometheus-stack.yaml`）只能经 GitOps 生效，push 前在本机验证：从 values 里取出**真实的 job 块**，
 起一个一次性 Prometheus 去抓一份**事先抓下来**的 `/metrics`，再比 `/api/v1/label/__name__/values`。两个坑都会产出
@@ -292,9 +303,9 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 目标写 `host.docker.internal:<port>`；② Prometheus 3.x 拒收 `application/octet-stream`（`python3 -m http.server` 发的就是它），
 只在测试配置里加 `fallback_scrape_protocol: PrometheusText0.0.4`。target 健康状态第一次抓取前是 `unknown`，要轮询到 `up`。
 
-### 外部主机（非 K8s，metrics-only）
+### 外部主机（metrics-only）
 
-- **vps-1**（公网 VPS）：Ubuntu 自带的 `prometheus-node-exporter`，**只监听 Tailscale 地址**，部署与验收见
+- **vps-1**（公网 VPS，兼 oracle-k3s 的 edge 节点）：Ubuntu 自带的 `prometheus-node-exporter`，**只监听 Tailscale 地址**，部署与验收见
   [cloud/vps-1/README.md](../../cloud/vps-1/README.md)（`just vps-ansible node-exporter`）。ACL 放行 k8s-node / worker → `:9100`
   （[tailscale-network.md](tailscale-network.md) 的 grant 表）。判断「这台机是不是被超卖」看 `node_cpu_seconds_total{mode="steal"}`
   与 `node_pressure_cpu_waiting_seconds_total`：两者长期为 0 就是没抢。⚠️ 补丁重启后 node_exporter 要等 tailscaled 给出地址才绑得上
@@ -302,9 +313,9 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 
 - **dgx-spark**（2× GB10）：node_exporter 在 `nv-dgx-spark` 仓库用 `make node-exporter-deploy` 部署（docker
   `--net=host --pid=host`）。看板「DGX Spark / Node Exporter」。DGX 是共享进来的节点，不归本仓 Tailnet ACL 管（策略在对方 tailnet）。
-- **macbook**（Apple Silicon 笔记本）：node_exporter 是预编译 `darwin-arm64` 二进制 `~/.local/bin/node_exporter`
-  （不是 Homebrew：那台 Mac 出不了 GitHub，tarball 是 `scp` 进去的），LaunchAgent `com.prometheus.node_exporter.plist`
-  拉起（`:9100`，无 sudo）。SSH `ssh -i ~/.ssh/vgio matthew@100.97.3.5`。⚠️ 它无头常开（`pmset disablesleep`），
+- **macbook**（M3 Pro 笔记本）：node_exporter 是预编译 `darwin-arm64` 二进制 `~/.local/bin/node_exporter`
+  （不走 Homebrew，剧本从 GitHub 下载并校验 sha256），LaunchAgent `com.prometheus.node_exporter.plist`
+  拉起，只听 Tailscale 地址与回环的 `:9100`，无 sudo。SSH `ssh -i ~/.ssh/vgio matthew@100.97.3.5`。⚠️ 它无头常开（`pmset disablesleep`），
   `TargetDown` 响了就是真故障，别当睡眠抖动 silence；`omlx-*` 挂而 `node-exporter-macbook` 活 = Mac 在、OMLX 不在
   （排查见 [omlx-inference-metrics.md](omlx-inference-metrics.md) 陷阱第 4 条）。
 - **mac-studio**（M5 Max / 128G 台式机）：链路与 macbook 相同。SSH `ssh -i ~/.ssh/vgio matstudio@100.98.220.75`
@@ -314,9 +325,10 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
   GUI-only 步骤在其 README。
   - 功耗/温度/风扇来自 macmon（`cd macbook/ansible && just macmon`，LaunchAgent `:9090`，无 sudo）→ job `macmon`
     →「Mac / Node Exporter」的「🌡️ 功耗 / 温度」行；Darwin 版 node_exporter 没有温度/功耗指标。
-    ☠️ macOS 27 上 CPU/内存/ANE 功耗恒为 0（满载也是 0，是读不到），抓取时已丢，面板只拆「整机 / GPU / 其余」；
-    整机功耗是 SMC `PSTR`（SoC 侧，不是墙插功率）。☠️ macbook 的 CPU 温度是坏的（P 核断电时探头读数接近 0），
-    也已丢，看它的 GPU 温度。M3 Pro 的 CPU 温度是好的、GPU 温度只在 GPU 醒着时才有（空闲时系列消失）。口径与压测数字见 `macbook/ansible/playbooks/macmon.yaml` 文件头。
+    整机功耗是 SMC `PSTR`（SoC 侧，不是墙插功率）。☠️ 哪些读数可信因机器而异，新机先压测一次：
+    Studio 的 CPU/内存/ANE 功耗恒为 0（满载也是 0，是读不到），所以抓取时对所有 Mac 一起丢，面板只拆「整机 / GPU / 其余」；
+    macbook（M3 Pro）的 CPU 功耗其实是真的，也被这条一起丢了。macbook 的 GPU 温度只在 GPU 醒着时才有（空闲时系列消失，
+    不是故障），看它的 CPU 温度。口径与压测数字见 `macbook/ansible/playbooks/macmon.yaml` 文件头。
   - OMLX 推理计数器经 node_exporter 的 textfile collector 吐出，抓取时改名 `omlx_alltime_*`。部署要跑两个配方，
     少一个不报错、指标静默不出现，见 [omlx-inference-metrics.md](omlx-inference-metrics.md)（唯一真相源）。
   - ☠️ 再加一台 Mac 要改五处，漏哪处都不报错：inventory（`macbook/ansible/inventory.yaml`）· Tailscale ACL 的别名与 grant
@@ -364,7 +376,7 @@ env:
 ```
 
 Grafana 的 Tempo 数据源是 `http://100.107.166.37:31320`（oracle `tempo-query-external`），已配 tracesToLogs
-（`filterByTraceID` / `filterBySpanID`）、tracesToMetrics、nodeGraph、serviceMap。
+（按 traceID 过滤）、tracesToMetrics、nodeGraph、serviceMap。
 
 ## 跨集群 NodePort
 
@@ -380,6 +392,7 @@ Grafana 的 Tempo 数据源是 `http://100.107.166.37:31320`（oracle `tempo-que
 `cloud/oracle/manifests/monitoring/monitoring-external.yaml`（oracle）。
 
 - ⚠️ homelab 侧已没有 Loki/Tempo 的 NodePort，别在 `k3s-homelab` 里找。
+- oracle 的三个口在入口白名单后面（`cloud/oracle/manifests/monitoring/network-policy.yaml`），新的发送方或查询方要先加进去。
 - oracle 的 kube-state-metrics NodePort（31082）不再用于跨集群抓取：collector 在集群内经 ClusterIP 抓。
 
 ## Grafana Dashboards
@@ -416,10 +429,11 @@ oracle 的容器指标经 OTel 进来，是 `job="kubelet-cadvisor"` 且没有 `
 ### 常用命令
 
 ```bash
-# collector 状态与日志（两集群的 DaemonSet 都叫 otel-collector）
-kubectl --context k3s-homelab -n monitoring get ds otel-collector
+# collector 状态与日志（⚠️ DaemonSet 名两边不同：homelab 带 -agent 后缀；Service 都叫 otel-collector）
+kubectl --context k3s-homelab -n monitoring get ds otel-collector-agent
 kubectl --context oracle-k3s  -n monitoring get ds otel-collector
-kubectl --context <ctx> -n monitoring logs daemonset/otel-collector -f
+kubectl --context k3s-homelab -n monitoring logs daemonset/otel-collector-agent -f
+kubectl --context oracle-k3s  -n monitoring logs daemonset/otel-collector -f
 ```
 
 LogQL（Grafana Explore → Loki）：某 ns 全部日志、按容器名过滤（同 pod 的 sidecar 是独立一路）、错误聚合：
@@ -437,17 +451,17 @@ kubectl --context oracle-k3s -n monitoring port-forward svc/loki 33100:3100 >/de
 curl -s --retry 15 --retry-delay 1 --retry-connrefused http://localhost:33100/loki/api/v1/labels
 ```
 
-大范围查询要按天切开。oracle 上的 Loki 是 512Mi 的单实例，2026-12-12 被多天的 Tetragon 整段扫描打到 OOMKill 过一次。
-现在有 `max_query_bytes_read: 1GB`（`cloud/oracle/values/loki.yaml`）：Loki 按索引统计预估读取量，超了就在执行前拒掉，
+大范围查询要按天切开。oracle 上的 Loki 是 512Mi 的单实例，被多天的 Tetragon 整段扫描打到 OOMKill 过，
+所以设了 `max_query_bytes_read: 1GB`（`cloud/oracle/values/loki.yaml`）：Loki 按索引统计预估读取量，超了就在执行前拒掉，
 报 `the query would read too many bytes`。Tetragon 的流量最大，7 天以上整段扫描一定会被拒。
 先看一个选择器一段时间有多大：`curl -s -G localhost:33100/loki/api/v1/index/stats --data-urlencode 'query={k8s_namespace_name="tetragon"}' --data-urlencode "start=$(( $(date +%s) - 86400 ))000000000"`。
 
 ### oracle 日志在 Loki 里是 `unknown_service`
 
-k8sattributes 关联不上 pod：从文件路径提取的属性没有提升成 resource 属性。
+k8sattributes 关联不上 pod：从文件路径提取的属性没有进到 resource 属性。
 
-- 查：`kubectl --context oracle-k3s -n monitoring logs daemonset/otel-collector | grep "evaluating pod identifier"`，各 source 值都应非空。
-- 修：确认 filelog 的 operators 把 uid / namespace / pod / container 提升到 `resource["k8s.*"]`（见 [Log Pipeline](#log-pipeline)）。
+- 查：`{cluster="oracle-k3s", service_name="unknown_service"}` 的行有没有 `k8s_namespace_name` / `k8s_pod_name` 标签，没有就是这个原因。
+- 修：确认 filelog 里 `container` operator 还在、`add_metadata_from_filepath: true`，且 `include_file_path: true`（见 [Log Pipeline](#log-pipeline)）。
 
 ### Loki 收不到日志
 
@@ -456,7 +470,9 @@ Loki 在 oracle，两集群的发送方都可能出问题：
 1. 在 homelab 节点上测连通性：写入口 `curl http://100.107.166.37:31318/v1/logs`（OTel 网关）、查询口 `curl http://100.107.166.37:31080/otlp/v1/logs`，
    返回 4xx 而不是超时即通。
 2. oracle 侧 NodePort 在不在：`kubectl --context oracle-k3s -n monitoring get svc loki-gateway-external`。
-3. 发送方：`kubectl --context k3s-homelab -n monitoring logs daemonset/otel-collector | grep -iE "url:|error"`，oracle 换 `--context oracle-k3s`。
+3. 发送方：`kubectl --context k3s-homelab -n monitoring logs daemonset/otel-collector-agent | grep -iE "url:|error"`，
+   oracle 换成 `--context oracle-k3s` 与 `daemonset/otel-collector`。
+4. 换了发送方（新机器、新 Tailscale 地址）：它在不在 oracle 的入口白名单里（`cloud/oracle/manifests/monitoring/network-policy.yaml`）。
 
 ### Prometheus 里没有 oracle 指标
 
@@ -474,7 +490,7 @@ oracle 的指标是推过来的，查 collector：
 
 ### otel-collector 配置改了不生效
 
-已根治，别再手动 rollout restart。oracle collector 的配置由 `cloud/oracle/manifests/` 下 kustomize 的
+正常情况下不会发生，不用手动 rollout restart。oracle collector 的配置由 `cloud/oracle/manifests/` 下 kustomize 的
 `configMapGenerator` 生成：ConfigMap 名带内容哈希，并自动重写 DaemonSet 的 volume 引用，内容一变 DaemonSet
 就滚动，改 `otel-collector-config.yaml` 后 push 即可。homelab 侧本来就没这个问题（Helm chart 在 pod template 上打 checksum 注解）。
 

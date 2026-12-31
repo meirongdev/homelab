@@ -1,6 +1,6 @@
 # Services — 服务清单
 
-> Last updated: 2026-12-28
+> Last updated: 2026-12-31
 > Status: 生效事实
 >
 > **这张表是服务清单的唯一真相源**：`docs/README.md`、`docs/ARCHITECTURE.md` 与各 runbook
@@ -25,26 +25,26 @@
 | Miniflux | oracle-k3s | `rss-system` | `rss.meirong.dev` | |
 | RSSHub (+browserless/redis) | oracle-k3s | `rss-system` | Internal only | |
 | Calibre-Web | oracle-k3s | `personal-services` | `book.meirong.dev` | |
-| Open Notebook (AI 研读) | homelab | `personal-services` | `notebook.meirong.dev` | 模型走 DGX + Mac OMLX（[open-notebook.md](open-notebook.md)） |
-| Multica (AI 编码 agent 协作台) | homelab | `personal-services` | `multica.meirong.dev` | ☠️ **服务是两半的**，daemon 在 MacBook 上；另有 `/` 重定向坑，见备忘 |
-| LiteLLM (LLM 网关) | oracle | `litellm` | `llm.meirong.dev` | inference API + 自带认证 admin UI `/ui`；DGX 主 + Mac Studio 兜底。运维事实与坑见 [litellm-gateway.md](litellm-gateway.md) |
+| Open Notebook (AI 研读) | homelab | `personal-services` | `notebook.meirong.dev` | 模型全部经 LiteLLM 网关（[open-notebook.md](open-notebook.md)） |
+| Multica (AI 编码 agent 协作台) | homelab | `personal-services` | `multica.meirong.dev` | ☠️ **服务是两半的**，执行任务的 daemon 在 Mac Studio 上；另有 `/` 重定向坑，见备忘 |
+| LiteLLM (LLM 网关) | oracle-k3s | `litellm` | `llm.meirong.dev` | inference API + 自带认证 admin UI `/ui`；对话模型在 DGX 与 Mac Studio 上，互为兜底。运维事实与坑见 [litellm-gateway.md](litellm-gateway.md) |
 | sing-box (JP 出口代理) | oracle-k3s | `egress-proxy` | 非 HTTP（`<ORACLE_PUBLIC_IP>:443` VLESS+Reality） | DGX 的备用日本出口 `oracle-jp`（主用 `vps1-us` 跑在 `vps-1` 宿主上、不在集群内，主备手动切换）；非 `hostNetwork`，`hostPort: 443` 仅绑 `10.0.0.26`，`bulk` 优先级 + 默认拒绝私网出口 CNP（[现状](egress-proxy.md) · [ADR](../decisions/oracle-egress-proxy-inbound-443.md)） |
 | Nakama (游戏后端) | homelab | `personal-services` | `nakama.meirong.dev` + `nakama-console.meirong.dev` | 控制台用 Nakama 自带口令（不在 ZITADEL 后），见备忘 |
 | 家庭游戏大厅 (Godot Web) | homelab | `personal-services` | `game.meirong.dev` | ☠️ 这个域名下**还挂着 Nakama 的 API**，路由少两条游戏就打不开，见备忘 |
 | exam-website (KET 练习题) | homelab | `personal-services` | `exam.meirong.dev` | 应用自带登录（单管理员 + 学生账号）。题库在 apps-pg 的 `exam` 库（Vault 动态凭据），试卷图片和听力音频在 Garage `exam-assets`（音频在站外合成好再存进去，站点没有上传入口），都在夜备里。☠️ 版权素材：别给 `/api/assets/*` 加 Cloudflare 缓存规则。改了 schema 要先在库上跑迁移再升镜像（Pod 不建表），步骤在应用仓库 `meirongdev/exam-website` 的 `deploy/README.md` |
 | OpenMAIC (多智能体互动课堂) | homelab | `personal-services` | `learn.meirong.dev` | 门禁只有 `ACCESS_CODE`（没接 SSO），单用户模式：过了访问码的人共用一个课程库。课程在 apps-pg 的 `openmaic` 库（Vault 动态凭据），生成的媒体在 Garage `openmaic-assets`，上传素材原件在 PVC `openmaic-data`，都在夜备里。全部模型经 LiteLLM（专用 key `openmaic`），PDF 解析直连 Mac Studio 上的 MinerU 3.4.5（☠️ 不能升 4.x，接口不兼容）。镜像自建（`images/openmaic/`），钉控制面 |
 | jobs-sg (SG 岗位周报) | homelab | `jobs-sg` | `jobs.meirong.dev` | 独立 ns + 3 个 CronJob（[jobs-sg.md](jobs-sg.md)） |
-| Jellyfin (视频) | homelab | `media` | `media.meirong.dev` | 媒体读 106 只读 NFS，config 走 local-path（[OIDC 接入中](identity.md#原生-zitadel-oidc-应用)） |
+| Jellyfin (视频) | homelab | `media` | `media.meirong.dev` | 媒体读 106 只读 NFS，config 走 local-path。SSO 插件已能跳转 ZITADEL，登录页还没有 SSO 按钮（[identity.md](identity.md#jellyfin)） |
 | Navidrome (音乐) | homelab | `media` | `music.meirong.dev` | 媒体读 106 只读 NFS，DB 走 local-path |
 | Podcast (自录 RSS 发布) | homelab | `media` | `podcast.meirong.dev` | nginx 伺服 106 只读 NFS 的 mp3 + rss.xml |
 | music-bot (Telegram 选歌下载) | homelab | `media` | Internal only | 钉 `k8s-worker-106`（唯一 `/storage/music` 写通道 `media-music-rw` + local-path `music-bot-data-local`）；Telegram 长轮询 + LiteLLM ASR/解析 + `yt-dlp` M4A + `beets` + Navidrome 扫库（见 [music-ingest.md](../guides/music-ingest.md)） |
 | SearXNG (元搜索引擎) | homelab | `personal-services` | Internal only | `searxng.personal-services.svc:8080`，**无认证所以不上公网**，无 PVC。☠️ wikipedia / wikidata / openstreetmap 三个引擎暂缺，见备忘 |
-| xiaogpt (小爱音箱接 LLM) | homelab | `personal-services` | Internal only | 钉 `k8s-worker-106`；无 Web 界面，走小米云 + 集群内 LiteLLM。☠️ 登录身份看 token 文件不看账号配置，见备忘 |
+| xiaogpt (小爱音箱接 LLM) | homelab | `personal-services` | Internal only | ⏸️ 2026-12-07 起有意停用（`replicas: 0`，小米登录被风控，恢复条件见清单注释）。钉 `k8s-worker-106`；无 Web 界面，走小米云 + 集群内 LiteLLM。☠️ 登录身份看 token 文件不看账号配置，见备忘 |
 | Grafana | homelab | `monitoring` | `grafana.meirong.dev` | |
 | HashiCorp Vault | homelab | `vault` | `vault.meirong.dev` | |
 | ArgoCD | oracle-k3s | `argocd` | `argocd.meirong.dev` | GitOps 控制面，经 Tailscale 纳管 homelab |
 | ZITADEL (SSO) | oracle-k3s | `zitadel` | `auth.meirong.dev` | |
-| PostgreSQL (`apps-pg`, CNPG 共享应用库) | oracle-k3s | `databases` | Internal only | 当前租户只有 miniflux。加库见 [决策](../decisions/shared-postgres-platform.md) |
+| PostgreSQL (`apps-pg`, CNPG 共享应用库) | oracle-k3s | `databases` | Internal only | 租户是 miniflux 与 litellm。加库见 [决策](../decisions/shared-postgres-platform.md) |
 | PostgreSQL (`zitadel-pg`, CNPG) | oracle-k3s | `zitadel` | Internal only | 身份面**刻意独立**，不并入 `apps-pg` |
 | PostgreSQL (`apps-pg`, 共享应用库) | homelab | `databases` | Internal only | ☠️ 与 oracle 那个**同名同角色但形态不同**，见备忘 |
 | Garage (S3 对象存储) | homelab | `garage` | Internal only | `garage.garage.svc:3900`，单实例、钉控制面 `k8s-node`、无版本控制，restic 是唯一安全网；自带管理 UI 但不对外（不接 OIDC，只经 port-forward + 临时 token）；开桶 / 恢复 / 开 UI 见 [runbook](../runbooks/garage-s3.md) |
@@ -104,7 +104,7 @@ homelab 服务用公网 URL）。`git push` → ArgoCD PostSync hook 自动重�
 
 ### Multica — 服务是两半的
 
-☠️ **这里只有 service 端，执行任务的 daemon 在 k8s 外**：Studio 上有一份以登录用户跑的（集群只读、没有 Vault，见 [credentials.md](credentials.md)；M2 那份随机器下线），
+☠️ **这里只有 service 端，执行任务的 daemon 在 k8s 外**：Studio 上有一份以登录用户跑的（集群只读、没有 Vault，见 [credentials.md](credentials.md)），
 Studio 上另有一份以专用用户 `multica` 跑的（只读 kubeconfig，接 Telegram/告警）。daemon 离线时页面照常
 200、Uptime Kuma 全绿、任务静默堆积。安装/重建见 [runbooks/multica-install.md](../runbooks/multica-install.md)。
 部署用官方 OCI Helm chart（本仓库唯一的 OCI chart 源）。
@@ -154,8 +154,7 @@ NAKAMA_HOST=game.meirong.dev NAKAMA_PORT=443 NAKAMA_TLS=1 \
 
 ### homelab 的 `apps-pg` — 与 oracle 同名但形态不同
 
-由 `litellm-pg` + `multica-postgres` 合并而来（litellm 租户 2026-12-20 已随网关迁到 oracle 并删除），租户清单以
-[`apps-pg.yaml`](../../k8s/helm/manifests/databases/apps-pg.yaml) 的 initdb 脚本为准。
+租户清单以 [`apps-pg.yaml`](../../k8s/helm/manifests/databases/apps-pg.yaml) 的 initdb 脚本为准（litellm 的库在 oracle 那个 `apps-pg` 里）。
 
 ☠️ **与 oracle 那个同名同角色但形态不同**：这边是**裸 Deployment**，加租户 = 改 initdb 脚本
 + 手工建库 + 备份脚本加一行，不是 `Database` CR。homelab 刻意不装 CNPG（operator 自身

@@ -1,6 +1,6 @@
 # jobs-sg — 新加坡 SWE 岗位趋势周报（架构事实）
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-31
 > Status: 生效事实
 > Scope: jobs-sg 在 homelab 集群的部署形态、镜像固定方式、备份口径、首次上线依赖顺序；
 > LLM 富化、分类与技术栈重算各拆一篇（[jobs-sg-enrich.md](jobs-sg-enrich.md)、[jobs-sg-classification.md](jobs-sg-classification.md)）。
@@ -35,7 +35,7 @@
 | 组件 | 触发 | 说明 |
 |---|---|---|
 | `ingest` | 每日 18:15 UTC（02:15 SGT） | 增量；程序按 SGT 判断周日自动转全量 reconcile |
-| `enrich` | 每日 19:10 UTC | 规则 + LLM（经 LiteLLM 打 DGX vLLM）；fail-open |
+| `enrich` | 每日 19:10 UTC | 规则 + LLM（经 LiteLLM 打 DGX）；fail-open |
 | `report` | 周一 01:00 UTC（09:00 SGT） | 出 HTML/MD + 推 Telegram |
 | `jobs-sg-web` | 常驻 | 只读挂载 PVC，服务页面 + Prometheus 指标 |
 
@@ -58,7 +58,7 @@ HTTPRoute 只指向 8080，所以 `https://jobs.meirong.dev/metrics` 必须是 4
 | `/metrics` | 公网 404；只在集群内 `svc/jobs-sg-web:9090` 可达 |
 
 聚合页随请求渲染（不经 CronJob 落文件）：ingest 约 02:20 SGT 落地，数字必须当场最新。
-周报仍是静态文件，它要归档、要推 Telegram。
+周报仍是静态文件，它要归档、要推 Telegram（推成功时 report 日志有 `telegram pushed`）。
 
 ## 为什么用独立 ns + 独立 Application
 
@@ -288,8 +288,7 @@ Prometheus/Alertmanager 在 homelab，监控对象跟着落 homelab。
 
 ## 已知缺口
 
-- 开放项见 [ROADMAP.md](../ROADMAP.md) 第 9 条（Telegram 端到端实测、Grafana 面板、`closed` 口径、
-  并发与重试两个旋钮）。`jobs_sg_*` 已在采，没有面板时用 Explore 查。
+- 开放项见 [ROADMAP.md](../ROADMAP.md) 第 9 条。`jobs_sg_*` 已在采，没有面板时用 Explore 查。
 - 历史周的 `active_jobs` 无法按出版时点重建（as-of 查询未实现），见 [jobs-sg-classification.md](jobs-sg-classification.md)「重算历史周」。
 - 手动 kill enrich/ingest Job 会留下孤儿 `running` 行（只写了 StartRun，`ended_at` 为 NULL）。
   确认集群无活跃 run 后，在 PVC 所在节点上先备份 `jobs.db`，再执行

@@ -6,8 +6,8 @@
 
 | 主机 | 机器 | 连接 | 关键分组 |
 |---|---|---|---|
-| `mbp-m3-pro` | MacBook Pro M3 Pro / 18G（顶替损坏下线的 M2） | `matthew@100.97.3.5` | `macs` · `macbook` · `omlx` · `herdr` · `qwen` · `macmon` · `base/dev/ops`（☠️ 18G：不在 `ltx_serve`，在 `mlx_serve` 里但上限单独算；`multica` / `k8s_agents` 待定） |
-| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `macs` · `omlx` · `multica` · `multica_restricted` · `herdr` · `qwen` · `base/dev/ops` |
+| `mbp-m3-pro` | MacBook Pro M3 Pro / 18G | `matthew@100.97.3.5` | `macs` · `macbook` · `omlx` · `mlx_serve` · `herdr` · `qwen` · `macmon` · `base/dev/ops`（☠️ 18G：`mlx_serve` 的上限单独算；`multica` / `k8s_agents` 还没接入） |
+| `mac-studio` | Mac Studio M5 Max / 128G | **`matstudio`**`@100.98.220.75` | `macs` · `omlx` · `mlx_serve` · `macmon` · `multica` · `multica_restricted` · `k8s_agents` · `tailscale_autoconnect` · `herdr` · `qwen` · `base/dev/ops` |
 | `m5` | MacBook Pro M5（控制端） | 本地 | `base/dev/ops` · `workstation`（☠️ 刻意不在 `macs`） |
 | `mba-m1` | MacBook Air M1 / 8G（家人） | `100.66.141.0`（`host_vars/mba-m1.yaml`） | `family` · `qwen` · `herdr`（☠️ 不在 `macs`/`base`） |
 
@@ -23,12 +23,12 @@ just packages [host]                # brew 软件：base / ops / workstation / f
 just brew-upgrade [host] [dry]      # 三台并行 brew update + upgrade，无人值守、每台限时 1 小时（dry=1 只列出）
 just mise [host]                    # 语言运行时（mise，三台）
 just ai-clis [host]                 # AI CLI（agy / claude / codex / qwen）
-just llm-clients [host] [scope]     # Qwen Code + codex 统一接入 LiteLLM 网关（scope=codex 只改 codex）
+just llm-clients [host] [scope]     # Qwen Code 接 LiteLLM 网关；codex 默认直连 DGX、-p litellm 走网关（scope=codex 只改 codex）
 just magpie [host]                  # Magpie + homelab 网关 provider（key 取自 Vault）
 just omlx [host]                    # OMLX 本体 + settings.json 关键四键（key 取自 Vault）
 just omlx-upgrade <host>            # 升到 Homebrew formula 当前版本并重启验收（一次一台；python@3.11 变了就在重启前停下）
 just omlx-models [host] [--check]   # 模型清单 + 每模型/全局设置 → vars/omlx-models.yaml 的声明（只增不删）
-just mlx-serve [host]               # 文生图/音乐 mlx-serve + 声明的模型（key 取自 Vault；`mlx_serve` 组目前只有 M3）
+just mlx-serve mbp-m3-pro           # 文生图/视频 mlx-serve + 声明的模型（key 取自 Vault）。☠️ 目标别含 Studio：会盖掉它自己的 key，见 mac-fleet.md §2
 just node-exporter [host]           # node_exporter LaunchAgent（仅 Tailscale + 回环）
 just omlx-metrics [host]            # OMLX 指标 textfile 采集器（依赖 node-exporter）
 just macmon [host]                  # 功耗/温度/风扇 exporter（:9090，仅 Tailscale）
@@ -42,7 +42,7 @@ just mac-sync [host]                # 新 Mac 整份初始化同步脚本与 SSH
 just power [host]                   # 无头电源策略（逐台 sudo）
 just firewall [host]                # 应用防火墙放行常驻服务（逐台 sudo）
 just ssh-key-only [host]            # SSH 仅公钥登录（逐台 sudo）
-just site [host]                    # 上述配置全量跑（逐台 sudo）
+just site [host]                    # 上述配置全量跑（逐台 sudo；☠️ 同样会对 Studio 跑 mlx-serve）
 
 just os-updates [host]              # 只读：列出待装 macOS 更新
 just os-update <host>               # 装系统小版本/安全更新并自动重启验收（一次一台）
@@ -58,10 +58,10 @@ just os-upgrade-major <host>        # 大版本升级（需有人可现场处理
 | `brew-upgrade.yaml` | base | 并行 `brew upgrade`；临时 pin 住 omlx / macmon / mlx-serve 与 omlx 的 python，升完去 codex / agy 隔离标记 | 否 |
 | `mise.yaml` | dev | 写 `~/.config/mise/config.toml` 并装齐运行时 | 否 |
 | `ai-clis.yaml` | base · macbook · macs · qwen · family | `agy` / `claude` / `codex`（去隔离标记）/ `qwen`（钉版本） | 否 |
-| `llm-clients.yaml` | base · family | 配置 Qwen Code 与 codex 经 LiteLLM 网关并验收 | 否 |
+| `llm-clients.yaml` | base · family | 配置 Qwen Code（经 LiteLLM 网关）与 codex（默认直连 DGX）并验收 | 否 |
 | `omlx.yaml` | omlx | 装 OMLX、合并 4 个关键设置、配 LaunchAgent | 否 |
 | `omlx-models.yaml` | omlx | 模型与运行时设置同步成 `vars/omlx-models.yaml`（下载缺的、改有差异的键、只报告多出来的；走 admin API、不重启） | 否 |
-| `mlx-serve.yaml` | mlx_serve | `mlx-serve` LaunchAgent（按主机的内存上限 + `--api-key-strict`）+ 声明的模型（`files/mlx-serve/hf_fetch.py`）；组内目前只有 M3 | 否 |
+| `mlx-serve.yaml` | mlx_serve | `mlx-serve` LaunchAgent（按主机的内存上限 + `--api-key-strict`）+ 声明的模型（`files/mlx-serve/hf_fetch.py`）；M3 + Studio | 否 |
 | `node-exporter.yaml` | macs | 装 `darwin-arm64` 二进制与 LaunchAgent（开 textfile） | 否 |
 | `omlx-metrics.yaml` | omlx | 60s `StartInterval` 渲染 `omlx.prom`（跨仓 `mlx-learning` venv） | 否 |
 | `macmon.yaml` | macmon | 装 `macmon` 与等待 Tailscale IP 的 LaunchAgent | 否 |

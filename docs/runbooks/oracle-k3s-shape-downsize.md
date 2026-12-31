@@ -1,72 +1,53 @@
-# oracle-k3s 缩容到 2 OCPU / 12GB
+# oracle-k3s 改 A1 shape（缩容到 2 OCPU / 12GB 的 SOP）
 
-> Last updated: 2026-12-19
-> Status: 生效事实 + 切换 SOP
-> 触发条件：需要改 `VM.Standard.A1.Flex` 的 shape（vendor 回收额度、腾额度开第二台、
+> Last updated: 2026-12-31
+> Status: 生效 SOP。2026-08-05 已按本文缩到 2 OCPU / 12GB，下文的数字是那一次的实测，供下次改 shape 时参照
+> **触发条件**：需要改 `VM.Standard.A1.Flex` 的 shape（vendor 回收额度、腾额度开第二台、
 > 或事后要涨回去）。任何改 `ocpus` / `memory_gb` 的动作都走本文。
-> 成功判定：`kubectl --context oracle-k3s get pods -A | grep -v Running` 只剩
-> Completed 的 Job；`describe node` 的 CPU requests < 80%；节点 `hugepages-2Mi: 0`。
+> **成功判定**：`cd cloud/oracle && just verify-node` 全过；没有 Pending 的 pod；`describe node` 的 requests 没超 allocatable。
+> **回滚**：见「踩坑与回滚」。☠️ 缩容按单向操作对待，涨回去不保证有容量。
 
 ## 为什么不能直接改 tfvars 就 apply
 
-2026-08-05 缩容前实测，直接减半会撞两堵墙：
+直接减半会撞两堵墙：
 
-| 墙 | 数字 | 后果 |
-|---|---|---|
-| CPU requests 装不下 | 2712m requests vs 新 allocatable 2000m | 约 700m 的 pod **永久 Pending**，且是随机哪几个 |
-| 内存 allocatable 低于实际峰值 | allocatable 9.7GiB vs 30d 峰值 used 10.2GiB | 一开机就进 kubelet 驱逐 / 内核 OOM |
-
-两堵墙都不是"用量太大"，是**账记错了**：
-
-- CPU 真实用量 p95 **0.52 核** / p99 0.79 / 30d 峰值 1.92 核。2712m 是 ~40 个 pod
-  每个 50–100m 样板值堆出来的，跟实际消耗无关。
-- 那 10.2GiB 里有 **2GiB 是从没被用过的 hugepages**（OCI Ubuntu 镜像带的 microk8s
-  装机残留 `/etc/sysctl.d/20-microk8s-hugepages.conf`，本机跑 k3s）。扣掉后真实
-  需求峰值 8.2GiB。
-- 另有 **2.3GiB 调度器看不见**：k3s-server 进程 RSS 2021Mi + containerd 240Mi，
-  而节点此前**一条 `system-reserved` 都没配**（capacity−allocatable 的差额恰好等于
-  hugepages，说明 kubelet 认为整机内存全可分给 pod）。
-
-## 缩容后的账（2 OCPU / 12GB）
-
-| 项 | 值 |
+| 墙 | 后果 |
 |---|---|
-| capacity | 2000m / ~11985Mi |
-| system-reserved | 200m / 2560Mi |
-| eviction-hard | memory.available<500Mi |
-| **allocatable** | 1800m / ~8925Mi |
-| CPU requests 合计 | **1372m（76%）**，CronJob 峰值另计 ~200m ← 缩容当时的快照，会随新负载上涨（2026-08-06 已 1477m/82%） |
-| 内存 requests 合计 | ~5800Mi（65%） |
-| 内存实际峰值（pod 部分） | ~6.0GiB |
+| CPU requests 合计超过新的 allocatable | 装不下的 pod **永久 Pending**，且是随机哪几个 |
+| 内存 allocatable 低于实际峰值 | 一开机就进 kubelet 驱逐 / 内核 OOM |
+
+2026-08-05 那次两堵墙都不是"用量太大"，是**账记错了**，动手前先逐条查这三处：
+
+- **CPU requests 是样板值堆出来的**：几十个 pod 每个写 50–100m，合计 2712m，而真实 p95 只有约 0.5 核。
+- **hugepages 白占内存**：OCI Ubuntu 镜像带着 microk8s 的装机残留 `/etc/sysctl.d/20-microk8s-hugepages.conf`，
+  占住 2GiB 却没人用（本机跑 k3s）。
+- **调度器看不见 k3s 自己**：k3s-server 与 containerd 合计约 2.3GiB RSS，而节点当时**一条 `system-reserved` 都没配**，
+  kubelet 以为整机内存都能分给 pod。
 
 ## 前置改动（必须先全部生效，再动 shape）
 
 | # | 改什么 | 在哪 | 怎么生效 |
 |---|--------|------|---------|
-| 1 | CPU requests 2712m → 1372m（43 处） | `cloud/oracle/manifests/**`、`cloud/oracle/values/{loki,tempo,falco,cnpg-operator,opencost-oracle,trivy-operator-oracle}.yaml` | `git push` → ArgoCD |
-| 2 | argocd-server 50→25m、argocd-redis 25→15m | `k8s/helm/values/argocd.yaml` | **`cd k8s/helm && just deploy-argocd`**（manual-helm，push 不生效） |
-| 3 | `bulk`(-10) PriorityClass + 9 个可牺牲应用挂上 | `cloud/oracle/manifests/base/priorityclasses.yaml` 等 | `git push` → ArgoCD |
-| 4 | LimitRange `defaultRequest.cpu` 50m→15m | `cloud/oracle/manifests/personal-services/personal-services-limits.yaml` | `git push`（**要重建 timeslot pod 才吃到新默认值**） |
-| 5 | 清 hugepages + 配 `system-reserved`/`eviction-hard` | `cloud/oracle/ansible/playbooks/setup-k3s.yaml` | 见下面步骤 2 |
+| 1 | CPU / 内存 requests 按实测右尺寸，合计压到新 allocatable 以内 | `cloud/oracle/manifests/**`、`cloud/oracle/values/*.yaml` | `git push` → ArgoCD |
+| 2 | ArgoCD 各组件的 requests | `k8s/helm/values/argocd.yaml` | **`cd k8s/helm && just deploy-argocd`**（manual-helm，push 不生效） |
+| 3 | 可牺牲的应用挂 `priorityClassName: bulk` | 各应用清单与 values | `git push` → ArgoCD |
+| 4 | LimitRange 的 `defaultRequest.cpu` | `cloud/oracle/manifests/personal-services/personal-services-limits.yaml` | `git push`（**没写 requests 的 pod 要重建才吃到新默认值**） |
+| 5 | 清 hugepages + 配 `system-reserved` / `eviction-hard` | `cloud/oracle/ansible/playbooks/setup-k3s.yaml`（现为 200m / 2560Mi、500Mi） | 见下面步骤 2 |
 
-### 关于优先级分档
+优先级分四档，判据与当前归属见
+[k8s-qos-resource-management.md](../reference/k8s-qos-resource-management.md#priorityclass-四档)。
 
-`critical`(1000) ArgoCD 全家 + zitadel-pg ·
-`high`(900) cloudflared / external-dns / otel-collector ·
-`(0)` 其余含 **ZITADEL 应用本身** · `bulk`(-10) calibre-web / bentopdf /
-squoosh / it-tools / excalidraw×2 / trends / rsshub-browserless。
-
-⚠️ **ZITADEL 应用设不了 priorityClassName**：chart 9.34.1 没有这个 values 键（逐键
-确认过），写进 `valuesContent` 会被静默忽略：比不配更糟，因为看起来像配了。
-它留在 0，靠 `bulk` 把可牺牲的应用压到它下面来保证相对次序。
+⚠️ **ZITADEL 应用设不了 priorityClassName**：chart 9.34.1 没有这个 values 键（逐键确认过），写进 `valuesContent`
+会被静默忽略：比不配更糟，因为看起来像配了。它留在 0，靠 `bulk` 把可牺牲的应用压到它下面来保证相对次序。
 它的库（CNPG Cluster）能设，已设成 `critical`。
 
 ## 切换步骤
 
-### 1. 推前置改动，在 4 OCPU 上先验证账目
+### 1. 推前置改动，在旧 shape 上先验证账目
+
+以下命令都从仓库根开始。
 
 ```bash
-cd /Users/matthew/projects/homelab
 git push                                   # 前置改动 1/3/4
 cd k8s/helm && just deploy-argocd           # 前置改动 2（manual-helm）
 ```
@@ -75,7 +56,7 @@ cd k8s/helm && just deploy-argocd           # 前置改动 2（manual-helm）
 
 ```bash
 kubectl --context oracle-k3s describe node oracle-k3s | sed -n '/Allocated resources/,/Events/p'
-# 期望：cpu requests ≈ 1372m。此时仍是 4 OCPU，所以显示的百分比是 /4000m（34%）。
+# 期望：cpu / memory requests 的绝对值已低于**新** shape 的 allocatable。此时百分比还是按旧 shape 算的，别看百分比
 ```
 
 **这一步不过就不要往下走**：shape 改完再发现 requests 没降，节点已经在 Pending 了。
@@ -87,18 +68,17 @@ kubectl --context oracle-k3s describe node oracle-k3s | sed -n '/Allocated resou
 - **zitadel-pg 会滚**：CNPG 单实例（`instances: 1`），滚动重启期间 ZITADEL 断库。
   它和上一条会先后发生，不是同时。
 
-已核对**不会**踩的坑（2026-08-05 用 `kubectl diff -k` 服务端 dry-run 实测，无
-`field is immutable`）：`calibre-metadata-updater` 是 CronJob，`jobTemplate` 可变；
-`loki-0`/`tempo-0`/`trivy-server-0` 是 StatefulSet，`spec.template` 可变。
-唯一不可改的是裸 `kind: Job` 的 `calibre-metadata-enrich`：**它的 200m 是刻意留的**，
-原因写在 `cloud/oracle/manifests/calibre-metadata/enrich-job.yaml` 里。
+CronJob 的 `jobTemplate` 与 StatefulSet 的 `spec.template` 都能改；不可改的是裸 `kind: Job`（本仓库的清单里现在没有）。
+推之前可以用 `kubectl --context oracle-k3s diff -k cloud/oracle/manifests` 确认没有 `field is immutable`。
 
 ### 2. 上节点改 kubelet 参数并清 hugepages
 
 ```bash
-cd /Users/matthew/projects/homelab/cloud/oracle/ansible
+cd cloud/oracle/ansible
 just setup-k3s      # 幂等；k3s 已装则只重写 config.yaml 和 sysctl
 ```
+
+⚠️ 先跑 `cd cloud/oracle && just check-node-drift` 看差异：现网 `config.yaml` 与模板有已知出入（`tls-san`），整本跑会一并改写。
 
 不想跑整个 playbook 就手工等价操作：
 
@@ -112,9 +92,8 @@ sudo sysctl -p /etc/sysctl.d/99-no-hugepages.conf
 
 两件事的生效时机**不一样**，别混：
 
-- **内核层立刻生效**：`vm.nr_hugepages=0` 一执行，那 2GiB 马上回到可用内存。
-  2026-08-05 实测 `free -m` 的 `available` 从 3303Mi 跳到 **5388Mi**，
-  `HugePages_Total` 从 1024 变 0。**这一步无需重启、无中断，越早做越好。**
+- **内核层立刻生效**：`vm.nr_hugepages=0` 一执行，那 2GiB 马上回到可用内存（看 `free -m` 的 `available`
+  与 `HugePages_Total`）。**这一步无需重启、无中断，越早做越好。**
 - **k8s 侧要重启 kubelet 才认**：`node.status.capacity` / `allocatable` 来自 kubelet
   启动时缓存的 cAdvisor machine info。不重启的话 `hugepages-2Mi` 仍显示 `2Gi`、
   allocatable 仍在扣那 2GiB。`kubelet-arg`（system-reserved / eviction-hard）同理。
@@ -138,7 +117,9 @@ oracle 挂掉会连带的（Prometheus/Grafana/Alertmanager 在 homelab，告警
 |---|---|
 | ZITADEL | **SSO 全挂**，homelab 侧 Grafana / ArgoCD UI 也登不进 |
 | ArgoCD | GitOps 停摆（控制面在 oracle） |
-| cloudflared ×2 | oracle 侧所有子域 502 |
+| cloudflared | oracle 侧所有子域不可用 |
+| LiteLLM | 两个集群与各台 Mac 的模型调用全断（codex 直连 DGX 的除外） |
+| egress-proxy | DGX 的备用出口 `oracle-jp` 不可用 |
 | Loki / Tempo | 日志、追踪断档；homelab otel-collector 先排队后丢 |
 | Uptime Kuma | 自己挂了不会报自己 |
 | external-dns(oracle) / opencost / trivy | 停摆，无数据面影响 |
@@ -148,7 +129,7 @@ oracle 挂掉会连带的（Prometheus/Grafana/Alertmanager 在 homelab，告警
 kubectl --context k3s-homelab -n monitoring port-forward svc/kube-prometheus-stack-alertmanager 9093:9093
 # 另开一个终端，静音 cluster=oracle-k3s 90 分钟
 amtool silence add cluster=oracle-k3s --duration=90m \
-  --comment="A1 shape downsize 4/24 -> 2/12" --alertmanager.url=http://127.0.0.1:9093
+  --comment="A1 shape change" --alertmanager.url=http://127.0.0.1:9093
 ```
 
 ### 4. 干净停机
@@ -163,7 +144,7 @@ oci compute instance action --action SOFTSTOP --instance-id "$INSTANCE_OCID"
 ### 5. apply
 
 ```bash
-cd /Users/matthew/projects/homelab/cloud/oracle/terraform
+cd cloud/oracle/terraform
 just plan     # 必须是 0 to add, 1 to change, 0 to destroy —— 见下方"如果 plan 想重建"
 just apply
 ```
@@ -176,10 +157,10 @@ just apply
 否则 state 里长期记着旧 shape：
 
 ```bash
-cd /Users/matthew/projects/homelab/cloud/oracle/terraform
+cd cloud/oracle/terraform
 just plan     # plan 每次都 refresh，所以会显示"零基础设施变更"，看着像没事
 just tf state show oci_core_instance.k3s | grep -E "ocpus|memory_in_gbs"
-#   ← 这里才照出真相：refresh 是**内存里**的，不落盘。手工改完这里仍是旧值 4/24
+#   ← 这里才照出真相：refresh 是**内存里**的，不落盘。手工改完这里仍是旧值
 just apply    # 0 added, 0 changed, 0 destroyed —— 只把 refresh 结果和 outputs 落盘
 ```
 
@@ -193,28 +174,21 @@ state 的东西会给出错误数字；而 `apply -refresh=false` 会拿 state �
 
 ### 6. 验证
 
-**一条命令核完全部不变量**（2026-08-05 新增，取代下面那串手工检查）：
+**一条命令核完全部不变量**：
 
 ```bash
-cd /Users/matthew/projects/homelab/cloud/oracle && just verify-node
+cd cloud/oracle && just verify-node
 ```
 
-24 项：主机层（hugepages / kubelet-arg / UDP GRO 持久化 / firewalld 递归防护 /
-FORWARD policy / DNS fallback / Tailscale 只广播本节点 /32）· 节点账目（capacity、
-**预留差额**：差额恰好 2048Mi 会被专门指出来，那正是「sysctl 清了但 kubelet 没重启」
-的典型症状）· pod/App · ClusterMesh 双向 `retrieved=true` · 数据面 HTTP 码。
-任一条不成立即非零退出。
+它查主机层（hugepages / kubelet-arg / UDP GRO 持久化 / firewalld / FORWARD policy / DNS / Tailscale 只广播本节点 /32）、
+节点账目（capacity 与**预留差额**：差额恰好 2048Mi 会被专门指出来，那正是「sysctl 清了但 kubelet 没重启」
+的典型症状）、apiserver 加固、pod 与 App、ClusterMesh 双向 `retrieved=true`、数据面 HTTP 码。任一条不成立即非零退出。
 
-**配套还有一条查「配置漂移」的**（上面那条查的是「结果对不对」，两者互补）：
+**配套还有一条查「配置漂移」的**（上面那条查「结果对不对」，两者互补）：
 
 ```bash
-cd /Users/matthew/projects/homelab/cloud/oracle && just check-node-drift
+cd cloud/oracle && just check-node-drift     # ansible-playbook --check --diff，只读，changed=0 即无漂移
 ```
-
-它是 `ansible-playbook --check --diff`，只读，**`changed=0` 即无漂移**。这个信号是
-2026-08-05 才变可信的：之前有 4 条结构性假阳性（2 条 firewalld reload 是「动作」不是
-「状态」，已改成 handler；2 条 FORWARD ACCEPT 规则永远无法收敛，已删除，理由见
-`setup-k3s.yaml` 里的注释）。留着假阳性的漂移检测等于没有。
 
 下面是它逐条对应的手工命令，排障时按需单独跑：
 
@@ -223,17 +197,15 @@ CTX="--context oracle-k3s"
 
 # ① hugepages 归零、capacity/allocatable 是新值
 kubectl $CTX get node oracle-k3s -o jsonpath='{.status.capacity}{"\n"}{.status.allocatable}{"\n"}'
-#    期望 capacity cpu=2, hugepages-2Mi=0；allocatable memory ≈ 8925Mi
+#    期望 capacity 是新 shape、hugepages-2Mi=0；allocatable = capacity − system-reserved − eviction-hard
 
 # ② 没有 Pending
 kubectl $CTX get pods -A --field-selector=status.phase=Pending
 
 # ③ requests 占比
 kubectl $CTX describe node oracle-k3s | sed -n '/Allocated resources/,/Events/p'
-#    ⚠️ 别拿 1372m(76%)/5800Mi(65%) 当验收线——那是 2026-08-05 缩容**当时**的基线，
-#    不是不变量：之后每加一个负载它就往上走（2026-08-06 晚已到 1477m/82%）。
-#    这里要看的是「没有 Pending、requests 没超 allocatable」，不是对上某个数字。
-#    当前值以实测为准，解读见 reference/k8s-qos-resource-management.md。
+#    ⚠️ 看「没有 Pending、requests 没超 allocatable」，别对某个百分比：每加一个负载它就往上走。
+#    解读见 reference/k8s-qos-resource-management.md。
 
 # ④ 优先级真的挂上了
 kubectl $CTX get pods -A -o custom-columns=P:.spec.priority,NS:.metadata.namespace,N:.metadata.name \
@@ -243,7 +215,7 @@ kubectl $CTX get pods -A -o custom-columns=P:.spec.priority,NS:.metadata.namespa
 # ⑤ 数据面
 curl -sI https://auth.meirong.dev | head -1     # ZITADEL / SSO
 curl -sI https://home.meirong.dev | head -1     # 隧道 + 网关
-kubectl $CTX -n argocd get app -A | grep -cv "Synced.*Healthy"   # 期望 0
+kubectl $CTX -n argocd get app --no-headers | grep -cv "Synced.*Healthy"   # 期望 0
 ```
 
 ⑥ 24 小时后回看内存水位（Prometheus 在 homelab）：
@@ -252,11 +224,11 @@ kubectl $CTX -n argocd get app -A | grep -cv "Synced.*Healthy"   # 期望 0
 max_over_time((node_memory_MemTotal_bytes{cluster="oracle-k3s"}
   - node_memory_MemAvailable_bytes{cluster="oracle-k3s"})[24h:5m]) / 1024/1024/1024
 ```
-超过 **10 GiB** 就说明余量不够，回头砍 `bulk` 那一档里的东西。
+12GB 机器上超过 **10 GiB** 就说明余量不够，回头砍 `bulk` 那一档里的东西。
 
 ## 踩坑与回滚
 
-**如果 `just plan` 想重建实例**：立刻停。2026-08-05 实测正确的输出是
+**如果 `just plan` 想重建实例**：立刻停。正确的输出是
 `0 to add, 1 to change, 0 to destroy` + `~ shape_config` 就地更新。出现
 `must be replaced` 一定是别的字段漂移了（镜像 OCID、`create_vnic_details`），
 先查漂移，**绝不要**带着 replace 跑 apply：`preserve_boot_volume = true` 保得住盘，
@@ -271,15 +243,14 @@ max_over_time((node_memory_MemTotal_bytes{cluster="oracle-k3s"}
 reconcile，撞上只剩 2 核。表现是 app 短暂 `Unknown`/`Progressing`、UI 卡。
 不要在这个窗口手工点 Sync，等它自己收敛。
 
-**别指望把负载挪去 homelab**：那台是 13.5GiB 可见内存的笔记本 VM，7d 最低可用
-只有 3.31G。缩容的余量只能从 oracle 自己身上找。
+**别指望把负载挪去 homelab**：那台控制面是内存一样紧的笔记本 VM。缩容的余量只能从 oracle 自己身上找。
 
 ### 步骤 1 实际踩到的：loki-gateway 滚动更新死锁（已修，但机制要懂）
 
-改 gateway 的 requests 触发滚动更新后，新副本**永久 Pending 25 分钟**，无自愈迹象。
+改 gateway 的 requests 触发滚动更新后，新副本**永久 Pending**，不会自愈。
 三层原因，逐个都会单独咬人：
 
-1. **单节点 + 硬性 anti-affinity + replicas=1 = 结构性死锁。**
+1. **只有一个可调度节点 + 硬性 anti-affinity + replicas=1 = 结构性死锁。**
    chart 默认给 gateway 配 `requiredDuringSchedulingIgnoredDuringExecution`
    （`topologyKey: kubernetes.io/hostname`），为多节点 HA 设计。replicas=1 时
    `maxUnavailable` 25% 向下取整为 **0** → 旧 pod 不许先走；`maxSurge` 起的新 pod
@@ -318,11 +289,10 @@ kubectl get deploy -A -o json | jq -r '.items[]
   | "\(.metadata.namespace)/\(.metadata.name) replicas=\(.spec.replicas) \(.spec.strategy.rollingUpdate)"'
 ```
 
-### 为什么实测 1372m 比预估的 1287m 多 100m
+### 核对 requests 账目用 `describe node`，别自己 sum 容器
 
-`cilium` 的 **initContainer 要 100m**，而 `cilium-agent` 本身没写 requests。调度器算
-pod 有效 request 用 `max(sum(常规容器), max(initContainer))` → 这个 pod 记 100m，
-而按容器求和的口径会算成 0。**核对 requests 账目要用 `describe node`，别自己 sum 容器。**
+调度器算 pod 的有效 request 用 `max(sum(常规容器), max(initContainer))`。例如 `cilium` 的 **initContainer 要 100m**、
+`cilium-agent` 本身没写 requests：这个 pod 记 100m，按容器求和会算成 0。2026-08-05 的预估就因此少算了约 100m。
 
 ## 相关
 

@@ -1,12 +1,9 @@
 # calibre-web 电子书同步
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-31
 >
-> ☠️ **calibre 全家在 oracle-k3s**（2026-08-03 迁走），脚本默认 `--context oracle-k3s`；
-> 别按「homelab 的书库」去规划。本文是这个流程的真相源，`scripts/README.md` 不再复制它。
-> ✅ **2026-09-08 起只有一份实现**：`scripts/sync-ebooks.sh`。原先并存的
-> `.claude/skills/sync-ebooks/scripts/sync_ebooks.py` 已删除，它的超时、Running 过滤、
-> 全参数化与"失败带原因"都并进了 bash；技能壳只留指针。
+> ☠️ **calibre 全家在 oracle-k3s**，脚本默认 `--context oracle-k3s`。
+> 只有一份实现：`scripts/sync-ebooks.sh`；本文是这个流程的真相源，技能壳与 `scripts/README.md` 只留指针。
 
 自动将本地电子书同步到 calibre-web（ingest 目录 + 入库校验）。
 
@@ -23,7 +20,7 @@
 ## 脚本
 
 `scripts/sync-ebooks.sh` — 本地运行，把文件传到 calibre-web 的 ingest 目录（**唯一**传输
-通道；NFS 直传路径已随书库迁 `local-path` 于 2026-07-12 删除）。全部参数跑 `--help`。
+通道）。全部参数跑 `--help`。
 
 ☠️ **传输走 `tar | kubectl exec -i`，不是 `kubectl cp`** —— 这不是风格问题：`kubectl cp`
 会在非 ASCII 文件名上**退出码 0 却什么都没拷**（实测 1/41 个文件、32% 字节、产出无效 zip），
@@ -37,37 +34,23 @@
 - ⚠️ **ingest 目录空不代表传失败**：CWA 入库后会把文件从 ingest 移走，判据看书库 DB 的书数前后对比。
 - ⚠️ **大写扩展名（如 `.PDF`）**：本脚本能识别，但 CWA 自己的 ingest 匹配区分大小写；进了 ingest 不识别时在 pod 内改成小写触发新 inotify 事件。
 
-### ☠️ 2026-09-08 修掉的三个先前缺陷（都是静默的）
+### ☠️ 改这个脚本前先知道：它坏的时候通常不报错
 
-合并两份实现时才发现这个脚本**此前根本跑不通**，而四条 `just sync-ebooks*` 配方
-一直在空转、没人发现：
+以前踩过的缺陷都只让结果变空或变错，没有一条会报错。改完**必须真跑一轮 `--check`**，看分类数对不对，
+`bash -n` 通过不算验证过。
 
-| 缺陷 | 症状 | 判据 |
-|---|---|---|
-| `load_config` 末尾是 `[[ -f conf ]] && source`，配置文件不存在时返回 1 | `set -e` 下**在 main 第二行静默退出**，exit 1、零输出，看着像"没有新书" | `sync-ebooks.conf` 从来不在 git 里 → 任何全新克隆都中招 |
-| `validate_epub` 把 `sys.exit(0)` 放在 `try` 里配裸 `except:` | 裸 except 捕获 `SystemExit`，把成功转成失败 → **每本合法 epub 都判"损坏"**，一本都传不上 | 看着像"下载的书全坏了" |
-| `is_ebook` 的循环变量 `f` 没 `local`，而调用方 `do_check` 的循环变量也叫 `f` | 一返回 `$f` 就从全路径变成 `"epub"` → 校验报文件不存在；侥幸过关的会把字面量 `epub` 写进 pending.txt | 症状指向"文件坏了"，与真因无关 |
+| 别改回去的写法 | 为什么 |
+|---|---|
+| `load_config` 末尾显式 `return 0` | `sync-ebooks.conf` 不在 git 里；末尾若是 `[[ -f conf ]] && source`，`set -e` 下会在开头静默退出，exit 1、零输出，看着像「没有新书」 |
+| 可能失败的调用一律 `… \|\| rc=$?` | 写成 `cmd; rc=$?` 或裸的 `x=$(cmd)`，`set -e` 下第一次传输失败就整个脚本退出，重试和「❌ 失败」计数都不执行 |
+| 循环变量都 `local` | 被调函数里没 `local` 的 `f` 会改掉调用方的 `f`，全路径变成 `"epub"`，症状却指向「文件坏了」 |
+| Python 校验里不用裸 `except:` | 它会捕获 `SystemExit`，把每本合法 epub 都判成损坏 |
+| pod 里先写 `.<名>.part`，算完 sha256 一致才 `mv` 成真名 | 直接解包进 ingest 的话，断流时 tar 照样关闭文件，触发 CWA 的 `inotifywait`，**半截书入库**，重跑又因「已在 ingest」被跳过。`.part` 是 CWA 忽略的扩展名，同目录 rename 是原子的 |
+| 本机 tar 带 `COPYFILE_DISABLE=1 --no-xattrs --no-mac-metadata` | macOS tar 会给带隔离 xattr 的文件多塞一个 `._<名>`，**被当成另一本书入库**（标题以 `. ` 开头、作者 Unknown、只有几百字节）。本机 `tar -t` 列不出它，要用 pod 里的 GNU tar 看 |
 
-三条共同点：**没有任何一条会报错**，都只是让结果变空或变错。所以改这个脚本后
-必须真跑一轮 `--check` 看分类数对不对，`bash -n` 通过不算验证过。
-
-### ☠️ 2026-11-26 修掉的三个缺陷（一个静默中止、两个往书库里塞坏条目）
-
-| 缺陷 | 症状 | 判据 |
-|---|---|---|
-| 远端 `tar -C ingest -xf -` **直接解包进 ingest** | 断流时 tar 照样关闭文件 → CWA 的 `inotifywait -e close_write` 照样触发 → **半截书入库**；重跑时它又因「已在 ingest」被跳过 | 断流后 ingest 里留下的是**同名、但比原文件小**的半截文件；书库里清出过的截断书就是这个形状 |
-| `upload_and_verify …; rc=$?` 与 `remote_output=$(…)` 在 `set -e` 下是裸命令 | **第一次传输失败就整个脚本 exit 1、零输出**，重试循环和「❌ 失败」计数从没执行过 | 一批书传到中途有一本断流，脚本就静默退出，后面的全没传，输出里也没有失败行 |
-| 本机 tar 没加 `COPYFILE_DISABLE=1 --no-xattrs` | macOS tar 给带隔离/来源 xattr 的下载文件多塞一个 `._<名>` AppleDouble 成员，被解进 ingest **当成另一本书入库** | 书库里出现标题以 `. ` 开头、作者 Unknown、只有几百字节的条目。**本机 `tar -t` 列不出 `._` 成员**（macOS tar 读包时把它并回原文件），要用 pod 里的 GNU tar 看 |
-
-现在的做法：本机 tar 一律带 `COPYFILE_DISABLE=1 --no-xattrs --no-mac-metadata`；pod 里先写 `.<名>.part`（CWA `ingest_processor` 内置忽略 `.part` 扩展名、也不删它），
-在 pod 内算 sha256 与本地比对，**一致才 `mv` 成真名**（同目录 rename 原子，触发 `moved_to`）；
-不一致或断流就删掉 `.part`、按 `RETRY_COUNT` 重试。调用处一律 `|| rc=$?`。
-验收（2026-11-26，对 pod 内临时目录）：正常 → rc=0 且只有真名文件；校验和不符 → rc=2、目录为空；
-人为截断流 → rc=1、目录为空，且脚本继续跑下一本。
+校验和不符或断流时，`.part` 会被删掉并按 `RETRY_COUNT` 重试，然后继续传下一本。
 
 ## K8s CronJob
-
-⚠️ **calibre 全家 2026-08-03 迁到 oracle-k3s**，这个 CronJob 跟着走了：清单与集群都变了。
 
 `cloud/oracle/manifests/personal-services/calibre-ebook-sync.yaml`（CronJob 名
 `ebook-sync-monitor`，`personal-services` ns，**oracle-k3s**）— 每 6h 在 pod 内运行健康检查：
@@ -77,7 +60,7 @@
 - 上报磁盘用量
 - ingest > 50 文件堆积时标记为失败
 
-该文件由 ArgoCD **`oracle-personal-services`** App（目录源 `cloud/oracle/manifests/personal-services/`，2026-09-08 从 `oracle-k3s` 拆出，无需再登记 `kustomization.yaml`）管理，改动走 GitOps：
+该文件由 ArgoCD **`oracle-personal-services`** App（目录源 `cloud/oracle/manifests/personal-services/`，无需登记 `kustomization.yaml`）管理，改动走 GitOps：
 
 ```bash
 git add cloud/oracle/manifests/personal-services/calibre-ebook-sync.yaml

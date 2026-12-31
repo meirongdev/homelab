@@ -1,6 +1,6 @@
 # LLM API 使用说明（给拿到 key 的外部使用者）
 
-> Last updated: 2026-12-29
+> Last updated: 2026-12-31
 >
 > 这份文档是公开的，**不含任何密钥**。你的 API key 会单独私下发给你。
 > 文档中的所有示例、配置与错误码均在公网端点经过实测验证。
@@ -65,19 +65,17 @@ curl -s https://llm.meirong.dev/v1/models \
 
 网关当前提供两套自托管主力模型，特性与硬件算力不同，应根据使用场景合理指定：
 
-> ⚠️ **2026-12-19 改名：`qwen3.8-flash-next-tp2` → `homelab/dgx-first`，旧名已删除**，再用会报错，请把客户端里的模型名改成新名。
-> 新名字不带模型：DGX 同日换成了 DeepSeek-V4.1-Flash-1214，以后 DGX 再换模型，这个名字也不再变。现在对外的模型名只有
-> `homelab/dgx-first` 和 `studio/main` 两个。
+> 对外的模型名只有 `homelab/dgx-first` 和 `studio/main` 两个，名字不带具体模型，背后换模型时名字不变。
+> ⚠️ 旧名 `qwen3.8-flash-next-tp2`、`studio/qwen3.8-27b`、`DeepSeek-V4.1-Flash-1017`（含 `custom_dgx/` 前缀）都已删除，再用会报错：
+> 换成 `homelab/dgx-first`（原来用 Studio 那个的换成 `studio/main`）。
 >
-> ⚠️ **2026-12-05：`DeepSeek-V4.1-Flash-1017` 已停用**（带 `custom_dgx/` 前缀的那个同理），调用会报错。请改用
-> **`homelab/dgx-first`**：DGX 首选、自动降级。
->
-> ⚠️ **2026-12-05 改名**：Mac Studio 的模型名从 `studio/qwen3.8-27b` 改为 **`studio/main`**，以后 Studio 换模型这个名字不再变。旧名 2026-12-16 起已删除，再用会报模型不可用，请改用新名。想知道某次请求实际是哪个模型，看响应头 `x-litellm-model-name`；想知道一个名字背后是什么模型，用自己的 key 调 `GET /v1/model/info`，看 `litellm_params.model`。
+> 想知道某次请求实际是哪个模型，看响应头 `x-litellm-model-name`；想知道一个名字背后是什么模型，用自己的 key 调
+> `GET /v1/model/info`，看 `litellm_params.model`。
 
 | 模型名（调用时填写的 ID） | 物理承载硬件 | 吞吐速度 (tok/s) | 上下文窗口 | 适用场景与推荐 |
 |---|---|---|---|---|
 | **`homelab/dgx-first`**（默认推荐）| DGX 双机 TP=2，当前是 DeepSeek-V4.1-Flash-1214；DGX 不可用时自动降到 Mac Studio | **~58**（单流） | 512k（降到 Mac Studio 时 262k） | **日常写代码、Agent 多轮工具调用、日常快速问答、图片输入**。推荐作为首选模型。 |
-| **`studio/main`** | Mac Studio M5 Max (128G 统一内存)；当前是 Muse Glimmer 1.5（2026-12-29 起） | **代码 ~100，中文 ~40** | 262k | **复杂架构设计、长文本深度归纳、图片/视觉多模态输入**。只有 Mac Studio 一台，不自动降级。 |
+| **`studio/main`** | Mac Studio M5 Max (128G 统一内存)；当前是 Muse Glimmer 1.5 | **代码 ~100，中文 ~40** | 262k | **复杂架构设计、长文本深度归纳、图片/视觉多模态输入**。只有 Mac Studio 一台，不自动降级。 |
 
 ---
 
@@ -93,12 +91,14 @@ curl -s https://llm.meirong.dev/v1/models \
 * **原理**：这两个模型**默认都开启了深思（CoT 推理）模式**。模型在回答前会先在底层进行几十到数百个 Token 的思考，并输出在 `reasoning_content` 中。如果你的客户端界面没有实时渲染思考过程，你就会看着光标“空白发呆”好几秒。
 * **最佳做法**：
   - **需要严谨推理/复杂重构时**：保留思考模式，但**务必保证 `max_tokens` 足够宽裕（建议 $\ge 1024$）**。若配额过小，配额全在思考阶段被耗光，会导致最终返回的答案为空。
-  - **追求极速响应/代码补全/结构化输出时**：**显式关闭思考模式**。关闭后模型会跳过内心推导直奔主题，首字立刻输出：
+  - **追求极速响应/代码补全/结构化输出时**：用 `homelab/dgx-first` 并**显式关闭思考模式**，模型会跳过内心推导直奔主题：
     - Python SDK：在请求中传入 `extra_body={"chat_template_kwargs": {"enable_thinking": False}}`
     - 原生 HTTP 请求：在 JSON 顶层加入 `"chat_template_kwargs": {"enable_thinking": false}`
+  - ⚠️ **`studio/main` 当前的模型关不掉思考**（上面的参数回 200 但照样思考；`homelab/dgx-first` 降到 Mac Studio 时也一样）。
+    只能压到最低档 `"chat_template_kwargs": {"reasoning_effort": "low"}`，并给 `max_tokens` 留余量，写法见 [4.2](#42-思考推理模式控制)。
 
 #### ③ 警惕超大 Prompt 预处理（Prefill）耗时
-* **原理**：在终端代码工具中，客户端会将你工作区的上下文代码自动打包发送。大模型在吐出第一个字前，必须把输入的全部代码“读完一遍”（Prompt Prefill 阶段）。在读取数万 Token 的海量代码时，即使是 DGX 也需要 1–3 秒，Mac Studio 则需要数秒。
+* **原理**：在终端代码工具中，客户端会将你工作区的上下文代码自动打包发送。大模型在吐出第一个字前，必须把输入的全部代码“读完一遍”（Prompt Prefill 阶段）。在读取数万 Token 的海量代码时，即使是 DGX 也需要几秒，Mac Studio 要几十秒（3.5 万 token 约 32 秒）。
 * **最佳做法**：确保项目根目录拥有完善的 `.gitignore`，避免把 `node_modules/`、`target/`、`.git/` 等构建产物和海量无关文件一并注入给模型。
 
 ---
@@ -132,7 +132,7 @@ export OPENAI_BASE_URL="https://llm.meirong.dev/v1"
 export OPENAI_API_KEY="<你的 key>"
 export OPENAI_MODEL="homelab/dgx-first"   # 日常极速编程
 
-# 若需切换为 27B 深度推理模型：
+# 若需切换到 Mac Studio 的模型：
 # export OPENAI_MODEL="studio/main"
 
 qwen
@@ -357,7 +357,7 @@ print(resp.choices[0].message.content)
 ### 4.5 生成速度基准参考
 
 在开启流式输出的前提下，自托管节点实测基准速度如下：
-- **`homelab/dgx-first`**：单流约 58 tok/s（2026-12-19 换成 DeepSeek-V4.1-Flash-1214 后关思考实测，DGX 作答，不含网络开销）。
+- **`homelab/dgx-first`**：单流约 58 tok/s（2026-12-19 关思考实测，DGX 作答，不含网络开销）。
 - **`studio/main`**：写代码约 100 tok/s、中文约 40 tok/s；长提示词预处理约 1100 tok/s（3.5 万 token 约 32 秒，2026-12-29 实测）。很长的输入建议用 `homelab/dgx-first`。
 
 ---

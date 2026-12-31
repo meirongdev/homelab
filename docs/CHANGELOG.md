@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-30
+> Last updated: 2026-12-31
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -101,9 +101,9 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-09-10 | **Next.js 两条 Critical 的分诊与收口**：逐个拉镜像读 `node_modules` 才知道追新只救得了 homepage（v2.3.0），其余按实测判不可达。☠️ homepage v2 严格强制 `HOMEPAGE_ALLOWED_HOSTS`，探针的 Host 不在白名单 → CrashLoop，修法是探针带 Host 头而不是加通配 ([豁免与实测](../k8s/helm/values/trivy-operator.yaml)) |
 | 2026-09-14 | **oracle 的 15 条 Critical 只对应 3 个 perl CVE**：rsshub 上游已重建，升 digest；`python:3.11-slim` 无已修版，先挂豁免（当天被下一条的 alpine 根除取代）。☠️ 要逐架构 `dpkg -l`（trivy 默认只解析 amd64）；豁免按 CVE ID 全集群生效，验收要核 rsshub 新 digest 的 `criticalCount=0` ([豁免与实测](../cloud/oracle/values/trivy-operator.yaml)) |
 | 2026-09-14 | **perl 三条 Critical 收尾：calibre-web 的 init 容器换 alpine 基底，根除而不是豁免**：`python:3.11-slim` → `python:3.11-alpine`，oracle 的三条豁免删掉。⚠️ homelab values 仍为 open_notebook 留着同三个 ID，「homelab 有、oracle 没有」才是正确状态 ([根除与实测](../cloud/oracle/manifests/personal-services/calibre-web.yaml)) |
-| 2026-09-17 | **Aiven free-tier PostgreSQL 落为独立 terraform root**（`aiven/terraform`，纯加法）：计划名 `free-1-1gb`（`hobbyist`、`startup-4` 都是付费档），项目用 `data` 只读不拥有。与集群内 `apps-pg` 无关（[决策](decisions/shared-postgres-platform.md)），不在 restic 面内；state 留本地，待随全部 root 迁 R2（[开放项 #2](ROADMAP.md)）。见 `aiven/README.md` |
-| 2026-09-17 | **Aiven 库的连通性与延迟实测**（只读）：笔记本与两集群节点 `SELECT 1` 往返 176–257ms，冷连接约 1.3s。☠️ 延迟全是网络不是 PG，可用性取决于每次请求几个往返；TLS 默认校验必失败（项目自签 CA）。实测细节 → [aiven/README.md](../aiven/README.md) |
-| 2026-09-17 | **Aiven root 的 review 修复（5 条，云上仍未 apply）**：示例里的错服务名会触发 replace、`ip_filter_string` 看不见 `0.0.0.0/0`、删库名会真销毁库（加 `prevent_destroy`）、删掉一个假保证 output、订正密码落 state 的说法。服务当天已自行 POWEROFF ([README](../aiven/README.md)) |
+| 2026-09-17 | **Aiven free-tier PostgreSQL 落为独立 terraform root**（`aiven/terraform`，纯加法）：计划名 `free-1-1gb`（`hobbyist`、`startup-4` 都是付费档），项目用 `data` 只读不拥有。与集群内 `apps-pg` 无关（[决策](decisions/shared-postgres-platform.md)），不在 restic 面内；state 留本地，待随全部 root 迁 R2（当时的开放项 #2）。已于 2026-12-29 退役 |
+| 2026-09-17 | **Aiven 库的连通性与延迟实测**（只读）：笔记本与两集群节点 `SELECT 1` 往返 176–257ms，冷连接约 1.3s。☠️ 延迟全是网络不是 PG，可用性取决于每次请求几个往返；TLS 默认校验必失败（项目自签 CA）。实测细节见 git 历史里的 `aiven/README.md` |
+| 2026-09-17 | **Aiven root 的 review 修复（5 条，云上仍未 apply）**：示例里的错服务名会触发 replace、`ip_filter_string` 看不见 `0.0.0.0/0`、删库名会真销毁库（加 `prevent_destroy`）、删掉一个假保证 output、订正密码落 state 的说法。服务当天已自行 POWEROFF |
 | 2026-09-20 | **两集群 Trivy 告警又烧，加 5 条豁免**：22 条 Critical（anyio IDNA、amqp091-go、32 位 openssl）逐条按触发条件判不可达。⚠️ Alertmanager 首次投递成功只打 DEBUG，日志空白不是卡滞 ([豁免](../k8s/helm/values/trivy-operator.yaml) · [oracle 侧](../cloud/oracle/values/trivy-operator.yaml) · [告警](reference/observability-alerting-slo.md)) |
 | 2026-09-20/21 | **DGX 双机 k3s 退役 + S2 常驻新栈，监控改双引擎**：上游两台 GB10 改纯 docker，S2 新落 `fndgx`（vLLM），与主力 `qwen38un`（SGLang）并跑；`dgx-inference` 加 S2 target，5 条告警与面板改双引擎。⚠️ `fndgx` 未入 LiteLLM 网关 ([SOP](runbooks/dgx-model-swap-homelab-followup.md) · [采集面](reference/observability-multicluster.md)) |
 | 2026-09-26 | **对标 Mafyuh/iac 补两块静默面**：① ArgoCD/GitOps 失效告警（oracle otel 抓 application-controller，4 条规则）② gitleaks 密钥扫描（pre-push + CI 扫全历史）③ static-checks 补 `*.just` 路径 ([告警](reference/observability-alerting-slo.md) · [版本配对](reference/manifest-safety-checks.md) · [安全矩阵](reference/security.md)) |
@@ -270,7 +270,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-20 | **oracle 内存右尺寸（小幅）**：trivy-server / tempo-query / ESO cert-controller 的 request 按 7d 峰值×1.15 下调；ArgoCD controller 的 request 是有意抬高的，勿动；SBOM 关停未做（影响未知，需先实测） |
 | 2026-12-20 | **llm.meirong.dev 的公网路由与 DNS 迁到 oracle**：删家里的 HTTPRoute、加 oracle 的；两个 external-dns 都 upsert-only，Cloudflare 上的旧 CNAME/TXT 手工删；`litellm-availability` SLO 随之搬到 oracle 组（[计划 §4](reference/litellm-gateway.md)) |
 | 2026-12-20 | **vps-1 作为 edge agent 加入 oracle-k3s**：2GB 小节点，带污点与 `node-class=edge` 标签，3 个容忍一切的 DaemonSet 用 nodeAffinity、trivy 节点扫描用 excludeNodes 排除；ACL 加 grant L/M/N，剧本 `just vps-ansible k3s-agent` ([剧本](../cloud/vps-1/ansible/playbooks/k3s-agent.yaml)) |
-| 2026-12-20 | **edge 节点的注册闸与污点隔离**：拿到 vps-1 的 root 就拿到 k3s agent token，可用任意节点名注册无污点节点把业务 pod 引过去（本地同版本 k3s 复现）；oracle 加 VAP `node-registration-allowlist`（Deny），三个 DaemonSet 不再「容忍一切」，改靠不可篡改的污点。Cilium 节点间加密评估后不开（[ADR](decisions/cilium-wireguard-not-enabled.md)） |
+| 2026-12-20 | **edge 节点的注册闸与污点隔离**：oracle 加 VAP `node-registration-allowlist`（Deny），三个 DaemonSet 不再「容忍一切」，改靠不可篡改的污点。Cilium 节点间加密评估后不开（[ADR](decisions/cilium-wireguard-not-enabled.md)） |
 | 2026-12-20 | **oracle 网络策略翻 enforce（ROADMAP #24，用户拍板）**：14 条策略改为拦截，翻前 72h 的 2 组 audit 判决都已解释；`deploy-cilium` 后 ClusterMesh 断，补 `connect-clustermesh` 恢复。域名、ESO、ArgoCD、夜备、LiteLLM 各上游全过；pod 间被拒是静默丢包（[方案](plans/2026-11-10-cilium-network-policy.md)） |
 | 2026-12-20 | **LiteLLM 迁到 oracle（node0）并直升 v1.114.2**：用户允许停机，老实例停用、库原样保留作回退；homelab 的 `litellm` Service / NodePort 31400 由 nginx TCP 转发接到 node0；SpendLogs 不迁、新库留 14 天 ([计划](reference/litellm-gateway.md))
 | 2026-12-20 | **LiteLLM 退役 homelab 侧全部残留**：老库（约 2.9GB）、Vault 的 homelab `litellm` 角色（先吊销租约再删）、备份里的 dump、ACL 的两条 31400 授权（tests 改 deny 回归）；同一请求连打 8 次全 200。迁移留下的坑见 [litellm-gateway.md 坑 D](reference/litellm-gateway.md)，方案已删 |
@@ -296,6 +296,11 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-27 | **`oracle-k3s` 上线日本备用出口 `oracle-egress-proxy`，DGX 升级主 US 备 JP 双节点**：OCI 开 `443/tcp` + 原生 `firewalld` policy（零 direct 规则），GitOps 非 `hostNetwork` `bulk` Pod 叠加 Cilium 拒私网 CNP；DGX 用 `selector` 默认走 US、`proxy_switch jp` 热切，7/7 SSRF 全拒 ([ADR](decisions/oracle-egress-proxy-inbound-443.md)) |
 | 2026-12-27 | **出口代理加固与告警**：`vps-1` 剧本加 Reality 完整性断言（去掉静默默认值）、自管 BBR、内存封顶、内核守卫实连验收；新增 vps-1 sing-box 非 active / 未纳管与 node0 月出站推算超 4 TB 三条告警；`oracle-jp` 去掉 tcpSocket 探针与日志色码 ([ADR](decisions/oracle-egress-proxy-inbound-443.md)) |
 | 2026-12-29 | **`studio/main` 换成 Muse Glimmer 1.5**，也设为 Studio OMLX 的默认模型；Qwen4 留作回退。它关不掉思考，xiaogpt 与 calibre 改带 `reasoning_effort: low`，否则正文为空 ([litellm-upstreams.md](reference/litellm-upstreams.md)) |
+| 2026-12-29 | **全仓文档对照代码与线上核了一遍**：改掉过期的地址、集群归属与操作步骤，DNS 恢复、入口切换、homelab / oracle 重建、DGX 换模型几份 runbook 按现状重写；删掉重复表格、易变数字和历史经过（[文档索引](README.md)） |
+| 2026-12-29 | **Aiven 外部 PostgreSQL 退役**：没有任何应用用过它，服务已 `terraform destroy`，`aiven/` 目录与各处引用一并删除。应用库只剩集群内的 `apps-pg` / `zitadel-pg`（[storage.md](reference/storage.md)） |
+| 2026-12-29 | **删掉书库旧作业 `metadata-enrich`**：它是带 TTL 的裸 Job，被清掉后 ArgoCD 又会重建，等于每周重跑一次，给缺出版日期的书填上文件时间 ([calibre-metadata.md](reference/calibre-metadata.md)) |
+| 2026-12-29 | **homelab DNS 配置只剩一份**：装机与 `just fix-dns` 共用 `k8s/ansible/tasks/node-dns.yaml`，`homelab-recover` 改为把 CoreDNS 上游恢复成 `/etc/resolv.conf`，不再指向这个网段到不了的公网解析器 ([排障](runbooks/dns-network-failure-recovery.md)) |
+| 2026-12-29 | **采集、备份与 terraform 的小修**：homelab 的 cloudflared 计数器补上 `_total`，与 oracle 同名（[隧道指标](reference/cloudflare-tunnel-observability.md)）；OMLX 内核指标换成现在的名字；oracle 备份补上 `*.db-journal`；Cloudflare 两个 root 的 token 只走环境变量 |
 | 2026-12-30 | **node0 开 zram 交换**：两次整机卡死都是没有 swap 时匿名内存挤掉页缓存、在限速的启动盘上颠簸。现在容器以外的进程（k3s 自身、shim、系统服务）可以把冷页压缩进内存，容器仍是 NoSwap，不重启 k3s；剧本 `just oracle apply-zram-swap`，新告警 `OracleNode0SwapLow`，`verify-node` 加查 zram 与 `failSwapOn` ([ADR](decisions/oracle-node0-zram-swap.md)) |
 
 ### 审计与清理（历史）

@@ -17,8 +17,8 @@
 | [alerting-telegram-migration](alerting-telegram-migration.md) | gotify-bridge 并发崩溃 → 改 Alertmanager 原生 Telegram，Gotify 整体退役 |
 | [opencost-krr-data-sources](opencost-krr-data-sources.md) | 同一 cAdvisor 缺口：OpenCost 走 collector 旁路、KRR 补窄口径采集；否决 krr-enforcer |
 | [orphaned-resources](orphaned-resources.md) | 否决 kor（信噪比 0.6%、误判 secret），改用 ArgoCD 原生 `orphanedResources` + `warn: false` |
-| [argocd-image-updater](argocd-image-updater.md) | CRD 模型与约束（⚠️ 当前闲置，集群内无 `ImageUpdater` CR） |
-| [storage106-as-homelab-worker](storage106-as-homelab-worker.md) | 106 VM 以 `k8s-worker-106` 入编 homelab（取代上一条）；实测入伙税远低于估算，含三条与控制面不同的约束 |
+| [argocd-image-updater](argocd-image-updater.md) | ❌ 已退役（2026-08-03）：装了几个月没有任何 `ImageUpdater` CR，从没更新过镜像；CRD 模型与约束留作参考 |
+| [storage106-as-homelab-worker](storage106-as-homelab-worker.md) | 106 VM 以 `k8s-worker-106` 入编 homelab；实测入伙税远低于估算，含三条与控制面不同的约束 |
 | [cluster-placement-for-new-services](cluster-placement-for-new-services.md) | 计算密集/大流量走 homelab、轻量无状态默认 oracle-k3s；含必写 CPU limit 与 thermal 代价 |
 | [multica-email-delivery](multica-email-delivery.md) | Multica 验证码改走 Gmail SMTP（动机是**停止把验证码写进 Loki**）；否决 Cloudflare（Workers Free 档 Outbound 不可用，实测卡在域名 onboard）与 Resend（接线成本不成比例） |
 | [dgx-clustermesh-not-adopted](dgx-clustermesh-not-adopted.md) | ❌ DGX 双机**不接 ClusterMesh**（共享节点不带 subnet route，VXLAN 节点 IP 不可达）；改 homelab Service + 手写 Endpoints |
@@ -29,14 +29,14 @@
 | [trivy-cve-automation](trivy-cve-automation.md) | Trivy Critical 告警按 CVE ID 拆开 + 7 天宽限；LLM 只起草分诊、豁免不自动合并；当时的 Renovate 自托管 2026-11-25 撤销（没在用） |
 | [runtime-detection-tetragon-both-clusters](runtime-detection-tetragon-both-clusters.md) | 运行时检测两集群统一 Tetragon、退役 Falco：两份内核兼容风险 + 覆盖随落点变化；Falco 25 条 stable 规则逐条去向，代价是规则自己维护 |
 | [host-security-monitoring](host-security-monitoring.md) | 宿主层安全监控用补丁状态 + auditd（只记写入）+ Lynis + Trivy rootfs（只在 PVE、只扫包库），复用 Prometheus / Loki；否决 Wazuh（装不下、第二套告警链）与宿主 Tetragon |
-| [litellm-llm-gateway](litellm-llm-gateway.md) | 旧 LLM 网关 → **LiteLLM**：配置进 git + 自带认证 + Postgres；双自托管来源 DGX 主 + Mac 兜底 fallback |
-| [studio-image-generation](studio-image-generation.md) | ❌ 已退役（同日）：Studio 文生图（mflux + 自写 OpenAI 转接层）。生成时把同机对话从 111 压到 18–26 tok/s，内存按分辨率泄漏。12-07 起文生图在不跑对话的 M2 上（mlx-serve）|
+| [litellm-llm-gateway](litellm-llm-gateway.md) | 旧 LLM 网关 → **LiteLLM**：配置进 git + 自带认证 + Postgres；DGX 与 Mac Studio 两个自托管来源，按 key 定首选、互为兜底 |
+| [studio-image-generation](studio-image-generation.md) | ❌ 已退役（同日）：Studio 文生图（mflux + 自写 OpenAI 转接层）。生成时把同机对话从 111 压到 18–26 tok/s，内存按分辨率泄漏。现在文生图在不跑对话的 M3 上（mlx-serve）|
 | [multimedia-repository-nfs-readonly](multimedia-repository-nfs-readonly.md) | ⚠️ 媒体 serving 引入静态 NFS PV，不装 provisioner、SQLite 不上 NFS；2026-12-17 修订仅对 worker 的 `/storage/music` 开放 `rw` 给下载器 |
 | [prometheus-series-reduction](prometheus-series-reduction.md) | 砍 series 而非继续抬 limit：k3s 单进程让 kubelet 重复暴露 apiserver/etcd（占该 job 80%）→ 按 job 分别 drop，234k→110k（−53%）；三层证据（规则/看板/抓取层）+ chart 默认值必须原样保留再追加 |
 | [omlx-speech-model-selection](omlx-speech-model-selection.md) | ❌ Mac 新增的 4 个语音模型全部不采纳，STT/TTS 接线不动：两个新 TTS **结构上**驱动不了（只能传 `voice`，它们要 `instruct`/参考音频），两个新 ASR 在生产口径（10 分钟 mp3 切段）各有一种 HTTP 200 的静默失败：截断在 45s / 长音频重复崩塌 |
 | [argocd-project-per-cluster](argocd-project-per-cluster.md) | 每集群一个 AppProject（homelab / oracle-k3s，各只一条 destination），root / projects 元 App 挂 `default`；写错 destination 改由 ArgoCD 服务端拒绝，H2 加查 project ↔ destination；AppProject 从此由 `projects` App 托管 |
 | [home-stack-repo-boundary](home-stack-repo-boundary.md) | `stack.meirong.dev` 上线后两个仓库同写一个 zone：**按资源类型切**（否决「homelab 全管」与「home-stack 全管」）；home-stack 只拥有 Worker + 那一条 DNS 记录，homelab 独占隧道/WAF/zone 设置；☠️ 那条记录别声明第二份、别当游离记录清理 |
-| [cilium-wireguard-not-enabled](cilium-wireguard-not-enabled.md) | ❌ 暂不开 Cilium 节点间加密：链路已在 Tailscale 里、oracle 策略仍 audit 故无收益，且 ClusterMesh 要求两集群同开；oracle 翻 enforce（#24）后重评 |
+| [cilium-wireguard-not-enabled](cilium-wireguard-not-enabled.md) | ❌ 暂不开 Cilium 节点间加密：链路已在 Tailscale 里，且 ClusterMesh 要求两集群同开；重评条件（oracle 翻 enforce 并过完观察期）12-27 已满足，待两集群同时重评 |
 | [vault-human-access-oidc](vault-human-access-oidc.md) | 🚧 Vault 人员访问走 ZITADEL OIDC，两档 policy 按项目角色经 JSON pointer 匹配（否决 `groups_claim`：要写 Action）；结构性配置进 `vault/terraform`；audit 写 stdout（fail-open 的有意例外）；机器身份迁走后吊销全部 root |
 | [vault-dynamic-db-credentials](vault-dynamic-db-credentials.md) | 🚧 应用库凭据改 Vault 动态凭据 + ESO `VaultDynamicSecret`（12-02 上线，待收尾 NOLOGIN）：属主组 + `SET role`；TTL 7d / 刷新 48h + Reloader；否决 static role 与 VSO |
 | [blog-pageview-rollup-store](blog-pageview-rollup-store.md) | 博客按文章的访问量：扩现有 cf-analytics-exporter 加 `clientRequestPath`（html+200 过滤后 962 行/天，实测可用），长期留存落 `apps-pg` 第四个租户而不是抬 retention；**否决**自托管 Umami（多养一个栈）；☠️「浏览器请求」是真人近似不是真人数 |

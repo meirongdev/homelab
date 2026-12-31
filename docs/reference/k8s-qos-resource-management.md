@@ -1,6 +1,6 @@
 # K8s 资源管理与 QoS 策略
 
-> Last updated: 2026-12-30
+> Last updated: 2026-12-31
 > Status: 生效事实（本文只定原则，不存具体数值）
 
 本文定 CPU/Memory requests & limits 与 Pod Priority 的原则和判据。**具体数值不在本文维护**，
@@ -13,7 +13,8 @@
 
 - **homelab**（控制面 `k8s-node` + worker `k8s-worker-106`，规格与宿主分配链见
   [homelab-host-power-thermal.md](homelab-host-power-thermal.md)）：有状态/数据面服务
-- **oracle-k3s**（A1.Flex 2 OCPU / 12GB，单节点）：公网无状态 + 告警面
+- **oracle-k3s**（node0 是 A1.Flex 2 OCPU / 12GB，业务都在它上面；另有带污点的 edge 节点 vps-1，只跑系统组件）：
+  公网应用、ArgoCD 控制面、LiteLLM 网关、Loki/Tempo
 - 日常用户约 1–2 人，偶发突发至 ~10 人
 
 目标：requests 反映常态负载，不过度预留；limits 给足 burst 空间；补全缺失的 CPU limit，
@@ -46,8 +47,8 @@ values 引用了只在一侧定义的 class，那一侧滚动时旧 pod 已删�
 | 档 | 值 | 例 |
 |---|---|---|
 | `critical` | 1000 | Vault、ArgoCD 全家、zitadel-pg |
-| `high` | 900 | external-dns、cloudflared、otel-collector（两集群）、Prometheus、Alertmanager |
-| （默认） | 0 | 其余，含 ZITADEL 应用本身、Grafana、ESO、kube-state-metrics、node-exporter |
+| `high` | 900 | external-dns、cloudflared、otel-collector（两集群）、Prometheus、Alertmanager、Loki、Tempo、uptime-kuma |
+| （默认） | 0 | 其余，含 ZITADEL 应用本身、LiteLLM、apps-pg、Grafana、ESO、kube-state-metrics、node-exporter |
 | `bulk` | -10 | 可牺牲的个人应用（calibre-web/bentopdf/browserless/open-notebook/jobs-sg-web 等）、非关键观测/扫描组件（opencost、trivy-operator、tetragon、kyverno） |
 
 当前归属在仓库根跑 `grep -rn 'priorityClassName' k8s/helm cloud/oracle` 为准。分档判据是「掉了会怎样」：
@@ -73,13 +74,9 @@ values 引用了只在一侧定义的 class，那一侧滚动时旧 pod 已删�
 - ☠️ `trivy:` 段在两份 values 里已存在（装着 severity / ignoreUnfixed / accepted-risk 列表），
   必须插进现有段。另起一个 `trivy:` 块 = YAML 重复键，后者静默覆盖前者，那批 CVE 抑制无声消失。
 
-⚠️ **三处设不了，不是漏配**。chart 没有这个键时写进去会被 Helm 静默忽略，看着像配了，比不配更危险；
-加之前先用 `helm template` 确认真的渲染出来。
-
-- **ZITADEL 应用**（chart 9.34.1）、**sloth**（chart 0.16.0）：代偿是把可牺牲的应用压到 `bulk`，
-  它们留在 0 已在其上。
-- **timeslot**：仓库外的手工 Helm release（无 ArgoCD tracking-id），只能靠 ns 的 LimitRange
-  给默认 request。
+⚠️ **两处设不了，不是漏配**：ZITADEL 应用（chart 9.34.1）与 sloth（chart 0.16.0）。chart 没有这个键时写进去会被
+Helm 静默忽略，看着像配了，比不配更危险；加之前先用 `helm template` 确认真的渲染出来。代偿是把可牺牲的应用压到
+`bulk`，它们留在 0 已在其上。
 
 ⚠️ 改 class 的两条约束：
 
@@ -92,8 +89,7 @@ values 引用了只在一侧定义的 class，那一侧滚动时旧 pod 已删�
 | ArgoCD 全家 | manual-helm（刻意不自管） | `cd k8s/helm && just deploy-argocd` |
 | `zitadel-pg-1` | CNPG 不把 `priorityClassName` 变更当作滚动理由 | `kubectl --context oracle-k3s -n zitadel delete pod zitadel-pg-1`，operator 按当前 spec 重建 |
 
-⚠️ 2026-08-06 改名（`meirong-*` → 无前缀）之前的 ReplicaSet 修订仍引用已删除的旧名，
-`kubectl rollout undo` 回到那些修订建不出 pod。往前修，别回滚。
+⚠️ 删掉旧 class 之后，还引用旧名的 ReplicaSet 修订就回不去了：`kubectl rollout undo` 建不出 pod。往前修，别回滚。
 
 ### 节点级预留：调度器看不见的那一块
 
@@ -116,14 +112,14 @@ hugetlb 并从 allocatable 扣掉，集群里却没有 pod 申请 hugepages（or
 
 | 类型 | CPU limit | 代表服务 |
 |------|-----------|---------|
-| 入口流量（cloudflared，单副本）| `200m` | cloudflared |
+| 入口流量（cloudflared，单副本）| `200m–500m` | cloudflared |
 | 用户 Web 服务 | `500m–1000m` | calibre-web |
 | 数据库 | `500m` | postgres |
-| 可观测性 | `300m–500m` | Loki, Tempo, Prometheus, Grafana |
-| 后台/轻量服务 | `100m–200m` | alertmanager, kube-state-metrics, oauth2-proxy |
+| 可观测性 | `300m–500m`，Prometheus `1000m` | Loki, Tempo, Grafana, Prometheus |
+| 后台/轻量服务 | `100m–200m` | alertmanager, kube-state-metrics |
 | 极轻量 sidecar（常驻低速）| `10–100m` | （当前无） |
 | 突发型单线程 sidecar | `1000m` | permission-fixer（见下） |
-| Batch/CronJob | `200m–300m` | restic-backup, kube-bench |
+| Batch/CronJob | `300m–1000m` | kube-bench, restic-backup |
 | 元数据处理 | `1000m` | calibre-metadata（每日凌晨） |
 
 ⚠️ 突发型单线程容器的 limit 别低于 1 core，这不是给多了。每轮只跑零点几 CPU-秒然后长睡的负载，
@@ -161,10 +157,10 @@ kubectl --context k3s-homelab get pods -A -o custom-columns=\
 ## 检测 CPU Throttling
 
 ⚠️ 判断有没有被节流只认节流比（下面的 PromQL / cgroup `cpu.stat`），别看 `kubectl top pod`：它是几十秒的均值，会把秒级的
-突发抹平。2026-08-08 `jobs-sg-web` 在 `top` 里只有 25m（limit 200m），实际 61% 的 CFS 周期被掐，请求全部超时。
+突发抹平。`jobs-sg-web` 就出过这种事：`top` 里只有 25m（limit 200m），实际六成 CFS 周期被掐，请求全部超时。
 
 ```bash
-# 节点上（ssh 到 pod 所在节点）。三台节点都是纯 cgroup v2，没有 v1 的 cpu,cpuacct 目录；
+# 节点上（ssh 到 pod 所在节点）。节点都是纯 cgroup v2，没有 v1 的 cpu,cpuacct 目录；
 # 按进程反查 cgroup，不用管 driver（homelab 是 systemd：/kubepods.slice/…/cri-containerd-<id>.scope）
 pid=$(pgrep -x <进程名> | head -1)
 cg=/sys/fs/cgroup$(cut -d: -f3 /proc/$pid/cgroup)
@@ -261,9 +257,9 @@ Go 程序拿到 `GOMEMLIMIT` 时 GC 目标由它决定。chart 把它接成 `lim
 - ⚠️ 验收别看「告警灭了」：规则分子是窗口内的 `max_over_time`，旧 pod 的历史峰值要滚出窗口才消失
   （与 [observability-alerting-slo.md](observability-alerting-slo.md) 里换 pod 后旧 `instance`
   陈旧值仍在回看窗内是同一类陷阱）。看**新 pod** 的 `next_gc` 与 working_set 峰值。
-- ⚠️ 两集群的 `cilium-agent` 也把 `GOMEMLIMIT` 接成 limit（chart 默认）。它报了别按抬 limit 处理；
-  改它要重跑 `deploy-cilium`（`cd k8s/helm && just deploy-cilium` / `cd cloud/oracle && just deploy-cilium`）
-  再 `cd k8s/helm && just connect-clustermesh <homelab-ts>:32379 <oracle-ts>:32379`。
+- ⚠️ homelab 的 `cilium-agent` 也把 `GOMEMLIMIT` 接成 limit（chart 默认；oracle 那侧没设 limit，不适用）。它报了别按抬
+  limit 处理；改它要重跑 `cd k8s/helm && just deploy-cilium`，
+  再 `just connect-clustermesh <homelab-ts>:32379 <oracle-ts>:32379`。
 
 #### ☠️ ④ 页缓存撑起峰值：告警在测一个不构成 OOM 风险的量
 
@@ -296,7 +292,7 @@ mmap/顺序读文件重的负载（TSDB、对象存储缓存、大 SQLite），w
   会与 ArgoCD selfHeal 死循环），看完报告手工改 git 里的 `resources`。
 - 分诊 SOP（含系统性误读与改完怎么实测确认）→ [runbooks/krr-report-triage.md](../runbooks/krr-report-triage.md)。
 - 标 `(No data)` / `(Not enough data)` 的是当前没有运行 Pod 的 Job/CronJob，忽略即可。
-- 内存推荐取 7 天窗口内的 max（对齐 Prometheus retention），跨周尖峰（如每周备份 CronJob）
+- 内存推荐取 7 天窗口内的 max，跨周尖峰（如每周备份 CronJob）
   可能落在窗口外，这类工作负载要自行留余量。
 - ⚠️ 突发型容器别按空载采样定 limits：按请求分配大块内存的路径（图片/PDF 转码、模板编译）空载时看不见。
   低于上游 chart 默认要有负载下的实测 →

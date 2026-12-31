@@ -1,6 +1,6 @@
 # Networking & Ingress — 入口链路与 DNS 自动化
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-31
 > Status: 生效事实
 >
 > 南北向入口（Cloudflare → Cilium Gateway）与 DNS 自动化（external-dns）。
@@ -13,11 +13,11 @@
 Internet → Cloudflare DNS → Cloudflare Tunnel(cloudflared) → Cilium Gateway API → Service
 ```
 
-应用流量零公网入站（cloudflared 主动出站连边缘），但节点并非零入站端口：oracle 的 OCI
-Security List 另有 3 条管理入站，见 [security.md §2](security.md)（WAF/限流也在那里）。
+应用流量零公网入站（cloudflared 主动出站连边缘），但 oracle 节点本身有几条公网入站规则，清单与依据见
+[security.md §2](security.md)（WAF/限流也在那里）。
 
 - **cloudflared**：`cloudflare` ns 的 pod，转发到 `cilium-gateway-<gateway-name>.kube-system.svc:80`。
-  ⚠️ oracle-k3s 侧必须 `--protocol http2`（Oracle Cloud NSG 拦出站 UDP/QUIC）。
+  两侧都钉 `--protocol http2`；⚠️ oracle-k3s 侧必须保留（该节点出向 UDP/QUIC 实测不通）。
 - Cilium Gateway API 是集群内唯一 HTTP 入口（不用 K8s `Ingress`）。
 
 ## 隧道的来历：控制台建，仓库只管周边
@@ -68,8 +68,9 @@ Security List 另有 3 条管理入站，见 [security.md §2](security.md)（WA
 - **homelab**：`k8s/helm/manifests/gateway/`（ArgoCD `gateway` App），`gateway.yaml` = GatewayClass +
   Gateway；**新子域名 = 新建一个 `route-<service>.yaml`**（`jobs-sg`、`media` 的路由写在服务清单里，
   是存量例外）。parentRef `homelab-gateway`/`kube-system`/**80**（不是 8000）。
-- **oracle-k3s**：HTTPRoute 与服务写在同一个文件
-  （`cloud/oracle/manifests/personal-services/<service>.yaml`），parentRef `oracle-gateway`/`kube-system`/80。
+- **oracle-k3s**：新服务的 HTTPRoute 与服务写在同一个目录，多数就在同一个文件
+  （`cloud/oracle/manifests/personal-services/<service>.yaml`，或单独的 `route-<service>.yaml`）；`home` / `rss` / `status` / `auth`
+  的路由在 `base/gateway.yaml`。parentRef `oracle-gateway`/`kube-system`/80。
 - ☠️ **HTTPRoute 与后端 Service 同 ns 时不需要 ReferenceGrant**。Gateway 接管别的 ns 的路由靠
   listener 上的 `allowedRoutes: {namespaces: {from: All}}`（两个 Gateway 都这么写）；ReferenceGrant
   只管**跨 ns 的 `backendRefs`**。判据（2026-09-06 实测）：`jobs-sg` / `litellm` / `media` / `zitadel`
@@ -101,23 +102,22 @@ Security List 另有 3 条管理入站，见 [security.md §2](security.md)（WA
 - **配置**（`k8s/helm/values/external-dns.yaml` / `cloud/oracle/values/external-dns.yaml`）：
   `sources: [gateway-httproute]`、`provider: cloudflare`、`domainFilters: [meirong.dev]`、
   `policy: upsert-only` + `registry: txt`（owner id `homelab-externaldns` / `oracle-externaldns`，必须不同）。
-  Gateway 上的 `external-dns.alpha.kubernetes.io/target` 注解指向各自 tunnel CNAME（NodePort Gateway
-  没有可读的 LB 地址）。
+  Gateway 上的 `external-dns.alpha.kubernetes.io/target` 注解指向各自 tunnel CNAME。这个注解不能省：
+  Gateway 的状态里只有节点私网地址（homelab）或没有地址（oracle），external-dns 推不出隧道域名。
 - ⚠️ **`upsert-only` 意味着删 HTTPRoute 不删 DNS 记录**，退役服务要手工清 CNAME + ownership TXT。
 - ⚠️ **同一主机名只在一个集群写 HTTPRoute**：两个实例共存的前提是主机名不重叠。重叠时先建记录的实例占住它，
   另一个不改别人名下的记录，DNS 也就不会随故障切到另一边（按 TXT registry 语义推断，未实测）。
   跨集群高可用怎么做见 [multicloud-service-ha](../decisions/multicloud-service-ha.md)。
 - **Cloudflare token**：两集群共用同一把 Zone 级 API Token（Vault `secret/homelab/external-dns` → ESO）。
-  ⚠️ `cloudflare/terraform/` 的有效 token 在 gitignored 的 `.env`，由 justfile（`set dotenv-load`）经
-  `-var` 注入，必须 `cd cloudflare/terraform && just plan`/`just apply`；裸跑 `terraform plan` 读到
-  `terraform.tfvars` 里的无效值而报错，看着像 token 失效，其实不是（且如今会先因缺 R2 后端凭据失败，
-  见 [terraform-state.md](terraform-state.md)）。
+  ⚠️ `cloudflare/terraform/` 的有效 token 在 gitignored 的 `.env`，由 justfile（`set dotenv-load`）以
+  环境变量交给 provider，必须 `cd cloudflare/terraform && just plan`/`just apply`；裸跑 `terraform plan` 会因缺
+  R2 后端凭据失败，看着像 token 失效，其实不是（见 [terraform-state.md](terraform-state.md)）。
 
 ## 新增顶级域名（Cloudflare zone）
 
 zone 列表只有一处：[`cloudflare/zones.yaml`](../../cloudflare/zones.yaml)，两个 terraform root 共读。
 每个 zone 在两条隧道上各得一条 `*.<zone>` 通配路由，并在 `cloudflare/terraform/waf.tf` 得到一整套
-zone 设置、WAF 自定义规则与限流。四处配置要一起改，顺序如下：
+zone 设置、WAF 自定义规则与限流（缓存规则在 `cache.tf`）。四处配置要一起改，顺序如下：
 
 1. **控制台接入**：把域名加进隧道所在的**同一个** Cloudflare 账号（注册商处改 NS），等 zone 变 Active。
    橙云 CNAME 指向别的账号的隧道会被 Cloudflare 拒绝（1014）。
@@ -129,7 +129,7 @@ zone 设置、WAF 自定义规则与限流。四处配置要一起改，顺序�
    **V5**（[manifest-safety-checks.md](manifest-safety-checks.md#v5cloudflarezonesyaml-的-zone-列表必须与每个-external-dns-的-domainfilters-相同)）会拦。
 4. **apply**：先 `cd cloudflare/terraform && just plan`。token 看不到的 zone 会在读 zone 那步报
    `failed to find exactly one result`，什么都不写（2026-12-10 实测）。正常的 plan 是新 zone 的 8 个 zone
-   设置 + 2 个 ruleset 新增、隧道配置 1 处修改；`just apply` 后再对 `cloud/oracle/cloudflare` 做同样的
+   设置 + 3 个 ruleset（WAF、限流、缓存规则）新增、隧道配置 1 处修改；`just apply` 后再对 `cloud/oracle/cloudflare` 做同样的
    plan / apply（那个 root 不读 zone，查不出第 2 步漏做）。
 
 验收：新 zone 下建一条 HTTPRoute 并拿到 `.status` → external-dns 日志里有建记录 → `curl` 通 →
@@ -177,12 +177,12 @@ zone 设置、WAF 自定义规则与限流。四处配置要一起改，顺序�
 | homelab 控制面节点 `k8s-node` | `10.10.10.10` | `100.94.186.7` |
 | homelab worker `k8s-worker-106`（VM on 106） | `192.168.50.107` | `100.74.162.97` |
 | Proxmox host (`pve`，跑 k8s-node VM 的 5600H 笔记本) | `192.168.50.4` | `100.118.193.51` |
-| oracle-k3s node | `10.0.0.26` | `100.107.166.37` |
+| oracle-k3s 主节点 `node0`（集群里叫 `oracle-k3s`） | `10.0.0.26`（VCN） | `100.107.166.37` |
+| oracle-k3s edge agent `vps-1` | —（节点 IP 就是 Tailscale 地址） | `100.127.205.116` |
 | storage-106（worker 的宿主 + 备份/媒体源） | `192.168.50.106` | `100.110.27.111` |
 
 ⚠️ **worker 与控制面不在同一网段**（LAN `192.168.50.0/24` vs pve 内的 `10.10.10.0/24`），它另有一条
 ip rule；命名正典见 [terminology.md](terminology.md)。
 
-Pod CIDR：homelab `10.42.0.0/16`、oracle `10.52.0.0/16`。⚠️ Tailscale **不**路由 Pod CIDR（只做节点级
-underlay，各节点只广播自身 /32），跨集群 pod 流量走 ClusterMesh VXLAN，见
-[tailscale-network.md](tailscale-network.md)。
+Pod CIDR：homelab `10.42.0.0/16`、oracle `10.52.0.0/16`。⚠️ Tailscale **不**路由 Pod CIDR，只做节点级
+underlay；跨集群 pod 流量走 ClusterMesh VXLAN，谁通告哪一段见 [tailscale-network.md](tailscale-network.md)。

@@ -1,7 +1,7 @@
 # Cilium 节点间加密（WireGuard）：暂不开启
 
 > 日期: 2026-12-20
-> 状态: ❌ 暂不开启：代价横跨两个集群；oracle 网络策略 2026-12-20 已翻 enforce，重评条件已具备，等 7 天观察期满（[ROADMAP #24](../ROADMAP.md)）后两集群同时重评
+> 状态: ❌ 暂不开启：代价横跨两个集群；oracle 网络策略 2026-12-20 已翻 enforce，观察期 12-27 已满，重评条件已具备，待两集群同时重评（登记在 [ROADMAP 待重评表](../ROADMAP.md)）
 > 关联：[reference/security.md](../reference/security.md)（edge 节点的信任边界）·
 > [reference/tailscale-network.md](../reference/tailscale-network.md)（ACL grant L / M / N）
 

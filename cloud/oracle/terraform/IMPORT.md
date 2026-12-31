@@ -54,19 +54,23 @@ just import \
 just plan
 ```
 
-The plan will show differences between your Terraform config and the imported state.
-Common expected diffs:
-- `shape_config`: if instance is currently at 1 OCPU/6GB instead of 4/24
-- `boot_volume_size_in_gbs`: if not yet at 200GB
-- `display_name`, `dns_label`: cosmetic name differences
+Only cosmetic differences are expected (`display_name`, tags). Stop and fix `terraform.tfvars` first when you see:
 
-## Step 6: Apply to reach desired state
+- ☠️ **`must be replaced` / `forces replacement` on the instance**: applying destroys node0 and its `local-path`
+  data. Never apply such a plan.
+- ☠️ **any `shape_config` change**: the running shape is the default in `variables.tf` (2 OCPU / 12 GB).
+  Make `ocpus` / `memory_gb` in `terraform.tfvars` match it. A1 has no spare capacity, so a resize is an outage that may not come back; see
+  [oracle-k3s-shape-downsize.md](../../../docs/runbooks/oracle-k3s-shape-downsize.md).
+- a `boot_volume_size_in_gbs` change: set `boot_volume_size_gb` to the real size.
+
+If `boot_volume_backups` (`boot-volume-backups.tf`) is not empty, `just import` does not cover those backups:
+import each one with `just tf import 'oci_core_boot_volume_backup.manual["<name>"]' <ocid>`.
+
+## Step 6: Apply
 
 ```bash
 just apply
 ```
 
-This scales the instance to 4 OCPUs / 24GB RAM and aligns all resource settings.
-
-> **Note:** OCI can scale A1.Flex instances in-place without stopping them (usually).
-> Confirm in the plan output before applying.
+Apply only once the plan shows nothing but the cosmetic differences above; the result must be a no-op for the
+running instance. `just plan` afterwards should report no changes.

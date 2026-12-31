@@ -1,6 +1,6 @@
 # ArgoCD Application Patterns
 
-> Last updated: 2026-12-30
+> Last updated: 2026-12-31
 > Status: 生效事实
 >
 > GitOps 现状：App 结构与源写法、控制面形态、Application 清单、新增 App 的坑；文末是未采用的备选 pattern。
@@ -119,7 +119,7 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
 
 **project `default`（元 App，只写 argocd ns）**: `root`（App-of-Apps）· `projects`（托管 `argocd/projects/`）
 
-前六个 `oracle-*`（含 `oracle-egress-proxy`）均独立于单体 `oracle-k3s` App（归属见 `cloud/oracle/manifests/README.md`，手法见
+`oracle-k3s` 之外的七个 `oracle-*` App 均独立于单体 `oracle-k3s` App（归属见 `cloud/oracle/manifests/README.md`，手法见
 [runbook](../runbooks/oracle-manifests-split-to-apps.md)）。☠️ 全部 Namespace 刻意留在 `oracle-k3s`：
 目录源 App 用 `directory.exclude: namespace.yaml` 排除，`oracle-monitoring` 不把它登记进 `resources:`。
 Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[记录](../records/2026-08-03-namespace-prune-cascade.md)）。
@@ -153,7 +153,7 @@ Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[�
 
 - 有状态 PVC 带 `argocd.argoproj.io/sync-options: Prune=false`。⚠️ 反面：删清单文件不会删卷，退役带 PVC 的
   服务要手工 `kubectl --context <ctx> -n <ns> delete pvc <name>`，否则卷成孤儿，App 还会一直 OutOfSync
-  （[storage.md](storage.md) 有现存例子）。
+  （[storage.md](storage.md)）。
 - CNPG 的卷（`apps-pg-1`、`zitadel-pg-1`）由 operator 按 `Cluster` 生成，不是清单对象，prune 看不到，
   不需要这个注解；删 `Cluster` 才会连带删卷。
 - 不入 git 的 bootstrap 依赖清单在 [orphaned-resources](../decisions/orphaned-resources.md)。oracle 的 ESO 2026-12-02 起
@@ -227,7 +227,7 @@ sources:
 ### 3. kustomize 树的 `resources:` 是显式清单，新文件不会被自动捡起
 
 目录源放进目录即生效；kustomize 源的新文件必须登记进 `kustomization.yaml` 的 `resources:`，否则静静躺着
-不生效（calibre-metadata 曾漏登记 `metadata-enrich.yaml`）。所有 kustomize 树都如此，仓库根列出：
+不生效（calibre-metadata 就漏登记过一次）。所有 kustomize 树都如此，仓库根列出：
 `find . -name kustomization.yaml -not -path './.git/*'`。
 
 ### 4. kustomize 全局 `namespace:` 是后置 transformer，会覆盖 JSON patch

@@ -1,6 +1,6 @@
 # Runbook — Garage（S3 对象存储）：首次引导、日常核查与恢复
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-31
 >
 > **触发条件**：① 首次部署 Garage（或 PVC 丢失后重建）；② 给新应用开桶和 key；③ 怀疑备份没覆盖到
 > Garage；④ Garage 起不来 / 元数据库损坏 / 数据卷丢失，需要从快照或 restic 恢复；⑤ 要用管理 UI 看一眼。
@@ -166,7 +166,7 @@ restic 仓库怎么进、口令在哪，见 [backup-recovery.md](backup-recovery
 
 ```bash
 # 在 106 上（root）：找路径 → 恢复到临时目录
-restic -r /storage/restic ls latest --host homelab | grep -m1 'garage-data$'
+restic -r /storage/restic ls latest --host homelab | grep 'garage-data$'   # 别加 -m1 / head：提前关管道会留下仓库锁
 restic -r /storage/restic restore latest --host homelab --include <上一行的路径> --target /tmp/garage-restore
 # 从 Mac 把恢复出的目录灌进新卷（PVC 重建过就先让新 Pod 跑一次以建出目录，再按上面停掉、重取 PVDIR）
 ssh -i ~/.ssh/vgio root@192.168.50.106 "tar -C /tmp/garage-restore<上面的路径> -cf - ." \

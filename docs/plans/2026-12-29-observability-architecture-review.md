@@ -2,7 +2,7 @@
 
 > 日期: 2026-12-29
 > 状态: 📐 只有设计（本文只做评估，不改任何配置；逐项待拍板，见 §7）
-> 结论: 告警核心留在 homelab（P1）。不换 Prometheus，不换 Loki，不加 OTel 网关。改进集中在六处：
+> 结论: 告警核心留在 homelab（P1）。不换 Prometheus，不换 Loki。OTel 网关只在做 ⑤ 或 ⑥ 时加。改进集中在六处：
 >       ① 观测系统自监控（oracle 采集器、Loki 的自身指标与丢弃告警）；
 >       ② SLO 窗口不超过指标保留期；
 >       ③ oracle 的指标改由 Prometheus agent 转发，带磁盘 WAL；
@@ -223,21 +223,22 @@
 - **CPU 是重点。**采集器是整个监控栈最大的 CPU 消耗：homelab 每个约 0.10 核，比 Prometheus 本体还高，正好落在 R3 最在意的地方。
   - 已知原因（200ms 轮询，加上每次轮询都写 JSON 检查点）在上游都有对应改动，但升级后能省多少还没测。
   - Fluent Bit 的 inotify 模式可能更省，同样没测。它接不走指标抓取，不过 D3 已把抓取交给 Prometheus agent，这已经不是障碍。
-- **网关不划算。**
-  - 它的两个好处在这里都弱。现在只有三个采集器，配置由 GitOps 的共享片段统一，不靠网关也能集中管策略；R2 凭据经 ESO 分发到两个集群也不难。
-  - 网关却得放在内存最紧的 oracle，成为所有日志的单点。
+- **网关要不要加，看做不做 D7 / D10。**
+  - 采集配置现在是三份各自维护的拷贝：homelab 的 Helm values、oracle 的 ConfigMap、PVE 宿主的 Ansible 模板。没有共享片段，也没有检查比对，改一处要手工同步另外两处。
+  - 不经网关的话，归档令牌要放四处（两个集群各一个 Secret，加 pve、storage-106 两台宿主），脱敏规则要在三份配置里各写一遍。经网关，两样都只在一处。
+  - 代价：网关得放在内存最紧的 oracle，占用没测；它还会成为日志的必经一环。三份采集配置的发送队列都落盘，网关短时不可用不会丢数据。
 - **源头减量空间大。**
   - oracle Tetragon 占日志量 44%，其中约一半是 exit 事件。
   - `loki-rules.yaml` 里的规则只用到 `process_exec` 和 `process_kprobe`，没有规则消费 exit 事件。
 
-**推荐**：保持 (a)，不加网关。配套做三件事：
+**推荐**：D7、D10 做任何一项，就在 oracle 加网关，即 (c)；两项都不做，保持 (a)。不管加不加，都做三件事：
 1. 升级到 ≥ v0.164，开 `skip_unmodified_files`，把 `poll_interval` 调到秒级。容器日志由运行时追加写入，mtime 可靠（推断）。
 2. Tetragon 导出在全局丢掉 `PROCESS_EXIT`。取证需不需要 exit 事件，由用户定。
 3. 日志降噪：调低 Loki 自身的日志级别（它的日志约每天 0.09 GiB），ArgoCD 次之。
 
 给采集器定一个 CPU 预算，例如升级后 7 天均值降到现值的一半以下。达不到的话，再在 worker 上让 Fluent Bit 和 OTel agent 并跑对比。
 
-**加网关的触发条件**：采集端明显增多（新集群、成批的集群外主机），需要尾部采样，或者要把凭据收拢到一处。
+**另外两种会用到网关的情形**：采集端明显增多（新集群、成批的集群外主机），或者需要尾部采样。
 
 **置信度**：中。
 
@@ -290,7 +291,7 @@
 
 **推荐**
 - 用一个 R2 专用桶，按前缀设锁规则（≥ 90 天），规则用 Terraform 管。
-- 两个集群的采集器各用一把只限这个桶的 Object Read & Write 令牌（Vault → ESO），只对审计类流（apiserver 审计、宿主 auditd、Vault 审计）多写一份。
+- 写入走 oracle 上的网关（D5）：只有它持有一把只限这个桶的 Object Read & Write 令牌（Vault → ESO），只对审计类流（apiserver 审计、宿主 auditd、Vault 审计）多写一份。
 - Loki 里照常留 90 天供查询。
 - Admin 令牌不进集群。生命周期删除（例如一年）由用户定。
 - 锁期内谁也删不掉对象。万一有密钥漏进审计流，归档里那份要等锁期过了才能清，所以 D10 的管道脱敏要排在归档 exporter 前面，锁期也别取得比需要的长。
@@ -371,9 +372,9 @@
 此外，仓库红线「密钥不进 argv」是最前面的一道。
 
 **推荐**：以源头控制为主，在管道层加第二道。
-- 两边采集器共用一份 transform（或 redaction）处理器配置，对日志 body 遮蔽常见的凭据格式，例如 Vault token 前缀、`Bearer` 头、JWT。
+- 在网关（D5）上配一份 transform（或 redaction）处理器，对日志 body 遮蔽常见的凭据格式，例如 Vault token 前缀、`Bearer` 头、JWT。
 - 规则列表进仓库，用 `summary: debug` 验证。
-- 上线前后各量一次采集器 CPU（R3）。
+- 上线前后各量一次网关的 CPU 与内存（R2、R3）。
 
 **置信度**：中。日志处理是 alpha，正则对 CPU 的影响没测。
 
@@ -385,22 +386,24 @@
 
 ## 4. 目标架构
 
+按 D7、D10 都做来画；两项都不做时没有网关，采集端直写 Loki。
+
 ```
 homelab（承载约 3/4 的指标目标）                  oracle-k3s（node0）
   Prometheus（server，保留期 ≥ SLO 窗口）   <── RW ──   Prometheus agent（磁盘 WAL ≤2h）
     ↑ 抓 homelab 与集群外主机                             └ 抓 oracle 全部 target + 采集器 / Loki 自身指标
   Alertmanager ──→ Telegram
   Grafana（查本地 Prometheus 与 oracle Loki）
-  OTel agent ×2（只管日志）── OTLP，持久队列 ──→   Loki 单体（按流保留；ruler ──→ homelab AM）
-    └ 审计类流 ──→ R2 锁定桶                          OTel agent（只管日志）
-                                                        └ 审计类流 ──→ R2 锁定桶
+  OTel agent ×2（只管日志）── OTLP，落盘队列 ──→   OTel 网关（脱敏）──→ Loki 单体（按流保留；ruler ──→ homelab AM）
+  PVE 宿主采集器 ×2 ───────── OTLP，落盘队列 ──→     ├ 审计类流 ──→ R2 锁定桶
+                                                      └ 也收 oracle 自己的 OTel agent（只管日志）
   Watchdog ──→ oracle Uptime Kuma（死人开关）    〔可选 ──→ 第三方心跳〕
 ```
 
 | | 保留 | 新增 | 移除 |
 |---|---|---|---|
-| homelab | Prometheus、Alertmanager、Grafana、Sloth、OTel agent | 审计归档 exporter；管道脱敏处理器；自监控规则 | traces 管道 |
-| oracle-k3s | Loki（单体）、Uptime Kuma、OTel agent | Prometheus agent（StatefulSet）；审计归档 exporter；管道脱敏处理器 | Tempo 及其两个 NodePort；OTel 里的 prometheus receiver 与 PRW exporter |
+| homelab | Prometheus、Alertmanager、Grafana、Sloth、OTel agent | 自监控规则 | traces 管道 |
+| oracle-k3s | Loki（单体）、Uptime Kuma、OTel agent | Prometheus agent（StatefulSet）；OTel 网关（审计归档 exporter、脱敏处理器）| Tempo 及其两个 NodePort；OTel 里的 prometheus receiver 与 PRW exporter |
 | 集群外 | — | R2 审计桶与锁规则（Terraform）；〔可选〕第三方心跳 | — |
 
 ## 5. 对照现状的差异（按价值 / 代价排序）
@@ -411,7 +414,7 @@ homelab（承载约 3/4 的指标目标）                  oracle-k3s（node0�
 | 2 | D8 SLO 窗口不超过保留期（28 天周期，保留 35 天） | SLO 数字从「约 14 天」变回名义窗口 | 低；Prometheus 磁盘约翻倍，余量足够 |
 | 3 | D3 oracle 指标改走 Prometheus agent | 家里两小时以内的停机不丢 oracle 指标；抓取语义与中心一致 | 中；oracle 多一个组件，内存要实测 |
 | 4 | D5 采集器升级与源头减量（`PROCESS_EXIT`、日志级别） | 监控栈最大的 CPU 消耗下降（R3）；日志量下降 | 低到中；skip_unmodified 的前提要验证 |
-| 5 | D7 审计归档（R2 加锁） | 满足 AU-9(2)：物理分离，集群凭据删不掉 | 中；exporter 是 alpha；多一把集群凭据 |
+| 5 | D7 审计归档（R2 加锁） | 满足 AU-9(2)：物理分离，集群凭据删不掉 | 中；exporter 是 alpha；多一把集群凭据；要加网关 |
 | 6 | D10 管道层脱敏 | 源头漏网时还有第二道 | 低到中；正则会吃 CPU |
 | 7 | D6 下线 Tempo | 少一个闲置组件，少一份升级债 | 低；以后要用再上 |
 | 8 | R10 固定升级节奏（下表） | 版本落后不再越拖越久 | 低；需要用户定节奏 |
@@ -435,7 +438,7 @@ homelab（承载约 3/4 的指标目标）                  oracle-k3s（node0�
 - **VictoriaMetrics**。结论不变（不换），理由从「迁移成本」改成了需求：P1 下内存不是瓶颈，规则依赖 PromQL 的精确语义。
 - **VictoriaLogs**。前几轮说它是「唯一值得留意」的候选。本轮按需求否掉：它只有整实例保留，满足不了按流保留；还得另起 vmalert 来替代 ruler。
 - **Fluent Bit**。前几轮引用 12-20 的决定说「不建议」。本轮不再引用旧决定：它接不走指标抓取，但这点已经不是障碍，因为抓取交给了 Prometheus agent；在日志侧它是正当候选，只是收益没测。所以改成「采集器升级后达不到 CPU 预算，再并跑对比」。
-- **网关**。前几轮先说不需要，后来又说有脱敏和归档时值得加。本轮定为不加：采集器只有三个，GitOps 共享配置就能集中管策略；网关要放在内存最紧的 oracle，成为单点 [S29]。加网关的触发条件见 D5。
+- **网关**。前几轮先说不需要，后来又说有脱敏和归档时值得加。本文初稿定为不加，理由是采集配置已由共享片段统一；同日复核发现这个理由不成立（配置是三份拷贝），改为随 D7 / D10 决定，见 D5。
 - **最终方案里的七项**
   - 自监控、Prometheus agent、脱敏、带锁归档、SLO 对齐、Tempo 下线、升级节奏：保留。
   - 「Loki 用对象存储」：撤回，理由见 D4。
@@ -447,7 +450,7 @@ homelab（承载约 3/4 的指标目标）                  oracle-k3s（node0�
 1. D1：接受 P1？要不要加一个两个故障域之外的第三方心跳？这要在外部服务开账号，由用户选服务。
 2. D6：Tempo 下线，还是为了学习留着？
 3. D7：归档放 R2 还是 OCI？归档哪些流？锁定期取 90 天还是更长？生命周期多久删？
-4. D5：Tetragon 的 `PROCESS_EXIT` 是否还有取证价值？
+4. D5：Tetragon 的 `PROCESS_EXIT` 是否还有取证价值？做 D7 / D10 时在 oracle 加网关，接受吗？
 5. D8：SLO 周期 28 天还是 30 天？Prometheus 保留期拉长的磁盘账接受吗？低流量服务改用合成探测作 SLI 吗？
 6. R10：监控组件的升级节奏，例如每月一个窗口。
 7. 只在重新考虑 P2 / P3 时才需要回答：

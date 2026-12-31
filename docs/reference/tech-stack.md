@@ -1,13 +1,13 @@
 # Tech Stack — 技术栈全景
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-31
 > Status: 生效事实
 >
 > 这套系统由哪些技术组成、每个是干什么的、为什么是它、配置和版本钉在哪。
 > 版本号、服务清单和实测数值各有真相源，本页只写「去哪查」
 > （[§6 真相源地图](#6-真相源地图配置和版本钉在哪)），细节在每行链接的文档里。
 >
-> 第一次读这个仓库：按 [docs/README.md 的学习路径](../README.md#学习路径) 走，本页是第 2 站。
+> 第一次读这个仓库：按 [docs/README.md 的学习路径](../README.md#学习路径) 走，本页是第 1 站。
 
 ## 1. 一分钟版：一个请求是怎么被服务的
 
@@ -54,23 +54,23 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 | **Proxmox VE** | 裸机上跑虚拟机。跑在笔记本 `pve` 上，VM 由 Terraform 声明 |
 | **storage-106** | NAS，ZFS raidz1 + sanoid 快照。☠️ 不只是备份目标：还是 worker VM 的宿主和媒体 NFS 源（5 只读 + `/storage/music` 仅 worker 可写）→ [storage.md](storage.md) |
 | **Oracle Cloud Free Tier** | 永久免费的 ARM（Ampere A1）云主机，承载对外服务面。shape 缩容不可逆 → [runbook](../runbooks/oracle-k3s-shape-downsize.md) |
-| **Mac Studio / DGX Spark** | 本地推理算力，不是集群节点，LiteLLM 按 Tailscale IP 直连 → [litellm-upstreams.md](litellm-upstreams.md) · [为何不接 ClusterMesh](../decisions/dgx-clustermesh-not-adopted.md) |
+| **DGX Spark ×2 / Mac Studio / M3 Pro** | 本地推理算力，不是集群节点，LiteLLM 按 Tailscale IP 直连 → [litellm-upstreams.md](litellm-upstreams.md) · [mac-fleet.md](mac-fleet.md) · [为何不接 ClusterMesh](../decisions/dgx-clustermesh-not-adopted.md) |
 
 ### 3.2 预配（把机器变成节点）
 
 | 组件 | 是什么 · 在这里的特殊之处 |
 |------|------|
 | **Terraform** | 声明式管理有 API 的资源：VM、OCI 网络、DNS、Tunnel、WAF、Tailscale ACL、Vault 的认证与引擎。多个独立 root（`find . -name '*.tf'` 现查），互不共享 state；state 在 R2，入口一律 `just`（[terraform-state.md](terraform-state.md)）。ZITADEL 例外：gRPC 写操作过不了 Cloudflare edge，走 `zitadel/scripts` 的 REST 脚本 |
-| **Ansible** | 管理机器内部（K3s、内核参数、Tailscale）。Terraform 造壳，Ansible 装内容 |
-
-两条边界（2026-12-04 收拢时定下，违反过、出过冲突）：
-
-- **Ansible 按机器归属，不按用途。** 物理宿主（`pve`、`storage-106`）的 OS 只归 `proxmox/ansible`；k3s 节点 VM
-  的内部只归 `k8s/ansible` / `cloud/oracle/ansible`。一台机器只在一个 inventory 里出现。此前 106 同时挂在两个
-  inventory 下，两份 playbook 把同一个 `zfs.conf` 写成 1GiB 和 4GB、同一个 node_exporter unit 钉两个版本。
-- **一次性或短期凭据不经 argv 传。** Tailscale 入网 key 目前仍是 Terraform 资源（一次性、90 天），但只经环境变量
-  和 `/run` 下的临时文件交给节点；改为用时现签见 [平台凭据 plan 阶段 G](../plans/2026-12-04-dynamic-platform-credentials.md)。
+| **Ansible** | 管理机器内部（K3s、内核参数、Tailscale、补丁与发行版升级）。Terraform 造壳，Ansible 装内容 |
 | **just** | 任务运行器。根 `justfile` 用 `mod` 聚合子 justfile，文档不抄命令表 |
+
+两条边界（违反过、出过冲突）：
+
+- **Ansible 按机器归属，不按用途。** 物理宿主（`pve`、`storage-106`）的 OS 只归 `proxmox/ansible`；k3s 节点
+  的内部只归 `k8s/ansible` / `cloud/oracle/ansible` / `cloud/vps-1/ansible`。一台机器只在一个 inventory 里出现，
+  否则两份 playbook 会把同一个文件（如 106 的 `zfs.conf`）写成不同的值。
+- **一次性或短期凭据不经 argv 传。** Tailscale 入网默认由剧本打印登录链接、人在浏览器里批准；要用 auth key 时
+  只经环境变量 `TS_AUTHKEY` 和 `/run` 下的临时文件交给节点。
 
 ### 3.3 集群运行时
 
@@ -79,7 +79,7 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 | **K3s** | 单二进制的轻量 Kubernetes 发行版。☠️ apiserver 与 kubelet 同进程，kubelet 的 `/metrics` 重复暴露 apiserver 指标 → [ADR](../decisions/prometheus-series-reduction.md) |
 | **containerd** | 容器运行时。镜像 GC 阈值是 85% 磁盘，低于此不触发，迁走负载后镜像不会自己消失 |
 
-两个集群：`homelab`（控制面 `k8s-node` + worker `k8s-worker-106`）与 `oracle-k3s`（单节点）。
+两个集群：`homelab`（控制面 `k8s-node` + worker `k8s-worker-106`）与 `oracle-k3s`（server `node0` + 只跑系统 pod 的 edge agent `vps-1`）。
 ⚠️ 同一个集群在不同层有不同的官方名（context `k3s-homelab`，Cilium/ArgoCD/指标层叫 `homelab`）→ [terminology.md](terminology.md)。
 
 ### 3.4 网络
@@ -90,7 +90,7 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 |------|------|
 | **Cilium** | eBPF CNI：Pod 网络、Service 负载均衡、Hubble 可观测。双集群统一 → [ADR](../decisions/cilium-as-cni.md)。☠️ 不要显式设 MTU（不扣隧道开销，大包静默黑洞） |
 | **Gateway API** | Ingress 的继任者，`Gateway` 与 `HTTPRoute` 分离。Cilium 直接做控制器，不装 Traefik/nginx → [ADR](../decisions/gateway-controller-evaluation.md)。☠️ CRD 版本与 Cilium 是一对，缺 CRD 时新路由静默 503 → [record](../records/2026-08-11-gateway-api-crd-stall.md) |
-| **Cilium ClusterMesh** | 两个集群的 Pod 直接互通、跨集群 Service 发现。跑在 Tailscale 之上；重建任一集群后必须重跑 `just connect-clustermesh` |
+| **Cilium ClusterMesh** | 两个集群的 Pod 直接互通、跨集群 Service 发现。跑在 Tailscale 之上；重建任一集群、或任一侧跑过 `deploy-cilium` 之后都必须重跑 `just connect-clustermesh` |
 | **Tailscale** | 基于 WireGuard 的组网。只做节点级 underlay（各节点自己的 /32 + NodePort），Pod↔Pod 交给 ClusterMesh。☠️ 广播别人该送达的网段会路由投毒 |
 | **Cloudflare Tunnel + DNS + WAF** | 不开公网端口地发布服务。TLS 在边缘终结，所以集群内不需要 Cert-Manager |
 | **external-dns** | 按集群内资源增删 DNS 记录。⚠️ 新增子域名只写一个 HTTPRoute，不碰 `cloudflare/terraform` → [ADR](../decisions/external-dns-adoption.md) |
@@ -123,10 +123,9 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 | 组件 | 是什么 · 在这里的特殊之处 |
 |------|------|
 | **local-path** | K3s 自带的本地盘 PV。可写卷一律用它；☠️ sqlite 应用尤其不能放 NFS（fcntl 锁极慢） |
-| **NFS（只读）** | 挂 106 的 ZFS 媒体库。NFS 退役后的唯一例外：只读 + 只媒体 + 不装 provisioner → [ADR](../decisions/multimedia-repository-nfs-readonly.md) |
+| **NFS（仅媒体）** | 挂 106 的 ZFS 媒体库。NFS 退役后的唯一例外：只媒体 + 不装 provisioner，除 worker 上的 `media-music-rw` 外全部只读 → [ADR](../decisions/multimedia-repository-nfs-readonly.md) |
 | **CloudNativePG (CNPG)** | 用 CR 声明式管理 PostgreSQL。只在 oracle 装；homelab 的共享 Postgres 是裸 Deployment，刻意不装 operator → [ADR](../decisions/shared-postgres-platform.md) |
-| **Aiven free tier** | 外部托管的 PostgreSQL（`aiven/terraform`）。额外小库，不在任何集群里、不在 restic 备份面内，不是 `apps-pg` 的替代品；计划名 `free-1-1gb` 等坑 → [aiven/README.md](../../aiven/README.md) |
-| **Garage** | S3 兼容对象存储，homelab 上的单实例（`replication_factor = 1`，2026-12-07，首个消费方 exam-website）。无副本、无对象版本控制，restic 是唯一安全网；只有 ClusterIP → [ADR](../decisions/self-hosted-s3-garage.md) |
+| **Garage** | S3 兼容对象存储，homelab 上的单实例（`replication_factor = 1`）。无副本、无对象版本控制，restic 是唯一安全网；只有 ClusterIP → [ADR](../decisions/self-hosted-s3-garage.md) |
 | **restic** | 去重加密备份。CronJob 直推 106 的 sftp 仓库；⚠️ 三个 Job，且是显式白名单（不加进去就静默不备份，CI 的 H4 查这个）→ [storage.md](storage.md) |
 | **ZFS + sanoid** | 备份目标端的快照与完整性。restic 仓库本身也在快照里 |
 
@@ -154,9 +153,9 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 | **Kyverno** | 策略即代码。只在 homelab |
 | **Trivy Operator** | 持续扫镜像 CVE 与配置。两集群都有；☠️ 七类静默失败 → [trivy-cve-ops.md](trivy-cve-ops.md) |
 | **kube-bench** | CIS 基线自查，CronJob 定期跑 |
-| **Tetragon** | eBPF 运行时检测，两集群统一（2026-11-24 起，oracle 的 Falco 退役，[ADR](../decisions/runtime-detection-tetragon-both-clusters.md)）。⚠️ 检测规则自己维护；规则误报会吃掉整条通道 |
+| **Tetragon** | eBPF 运行时检测，两集群统一 → [ADR](../decisions/runtime-detection-tetragon-both-clusters.md)。⚠️ 检测规则自己维护；规则误报会吃掉整条通道 |
 | **auditd · Lynis · Trivy rootfs（宿主）** | 五台 Linux 宿主的关键文件审计、加固基线与 OS 包 CVE，外加补丁状态，全部进现有的 Prometheus / Loki（[host-security-monitoring.md](host-security-monitoring.md)）。不上 Wazuh |
-| **Hubble** | Cilium 的网络流可见性。⚠️ 第 9 层只到可见性：两集群 22 条 CNP + IMDS CCNP 处于全局 audit（只记录不拦截），默认拒绝刻意延后 |
+| **CiliumNetworkPolicy + Hubble** | 定向网络策略（私网出口护栏、部分入口白名单、oracle 的 IMDS 封禁）与网络流可见性。两集群都已 enforce；⚠️ pod 间被拒是静默丢包，表现为超时。默认拒绝刻意延后 |
 
 ### 3.10 仓库工程（CI 与护栏）
 
@@ -173,7 +172,7 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 
 | | homelab | oracle-k3s |
 |---|---------|------------|
-| 定位 | 指标中枢 + 密钥 + 本地模型接入 | 公网服务面 + GitOps 控制面 + 日志/追踪 + 身份面 |
+| 定位 | 指标中枢 + 密钥 + 计算密集/大流量应用 | 公网服务面 + GitOps 控制面 + 日志/追踪 + 身份面 + LLM 网关 |
 | 拿得动什么 | 计算密集、大流量、只有 amd64 镜像的 | 轻量无状态；ARM64，镜像必须有 `linux/arm64` |
 | GitOps 角色 | spoke（被纳管） | hub（控制面在此） |
 
@@ -181,7 +180,7 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 
 ## 5. 故意没有的东西
 
-Cert-Manager（TLS 在边缘终结）· Crossplane · Vault HA · Thanos/Mimir · 镜像自动更新（Renovate 2026-11-25 撤销，没在用）·
+Cert-Manager（TLS 在边缘终结）· Crossplane · Vault HA · Thanos/Mimir · 镜像自动更新（Renovate 已撤）·
 集群级网络默认拒绝（延后不是取消）。理由与重评条件在 [ROADMAP.md「不做 / 已取消」](../ROADMAP.md#不做--已取消)。
 
 ## 6. 真相源地图（配置和版本钉在哪）
@@ -194,7 +193,7 @@ Cert-Manager（TLS 在边缘终结）· Crossplane · Vault HA · Thanos/Mimir �
 | 术语与集群命名 | [terminology.md](terminology.md) |
 | Cilium 与 Gateway API CRD 版本（一对，必须同步） | 根 `versions.just` |
 | 上游 chart 版本 | `argocd/applications/<app>.yaml` 的 `targetRevision` |
-| manual-helm 四件套的版本钉 | `k8s/helm/justfile` · `cloud/oracle/justfile` |
+| manual-helm 四件套的版本钉 | `k8s/helm/justfile` · `cloud/oracle/justfile`（Cilium 在根 `versions.just`） |
 | Helm values | `k8s/helm/values/`（homelab）· `cloud/oracle/values/`（oracle） |
 | 自研应用清单 | `k8s/helm/manifests/<app>/` · `cloud/oracle/manifests/<app>/` |
 | 有哪些 Application（数量会变） | `ls argocd/applications/*.yaml` |

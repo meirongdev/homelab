@@ -1,12 +1,10 @@
 # Open Notebook — AI 研读知识库（架构事实）
 
-> Last updated: 2026-12-29
+> Last updated: 2026-12-31
 > Status: 生效事实
 > Scope: Open Notebook（NotebookLM 自托管替代）在 homelab 集群的部署形态、模型接线、
 > 配置真相源地图、备份口径，本文是 source of truth。
-> 批量摄取操作见 [../runbooks/open-notebook-ingest.md](../runbooks/open-notebook-ingest.md)；
-
-> ⚠️ **2026-12-22 M2 损坏下线**：下表 Embedding / STT / TTS 四行的上游原来是 M2 上的 OMLX，现在由 M3 的 OMLX 提供：网关的别名与模型名不变，只是 `api_base` 指向 M3，Open Notebook 一侧不用动。依赖 M3 常开与防火墙放行（见 [litellm-upstreams.md](litellm-upstreams.md) 文首的上线顺序）。
+> 批量摄取操作见 [../runbooks/open-notebook-ingest.md](../runbooks/open-notebook-ingest.md)。
 
 ## 部署形态
 
@@ -19,9 +17,9 @@
 | 认证 | 应用自带 `OPEN_NOTEBOOK_PASSWORD`：浏览器走登录页；**API 走 `Authorization: Bearer <该口令>`**，它是公网 `/api/*` 的唯一屏障 |
 | 探针 | startup/liveness 打 `:5055/health`（免鉴权、连得上 DB 才 200）；readiness 打 `:8502/` |
 
-**为什么在 homelab 不在 oracle**：两台 DGX Spark 是跨 tailnet 共享节点，按"人"授予，
-`meirongdev@` 的设备可达，oracle 的 tagged-device 在 netmap 里根本没有它们。
-批量摄取 Job 则跟着书库在 oracle（它挂书库 PVC，PVC 不能跨集群），经公网
+**为什么在 homelab 不在 oracle**：建的时候 oracle 连不到 DGX，模型调用只能从 homelab 出发。现在模型调用都经网关（网关在 oracle），
+这个理由已经没了；留在 homelab 只是没搬，要搬按[跨集群搬家 SOP](../runbooks/stateful-service-cross-cluster-migration.md)走。
+批量摄取 Job 跟着书库在 oracle（它挂书库 PVC，PVC 不能跨集群），经公网
 `notebook.meirong.dev/api` 把文件推回来，见 [摄取 runbook](../runbooks/open-notebook-ingest.md)。
 
 ## 模型接线（provisioner 声明式管理）
@@ -29,17 +27,17 @@
 **真相源是 `k8s/helm/manifests/personal-services/open-notebook-provision.yaml`**（PostSync hook
 幂等 reconcile，改模型 = 改它 + git push；不 prune UI 手工加的实验项）。当前指向：
 
-2026-11-11 起**全部模型调用经 LiteLLM 网关**：两个凭据（`dgx-vllm`、`mac-omlx`，名字只剩历史含义）的
+**全部模型调用经 LiteLLM 网关**：两个凭据（`dgx-vllm`、`mac-omlx`，名字只剩历史含义）的
 `base_url` 都是 `http://litellm.litellm.svc.cluster.local:4000/v1`，`api_key` 是虚拟 key `key_alias=open-notebook`
 （Vault `secret/homelab/open-notebook` 的 `litellm_key` → Secret `open-notebook-litellm` → provisioner 每次 sync 写入）。
-personal-services 的网络策略随之只放行 litellm:4000，不再给 DGX、M2 开 tailnet 例外。
+personal-services 的网络策略只放行 litellm:4000，不给 DGX、Mac 开 tailnet 例外。
 
 | 角色 | 网关别名（= open-notebook 里的模型名） | 网关后面 |
 |---|---|---|
-| 对话/转换/长上下文/工具（默认）、播客台本 | `studio/main`（2026-12-05 起；此前默认位是 `DeepSeek-V4.1-Flash-1017`、备选位是 `studio/qwen3.8-27b`，12-05 合并成这一个对话模型） | key 带 `aliases`：Studio 首选、DGX 兜底；按 262k 用 |
+| 对话/转换/长上下文/工具（默认）、播客台本 | `studio/main` | key 带 `aliases`：Studio 首选、DGX 兜底；按 262k 用 |
 | Embedding | `mlx-community__Qwen3-Embedding-4B-4bit-DWQ`（2560 维） | M3 OMLX |
 | STT | `mlx-community__Qwen3-ASR-1.7B-8bit` | M3 OMLX |
-| TTS | `mlx-community__Ming-3.0-tts-0.5B-8bit`（36 个具名音色，2026-12-08 起）| M3 OMLX |
+| TTS | `mlx-community__Ming-3.0-tts-0.5B-8bit`（36 个具名音色）| M3 OMLX |
 | TTS 备选（非默认，UI 手动切） | `mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（9 个具名音色）| M3 OMLX |
 
 Mac 那四个别名在网关里按 OMLX 的模型 ID **原名**建（litellm.yaml「open-notebook 专用」）：这里的模型按名字
@@ -47,17 +45,15 @@ Mac 那四个别名在网关里按 OMLX 的模型 ID **原名**建（litellm.yam
 ctx / 冷启动 / 回滚）以 [litellm-upstreams.md](litellm-upstreams.md) 的「DGX 主力栈」为准。
 
 - ☠️ 模型名必须同时在网关的 model_list 里、且在 `open-notebook` 那把 key 的白名单里（[litellm-gateway.md](litellm-gateway.md) 坑 A）。
-  写错当场 400，不再像直连 SGLang 时那样静默回显。
-- 2026-11-11 删掉了两个经网关后不可用的旧条目：`qwen3.8-27b-sglang`（本来就是死条目）、
-  `mlx-community__Qwen3.6-35B-A3B-nvfp4`（原先直连 OMLX 的第二备选；网关刻意不暴露它，M2 装不下两个 35B）。
-  删前按下面第 3 条直扫 SurrealDB 19 张表，外部引用为 0。第二备选改由 `studio/qwen3.8-27b` 接替（12-05 改名 `studio/main` 并成默认）。
+  写错当场 400。
 - ⚠️ 网关到 M3 的 OMLX 用 `api_key: dummy`，能用**只是因为** Mac 上开着 `allow_unauthenticated_inference: true`。
   它一丢，Mac 那四个角色一起失败，见 [omlx-inference-metrics.md 的「鉴权」](omlx-inference-metrics.md#鉴权omlx-07-起)。
 
 ### ☠️ DGX 换主力栈时要核的三件事
 
-1. **长上下文有硬上限 262144**：`large_context_model` 与三个播客 episode profile 塞整本书会
-   超窗（它的 key 带 `aliases`，平时先到 Studio 的 Muse Glimmer 1.5，`/v1/models` 报 1M ctx；降到 DGX 才撞这个上限）。长书截断或报超窗时先按这条判，别先怀疑上游挂了。
+1. **长上下文有上限**：`large_context_model` 与三个播客 episode profile 别塞整本书。平时先到 Studio 的 Muse Glimmer 1.5，它自报 1M ctx，
+   但预填充慢，长输入要等很久，按 262k 用；降到 DGX 时上限是网关声明的 512k（[litellm-upstreams.md](litellm-upstreams.md) DGX 表「上下文」）。
+   长书截断或报超窗时先按这条判，别先怀疑上游挂了。
 2. **端点只在网关改**：凭据的 `base_url` 指向网关，换栈、换端口都只改 litellm.yaml。
    网关别名若跟着改名，这里的模型名、默认位、播客 profile 和 key 白名单要一起改（第 3 条的旧条目问题随之而来）；
    别名不改名就什么都不用动。凭据名**刻意不随引擎改名**（provisioner 只增不删，改名只会多一条死凭据）。
@@ -70,7 +66,7 @@ ctx / 冷启动 / 回滚）以 [litellm-upstreams.md](litellm-upstreams.md) 的�
 
 ### 语音模型换不动：调用口径把选择锁死了
 
-Mac 上另有 4 个新语音模型全部不采纳，理由、实测与复现见
+2026-08 评估过 4 个更新的语音模型，全部不采纳（都已删）；理由、实测与复现见
 [decisions/omlx-speech-model-selection.md](../decisions/omlx-speech-model-selection.md)。
 决定结果的是两条调用口径而不是模型能力：TTS（`podcast_creator/nodes.py:273`）只发
 `text` / `voice` / `output_file`，所以 `/v1/audio/voices` 返回 `[]`、要 `instruct` 或参考音频的
@@ -86,8 +82,8 @@ TTS 不可用（只在合成那步 500）；STT（`content_core/processors/media
 照样常驻黄条 `Setup required: Some profiles don't have models configured yet`。
 
 第二层：**seed 的 `speaker.voice_id` 是 OpenAI 音色名**（`nova`/`alloy`/`echo`/`shimmer`/`ash`），
-Qwen3-TTS 一律 `500 Speaker 'nova' not supported`。只补 `voice_model` 会让黄条消失、播客推迟到
-合成那步才炸，**音色必须一起换**。可用音色在 provisioner 的 `TTS_VOICES` 里写死（2026-11-11 起；
+现在默认的 Ming 收到不认识的音色会**静默换成默认音色、回 200**，几个说话人变成同一个声音；备选的 CustomVoice 则 `500 Speaker 'nova' not supported`，
+播客推迟到合成那步才炸。只补 `voice_model` 会让黄条消失，**音色必须一起换**。可用音色在 provisioner 的 `TTS_VOICES` 里写死（
 provisioner 所在 ns 碰不到 tailnet，而音色表是 OMLX 自己的端点、网关不代理）。换 TTS 模型时从能连 tailnet 的
 机器现取，更新 `TTS_VOICES`：
 
@@ -100,23 +96,21 @@ curl -s "http://<OMLX 节点 Tailscale IP>:8000/v1/audio/voices?model=mlx-commun
 只覆盖这几个字段。
 
 - 音色分配以清单的 `SPEAKER_VOICES` 为准（三个 speaker profile `tech_experts` / `business_panel` /
-  `solo_expert`，profile 内不重复）。2026-12-08 起是 Ming 的音色：性别与旧 CustomVoice 映射一致，
-  基频（男档 116–127Hz / 女档 ≥188Hz）与中英双语覆盖率实测过——音色名不能按名字猜（皮六/悟空名字像
+  `solo_expert`，profile 内不重复）。都是 Ming 的音色，基频（男档 116–127Hz / 女档 ≥188Hz）与中英双语覆盖率实测过——音色名不能按名字猜（皮六/悟空名字像
   男的、实为女档），见 [omlx-speech-model-selection.md](../decisions/omlx-speech-model-selection.md)「Ming-3.0-tts 评估」。
   声明了后端不认的音色时 provisioner 拒绝写入只告警（黄条继续亮就是告警本身）。
 - `PODCAST_LANGUAGE` 目前 `None`（上游默认英文），要中文播客填 `"zh"`。
 
 ### 已知边界
 
-- **Rerank 无消费位**：Mac 的 OMLX `/v1/rerank` 可用，但 Open Notebook v1.14 的
-  providers/defaults/search 都没有 rerank 概念，刻意未注册。
-- **TTS 的 model test 永远 WARN**：上游 test 硬编码 voice=`alloy`，Qwen3-TTS 不认。功能本身是好的
-  （voice=`serena` 直打出真 WAV），但同一个原因让 seed 的 speaker profile 生不出播客，见上一节。
+- **Rerank 无消费位**：Mac 的 OMLX `/v1/rerank` 可用，但 Open Notebook 的
+  providers/defaults/search 没有 rerank 概念（v1.14 时核的，升级后没重核），刻意未注册。
+- **TTS 的 model test 说明不了问题**：上游 test 硬编码 voice=`alloy`。CustomVoice 不认、永远 WARN，功能本身是好的
+  （voice=`serena` 直打出真 WAV）；Ming 静默回退成默认音色、回 200，test 过了不证明音色选对了。
 - mp3 是默认口径（esperanto TTS 默认 `response_format=mp3`，STT 分段也重编码成 mp3），OMLX
   两头都吃，不是故障点。
-- **DGX 是跨境链路**（k8s-node 在 SG，spark 在 CN，经 DERP hkg 中继，RTT 数十 ms）：流式对话无感，
-  逐条同步调用会被 RTT 吃掉。
-- **Mac 是笔记本**，多模型按需换入换出，embedding 批任务与 TTS/35B 并发时延迟会跳。
+- **到 DGX 是跨境链路**（open-notebook → oracle 的网关 → DGX，RTT 百毫秒级）：流式对话无感，逐条同步调用会被 RTT 吃掉。
+- **M3 是 18G 的笔记本**，OMLX 只给 6G，embedding / STT / TTS 按需换入换出，批任务并发时延迟会跳。
   ☠️ 被选中卸载的模型进入 `unload pending` 后对所有请求报 `is busy`，直到对面在飞的请求跑完，
   会整集打掉播客。重试耐心已从上游 ~15s 提到 ~135s（`PODCAST_RETRY_*`），仍跨不过一个
   10 分钟音频的 STT 请求，所以在 Mac 上跑批量模型活儿时别同时生成播客。→

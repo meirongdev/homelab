@@ -21,7 +21,7 @@
 ### 服务与应用
 
 - [services.md](services.md) — **服务清单唯一真相源**（哪个服务在哪个集群/ns/域名）+ 按服务的运维备忘
-- [open-notebook.md](open-notebook.md) — AI 研读知识库：部署形态、模型接线（DGX + Mac OMLX）、配置真相源地图、备份口径
+- [open-notebook.md](open-notebook.md) — AI 研读知识库：部署形态、模型接线（全部经 LiteLLM 网关）、配置真相源地图、备份口径
 - [litellm-gateway.md](litellm-gateway.md) — LLM 网关运维事实。☠️ **配置真相源分两半**：模型/路由在 git，
   虚拟 key 的模型白名单在 Postgres，改别名不同步改 key 就「配置正确 + 调用全挂」。
   另含自动降级、按 key 分首选、`/v1/models` 为何会自查误判、按 key 查用量与来源 IP、对外发 key
@@ -30,7 +30,7 @@
 - [jobs-sg.md](jobs-sg.md) — SG 岗位周报：独立 ns + 3 个 CronJob、digest 固定、备份两条路径、bootstrap 依赖
 - [jobs-sg-enrich.md](jobs-sg-enrich.md) — jobs-sg 的 LLM 富化：经网关的 `dgx/main` 打 DGX、超时与并发、关 reasoning 啃积压、`reasoning_effort` 封顶
 - [jobs-sg-classification.md](jobs-sg-classification.md) — jobs-sg 分类与技术栈口径：`reclassify` / `retech` / `report --week` 离线重算的红线、别名表规则、`work_mode` 口径
-- [calibre-metadata.md](calibre-metadata.md) — 书库元数据：覆盖率实测、mtime 冒充出版日期（487 本）、回补匹配门与判据、拿不到书评/评分的边界
+- [calibre-metadata.md](calibre-metadata.md) — 书库元数据：覆盖率实测、mtime 冒充出版日期、回补匹配门与判据、拿不到书评/评分的边界
 
 ### 网络
 
@@ -38,7 +38,7 @@
 - [tailscale-network.md](tailscale-network.md) — 双集群互联（Tailscale 只做 node underlay、pod 走 ClusterMesh VXLAN）+ 路由踩坑（fwmark 撞车 1/256 抽签）
 - [egress-proxy.md](egress-proxy.md) — DGX 出口代理现状：两个出口（`vps-1` 宿主 sing-box 主用 / `oracle-jp` Pod 备用）、DGX 本机客户端端口与用法、手动主备切换、变更影响、告警与撤权
 - [cloudflare-tunnel-observability.md](cloudflare-tunnel-observability.md) — Tunnel + Gateway 流量可观测（能看到什么、看不到什么）
-- [public-traffic-analysis.md](public-traffic-analysis.md) — 公网访问分析**唯一真相源**：谁在访问哪个域名、来源分类法（真人/爬虫/自建监控）与可信度、☠️ 自建监控占请求 45%、PromQL 配方、免费版能力边界、按文章（path）的访问量与它的长期表
+- [public-traffic-analysis.md](public-traffic-analysis.md) — 公网访问分析**唯一真相源**：谁在访问哪个域名、来源分类法（真人/爬虫/自建监控）与可信度、☠️ 原始请求里有几成是自建监控、PromQL 配方、免费版能力边界、按文章（path）的访问量与它的长期表
 
 ### 可观测
 
@@ -58,8 +58,8 @@
 
 ### 安全与身份
 
-- [security.md](security.md) — 纵深防御 11 层逐层状态 + 威胁覆盖矩阵。⚠️ 第 9 层网络**只到可见性**：全局 audit 下全部网络策略
-  （22 条定向 CNP、IMDS 的 CCNP、readlist Job 的零出口）都只记录不拦截
+- [security.md](security.md) — 纵深防御 11 层逐层状态 + 威胁覆盖矩阵。第 9 层网络策略两集群都已 enforce，只做定向拦截、默认拒绝刻意延后；
+  ⚠️ pod 间被拒是静默丢包，表现为超时
 - [admission-control.md](admission-control.md) — 准入：PSA 等级矩阵与两条下发路径、Kyverno 4 条 CEL 策略（fail-open 的真实语义、Audit→Deny 的分母、关着的豁免通道）、LimitRange / ResourceQuota 覆盖表
 - [tetragon-runtime-detection.md](tetragon-runtime-detection.md) — 运行时检测（两集群 Tetragon）：只观察不拦截、Loki ruler 四条检测告警与精确放行、换内核闸门、两个方向的验证方法、☠️ argv 里的密钥会进 Loki
 - [host-security-monitoring.md](host-security-monitoring.md) — 宿主层（两台 PVE + 三台 k8s 节点）：补丁状态 / auditd / Lynis / Trivy rootfs 的指标与 13 条告警、采集器自身失效的四条兜底、auditd 规则文件必须排在发行版 audit.rules 之后
@@ -88,4 +88,4 @@
 ---
 
 > **本目录只放常青事实。** 带日期的诊断/建议（架构优化、技术债盘点、资源右尺寸建议）
-> 属于快照，一律放 [`plans/`](../plans/README.md)。2026-07-31 已把 4 篇迁出。
+> 属于快照，一律放 [`plans/`](../plans/README.md)。

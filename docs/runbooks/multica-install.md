@@ -1,6 +1,6 @@
 # Runbook — Multica 安装与配置
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-31
 >
 > **触发条件**：首次部署 Multica，或 homelab 重建后恢复它、或把它迁到另一个集群。
 > **成功判定**：五条同时成立：
@@ -26,9 +26,10 @@
 | ArgoCD（☠️ 控制面在 **oracle-k3s**，不在 homelab） | 步骤 2 · 3 | 没人消费 Application；且 `destination.server` 必须显式写 homelab，写错会把整套装到 oracle |
 | Cilium Gateway API（`homelab-gateway` @ `kube-system`） | 步骤 4 | HTTPRoute 无控制器认领：**旧路由照常 200、新路由静默 503** |
 | external-dns + Cloudflare Tunnel | 步骤 4 | 域名不会自动出现。本文全程不用手改 DNS，正是因为有它 |
-| `local-path` StorageClass | 步骤 3 | 两个 PVC 永远 `Pending`（本仓库 NFS 已于 2026-07-11 退役） |
+| `local-path` StorageClass | 步骤 3 | 上传件 PVC 永远 `Pending` |
+| 共享库 `databases/apps-pg` 的 `multica` 租户 + Vault 动态凭据（ESO `VaultDynamicSecret`） | 步骤 1 · 3 | backend 没有 `DATABASE_URL`，起不来 |
 | ns `personal-services`（由 `personal-services` App 以 `CreateNamespace=true` 创建，PSA `baseline`） | 全程 | multica App 刻意是 `CreateNamespace=false`，ns 不存在则同步失败 |
-| restic 夜备（homelab overlay） | 步骤 7 | `pg_dump` 段与 `MULTICA_DB_PASSWORD` 都在那边，漏配 = **静默不备份** |
+| restic 夜备（homelab overlay） | 步骤 7 | `pg_dump` 段与它的动态凭据（Secret `backup-pg`）都在那边，漏配 = **静默不备份** |
 | 一台可 SSH 的 macOS 机器 | 步骤 6 | 见该步的「从零开始还需要什么」 |
 
 **若要装到别的集群**：上述能力得先有等价物，且**至少**这些值要换：域名、Vault 路径
@@ -40,8 +41,8 @@ chart 自己的文档。
 
 | 组件 | 内容 | 跑在哪 |
 |------|------|--------|
-| **service** | Next.js frontend + Go backend(API/WS) + Postgres 17 (pgvector) | homelab k3s |
-| **daemon**（`multica computer`） | 探测本机 AI CLI、注册为 runtime、实际执行任务 | 两份，**都不在 k8s 里**：Studio（登录用户 matstudio，profile `full`）· Studio（专用用户 `multica`，只读）；M2 那份（登录用户 matthew）2026-12-22 随机器下线 |
+| **service** | Next.js frontend + Go backend(API/WS)；库在共享实例 `databases/apps-pg` | homelab k3s |
+| **daemon**（`multica computer`） | 探测本机 AI CLI、注册为 runtime、实际执行任务 | 两份，**都不在 k8s 里**，都在 Studio：登录用户 matstudio（全权限，profile `full`）· 专用用户 `multica`（受限，只读）|
 
 daemon 对 service 只做 outbound 连接、不需要入站放行（本机只在 127.0.0.1 开一个健康检查端口）：所以它在 NAT/Tailscale
 后面完全没问题。它不进 k8s 的原因是：它需要一台装好并登录了 AI CLI 的真实机器。
@@ -51,13 +52,13 @@ daemon 对 service 只做 outbound 连接、不需要入站放行（本机只在
 `agent_runtime` 表（成功判定 ④）。
 
 ⚠️ **安全边界**（上游文档原话）：*"Tasks run with the full permissions of the user
-running the daemon."* 本部署按既有约定跑在 M2 的登录用户 `matthew` 下：这是
+running the daemon."* 全权限那份跑在 Studio 的登录用户 `matstudio` 下：这是
 **明确接受的取舍**，代价是任务能读写该用户能读写的一切（含 `~/.ssh`、各 AI CLI 凭据）。
-要收紧就改用专用 Unix 用户或 VM，见
+见
 [playbook 文件头](../../macbook/ansible/playbooks/multica-daemon.yaml)。
-Studio 上那份（2026-10-27 起）就是专用用户的做法：只读 kubeconfig、没有 git/ssh/Vault，
+接不可信输入（Telegram、告警）的 agent 只绑受限那份：专用用户、只读 kubeconfig、没有 git/ssh/Vault，
 见 [multica-daemon-restricted.yaml](../../macbook/ansible/playbooks/multica-daemon-restricted.yaml)
-的文件头。☠️ 它用的仍是你账号的 PAT，任务可以借 Multica API 把活转派给 M2 那份。
+的文件头。☠️ 它用的仍是你账号的 PAT，任务可以借 Multica API 把活转派给全权限那份。
 
 ## 步骤 1 — 写 Vault（必须最先做）
 
@@ -130,37 +131,36 @@ property 时，**整个 Secret 都不生成**，会连 `JWT_SECRET` 一起没掉
 | [`k8s/helm/manifests/personal-services/multica-secret.yaml`](../../k8s/helm/manifests/personal-services/multica-secret.yaml) | ESO：Vault → `multica-secrets` |
 | [`k8s/helm/manifests/gateway/route-multica.yaml`](../../k8s/helm/manifests/gateway/route-multica.yaml) | HTTPRoute（写它即建 DNS，别动 `cloudflare/terraform`）。**两条规则**：`/` 走 `RequestRedirect` 跳 `/homelab/issues`（收掉上游 SaaS 营销页），其余给 frontend |
 | [`backup/overlays/homelab/backup-script.yaml`](../../backup/overlays/homelab/backup-script.yaml) | 夜备的 `pg_dump` 段 + uploads 目录 |
-| [`backup/overlays/homelab/external-secret.yaml`](../../backup/overlays/homelab/external-secret.yaml) | 夜备用的 `MULTICA_DB_PASSWORD` |
+| [`backup/overlays/homelab/pg-dynamic-creds.yaml`](../../backup/overlays/homelab/pg-dynamic-creds.yaml) | 夜备读库的动态凭据（Secret `backup-pg`，所有租户共用）|
 
 values 里三处**必须保持**的设置（改了会静默失效或出事）：
 
 - `ingress.enabled: false`：chart 默认 `true` + `className: traefik`，本集群唯一入口是
   Cilium Gateway API，开着会生成一个永远不被认领的 Ingress。
-- 三个 Deployment 的 `affinity` 都钉 **control-plane**。夜备 CronJob 也钉在 control-plane，
+- 两个 Deployment 的 `affinity` 都钉 **control-plane**。夜备 CronJob 也钉在 control-plane，
   读的是**所在节点**的 hostPath；PVC 落到 worker = 夜备静默漏备（rc=0 的假阴性）。
 - `frontend.config.remoteApiUrl: ""`：留空即启用 frontend 的 runtime proxy，
   它转发 `/api /auth /uploads /ws`，所以**只需要一个域名**，不用给 backend 开 `api.*` 子域。
 
-⚠️ chart 生成的两个 PVC **不在清单树里**，`check-manifests.py` 的 H4（PVC 必须有备份归属）
-**查不到它们**（同 CNPG 的卷）。夜备那两段是手工加的，删了不会有任何检查报错。
+⚠️ chart 生成的 PVC（`multica-backend-uploads`）**不在清单树里**，`check-manifests.py` 的 H4（PVC 必须有备份归属）
+**查不到它**（同 CNPG 的卷）。夜备的 `pg_dump` 与 uploads 两段是手工加的，删了不会有任何检查报错。
 
 ```bash
 cd /Users/matthew/projects/homelab
 git push origin main      # ArgoCD ~3 分钟自动同步
 ```
 
-### 步骤 3b — 给两个 PVC 加 `Prune=false`（**不能进 git，必须手工**）
+### 步骤 3b — 给上传件 PVC 加 `Prune=false`（**不能进 git，必须手工**）
 
 ☠️ **本仓库其它有状态服务的 PVC 都在清单里带 `Prune=false`，multica 的不是**：
 它的 PVC 由 chart 模板生成，而 chart 既不支持 PVC 注解、也没有 `existingClaim` 选项
 （`claimName` 是写死的），所以没法用 GitOps 正途声明。不加保护的后果是：
-**删掉 Application 或让 chart 不再渲染 PVC，库会被 prune 掉。**
+**删掉 Application 或让 chart 不再渲染 PVC，上传件会被 prune 掉。**
 
 pod 起来、PVC Bound 之后补上：
 
 ```bash
-# 2026-08-25 起 chart 不再自带 postgres（库在共享实例 databases/apps-pg），
-# 所以只剩上传件这一个卷要保护。
+# 库在共享实例 databases/apps-pg，chart 只剩上传件这一个卷要保护。
 kubectl --context k3s-homelab -n personal-services annotate pvc multica-backend-uploads \
   argocd.argoproj.io/sync-options=Prune=false --overwrite
 ```
@@ -169,13 +169,12 @@ kubectl --context k3s-homelab -n personal-services annotate pvc multica-backend-
 ArgoCD 也就不会去清它。但**它不在 git 里**：PVC 一旦重建（换节点、删卷重来）就得再加一次，
 所以每次重建都要跑这一步。
 
-⚠️ 它只防「同步时被 prune」。真正兜底的是夜备的 `pg_dump`（步骤 7），
-退役前先手动 dump 一份，别只依赖这个注解。
+⚠️ 它只防「同步时被 prune」。真正兜底的是夜备（步骤 7）。
 
 ## 步骤 4 — 验证服务端
 
 ```bash
-# 三个 pod 都应在 k8s-node 上
+# frontend 与 backend 两个 pod 都应在 k8s-node 上
 kubectl --context k3s-homelab -n personal-services get pods -l app.kubernetes.io/name=multica -o wide
 
 # 首次部署必查：HTTPRoute 的 ResolvedRefs（路由与工作负载由不同 App 同步，没有先后保证）
@@ -233,7 +232,7 @@ kubectl --context k3s-homelab -n personal-services annotate httproute multica re
 | env / ConfigMap | `DISABLE_WORKSPACE_CREATION` |
 | `/api/config` | `workspace_creation_disabled` ← **词序是反的** |
 
-## 步骤 6 — daemon（登录用户那份；下面以 M2 当年的步骤为例，换主机时把 `mbp-m2-pro` 换成目标主机）
+## 步骤 6 — daemon（全权限那份，`multica` 组，现在是 Studio）
 
 ⚠️ **daemon 二进制是 `darwin-arm64` 预编译包**（GitHub release，固定版本 + sha256 校验，
 **不走 Homebrew**）。也就是说这一步要求一台 Apple Silicon 机器；Intel Mac 或 Linux
@@ -246,7 +245,7 @@ kubectl --context k3s-homelab -n personal-services annotate httproute multica re
    无头机器得先经 Screen Sharing 或接显示器做一次，否则 Ansible 连不上。
 2. **装好并登录 Tailscale**，且勾选 *Run Tailscale when logged out*：这台机是无头/合盖
    运行，只经 Tailscale 访问。
-3. `just packages mbp-m2-pro`：Homebrew + 基础 CLI + 运维工具。⚠️ **Homebrew 首次安装需要交互式 admin 密码**，
+3. `just packages mac-studio`：Homebrew + 基础 CLI + 运维工具。⚠️ **Homebrew 首次安装需要交互式 admin 密码**，
    无头 SSH 跑不过，重建机器时要单独手动跑一次（之前还得先 `xcode-select --install`）。
 4. **自动登录 + FileVault 关闭**：LaunchAgent 装在 GUI 域，没人登录就不会起。
    机器重启后若停在登录界面，daemon 静默不上线而服务端一切正常（就是本文开头那个陷阱）。
@@ -263,7 +262,8 @@ vault kv patch secret/homelab/multica daemon_pat="mul_..."
 ```
 
 3. 一条命令到底（配方会从 Vault 现取 PAT，未认证时自动 `multica login --token`，
-   然后 bootstrap LaunchAgent 并断言 daemon 到达 `running`）：
+   然后 bootstrap LaunchAgent 并断言 daemon 到达 `running`）。☠️ 同一台机器上的两份 daemon 必须用不同的 CLI profile（端口由 profile 名决定），
+   Studio 这份是 `full`（inventory 的 `multica_profile`），手工敲命令要带 `--profile full`。受限那份另跑 `just multica-studio`：
 
 ```bash
 cd /Users/matthew/projects/homelab/macbook/ansible && just multica-daemon
@@ -298,8 +298,9 @@ kubectl --context k3s-homelab -n databases exec deploy/apps-pg -- \
 ```bash
 kubectl --context k3s-homelab -n databases exec deploy/apps-pg -- \
   psql -U postgres -d multica -c '\dt' | head -3      # 库通
-kubectl --context k3s-homelab -n backup get secret restic-backup \
-  -o jsonpath='{.data.MULTICA_DB_PASSWORD}' | wc -c  # 夜备凭据已同步（非 0）
+kubectl --context k3s-homelab -n backup get externalsecret backup-pg   # 夜备凭据：READY=True
+# 最近一次夜备里有没有它（期望 multica.dump = <非零> bytes，没有 "multica NOT in this backup"）
+kubectl --context k3s-homelab -n backup logs -l job-name --tail=-1 --prefix 2>/dev/null | grep -i multica
 ```
 
 完整的恢复演练走 [backup-recovery.md](backup-recovery.md)。
@@ -311,7 +312,7 @@ chart 与 CLI 出自同一个 monorepo 的同一个 tag，**两处一起改**：
 1. `argocd/applications/multica.yaml` 的 `targetRevision`
 2. `macbook/ansible/vars/multica.yaml` 的 `md_version` + `md_sha256`
    （sha256 取自 release 的 `checksums.txt`），然后在 `macbook/ansible` 下重跑
-   `just multica-daemon`（M2）和 `just multica-studio`（Studio 受限那份）
+   `just multica-daemon`（全权限那份）和 `just multica-studio`（受限那份）
 
 升级前先手工 `pg_dump` 一份（夜备之外的保险；backend 启动时会跑迁移）：
 
@@ -321,10 +322,10 @@ kubectl --context k3s-homelab -n databases exec deploy/apps-pg -- \
 ```
 
 ☠️ daemon 默认会定期从 GitHub **自我更新到最新版**，绕过上面的钉死、跑到 service 前面去。
-两份 plist 都设了 `MULTICA_DAEMON_AUTO_UPDATE=false`（2026-10-27 发现 M2 钉 0.4.28 却跑着 0.4.29）。
+两份 plist 都设了 `MULTICA_DAEMON_AUTO_UPDATE=false`，别去掉。
 
 核对现网版本：`curl -s https://multica.meirong.dev/api/config` 的 `server_version`；
-daemon 侧看 `multica daemon status --output json` 的 `cli_version`。
+daemon 侧在 Studio 上看 `multica --profile full daemon status --output json` 的 `cli_version`。
 
 ## 退役
 
@@ -332,11 +333,11 @@ daemon 侧看 `multica daemon status --output json` 的 `cli_version`。
 git rm argocd/applications/multica.yaml k8s/helm/values/multica.yaml \
        k8s/helm/manifests/gateway/route-multica.yaml \
        k8s/helm/manifests/personal-services/multica-secret.yaml
-# 夜备的 pg_dump 段与 uploads 目录、external-secret 的 MULTICA_DB_PASSWORD 一并摘掉
+# 夜备脚本里 multica 的 pg_dump 段与 uploads 目录、external-secret.yaml 里没人用的 MULTICA_DB_PASSWORD 一并摘掉
 git push origin main
 ```
 
-☠️ **push 之前先留一份数据**（PVC 的保护是手工注解、可能已随重建丢失）：
+☠️ **push 之前先留一份数据**（库在共享实例上、不会随 Application 删掉，但清租户前要有这份；上传件看下面第 1 条）：
 
 ```bash
 kubectl --context k3s-homelab -n databases exec deploy/apps-pg -- \
@@ -344,14 +345,15 @@ kubectl --context k3s-homelab -n databases exec deploy/apps-pg -- \
 ls -l /tmp/multica-final.dump      # 确认非零字节
 ```
 
-收尾三件容易忘的：
+收尾四件容易忘的：
 
-1. **PVC**：若步骤 3b 的 `Prune=false` 还在，卷会残留、需手工删
-   `multica-postgres-data` 与 `multica-backend-uploads`；若注解已丢，它们会随
-   Application 一起被 prune：所以上面那份 dump 是唯一保险。
+1. **PVC**：若步骤 3b 的 `Prune=false` 还在，`multica-backend-uploads` 会残留、需手工删；若注解已丢，它会随
+   Application 一起被 prune，上传件只剩 restic 夜备里的那份。
 2. **DNS 记录不会被删**：external-dns 是 `upsert-only`，手工清 `multica.meirong.dev`。
-3. M2 上卸掉 daemon：`launchctl bootout gui/$(id -u)/ai.multica.daemon`，
-   删 `~/Library/LaunchAgents/ai.multica.daemon.plist`，并吊销那个 PAT 与 Gmail 应用专用密码。
+3. **共享库里的租户不会被删**：`apps-pg` 的 `multica` 库与角色、Vault 的动态凭据角色（`vault/terraform/database.tf`）要另外清。
+4. Studio 上卸掉两份 daemon：登录用户的 `launchctl bootout gui/$(id -u)/ai.multica.daemon` 并删
+   `~/Library/LaunchAgents/ai.multica.daemon.plist`；受限的 `sudo launchctl bootout system/ai.multica.daemon.restricted` 并删
+   `/Library/LaunchDaemons/ai.multica.daemon.restricted.plist`。再吊销那个 PAT 与 Gmail 应用专用密码。
 
 另外把 [reference/services.md](../reference/services.md) 里的行、homepage 磁贴、
 Uptime Kuma 的 `MONITORS` 条目一并摘掉。

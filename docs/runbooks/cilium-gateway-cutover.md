@@ -1,319 +1,117 @@
 # Cilium Gateway Cutover Runbook
 
-> **触发条件**：重新部署或整体验证入口链路 `Cloudflare Tunnel → Cilium Gateway API → Services` 时；
-> 集群重建后、Gateway/HTTPRoute 大改后、隧道换配置后。
-> **成功判定**：Phase 4（集群内验证）+ Phase 5（公网验证）全部通过。
-> **回滚**：见 § Rollback（Git / Cloudflare 路由 / K8s manifests 三层）。
-> **范围**：homelab + oracle-k3s。
->
-> ⚠️ **历史背景**：本文最初写于 2026-03-07 的首次 cutover（已完成），现保留为入口链路重部署/整体验证手册。
-> ClusterMesh 自 2026-03-08 起已连接（§ Phase 6 通常仅在集群重建后执行）。
-> 日常健康观测另见 [reference/cloudflare-tunnel-observability.md](../reference/cloudflare-tunnel-observability.md)。
-> Last updated: 2026-12-18
+> **触发条件**：重新部署或整体验证入口链路 `Cloudflare Tunnel → Cilium Gateway API → Services` 时：
+> 集群重建后、Cilium / Gateway / HTTPRoute 大改后、隧道换配置后。
+> **成功判定**：第 4 步（集群内）与第 5 步（公网）全部通过，ClusterMesh 双向 `retrieved=true`。
+> **回滚**：见文末「回滚」（Git / Cloudflare 路由 / Cilium 三层）。
+> **范围**：homelab + oracle-k3s。日常健康观测见 [cloudflare-tunnel-observability.md](../reference/cloudflare-tunnel-observability.md)，
+> 链路事实见 [networking-ingress.md](../reference/networking-ingress.md)。
+> Last updated: 2026-12-31
 
-## Goal
+## 先记住四件事
 
-Success means all of the following are true:
+1. **Gateway、HTTPRoute、cloudflared 都是 GitOps**：homelab 在 `k8s/helm/manifests/{gateway,cloudflare}/`，oracle 在 `cloud/oracle/manifests/`；
+   改完 `git push`，ArgoCD 自动同步。Application 对象本身由 `root` App 托管，改它也是 `git push`。`cd cloud/oracle && just deploy-manifests`
+   只在重建 oracle、ArgoCD 还没起来时用。
+2. **Cilium 是 manual-helm**：改 values 后要手动 `just deploy-cilium`，提交 ≠ 部署。
+3. ☠️ **升 Cilium 要成对跑 `just deploy-gateway-api-crds`**：缺 CRD 时旧路由照常 200、新路由静默 503。
+4. ☠️ **任一侧 `deploy-cilium` 之后都要重连 ClusterMesh**：它带 `--reset-values`，会冲掉跨集群 CA 信任，mesh 静默断开，homelab 应用随即连不上
+   oracle 上的 LiteLLM。
 
-1. Both clusters run Cilium with `gatewayAPI.enabled=true` and `kubeProxyReplacement=true`.
-2. Both clusters expose a local Cilium-managed Gateway Service in `kube-system`.
-3. Cloudflare Tunnel forwards to the local Cilium Gateway Service on each cluster.
-4. `Gateway` and `HTTPRoute` resources are accepted.
-5. Public domains respond through the new path.
-6. No shared ingress-layer SSO or Traefik dependency remains in the live request path.
-
-## Important Notes
-
-1. homelab 的 `gateway` / `cloudflare` manifests 由 ArgoCD 管理：改 `k8s/helm/manifests/` → `git push` → 自动同步。旧 `deploy-gateway` / `deploy-cloudflare-tunnel` 配方已删除（2026-08-01），不要手动 kubectl apply。
-2. ArgoCD manages the homelab `gateway` and `cloudflare` manifests, but ArgoCD Application definitions themselves are not auto-managed. Re-apply changed Application manifests explicitly.
-3. oracle-k3s base manifests are still applied from `cloud/oracle/manifests/`.
-4. ClusterMesh is optional in this runbook. The repo is prepared for it, but the mesh is not considered part of the ingress cutover.
-
-## Preconditions
-
-1. Local kubeconfig contains both contexts:
-   - `k3s-homelab`
-   - `oracle-k3s`
-2. Vault / ESO secrets already exist for `cloudflare-tunnel-token` and other app secrets.
-3. Tailscale underlay is healthy enough for cross-cluster observability and control-plane access.
-4. You have reviewed `git status` and are deploying the intended revision.
-5. You have a rollback commit or tag for the previous known-good state.
-
-## Phase 0: Preflight
-
-Run these commands from the repository root unless noted otherwise.
+## 0. 部署前
 
 ```bash
-kubectl config get-contexts
-kubectl --context k3s-homelab get nodes
-kubectl --context oracle-k3s get nodes
-kubectl --context k3s-homelab get pods -n kube-system
-kubectl --context oracle-k3s get pods -n kube-system
+git status                                       # 确认要部署的 revision，记下上一个已知正常的提交
+for c in k3s-homelab oracle-k3s; do
+  kubectl --context $c get nodes
+  kubectl --context $c get gateway,httproute -A
+  kubectl --context $c -n cloudflare get pods
+done
+# 每个对外域名的状态码存成基线：Gateway 的 canary 只证明路由状态，不证明转发
+for h in argocd grafana vault book home rss status auth llm; do
+  printf '%s %s\n' "$h" "$(curl -s -o /dev/null -w '%{http_code}' https://$h.meirong.dev/)"
+done | tee /tmp/ingress-baseline.txt
 ```
 
-Check the current Gateway and Tunnel health before making changes:
+Vault / ESO 已就绪：`cloudflare-tunnel-token` 与各应用的 Secret 都要先在。
+
+## 1. 部署 Cilium
+
+升版本前先读 [k8s/cilium/README.md](../../k8s/cilium/README.md) 的「Before you bump」。一个集群做完并验过，再做另一个：
 
 ```bash
-kubectl --context k3s-homelab get gateway,httproute -A
-kubectl --context oracle-k3s get gateway,httproute -A
-kubectl --context k3s-homelab get pods -n cloudflare
-kubectl --context oracle-k3s get pods -n cloudflare
+cd k8s/helm && just deploy-gateway-api-crds && just deploy-cilium && just cilium-status       # homelab
+cd cloud/oracle && just deploy-gateway-api-crds && just deploy-cilium && just cilium-status   # oracle-k3s
 ```
 
-Optional but recommended: capture the current public behavior for comparison.
+每做完一侧就在 `k8s/helm` 下重连一次。ClusterMesh 的 apiserver 与 NodePort 32379 已写进两份 values，不需要 `cilium clustermesh enable`：
 
 ```bash
-curl -I https://argocd.meirong.dev
-curl -I https://grafana.meirong.dev
-curl -I https://home.meirong.dev
-curl -I https://rss.meirong.dev
+cd k8s/helm && just connect-clustermesh 100.94.186.7:32379 100.107.166.37:32379
+for c in k3s-homelab oracle-k3s; do
+  kubectl --context $c -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status --all-clusters | grep -A3 'remote clusters'
+done                                             # 两侧都要 1/1 ready 且 retrieved=true
 ```
 
-## Phase 1: Deploy Cilium Changes
+## 2. Gateway 与隧道清单
 
-### 1.1 Homelab
+日常：改清单 → `git push` → 等同步（急的话 `cd k8s/helm && just argocd-sync`，再看 `just argocd-status`）。重建 oracle 时先
+`cd cloud/oracle && just deploy-manifests`，顺序见 [oracle-k3s-rebuild.md](oracle-k3s-rebuild.md)。
+
+## 3. Cloudflare 隧道配置
+
+两条隧道各有一条 zone 级通配路由，指向本集群的网关 Service。目标地址是 `variables.tf` 里 `gateway_service` 的默认值，不在 tfvars 里：
+
+| 集群 | 目录 | `gateway_service` |
+|---|---|---|
+| homelab | `cloudflare/terraform` | `http://cilium-gateway-homelab-gateway.kube-system.svc:80` |
+| oracle-k3s | `cloud/oracle/cloudflare` | `http://cilium-gateway-oracle-gateway.kube-system.svc:80` |
+
+没改这两处就不用动。改了则在对应目录 `just plan`，看清差异再 `just apply`。
+
+## 4. 集群内验证
 
 ```bash
-cd k8s/helm
-just deploy-cilium
-just cilium-status
+for c in k3s-homelab oracle-k3s; do
+  kubectl --context $c -n kube-system get svc | grep cilium-gateway
+  # 每条 HTTPRoute 都要有 .status，且 Accepted / ResolvedRefs 都是 True；没有 .status = 控制器没在工作（多半是 CRD 版本）
+  kubectl --context $c get httproute -A -o json | jq -r '.items[]
+    | [.metadata.namespace, .metadata.name, ([.status.parents[]?.conditions[]? | "\(.type)=\(.status)"] | join(","))] | @tsv'
+done
 ```
 
-Validate the key settings from the live ConfigMap / status:
+⚠️ `oracle-gateway` 的 Service 是没有地址的 LoadBalancer，所以它自己的 `Programmed` 恒为 `False`（`AddressNotAssigned`），不是故障；
+看 `Accepted` 与各条 HTTPRoute 的状态。
+
+绕过隧道，从集群内直接打网关：
 
 ```bash
-kubectl --context k3s-homelab -n kube-system get pods -l k8s-app=cilium
-kubectl --context k3s-homelab -n kube-system get svc | grep cilium
-kubectl --context k3s-homelab exec -n kube-system ds/cilium -c cilium-agent -- cilium status --verbose
+kubectl --context k3s-homelab run test-curl --image=curlimages/curl --rm -it --restart=Never -- \
+  curl -sS -D - -o /dev/null -H 'Host: grafana.meirong.dev' http://cilium-gateway-homelab-gateway.kube-system.svc/
+kubectl --context oracle-k3s run test-curl --image=curlimages/curl --rm -it --restart=Never -- \
+  curl -sS -D - -o /dev/null -H 'Host: home.meirong.dev' http://cilium-gateway-oracle-gateway.kube-system.svc/
 ```
 
-### 1.2 oracle-k3s
+## 5. 公网验证
 
 ```bash
-cd cloud/oracle
-just deploy-cilium
-just cilium-status
+for h in argocd grafana vault book home rss status auth llm; do
+  printf '%s %s\n' "$h" "$(curl -s -o /dev/null -w '%{http_code}' https://$h.meirong.dev/)"
+done | diff /tmp/ingress-baseline.txt - && echo same
+kubectl --context k3s-homelab -n cloudflare logs deploy/cloudflared --tail=100
+kubectl --context oracle-k3s -n cloudflare logs deploy/cloudflared --tail=100
 ```
 
-Validate:
-
-```bash
-kubectl --context oracle-k3s -n kube-system get pods -l k8s-app=cilium
-kubectl --context oracle-k3s -n kube-system get svc | grep cilium
-kubectl --context oracle-k3s exec -n kube-system ds/cilium -c cilium-agent -- cilium status --verbose
-```
-
-## Phase 2: Apply Gateway and Tunnel Manifests
-
-### 2.1 Re-apply homelab ArgoCD Application definitions
-
-This ensures ArgoCD is tracking the updated source layout.
-
-```bash
-# AppProject 自 2026-09-02 起由 projects App 托管，无需手工 apply；控制面在 oracle-k3s
-kubectl --context oracle-k3s apply -f argocd/applications/gateway.yaml
-kubectl --context oracle-k3s apply -f argocd/applications/cloudflare.yaml
-kubectl --context oracle-k3s apply -f argocd/applications/monitoring-dashboards.yaml
-```
-
-Then trigger sync:
-
-```bash
-cd k8s/helm
-just argocd-sync
-just argocd-status
-```
-
-Validate the synced resources:
-
-```bash
-kubectl --context k3s-homelab get gateway,httproute -A
-kubectl --context k3s-homelab get svc -n kube-system | grep cilium-gateway
-kubectl --context k3s-homelab get pods -n cloudflare
-```
-
-### 2.2 Apply oracle-k3s manifests
-
-oracle-k3s base resources, including `base/gateway.yaml` and `base/cloudflare-tunnel.yaml`, come from the Kustomize tree.
-
-```bash
-cd cloud/oracle
-just deploy-manifests
-```
-
-Validate:
-
-```bash
-kubectl --context oracle-k3s get gateway,httproute -A
-kubectl --context oracle-k3s get svc -n kube-system | grep cilium-gateway
-kubectl --context oracle-k3s get pods -n cloudflare
-```
-
-## Phase 3: Apply Cloudflare Tunnel Configuration
-
-### 3.1 Homelab Cloudflare config
-
-```bash
-cd cloudflare/terraform
-just plan
-just apply
-```
-
-Expected service target in `terraform.tfvars`:
-
-- `http://cilium-gateway-homelab-gateway.kube-system.svc:80`
-
-### 3.2 oracle-k3s Cloudflare config
-
-```bash
-cd cloud/oracle/cloudflare
-just plan
-just apply
-```
-
-Expected service target in `terraform.tfvars`:
-
-- `http://cilium-gateway-oracle-gateway.kube-system.svc:80`
-
-## Phase 4: In-Cluster Validation
-
-### 4.1 Gateway resources accepted
-
-```bash
-kubectl --context k3s-homelab describe gateway homelab-gateway -n kube-system
-kubectl --context oracle-k3s describe gateway oracle-gateway -n kube-system
-kubectl --context k3s-homelab get httproute -A
-kubectl --context oracle-k3s get httproute -A
-```
-
-Look for:
-
-1. `Accepted=True`
-2. `ResolvedRefs=True`
-3. backend services and endpoints exist
-
-### 4.2 Gateway Service exists
-
-```bash
-kubectl --context k3s-homelab get svc -n kube-system cilium-gateway-homelab-gateway
-kubectl --context oracle-k3s get svc -n kube-system cilium-gateway-oracle-gateway
-```
-
-### 4.3 Internal traffic test via Host header
-
-Homelab example:
-
-```bash
-kubectl --context k3s-homelab run test-curl-homelab \
-  --image=curlimages/curl --rm -it --restart=Never \
-  -- sh -c "curl -sS -D - -o /dev/null -H 'Host: grafana.meirong.dev' http://cilium-gateway-homelab-gateway.kube-system.svc/"
-```
-
-oracle-k3s example:
-
-```bash
-kubectl --context oracle-k3s run test-curl-oracle \
-  --image=curlimages/curl --rm -it --restart=Never \
-  -- sh -c "curl -sS -D - -o /dev/null -H 'Host: home.meirong.dev' http://cilium-gateway-oracle-gateway.kube-system.svc/"
-```
-
-## Phase 5: Public Validation
-
-Run these from your workstation after DNS / tunnel changes are live.
-
-```bash
-curl -I https://argocd.meirong.dev
-curl -I https://grafana.meirong.dev
-curl -I https://vault.meirong.dev
-curl -I https://book.meirong.dev
-curl -I https://home.meirong.dev
-curl -I https://rss.meirong.dev
-curl -I https://status.meirong.dev
-```
-
-Expected outcomes:
-
-1. Requests reach the app or the app's own auth page.
-2. No redirect chain to a shared `oauth2-proxy` endpoint.
-3. `cloudflared` pods remain healthy on both clusters.
-
-Useful checks:
-
-```bash
-kubectl --context k3s-homelab logs -n cloudflare deploy/cloudflared --tail=100
-kubectl --context oracle-k3s logs -n cloudflare deploy/cloudflared --tail=100
-kubectl --context k3s-homelab get svc -n kube-system | grep cilium-gateway
-kubectl --context oracle-k3s get svc -n kube-system | grep cilium-gateway
-```
-
-## Phase 6: Optional ClusterMesh Enablement
-
-Only do this after ingress is already stable.
-
-### 6.1 Preconditions
-
-1. Both clusters are already running the updated Cilium Helm values.
-2. Port `32379/tcp` is reachable between nodes over Tailscale.
-3. The `cilium` CLI is installed locally.
-
-### 6.2 Enable and connect
-
-```bash
-cilium clustermesh enable --context k3s-homelab --service-type NodePort
-cilium clustermesh enable --context oracle-k3s --service-type NodePort
-cd k8s/helm
-just connect-clustermesh 100.94.186.7:32379 100.107.166.37:32379
-```
-
-### 6.3 Validate mesh status
-
-```bash
-cilium clustermesh status --context k3s-homelab --wait
-cilium clustermesh status --context oracle-k3s --wait
-kubectl --context k3s-homelab get svc -n kube-system | grep clustermesh
-kubectl --context oracle-k3s get svc -n kube-system | grep clustermesh
-```
-
-ClusterMesh is not required for the Cloudflare -> Gateway cutover itself. Treat it as a second rollout.
-
-## Rollback
-
-If validation fails, roll back in this order.
-
-### 1. Roll back Git state
-
-Return the repo to the last known-good revision, then re-apply the manifests and DNS config from that revision.
-
-### 2. Roll back Cloudflare routing
-
-Apply the previous Terraform state / config revision for:
-
-```bash
-cd cloudflare/terraform && just apply
-cd cloud/oracle/cloudflare && just apply
-```
-
-### 3. Roll back Kubernetes manifests
-
-Re-apply the previous known-good manifests / Application definitions from Git:
-
-```bash
-kubectl --context k3s-homelab apply -f argocd/applications/
-cd k8s/helm && just argocd-sync
-cd cloud/oracle && just deploy-manifests
-```
-
-### 4. Confirm recovery
-
-```bash
-kubectl --context k3s-homelab get gateway,httproute -A
-kubectl --context oracle-k3s get gateway,httproute -A
-curl -I https://argocd.meirong.dev
-curl -I https://home.meirong.dev
-```
-
-## Post-Cutover Checks
-
-1. Confirm `docs/reference/cloudflare-tunnel-observability.md` still matches live behavior.
-2. Confirm `docs/reference/tailscale-network.md` still reflects the underlay role only.
-3. If the cutover succeeded, record timestamps and anomalies in the relevant `docs/plans/` note.
+要到达应用或应用自己的登录页（302 / 307 都正常）。集群内通、公网 530：隧道没连上，看 cloudflared 日志；集群内就 503：回到第 4 步查 CRD。
+升级后等几分钟再测一遍，然后才轮到下一个集群。
+
+## 回滚
+
+1. **清单**：`git revert <提交> && git push`，ArgoCD 会同步回去。⚠️ 别对着 homelab context `kubectl apply -f argocd/applications/`：
+   homelab 上没有 ArgoCD。急需立即生效时用 `cd k8s/helm && just argocd-sync`。
+2. **Cloudflare 路由**：把 `gateway_service` 改回去，在第 3 步对应目录 `just plan && just apply`。
+3. **Cilium**：把 `versions.just` 的 `cilium_version` / `gateway_api_version` 与对应 values 一起改回，重跑第 1 步，包括重连 ClusterMesh。
+4. 按第 4、5 步复验。
+
+做完后若链路事实有变化，同步更新 [networking-ingress.md](../reference/networking-ingress.md)、
+[cloudflare-tunnel-observability.md](../reference/cloudflare-tunnel-observability.md) 与 [tailscale-network.md](../reference/tailscale-network.md)。

@@ -1,6 +1,6 @@
 # 新机器开发环境 bootstrap（配到能改 homelab repo）
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-31
 > 面向「换了一台 Mac，要把本机环境配到能 clone、改、验证这个 repo」的流程。
 > 排障/恢复类走 [runbooks/](../runbooks/README.md)；AI 助手上下文见仓库根 [AGENTS.md](../../AGENTS.md)（各子树另有局部 `AGENTS.md`，细节按域在 [reference/](../reference/README.md)）。
 
@@ -10,7 +10,7 @@
   现有机器的 `~/.ssh/vgio` + `~/.ssh/vgio.pub` 拷过来，权限 `600`/`644`。
 - **GitHub**：`meirongdev` 账号、能 push `homelab` repo 的 key（⚠️ 这是**公开仓库**，所以下面的 gitleaks 必须装）。
 - **Tailscale**：加入 tailnet（设备归属 `meirongdev@`），否则跨集群路由/裸机抓取不通。
-- **Cloudflare / Tailscale / OCI / Proxmox / Aiven** 账号（按需，改对应 terraform 时才要；各自的凭据见
+- **Cloudflare / Tailscale / OCI / Proxmox** 账号（按需，改对应 terraform 时才要；各自的凭据见
   [credentials.md](../reference/credentials.md)）。
 
 ## 2. 工具链
@@ -32,15 +32,13 @@ cd macbook/ansible && just packages m5 && just mise m5 && just ai-clis m5   # m5
 
 下面几条是本仓库为什么离不开它们：
 
-- `just`：repo 的主任务运行器（全部 root 都用它，含 `cloud/oracle/terraform/`——那里 2026-09-06 前是 Makefile）。
+- `just`：repo 的主任务运行器（全部 root 都用它，含 `cloud/oracle/terraform/`）。
 - `uv`：`check-manifests.py` 用 `uv run --with pyyaml`。
 - `gitleaks`：`just check`（即 pre-push 钩子）的密钥扫描。没装只会打一行警告然后跳过，
   而 CI 的 `secret-scan.yml` 在 push **之后**才跑——公开仓库里那时密钥已经泄露，只能轮换。
 - `terraform`：各 root 都用它：`proxmox/terraform`、`proxmox/terraform-storage`
-  （106 上的 worker VM，2026-08-15 新增）、`cloudflare/terraform`、`tailscale/terraform`、
-  `vault/terraform`、`cloud/oracle/terraform`、`cloud/oracle/cloudflare`、
-  `aiven/terraform`（Aiven free-tier PostgreSQL，2026-09-17 新增——唯一不在自己 VPC
-  里的一个，见 `aiven/README.md`）。ZITADEL 不走 Terraform（见 `zitadel/README.md`）。清单会漂，以
+  （106 上的 worker VM）、`cloudflare/terraform`、`tailscale/terraform`、
+  `vault/terraform`、`cloud/oracle/terraform`、`cloud/oracle/cloudflare`。ZITADEL 不走 Terraform（见 `zitadel/README.md`）。清单会漂，以
   `find . -name '*.tf' -not -path '*/.terraform/*' -exec dirname {} \; | sort -u` 为准。
   全部经 `just` 调用（state 在 R2，见 §5）。`just check` 也用它查已跟踪文件的 `terraform fmt`，没装只提示跳过，CI 的 static-checks 仍会查。
 - `kubectl`：context 名固定为 `k3s-homelab` 与 `oracle-k3s`。
@@ -91,7 +89,7 @@ just check
 python3 scripts/check-docs.py --list
 
 # 渲染检查：把 ArgoCD 真正会 apply 的对象渲染出来过 schema。
-# 单独一条是因为它要联网拉 16 个 chart、约 2 分钟。需要 kubectl / helm / kubeconform。
+# 单独一条是因为它要联网拉全部 chart、约 2 分钟。需要 kubectl / helm / kubeconform。
 just check-render
 ```
 
@@ -115,14 +113,10 @@ git config core.hooksPath .githooks
 - `tailscale/terraform/.env`：Tailscale OAuth client。
 - OCI API 私钥：`~/.oci/` 下，路径与指纹写在 `cloud/oracle/terraform/terraform.tfvars`。
 - `zitadel/.env` 不用拷：从 Vault `secret/homelab/zitadel-terraform` 重建。
-- `aiven/terraform/.env`：Aiven **个人账号** API key（同样 `dotenv-load` 注入，
-  `just aiven plan` 从根跑也会读到 —— `mod` 会切到该目录再找 `.env`）。☠️ 换机时
-  **别顺手拷 `~/.config/aiven/`**：那是**公司**账号的 CLI 凭据，与本仓库无关，
-  混用的后果是在公司账号上建资源。→ `aiven/README.md`
 - **terraform state 不用拷**：2026-11-09 起全部 root 的 state 在 R2，新机器只要
   `vault` CLI 能读 `secret/homelab/terraform-r2`（`~/.vault-token`），再在每个 root
-  跑一次 `just init` 即可。验收：`cd aiven/terraform && just plan` 不报 "1 to add"
-  （报了就是没接上远端 state，此时 apply 会去建**第二个**服务）。
+  跑一次 `just init` 即可。验收：`cd cloudflare/terraform && just plan` 不报一堆 "to add"
+  （报了就是没接上远端 state，此时千万别 apply）。
   → [terraform-state.md](../reference/terraform-state.md)
   旧机器上的 `terraform.tfstate.pre-r2*.backup` 与 `.tfstate-snapshots/` 是本地历史副本，
   含明文密钥，不必带走。

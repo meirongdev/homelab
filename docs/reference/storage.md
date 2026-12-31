@@ -1,6 +1,6 @@
 # Storage & Backup — 存储与备份
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-31
 > Status: 生效事实
 >
 > 双集群存储布局（可写状态卷全 `local-path` + 媒体静态 NFS）、NFS 退役的确切范围、
@@ -88,18 +88,10 @@ Prometheus TSDB 重启时挂在僵死的 NFS client 上 →
 | homelab · `media` ns 静态 NFS（6） | `media-{movie,tv,anime,music,podcast}`（只读）与 `media-music-rw`（仅 worker `192.168.50.107` 写入）：真身在 106 的 ZFS（raidz1+sanoid），刻意不进 restic（理由逐条写在 H4 的 `BACKUP_EXEMPT`） |
 | oracle-k3s（11） | `storage-loki-0`、`storage-tempo-0`、`calibre-books-local`、`calibre-web-automated-config-local`、`timeslot-pvc`、`trends-data`、`uptime-kuma-data-v2`、`data-trivy-server-0`、`readlist-data`、`zitadel-pg-1`、`apps-pg-1`（CNPG 共享库，见 [shared-postgres-platform.md](../decisions/shared-postgres-platform.md)） |
 
-⚠️ homelab 还有两个待删的孤儿卷 `litellm-pg-data-local`、`multica-postgres-data`（旧 postgres 实例的
-数据目录，库已并入 `apps-pg`），因 `Prune=false` 没被回收。它们让 `multica` App 一直 OutOfSync
-（`requiresPruning=True` 但被注解拦住），会掩盖真实漂移。确认新库无恙后手工删：
-
-```bash
-kubectl --context k3s-homelab -n litellm delete pvc litellm-pg-data-local
-kubectl --context k3s-homelab -n personal-services delete pvc multica-postgres-data
-```
-
 - ⚠️ `local-path` 无冗余、无 ZFS 快照：restic 是上面每个卷的唯一安全网（worker 上的另有整机 vzdump）。
 - 有状态服务的 PVC 带 `argocd.argoproj.io/sync-options: Prune=false` 防误删；反过来退役服务时 PVC
-  不会被删，要手工清。
+  不会被删，确认数据不要了再手工 `kubectl --context <ctx> -n <ns> delete pvc <name>`。留着不删，
+  所属 App 会一直 OutOfSync（`requiresPruning=True` 但被注解拦住），掩盖真实漂移。
 - ⚠️ local-path 卷不跟随调度：给已有 PVC 的服务加 `nodeSelector` 只会让 Pod 因卷节点亲和冲突永远
   Pending。搬迁按 [runbooks/stateful-service-cross-cluster-migration.md](../runbooks/stateful-service-cross-cluster-migration.md)
   的节点内变体走（停服 → tar → 删 PVC → 目标节点重建 → 灌回；灌回可用一个挂着新 PVC 的临时
@@ -131,9 +123,8 @@ CI 的 H4（`scripts/check-manifests.py`，见 [manifest-safety-checks.md](manif
 | `apps-pg-1` · `zitadel-pg-1` | CNPG operator 按 `Cluster` CR 生成 | `backup/overlays/oracle/backup-script.yaml` 的逐库 `pg_dump`，加租户必须手工加一行。miniflux 与 litellm 两段用 Vault 动态凭据（`backup_reader` 属主组，`backup-pg` ExternalSecret；新租户给 `backup_reader` 显式补该库的 CONNECT，与 miniflux 对齐；库没建出来时当晚夜备会在这一行失败）；zitadel 那段仍用静态口令 |
 | `multica-backend-uploads` | 上游 OCI chart `multica` 生成 | `backup/overlays/homelab/backup-script.yaml` 整目录纳入；失败只 warn 不中断夜备，要定期核 `restic ls` 里真有它 |
 | `openmaic-data` | 清单里的 PVC（走 `BACKUP_EXEMPT`） | OpenMAIC 的上传素材原件，`backup/overlays/homelab/backup-script.yaml` 第 3 步 `OPENMAIC_DATA_DIR` 整目录纳入；失败只 warn 不中断夜备。课程在 `openmaic` 库（2f3) `pg_dump`），媒体在 Garage（2g）） |
-| homelab `apps-pg` 的 `multica`/`nakama`/`blogstats`/`exam`/`openmaic` 五个库（litellm 库 2026-12-20 随网关迁到 oracle，已删） | 清单里的 `apps-pg-data-local`（走 `BACKUP_EXEMPT`） | 同一脚本 2d)–2f3) 逐库 `pg_dump`（2c 是已退役的 litellm，编号不重排），加库必须手工加一行（并给 `backup_reader` 授 CONNECT）。凭据是一个 Vault 动态用户（`backup_reader` 属主组，`/creds-pg`）。`nakama`、`blogstats`、`exam` 没有 PVC，那几行是唯一备份（`exam` 的试卷图片在 Garage，归 2g)）；`blogstats` 丢了不能重算（上游 Cloudflare 按 path 只留 8 天） |
+| homelab `apps-pg` 的 `multica`/`nakama`/`blogstats`/`exam`/`openmaic` 五个库 | 清单里的 `apps-pg-data-local`（走 `BACKUP_EXEMPT`） | 同一脚本 2d)–2f3) 逐库 `pg_dump`（2c 是已退役的 litellm，编号不重排），加库必须手工加一行（并给 `backup_reader` 授 CONNECT）。凭据是一个 Vault 动态用户（`backup_reader` 属主组，`/creds-pg`）。`nakama`、`blogstats`、`exam` 没有 PVC，那几行是唯一备份（`exam` 的试卷图片在 Garage，归 2g)）；`blogstats` 丢了不能重算（上游 Cloudflare 按 path 只留 8 天） |
 | `garage-data`（Garage S3，单实例） | 清单里的 PVC（走 `BACKUP_EXEMPT`） | 同一脚本 2g)：先调管理 API `CreateMetadataSnapshot` 拍一致快照，再在第 3 步把整个目录交给 restic，`--exclude` 掉热的 `meta/db.sqlite*`。快照失败只 warn（6h 自动快照兜底）。没有对象版本控制，误删只能靠 restic。月度演练第 4 段恢复最新快照判 `integrity_check` 与新鲜度 → [runbook](../runbooks/garage-s3.md) |
-| `aiven/terraform` 的 free-tier PostgreSQL | 外部托管，不在任何集群 | 无，默认可丢弃；真要存东西之前先在本表登记归属 → [aiven/README.md](../../aiven/README.md) |
 | 全部 terraform root 的 state | R2 私有桶 `homelab-tfstate`，不在任何集群 | 不进 restic；R2 没有对象版本，只有执行机本地的改动前快照 `.tfstate-snapshots/`。丢了就是逐资源 import → [terraform-state.md](terraform-state.md) |
 
 ☠️ worker 上的 PVC 比控制面少一层：VM 200 的盘在 106 的 `local-lvm`（LVM-thin，与 PVE 的 `local`
@@ -186,7 +177,7 @@ CrashLoop（Prometheus 报 `lock DB directory: resource temporarily unavailable`
   | oracle | 03:30 | `oracle-k3s` | `backup/overlays/oracle` | `forget --prune` |
 
 - 部署：homelab 走 ArgoCD `backup` App，oracle 随 `oracle-k3s` App。手动触发
-  `cd k8s/helm && just backup-run`。⚠️ 两个 overlay 的脚本都是显式白名单（`for pat in …`），
+  `cd k8s/helm && just backup-run`。⚠️ 控制面与 oracle 两份脚本都是显式白名单（`for pat in …`），
   新增有状态应用不加进去就静默不备份（H4 兜底，盲区见上节）。
 - 书库：Calibre 书库由 oracle overlay 按目录发现（`/localpath/*calibre-books-local*`），缺失时日志打
   `[warn] books NOT in this backup`。
@@ -197,12 +188,11 @@ CrashLoop（Prometheus 报 `lock DB directory: resource temporarily unavailable`
   PVE 每周 vzdump 是另一路：pve 的 VM 100 → 106 的 `/storage/backups`（keep-last=3），106 的
   VM 200 → `mrstorage/vzdump`（keep-last=2）。
   - ⚠️ `/storage/backups` 在 `mrstorage` 根数据集，被 sanoid 递归快照一起拍，快照里钉着的归档远多于
-    keep-last 的 3 份（2026-09-09 实测 9 份）。是否单独建数据集并从 sanoid 排除是策略决定，开放项在
+    keep-last 的 3 份。是否单独建数据集并从 sanoid 排除是策略决定，开放项在
     [ROADMAP](../ROADMAP.md) #16 ③。
-  - ⚠️ 两台 VM 的盘在 terraform 里已是 `discard=on`（此前 `discard=ignore`，客户机 fstrim 全被 QEMU
-    丢弃，thin LV 和周备归档一起虚胖），要等 VM 下次重启才落地（宿主上 `qm pending <vmid>` 可查），
-    重启后客户机跑一次 `sudo fstrim -av`。provider 0.85.1 送不出既有盘改动的坑见
-    `proxmox/terraform/main.tf` 文件头。
+  - 两台 VM 的盘都是 `discard=on`：写成 `discard=ignore` 时客户机的 fstrim 全被 QEMU 丢弃，thin LV 和
+    周备归档一起虚胖。改盘选项要等 VM 重启才落地（宿主上 `qm pending <vmid>` 可查），重启后客户机跑一次
+    `sudo fstrim -av`。provider 0.85.1 送不出既有盘改动的坑见 `proxmox/terraform/main.tf` 文件头。
 - 告警（homelab Prometheus）：`prometheus-rules.yaml` 的 `BackupTargetNodeDown`（106 失联 >15m，
   warning）· `BackupNotRunning`（CronJob 32h 未调度）· `BackupJobFailed` · `PVCOnUnbackedNode`；
   恢复演练三条见下节。vzdump 周备靠两台宿主的 `vzdump-textfile` 采集器（`cd proxmox/ansible &&
@@ -225,7 +215,7 @@ CrashLoop（Prometheus 报 `lock DB directory: resource temporarily unavailable`
 Garage 最新元数据快照（integrity + 表数 + 时间戳 ≤48h）。
 只恢复 `/work`、一个 raw 文件和一份 Garage 元数据快照（书库与 Garage 数据块没必要全量恢复）。告警 `RestoreDrillFailed` / `RestoreDrillStale` /
 `RestoreDrillNeverRan`，失败处置见 [runbook](../runbooks/backup-recovery.md) 的「演练失败怎么办」。
-⚠️ 不在判据里：`homelab-worker` 的快照新鲜度，homelab `apps-pg` 那四个 `pg_dump -Fc` 的产物。
+⚠️ 不在判据里：`homelab-worker` 的快照新鲜度、oracle 的 `litellm.sql`、homelab `apps-pg` 那五个库的 `pg_dump -Fc` 产物。
 
 ☠️ 判据要能真的判失败（上线时用损坏数据逐条验过，7 种坏法全部判出）。改判据时守住：
 

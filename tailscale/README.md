@@ -8,7 +8,7 @@ VXLAN 外层包、restic→106；Pod CIDR 不通告），
 
 ```
 tailscale/
-├── ansible/      # 各主机 Tailscale 安装 / 密钥 / 路由（roles）
+├── ansible/      # 只有 role `tailscale_node`（安装 + 入网），由各主机目录的剧本引用，这里没有剧本
 └── terraform/    # Tailscale 账号侧：ACL 策略 + 全局 DNS
 ```
 
@@ -16,7 +16,7 @@ tailscale/
 
 ```bash
 # 账号侧 ACL / DNS
-cd tailscale/terraform && just init && just apply
+cd tailscale/terraform && just init && just plan && just apply
 ```
 
 ## 详见

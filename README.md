@@ -11,7 +11,7 @@ Network note: both clusters now use Cilium for the local data plane and Gateway 
 - **[Project Conventions & AI Guide](AGENTS.md)**: 全局 AI 上下文入口（硬约束、路由表与验收纪律）；高频子树另有局部 `AGENTS.md`，组件细节在 [docs/reference/](docs/reference/README.md)。
 - **[New machine bootstrap](docs/guides/dev-machine-bootstrap.md)**: 换机器后把本机配到能 clone/改/验这个 repo。
 - **[Project Roadmap](docs/ROADMAP.md)**: 还剩什么没做 · 明确不做 · 待重评。
-- **[Changelog](docs/CHANGELOG.md)**: 做过什么（2026-09-02 从 ROADMAP 拆出）。
+- **[Changelog](docs/CHANGELOG.md)**: 做过什么。
 
 每个顶层目录都有自己的 README，说明它管什么、怎么跑：
 
@@ -27,7 +27,6 @@ Network note: both clusters now use Cilium for the local data plane and Gateway 
 | [vault/](vault/terraform/README.md) | Vault 认证方式、policy、audit 与动态数据库引擎 Terraform |
 | [backup/](backup/README.md) | restic 夜备（双集群 → 106） |
 | [macbook/](macbook/README.md) | Mac 舰队（M3 / Studio / M5 / Air）的 Ansible 配置 |
-| [aiven/](aiven/README.md) | Aiven free-tier PostgreSQL（外部托管的**额外**库，与集群内 `apps-pg` 无关） |
 | [images/](images/README.md) | 自建容器镜像（Dockerfile 源） |
 | [security/](docs/reference/security.md) | 双集群 Tetragon 策略与五台宿主安全监控共用配置（`security/tetragon/`、`security/host/`） |
 | [scripts/](scripts/README.md) | CI 与本地检查器（`just check` / `just check-render`）+ 节点巡检与运维脚本 |
@@ -46,13 +45,18 @@ git config core.hooksPath .githooks   # 一次性：让 just check 在 push 前�
 1. **Infrastructure**: `cd proxmox/terraform && just init && just plan && just apply`
    （terraform 的 state 在 R2，凭据平时从 Vault 取；从零搭建时 Vault 还不存在，先按
    [break-glass](docs/reference/terraform-state.md) export 三个 R2 变量）
-2. **Kubernetes**: `cd k8s/ansible && just setup-k8s && just fetch-kubeconfig`
+2. **Kubernetes**: `cd k8s/ansible && just setup-tailscale && just setup-k8s && just fetch-kubeconfig`，然后装 CNI：
+   `cd k8s/helm && just deploy-cilium && just deploy-gateway-api-crds`（没有 CNI 节点一直 `NotReady`）
 3. **Secrets**: `cd k8s/helm && just deploy-vault && just vault-init && just vault-unseal && just deploy-eso`
+   （⚠️ `vault-0` 要挂 `vault-auto-unseal` Secret，首次搭建时它不存在、pod 起不来，得先建一个占位的，初始化后再跑
+   `just vault-backup-keys && just vault-setup-auto-unseal`；这段顺序没实测过）
 4. **GitOps**: `cd k8s/helm && just deploy-argocd`（装控制面到 **oracle-k3s**）然后
    `just deploy-argocd-apps`（注册 Application，**是单独一步**）— 之后 ArgoCD 自动部署
    Git 里全部纳管应用，包括 LGTM/otel/external-dns（改 `k8s/helm/values/`、`cloud/oracle/values/` 或
    `argocd/applications/` + `git push` 生效）
-5. **External Access**: `cd cloudflare/terraform && just init && just apply`
+5. **External Access**: `cd cloudflare/terraform && just init && just plan && just apply`
+
+重建已有的 homelab（带数据恢复）别照这几步，看 [homelab-rebuild.md](docs/runbooks/homelab-rebuild.md)。
 
 ---
 For AI assistant context this project uses a **tiered `AGENTS.md` layout** + unified **`.agents/skills/`** (details in [agent-tooling.md](docs/reference/agent-tooling.md)):
@@ -63,4 +67,3 @@ For AI assistant context this project uses a **tiered `AGENTS.md` layout** + uni
 | `{k8s,cloud/oracle,vault,macbook,docs}/AGENTS.md` | — | 按目录作用域加载的局部上下文（各有独立 R8 字节预算） |
 | `.agents/skills/<name>/SKILL.md` | `.claude/skills/<name>` | 跨 agent 技能入口薄壳（流程真相源一律在 `docs/`） |
 
-2026-12-18 从单文件 `docs/AGENTS.md` 演进为「薄全局 + 子树局部上下文」，避免全局上下文随仓库演进反复膨胀；组件级细节仍按需读 `docs/reference/`。

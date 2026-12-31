@@ -17,11 +17,9 @@ k8s/helm/
 └── justfile    # 部署配方；共享版本变量从仓库根的 versions.just import
 ```
 
-⚠️ **一棵集群一棵 values 树**（2026-09-04）：本目录只放 homelab 的 values，oracle 的一律在
+⚠️ **一棵集群一棵 values 树**：本目录只放 homelab 的 values，oracle 的一律在
 `cloud/oracle/values/`，Application 只能引用自己那棵——CI 的
 [H2 ②](../../docs/reference/manifest-safety-checks.md) 查 `$values` 路径 ↔ destination。
-此前两集群挤在同一棵目录里靠 `-oracle` 后缀区分，falco / loki / tempo / cnpg-operator 四个
-oracle 独有的文件连后缀都没有，「values 属于哪个集群」纯靠猜。
 
 > 例外：ArgoCD 本体的 `values/argocd.yaml` + `values/argocd-oracle.yaml` 装在 oracle，但它是
 > manual-helm、由本目录 justfile 的 `--values` 直接给出，不经 Application，所以 H2 查不到它。
@@ -44,11 +42,11 @@ Helm 存档，会被误判成 manual-helm。命令见 [argocd-app-patterns.md](.
 
 | 命令 | 坑 |
 |------|-----|
-| `just deploy-argocd-apps` | ☠️ destination 未重写时会把 homelab 全套装到 oracle（2026-09-02 起 AppProject 也会拦，见 [ADR](../../docs/decisions/argocd-project-per-cluster.md)）|
+| `just deploy-argocd-apps` | ☠️ destination 未重写时会把 homelab 全套装到 oracle（AppProject 也会拦，见 [ADR](../../docs/decisions/argocd-project-per-cluster.md)）|
 | `just deploy-gateway-api-crds` | ⚠️ 升 Cilium 必跑；验收判据是**新建路由能拿到 `.status`**，不是 curl 旧域名 |
 | `just deploy-cilium` | ⚠️ `--reset-values` 会冲掉 ClusterMesh 的跨集群 CA 信任，跑完要重连 |
-| `just vault-unseal` | Vault pod 重启后必跑，否则 ESO 全线停摆 |
-| `just homelab-recover` | 节点重建后的恢复编排 |
+| `just vault-unseal` | 自动解封没生效时的兜底：Vault 一直 sealed，ESO 会全线停摆 |
+| `just homelab-recover` | 节点重启 / 重建后的恢复编排（解封、ESO、CoreDNS 上游） |
 
 ## Vault / ESO
 
@@ -57,14 +55,16 @@ Vault（KV v2）存凭据，ESO 同步成 K8s Secret。给应用加密钥 = 在�
 `vault-backend` ClusterSecretStore。写法照抄目录里现有的任意一份。
 
 - 根 token 与 unseal key 在 `k8s/helm/vault-keys.json`（**gitignored，绝不提交**）。
-- Vault pod 重启后是 **sealed** 状态，ESO 会同步失败 → `just vault-unseal`。
+- Vault pod 重启后先是 **sealed**，由 postStart 钩子用 `vault-auto-unseal` Secret 自动解封；判据是 `vault status` 的
+  `Sealed false`，不是 pod Running。没解开再跑 `just vault-unseal`。☠️ 重建集群时这个 Secret 不在，`vault-0` 会停在
+  `ContainerCreating`，先从 `vault-keys.json` 建出来（[homelab-rebuild.md](../../docs/runbooks/homelab-rebuild.md) Phase 5）。
 - 备份与恢复见 [runbooks/backup-recovery.md](../../docs/runbooks/backup-recovery.md)。
-- 密钥路径约定与现役清单见 [reference/security.md](../../docs/reference/security.md)。
+- 密钥路径约定见 [reference/security.md](../../docs/reference/security.md)，凭据清单与轮换见 [reference/credentials.md](../../docs/reference/credentials.md)。
 
 ## 存储
 
-可写 PVC 一律 `local-path`（k3s 内置，节点本地盘）。NFS 于 2026-07-11 退出通用读写路径；
-例外是 `media` ns 的静态 NFS PV（106 的 ZFS：5 个只读 + 仅对 `k8s-worker-106` 开放可写的 `media-music-rw`，2026-12-17 修订）。
+可写 PVC 一律 `local-path`（k3s 内置，节点本地盘）；
+例外是 `media` ns 的静态 NFS PV（106 的 ZFS：5 个只读 + 仅对 `k8s-worker-106` 开放可写的 `media-music-rw`）。
 ⚠️ 新增 PVC 必须进备份白名单，CI 的 H4 查这个。详见
 [reference/storage.md](../../docs/reference/storage.md) 与
 [decisions/multimedia-repository-nfs-readonly.md](../../docs/decisions/multimedia-repository-nfs-readonly.md)。

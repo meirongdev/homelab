@@ -1,12 +1,12 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-12-30
+> Last updated: 2026-12-31
 > Status: 生效事实
 
 ## 速览
 
 - **模型**：Tailscale 只做节点级 underlay（各节点 /32 + NodePort）；pod↔pod 走
-  Cilium ClusterMesh VXLAN（各节点通告 Pod CIDR 的旧设计 2026-07-07 已移除）。
+  Cilium ClusterMesh VXLAN。
 - **通告**：只有 pve 通告 LAN 两段；k8s-node / k8s-worker-106 不通告；Pod/Service CIDR 一律不通告。
 - **三张 ip rule（5200 / 5240 / 5260）是结构性的，别删**；优先级别取 5250（tailscaled 占用）。
 - **两个致命坑**：k8s-node 别通告自己 /32（路由投毒）· `tailscale up` 到收敛器装上之间有致命窗口。
@@ -194,18 +194,17 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 
 ### ACL：服务器之间只开实测用到的端口（2026-12-19 起）
 
-真相源是 `tailscale/terraform/main.tf` 的 `local.acl_policy`（`hosts` + `grants` + `tests`）。此前是一条
-`autogroup:member + tag:homelab + tag:oracle → *:*`。
+真相源是 `tailscale/terraform/main.tf` 的 `local.acl_policy`（`hosts` + `grants` + `tests`），下表只是方便查阅。
 
 | 源 | 目的 | 端口 | 用途 |
 |---|---|---|---|
 | 运维终端 `mbpm5`、`phone` | 全部（含 pve 通告的两段 LAN） | 全部 | ssh、kubectl、pve UI、terraform / ansible |
 | agent 主机 `studio` | k8s-node、node0 | tcp 6443 | OIDC 只读 kubectl |
-| agent 主机 `studio` | m3 | tcp 22 | Studio 经 SSH 连 M3（2026-12-23，只开 22；OMLX / 指标 / mlx-serve 仍不通；反向 m3 → studio 仍全拒，tests 里有 deny） |
-| k8s-node、worker | node0 | tcp 32379 / 31080 / 31317 / 31320 / 4240、icmp | ClusterMesh、Loki、Tempo 写入与查询、健康探测（2026-12-20 起不含 31400：LiteLLM 走 ClusterMesh 全局 Service，不再经 NodePort） |
+| agent 主机 `studio` | m3 | tcp 22 | Studio 经 SSH 连 M3。单向：m3 → studio 全拒，OMLX / 指标 / mlx-serve 也不通（tests 里有 deny） |
+| k8s-node、worker | node0 | tcp 32379 / 31080 / 31317 / 31320 / 4240、icmp | ClusterMesh、Loki、Tempo 写入与查询、健康探测。刻意不含 LiteLLM 的 31400：homelab 应用走 ClusterMesh 全局 Service |
 | k8s-node、worker（含两者 LAN IP） | node0 的 VCN IP `10.0.0.26` | tcp 4240、udp 8472、icmp | cilium-health、VXLAN 外层 |
 | k8s-node、worker | studio | tcp 8000 / 9090 / 9100 / 11236 | OMLX、macmon、node_exporter、mineru |
-| k8s-node、worker | m3 | tcp 8000 / 9090 / 9100 | OMLX（json-exporter 抓状态）、macmon、node_exporter（M3 Pro 顶替 M2，2026-12-22；M2 的别名与全部授权同日删除，LiteLLM 里指向它的 `m2/*` 文生图、文生视频上游因此已不通）；k8s 只读身份上线时再加一条 |
+| k8s-node、worker | m3 | tcp 8000 / 9090 / 9100 | OMLX（json-exporter 抓状态）、macmon、node_exporter。M3 的 k8s 只读身份还没部署，上线时另加一条 m3 → 两集群 API `6443` |
 | k8s-node、worker | vps-1 | tcp 9100 | node_exporter（Prometheus 抓取） |
 | vps-1 | node0 | tcp 6443 / 4240、icmp | oracle 的 edge agent：API、cilium-health |
 | vps-1 | node0 的 VCN IP `10.0.0.26` | tcp 6443 / 4240、udp 8472、icmp | Cilium 写死的 API 地址（经 node0 通告的 /32 路由）、健康探测、VXLAN 外层 |
@@ -214,8 +213,8 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | `autogroup:shared`（接受 `vps-1` 共享的外部账户，当前为 DGX 所属账户） | vps-1 | tcp 18080 | `sing-box` 出口代理（另带强账密 + 双重私网/Tailscale/IMDS 封禁，22/9100/10250 全拒；DGX 侧用法与撤权步骤见 [egress-proxy.md](egress-proxy.md)） |
 | node0 | studio | tcp 8000 | oracle 的 LiteLLM 调 OMLX |
 | （无新增授权） | studio | tcp 11234 | mlx-serve 的 LTX 文生视频（2026-12-23 起由 `just mlx-serve mac-studio` 建 `tailscale serve`）：只有 `mbpm5`、`phone` 经上面「全部」那条够得着；node0 / k8s-node / worker / m3 刻意不通，tests 里有 deny |
-| node0 | m3 | tcp 8000 / 11234 | oracle 的 LiteLLM 调 M3 的 OMLX（接手原 M2 的 embedding / TTS / ASR 四个别名）与 mlx-serve（FLUX.2 klein 出图） |
-| node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、Vault、ClusterMesh（2026-12-20 起不含 31400：homelab 的 LiteLLM NodePort 已删） |
+| node0 | m3 | tcp 8000 / 11234 | oracle 的 LiteLLM 调 M3 的 OMLX（embedding / TTS / ASR）与 mlx-serve（出图） |
+| node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、Vault、ClusterMesh |
 | node0、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 同上第 4 行的反方向 |
 | node0 | storage | tcp 22 | oracle 夜备 restic sftp |
 | pve、storage | node0 | tcp 31318 / 31080 | 宿主审计日志（`otelcol-host-audit`）：2026-12-30 起发给 OTel 网关（31318）；直连 Loki 的 31080 留作回退，迁移收尾时删 |
@@ -234,33 +233,29 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
   macOS 上用 `nc -z -G 3 <ip> <port>`。
 - **回滚**：管理控制台 Access controls 贴回旧策略（半分钟，事后从 git 再 apply 一次消除漂移），或 `git revert` + `just apply`。
 
-worker 与 node0 在 2026-12-20 去 tag 后，`tailscale status` 里已能看到两台共享进来的 DGX，推理口 `:8000` 与 `:22`
-实测可连（此前它们是 tagged 设备，看不见）。但 jobs-sg 与 open-notebook 靠
-local-path 卷亲和钉在 k8s-node，这些钉子是此前为绕开该限制留下的，**尚未重评**，别因为 worker 现在看得见就直接撤（LiteLLM 已在 2026-12-20 迁到 oracle，不再受此限制）。
-
 ### ☠️ Tagged devices cannot reach *shared* nodes
 
-（2026-12-20 前 worker、node0 都是 tagged 设备，下文以当时为例；现已全部去 tag，机制本身对任何 tagged 设备仍成立。）
+不是 ACL 问题。两台 **DGX Spark**（`100.97.87.120` 是推理入口，`100.67.164.92` 是第二台）属于别人的 tailnet
+（`*.tailf63175.ts.net`，owner `k***@`），经**节点共享**进入我们的 netmap。共享授予的是**人**不是 tailnet：
+`meirongdev@` 名下的用户设备看得到，带 tag 的设备归 tailnet 不归用户，netmap 里根本没有它们，放宽 ACL 没用。
 
-不是 ACL 问题。两台 **DGX Spark**（`100.97.87.120` 推理主机；`100.67.164.92` 第二台，跑 `fndgx` vLLM 栈；
-两台的 k3s 已于 2026-09-20 移除）属于别人的 tailnet（`*.tailf63175.ts.net`，owner `k***@`），经
-**节点共享**进入我们的 netmap。共享授予的是**人**不是 tailnet：`meirongdev@` 名下的设备（k8s-node、两台 Mac、
-pve）看得到；node0 是 `tagged-devices`（归 tailnet 不归用户），netmap 里根本没有它们，所以放宽 ACL 没用
-（`tag:oracle` 早就是 `*:*`）。判据：
+现在在网的自家节点都是无 tag 的用户设备，都看得见 DGX。以后**别给要访问 DGX 的节点打 tag**；连不上时先用这条判别：
 
 ```
-oracle node0     → tailscale ping 100.97.87.120        → "no matching peer"
-oracle node0     → tailscale status                    → 没有任何 shared peer
-homelab k8s-node → curl 100.97.87.120:8888/v1/models   → 200
+tailscale ping 100.97.87.120   → "no matching peer"，且 tailscale status 里没有任何 shared peer = 这台是 tagged 设备
 ```
 
+- **谁直连 DGX**：oracle 的 LiteLLM、homelab 的 Prometheus（指标）、各台 Mac 的 codex。集群里的应用都调 LiteLLM
+  （[litellm-gateway.md](litellm-gateway.md)），跑在哪个节点与 DGX 无关；jobs-sg 与 open-notebook 留在 k8s-node，只因它们的
+  `local-path` 卷在那里。
 - **共享只带设备本身，双向都不带 subnet route 与 exit node**：Sparks 到不了 `10.10.10.10`（pve 的路由对它们
   不可见），它们的 `192.168.200.101/102`（两机背靠背 NCCL 链路）我们也收不到。ClusterMesh VXLAN 的封装目标
   正是双方节点 IP，所以 DGX 接不进 mesh：[dgx-clustermesh-not-adopted](../decisions/dgx-clustermesh-not-adopted.md)
-  （另含 `cluster.id` 冲突与 DERP-only 2.28 MB/s 链路）。2026-12-27 全网 9 台节点实测：唯一与两台 DGX 打通 WireGuard UDP 直连的是大阪 `node0`（S1 约 208ms / 1.24–2.75 MB/s，S2 约 96ms），其余家宽 NAT 节点与美西 `vps-1` 均走公共 DERP（`DGX → vps-1` 经 `DERP(lax)` 实测白天约 22–25 KB/s、晚高峰约 9–18 KB/s）。
+  （另含 `cluster.id` 冲突与链路带宽）。
+- **到 DGX 的链路**：只有 `node0` 能与两台 DGX 打通 UDP 直连；homelab、各台 Mac 与 `vps-1` 都走公共 DERP 中继，上传很慢，
+  晚高峰更慢（2026-12-27 逐节点实测）。所以 LiteLLM 放在 oracle，DGX 访问 `vps-1` 的出口代理走公网而不是 tailnet。
 - ⚠️ 对共享节点 `tailscale ping` 成功时真实 TCP 可能照样失败（对 homelab `:32379` 验证过）：它是路径层探测，
   不经 ACL 包过滤，别拿它当端口可达的证据。
-- homelab 消费 DGX 是各负载按 Spark 的 Tailscale IP 直连（如 LiteLLM 的 `api_base`），不涉及 CNI；只有 k8s-node 上的 pod 连得到，见上节。
 - **把一台已经是 tagged 的设备转成用户设备**（2026-12-20 对 worker、storage、node0 做过，全程在线）：
   - 节点上 `sudo tailscale up --force-reauth --timeout 15m <该节点原有的全部参数>`，打印登录链接，用户用 `meirongdev@`
     在浏览器批准，tag 随之清掉。原有参数用 `tailscale debug prefs` 读，漏一个会被 `up` 拒绝；经 tailnet SSH 进去的节点
@@ -270,13 +265,18 @@ homelab k8s-node → curl 100.97.87.120:8888/v1/models   → 200
   - **先改 ACL 再认证**：规则里的 `src` 若写 tag，转换的瞬间就不匹配了；先让 `src` 按 host（IP）点名，再动节点。
   - 用户设备默认 180 天 key 过期；这次三台实测都是关闭的（`GET /api/v2/tailnet/-/devices?fields=all` 的
     `keyExpiryDisabled=true`），新入网的设备仍要核对这一项，漏了就是几个月后静默掉线。
-- **采用的绕法是代理能力，不搬节点**：oracle 要用 DGX 只能经 homelab 上的代理。原跨集群 global Service
-  `dgx-proxy` 已于 2026-08-08 随旧 LLM 网关退役，接替者是 homelab 的 LiteLLM（[litellm-gateway.md](litellm-gateway.md)）。
-  oracle 侧 `calibre-metadata-llm` 的接法与现状以
-  `cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml` 文件头为准。
-- **当前的全局 Service（2026-12-20）**：`personal-services/searxng`（backend 在 homelab，oracle 的 LiteLLM 用）、`databases/apps-pg-vault`
-  （backend 在 oracle，homelab 的 Vault 用）、`litellm/litellm`（backend 在 oracle，homelab 的 enrich / open-notebook / openmaic 等用，**走推理的活流量**）。
-  ☠️ `policy-default-local-cluster=true`：CNP 的 `toEndpoints` / `fromEndpoints` 不带 `io.cilium.k8s.policy.cluster` 就只匹配本集群，
+
+### 跨集群的 global Service
+
+现有三条，两个集群各有一个同名对象，只有一侧有 backend：
+
+| Service | backend 在 | 谁在用 | mesh 断了会怎样 |
+|---|---|---|---|
+| `litellm/litellm` | oracle | homelab 的 enrich / open-notebook / openmaic 等 | **立即**：homelab 应用的模型调用全部超时 |
+| `personal-services/searxng` | homelab | oracle 的 LiteLLM（联网搜索） | 立即：搜索工具不可用 |
+| `databases/apps-pg-vault` | oracle | homelab 的 Vault（签发 / 吊销动态凭据） | 能扛几天：只停止轮换，凭据到期前 ESO 告警先响 |
+
+- ☠️ `policy-default-local-cluster=true`：CNP 的 `toEndpoints` / `fromEndpoints` 不带 `io.cilium.k8s.policy.cluster` 就只匹配本集群，
   对端 pod 被静默丢包；写法见 `cloud/oracle/manifests/databases/network-policy.yaml`。
 - ⚠️ **Cilium global Service 要两个集群都有 Service 对象**：只注解一侧时对端 `cilium-dbg status --all-clusters`
   能看到 `1 services`，pod 却 `Could not resolve host`。backend 合并进的是本地 Service，`*.svc.cluster.local`
@@ -286,7 +286,7 @@ homelab k8s-node → curl 100.97.87.120:8888/v1/models   → 200
 
 10.10.10.0/24 段到任何公网解析器的 53 端口都不通，只有 ISP 的 IPv6 解析器（eth0 RA/DHCPv6）可用，而 pod
 没有 IPv6。设计：`pods → CoreDNS → 10.10.10.10:53（systemd-resolved DNSStubListenerExtra）→ ISP v6`，由
-`k8s/ansible/playbooks/fix-dns-fallback.yaml` 管理。⚠️ 别往 `/etc/rancher/k3s/resolv.conf` 写公网解析器，
+`k8s/ansible/tasks/node-dns.yaml` 管理（`just fix-dns` 单独下发）。⚠️ 别往 `/etc/rancher/k3s/resolv.conf` 写公网解析器，
 cloudflared 会 CrashLoopBackOff。
 
 ## 文件
@@ -334,7 +334,7 @@ just connect-clustermesh 100.94.186.7:32379 100.107.166.37:32379
 原因：重建的集群会自签新 Cilium CA；残留的 `cilium-clustermesh` remote config 可能让 `kvstoremesh` 断着而
 节点级 ClusterMesh 仍显示 connected；本环境必须 `--allow-mismatching-ca`，把对端 CA 追加进信任 bundle 而不是
 拒掉。健康输出（`cilium clustermesh status --context <ctx>`）必须同时有 `All N nodes are connected to all clusters`
-（homelab 双节点是 2，oracle 是 1）与 `All 1 KVStoreMesh replicas are connected to all clusters`。
+（两侧现在都是 2：homelab 有 worker，oracle 有 edge agent `vps-1`）与 `All 1 KVStoreMesh replicas are connected to all clusters`。
 
 ### 两个 secret，别把正常的当成配错了
 
@@ -399,11 +399,10 @@ kubectl --context <ctx> -n kube-system get secret -l owner=helm,name=cilium -o n
 kubectl --context <ctx> -n kube-system rollout restart deploy/clustermesh-apiserver
 ```
 
-告警兜底：`ClusterMeshRemoteClusterNotReady` 等 5 条（[observability-alerting-slo.md](observability-alerting-slo.md)）。
-**没有做自愈**。2026-12-02 起 mesh 上有了唯一一条常驻 global Service `databases/apps-pg-vault`
-（homelab 的 Vault → oracle 的 `apps-pg`，签发 / 吊销动态凭据，[ADR](../decisions/vault-dynamic-db-credentials.md)），
-但它能扛几天断开：断开只让 oracle 侧凭据停止轮换，刷新失败 24 小时 ESO 告警就会响，那时离凭据过期还有约 4 天，
-所以仍不值得加探针。经过：
+告警兜底（规则在 `k8s/helm/manifests/monitoring/alerts/clustermesh-alerts.yaml`）：mesh 坏了的三条（`ClusterMeshRemoteClusterNotReady`、
+`ClusterMeshPeerConfigMissing`、`ClusterMeshRemoteClusterFlapping`）是 critical，因为 LiteLLM 的流量在上面；看不到指标的两条是 warning。
+**没有做自愈**：当初判断不划算时 mesh 上只有能扛几天的 `apps-pg-vault`，现在 `litellm` 断开立即受影响，这个结论还没重评
+（[ROADMAP](../ROADMAP.md) 已知问题）。经过：
 [records/2026-08-05-clustermesh-up-but-stuck.md](../records/2026-08-05-clustermesh-up-but-stuck.md)。
 
 ## 节点入网与重新入网
@@ -448,18 +447,12 @@ cd cloud/vps-1/ansible && just setup-tailscale
    须在 trusted zone（role 变量 `tailscale_firewalld_trusted`，oracle 开启）；node0 上用
    `nft list ruleset | grep -A2 "filter_FORWARD_POLICIES"` 确认。
 5. **`ip route show` 看不到 Tailscale 路由**：正常，它们在 table 52，看 `ip route show table 52` 与 `ip rule list`。
-6. **不在 LAN 时 SSH `10.10.10.10` 超时**（homelab 私网地址），按优先级：
-   - 经 oracle 跳板（oracle 经 pve 的 Tailscale 路由到得了 homelab）：
+6. **不在 LAN 时 SSH `10.10.10.10` 超时**（homelab 私网地址）。在运维终端（`mbpm5` / `phone`）上按优先级试：
+   - 直接用 Tailscale 地址：`ssh -i ~/.ssh/vgio ubuntu@100.94.186.7`。
+   - `k8s-node` 的 tailscaled 挂了、pve 还在：经 pve 跳：
      ```bash
-     ssh -i ~/.ssh/vgio -o ProxyCommand="ssh -i ~/.ssh/vgio -W %h:%p ubuntu@100.107.166.37" root@10.10.10.10
+     ssh -i ~/.ssh/vgio -o ProxyCommand="ssh -i ~/.ssh/vgio -W %h:%p root@100.118.193.51" ubuntu@10.10.10.10
      ```
-     tailnet 整个不可用时才换成 oracle 公网 IP。它不进仓库（`scripts/check-public-ips.py`），现取不落盘；
-     Vault 不可用（取不到 [R2 后端](terraform-state.md)凭据）时去 OCI 控制台看：
-     ```bash
-     ORACLE_PUB=$(cd cloud/oracle/terraform && just tf output -raw instance_public_ip)
-     ssh -i ~/.ssh/vgio -o ProxyCommand="ssh -i ~/.ssh/vgio -W %h:%p ubuntu@$ORACLE_PUB" root@10.10.10.10
-     ```
-   - 经 Proxmox QEMU agent（pve `192.168.50.4` 在 LAN 上，`k8s-node` 的 VM ID 是 `100`）：
+   - 节点的 SSH 也进不去：经 pve 的 QEMU agent（`k8s-node` 的 VM ID 是 `100`；不在 LAN 时把 `192.168.50.4` 换成 `100.118.193.51`）：
      `ssh -i ~/.ssh/vgio root@192.168.50.4 "qm guest exec 100 --timeout 15 -- <command>"`
-   - 经 pve 的 Tailscale 路由（`100.118.193.51` 通告两段 LAN）：Mac 接受路由
-     （`tailscale up --accept-routes`）后 `10.10.10.10` 也可能直接可达。
+   - ⚠️ 别从 oracle node0 跳：ACL 不放 node0 → homelab 的 22 端口，表现为超时。

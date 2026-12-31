@@ -1,6 +1,6 @@
 # 音乐入库、YouTube 对话下载与离线播放指南
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-31
 >
 > 完整流程覆盖三段：① 两条入库通道（集群内 Telegram `music-bot` 与本机 `sync-music.sh`）从 YouTube 查找/下载原生 M4A；② `ffmpeg`/`flac` 校验 → `beets` 打标签 → 写入 `106:/storage/music` → 触发 Navidrome 扫库；③ iOS / Android 离线缓存客户端设置。
 > 服务清单见 [services.md](../reference/services.md)，存储与 `k8s-worker-106` 写权限边界见 [multimedia-repository-nfs-readonly.md](../decisions/multimedia-repository-nfs-readonly.md)。
@@ -11,7 +11,7 @@
 路径 A · 集群内（推荐日常使用，绕开办公网证书拦截）
   Telegram 文字 / 语音 ──→ music-bot (homelab k8s-worker-106)
                               ├─ LiteLLM: Qwen3-ASR 语音转写 + 意图解析（网关不可用时自动降级本地规则）
-                              ├─ yt-dlp (node EJS): 搜索单曲/专辑并下载原生 M4A
+                              ├─ yt-dlp + Deno: 搜索单曲/专辑并下载原生 M4A
                               ├─ beets (beets-library.db 在 local-path PVC，绝不上 NFS)
                               └─ 原子 .part → os.replace 写 /music (media-music-rw, .107 专属 rw NFS)
                                    ──→ Navidrome internal startScan
@@ -43,17 +43,16 @@ Serving 与离线端
   - 搜索走并发 worker 池（`SEARCH_WORKERS`，默认 2），不与下载队列互相阻塞：先回一条进度回执，完成后推送结果（新请求发新消息，回调切换原地编辑）并清理回执；
   - 交互命令：`/search <词>`（含 Topic 纯音频切换）、`/album <词>`、`/lib <词>`（查 Navidrome `search3`）、`/scan`、`/status`。
 - **下载报 `HTTP Error 403: Forbidden`**：yt-dlp 解析出的音频流地址绑定发起解析的出口 IP；没有 JS 运行时的话只剩一个免 JS 的 YouTube 客户端可用，地址容易被拒。镜像经 yt-dlp 官方的 `deno` extra 带上 Deno（Debian 的 Node 20 低于 yt-dlp 要求的 22，装了也被判 unsupported，启动日志缺 Deno 会告警）；遇 403 整条命令自动重跑一次（重新解析拿新地址，先删半截 `.part`）。仍失败时查 Loki `{k8s_deployment_name="music-bot"} |= "download failed"`。☠️ 不要把解析和下载拆到不同出口（oracle / 家里），换 IP 取同一个地址必然 403。
-- **首次启用步骤（3 步）**：
-  1. 向 `@BotFather` 创建 bot，并在 Vault 写入凭据（`litellm_api_key` 可先留空，Bot 会自动降级纯规则搜索）：
-     ```bash
-     export VAULT_ADDR=https://vault.meirong.dev && just vault login
-     vault kv put secret/homelab/music-bot \
-       telegram_bot_token=<BOT_TOKEN> \
-       telegram_allowed_user_ids=<你的数字Telegram_ID> \
-       litellm_api_key=""
-     ```
-  2. 提交并 push 后等待 `.github/workflows/music-bot-image.yml` 构建成功，到 GitHub Packages 把 `meirongdev/music-bot` 设为 **Public**。
-  3. 把产出的 `sha-*` tag digest 钉进 `k8s/helm/manifests/media/music-bot.yaml` 的 `image`，再把 `replicas` 从 `0` 改为 `1` 推上去由 ArgoCD 同步。
+- **升级镜像**：改 `images/music-bot/` 推上去 → 等 `.github/workflows/music-bot-image.yml` 产出新镜像 → 把 `sha-*` tag 的 digest 钉进 `k8s/helm/manifests/media/music-bot.yaml` 的 `image`，再推一次由 ArgoCD 同步。
+- **换 token / 重建凭据**：token 向 `@BotFather` 要；`litellm_api_key` 留空时 Bot 自动降级为纯规则搜索。`kv put` 会整条覆盖，三个键要一起写；口令走 stdin，不进命令行参数：
+  ```bash
+  export VAULT_ADDR=https://vault.meirong.dev && just vault login
+  read -rs BOT_TOKEN      # 粘贴后回车
+  read -rs LITELLM_KEY    # 没有就直接回车
+  printf '{"telegram_bot_token":"%s","telegram_allowed_user_ids":"%s","litellm_api_key":"%s"}' \
+    "$BOT_TOKEN" "<你的数字 Telegram ID>" "$LITELLM_KEY" | vault kv put secret/homelab/music-bot -
+  unset BOT_TOKEN LITELLM_KEY
+  ```
 
 ### 1. 本机 M5 对话 / 命令行从 YouTube 找歌并入库
 

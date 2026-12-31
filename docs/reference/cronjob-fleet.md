@@ -1,6 +1,6 @@
 # CronJob 舰队现状：不变量、配额口径、Job 告警覆盖
 
-> Last updated: 2026-10-28
+> Last updated: 2026-12-31
 > Status: 生效事实（本文只存不变量与口径，逐个 CronJob 的取值在各自清单里）
 
 为什么这么定见 [../decisions/cronjob-and-job-hygiene.md](../decisions/cronjob-and-job-hygiene.md)。
@@ -14,11 +14,11 @@
 | 会自动触发的都有 `activeDeadlineSeconds` 与 `startingDeadlineSeconds` | 已齐（例外见下表） |
 | `successfulJobsHistoryLimit` / `failedJobsHistoryLimit` 显式声明 | 全舰队。值刻意不统一：`3/1` 是上游默认，backup 的 `3/3`（多留失败便于排查）、readlist 的 `1/1` 按任务特性选，别当漂移去统一 |
 
-上次全量核对是 2026-08-24，新增 CronJob 照这三条写。缺两个 deadline 的都有正当理由：
+上次全量核对是 2026-12-29，新增 CronJob 照这三条写。缺两个 deadline 的都有正当理由：
 
 | 类别 | 为什么不补 |
 |---|---|
-| schedule `0 5 31 2 *`：oracle 的 `calibre-metadata-{correct,covers,llm}` + `open-notebook-ingest` | 2 月 31 日永不触发，本仓库用它表达「只手工跑」，累不出 missed；都是长跑的网络作业，没有样本可定 deadline |
+| schedule `0 5 31 2 *`：oracle 的 `calibre-metadata-{correct,covers,llm}` + `open-notebook-ingest` | 2 月 31 日永不触发，再加 `suspend: true`，本仓库用它表达「只手工跑」，累不出 missed；都是长跑的网络作业，没有样本可定 deadline |
 | `hubble-generate-certs`（两集群） | Cilium chart 生成、不在 git 里，4 个月一次，上游管 |
 
 ☠️ `0 5 31 2 *` 是故意的，别当配错了去「修」。手工跑：

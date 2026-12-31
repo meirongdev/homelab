@@ -1,18 +1,20 @@
 # 音乐入库与离线播放：本机整理 → 推到 106 → Navidrome → 离线客户端
 
 > 日期: 2026-12-17
-> 状态: 🚧 本机 P1（`sync-music.sh` + 技能 + 指南）、P0（Navidrome 扫描与转码）、`106:/storage/music` worker `rw` export（Ansible 已落地）以及 `music-bot` 镜像/工作流/清单已完成并本地验证；待 `git push` + Vault/GHCR 三步启用及 P3 手机实测
+> 状态: 🚧 P0（Navidrome 扫描与转码）、P1（本机流水线）、worker `rw` export 与集群内 `music-bot` 都已上线（12-17 起 `replicas: 1`，在用）；**只剩 P3 手机飞行模式验收**，P2 / P4 是可选项
 > 结论: 采用「双写入通道 + 统一只读 serving」：本机 `sync-music.sh`（适合本地 FLAC/需浏览器 Cookie）与集群内 `music-bot` Telegram Bot（`images/music-bot/`，钉 `k8s-worker-106` 并走专属 `media-music-rw`），Navidrome（`music.meirong.dev`）仍只读挂载 `media-music`。四段推进：
->       ① ✅ 清单已改（待 push 同步）：Navidrome 开 `@every 1h` + 关 watcher + 开 `ND_AUTOTRANSCODEDOWNLOAD`；
+>       ① ✅ 已上线：Navidrome 开 `@every 1h` + 关 watcher + 开 `ND_AUTOTRANSCODEDOWNLOAD`；
 >       ② ✅ 已实施：本机 M5 入库流水线（`scripts/sync-music.sh` + `just helm sync-music*` + `docs/guides/music-ingest.md` + `music-ingest` 技能）；
->       ③ ✅ 架构与代码就绪：修订 [ADR](../decisions/multimedia-repository-nfs-readonly.md) 开放 worker `.107` 对 `/storage/music` 的 `rw`（106 已生效），新增 `media-music-rw`、`images/music-bot/`、`.github/workflows/music-bot-image.yml`、`k8s/helm/manifests/media/music-bot.yaml`（默认 `replicas: 0`）与 `music-bot-data` 备份白名单；
->       ④ 🚧 待激活与手机验收：写 Vault `secret/homelab/music-bot` → push 构建镜像并设 Public → 钉 digest 开 `replicas: 1`；并在 iOS (Amperfy) + Android (Symfonium/subtracks) 做飞行模式缓存验证。
+>       ③ ✅ 已上线：修订 [ADR](../decisions/multimedia-repository-nfs-readonly.md) 开放 worker `.107` 对 `/storage/music` 的 `rw`（106 已生效），新增 `media-music-rw`、`images/music-bot/`、`.github/workflows/music-bot-image.yml`、`k8s/helm/manifests/media/music-bot.yaml` 与 `music-bot-data` 备份白名单；
+>       ④ 🚧 待手机验收：在 iOS (Amperfy) + Android (Symfonium/subtracks) 做飞行模式缓存验证。
 > 关联: [ROADMAP 开放项 #30](../ROADMAP.md) · [媒体只读 NFS 决策](../decisions/multimedia-repository-nfs-readonly.md) ·
 >       [存储](../reference/storage.md) · [电子书同步流程](../guides/ebook-sync.md)（P1 照它的形态）
 
 ---
 
-## 现状（2026-12-17 实测）
+## 动手前的状况（2026-12-17 实测）
+
+下面是立项时的情况，后来已被 P0 / P1 / `music-bot` 改变，留着说明为什么这样设计。
 
 - Navidrome 0.63.2 跑在 `media` ns，钉在 `k8s-worker-106`。音乐目录是 106 上 `/storage/music` 的只读 NFS 挂载
   （PVC `media-music`），DB 在 local-path。服务清单见 [services.md](../reference/services.md)。
@@ -42,7 +44,7 @@
 
 ## 分阶段实施
 
-### P0 Navidrome 开定时扫描（GitOps 一处改动，先做）
+### P0 Navidrome 开定时扫描（✅ 已上线，每小时扫描在跑）
 
 `k8s/helm/manifests/media/navidrome.yaml` 的 env 加两项，并在清单注释里写明原因：
 
@@ -54,7 +56,7 @@
 验收：ArgoCD 同步到新 revision 后，启动日志里不再有 `Periodic scan is DISABLED`；P1 推一张测试专辑，一小时内能在网页上搜到。
 ⚠️ env 名取自 0.65 的文档，线上是 0.63.2，以这条日志为准。
 
-### P1 本机入库流水线
+### P1 本机入库流水线（✅ 已实施）
 
 照 [电子书同步](../guides/ebook-sync.md) 的形态：`scripts/sync-music.sh` 是唯一实现，先 `--check` 只看不传，再 `--push`。
 `k8s/helm/justfile`（由根 `justfile` 经 `mod helm` 聚合）已加 `sync-music` / `yt-music-*` 配方，流程写进 [音乐入库指南](../guides/music-ingest.md)，并加了 `.claude/skills/music-ingest/SKILL.md` 技能壳（软链到 `.agents/skills/music-ingest`）。
@@ -69,7 +71,7 @@
 | 5 复核 | 同样的源和目标再跑一遍 `rsync -c` 的 dry-run，没有差异才算成功 | 照电子书同步：出错路径（内容不同、远端缺文件）要实测确实报错 |
 | 6 入库 | 等 P0 的定时扫描；急的话调 Subsonic `startScan`（要管理员，凭据从 Vault `secret/homelab/media` 现取，curl 用 `--variable` + `--expand-url`，不进 argv） | 判据是 Navidrome 里搜得到这张专辑（Subsonic `search3`），不是文件到了没有 |
 
-脚本写好之前，手工推送一张（在 M5 上跑；`<专辑目录>` 是整理好的专辑那一层）：
+不用脚本、手工推送一张（在 M5 上跑；`<专辑目录>` 是整理好的专辑那一层）：
 
 ```bash
 rsync -av --chmod=D755,F644 -e "ssh -i $HOME/.ssh/vgio" \
@@ -98,7 +100,7 @@ rsync -av --chmod=D755,F644 -e "ssh -i $HOME/.ssh/vgio" \
   按平台筛的完整列表在 [navidrome.org/apps](https://www.navidrome.org/apps/)。
 - **手机缓存转码版本**（Opus 或 AAC），原文件留给家里和桌面：Hi-Res FLAC 体积大，而且客户端经
   `music.meirong.dev`（Cloudflare 隧道）访问，在家同步也要出去绕一圈。
-- 客户端下载时不能指定格式的，可在服务端开 `ND_AUTOTRANSCODEDOWNLOAD`（下载套用该播放器的转码设置；默认关，给原文件）。
+- 客户端下载时不能指定格式的，靠服务端的 `ND_AUTOTRANSCODEDOWNLOAD`（已开：下载套用该播放器的转码设置）。
 - 验收：手机开飞行模式，已缓存的专辑能完整播放。
 
 ### P4 实测与可选项
@@ -122,4 +124,4 @@ rsync -av --chmod=D755,F644 -e "ssh -i $HOME/.ssh/vgio" \
 
 ## 做完以后
 
-待 `git push` 同步 P0 改动并完成 P0 启动日志验收、推入真实专辑以及 P3 手机飞行模式播放验收后，按 [RULES.md](../RULES.md)：确认 `docs/guides/music-ingest.md` 与 [storage.md](../reference/storage.md) 无漂移，把 ROADMAP #30 关掉并记进 CHANGELOG，删掉本 plan 并更新 [plans 索引](README.md)。
+P3 手机飞行模式播放验收通过后，按 [RULES.md](../RULES.md)：确认 `docs/guides/music-ingest.md` 与 [storage.md](../reference/storage.md) 无漂移，把 ROADMAP #30 关掉并记进 CHANGELOG，删掉本 plan 并更新 [plans 索引](README.md)。
