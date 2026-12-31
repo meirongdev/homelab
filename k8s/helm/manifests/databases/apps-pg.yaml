@@ -205,12 +205,6 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef: { name: apps-pg-bootstrap, key: POSTGRES_PASSWORD }
-            # ⏳ 已无人引用（initdb 不再建 litellm 租户）。没标 optional，所以不能只删 ExternalSecret 的键：
-            #    下次本来就要重启 apps-pg 时，把这个 env 与 databases/externalsecret.yaml 的 LITELLM_PASSWORD 一起删。
-            #    单为它改会让共享库滚动重启一次（multica / nakama / exam / openmaic 短暂断连）。
-            - name: LITELLM_PASSWORD
-              valueFrom:
-                secretKeyRef: { name: apps-pg-bootstrap, key: LITELLM_PASSWORD }
             - name: MULTICA_PASSWORD
               valueFrom:
                 secretKeyRef: { name: apps-pg-bootstrap, key: MULTICA_PASSWORD }
@@ -221,7 +215,7 @@ spec:
             # 那份 —— 理由见 blogstats-externalsecret.yaml 文件头（ESO 的失败面隔离）。
             # ☠️ `optional: true` 是必须的：Vault 里还没写 homelab/blogstats 时该 Secret
             #    不存在，非 optional 的 secretKeyRef 会让**整个 apps-pg 起不来**，
-            #    连带 litellm/multica/nakama 一起停。缺口令只影响「数据目录为空时新建
+            #    连带共享库上的全部租户一起停。缺口令只影响「数据目录为空时新建
             #    租户」这一条路径（initdb 里有 FATAL 兜着），现存实例读不到也无所谓。
             - name: BLOGSTATS_PASSWORD
               valueFrom:

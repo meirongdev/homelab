@@ -228,7 +228,7 @@ homelab：
    `ALTER ROLE multica NOLOGIN PASSWORD NULL;`，`nakama`、`blogstats`、`blogstats_ro` 各一句。
    动态用户登录后 `SET ROLE` 到属主组，不需要属主有 LOGIN。
 2. initdb（`k8s/helm/manifests/databases/apps-pg.yaml` 的 `10-tenants.sh`）改建 NOLOGIN 属主；Deployment 去掉
-   `LITELLM_PASSWORD` `MULTICA_PASSWORD` `NAKAMA_PASSWORD` `BLOGSTATS_PASSWORD` `BLOGSTATS_RO_PASSWORD` 五个 env；
+   `MULTICA_PASSWORD` `NAKAMA_PASSWORD` `BLOGSTATS_PASSWORD` `BLOGSTATS_RO_PASSWORD` 四个 env（`LITELLM_PASSWORD` 2026-12-31 已先删）；
    `databases/externalsecret.yaml` 只留 `postgres_password`，`databases/blogstats-externalsecret.yaml` 整个删。
 3. 删没人读的 ExternalSecret 与键（各处已用 ⏳ 注释标出）：`monitoring/blogstats-db`（`blog-stats-rollup.yaml`）；
    `backup/blogstats-pg`（`backup/overlays/homelab/blogstats-external-secret.yaml`，连同 kustomization 里那一行和
