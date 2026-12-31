@@ -5,15 +5,9 @@ namespace: personal-services
 
 resources:
   - metadata-updater.yaml
-  # enrich-job.yaml 以 volume 形式挂载本文件定义的 ConfigMap metadata-enrich-script，
-  # 必须排在前面一起交付 —— 之前漏列，线上那份是手动 kubectl apply 的残留，
-  # 从 Git 重建集群时 Job 会因缺 ConfigMap 起不来。
-  - metadata-enrich.yaml
-  - enrich-job.yaml
-  # 回补作业（2026-08-06）。同上：ConfigMap 必须排在使用它的 CronJob 前面。
-  # metadata-enrich.yaml 那套是**被取代**的（盲取搜索第一条 + mtime 兜底造数据），
-  # 保留只因为它的 Job 已 Complete 且 spec.template 不可变，删了会触发重跑。
-  # 新的回补一律走 metadata-backfill.yaml。
+  # 回补作业（2026-08-06）：只填空、查不到就留空。脚本 ConfigMap 要和用它的 CronJob 一起登记，漏了 pod 起不来。
+  # ☠️ 别用裸 `kind: Job` 放进本 App：带 TTL 的 Job 被清掉后 ArgoCD 会重建它，等于定期重跑
+  # （2026-07 的旧作业 metadata-enrich 就这样每周跑一次，2026-12-29 删除）。
   - metadata-backfill.yaml
   - backfill-job.yaml
   # 修正作业（2026-08-06）：与 backfill 分工不同 —— backfill 只填空，

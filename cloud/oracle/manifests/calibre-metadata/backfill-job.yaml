@@ -1,9 +1,9 @@
 ---
-# 回补作业。**刻意用「挂起的 CronJob」而不是裸 Job**，这是从 enrich-job.yaml 那个
+# 回补作业。**刻意用「挂起的 CronJob」而不是裸 Job**，这是从旧作业 metadata-enrich（2026-12-29 已删）的
 # 坑里学到的：裸 `kind: Job` 的 `spec.template` 在 API server 层不可变，改任何一个
 # 字段（哪怕只是 requests 或一个 env）都会 apply 报 `field is immutable`
 # → calibre-metadata App 永久 OutOfSync，且失败的 sync 会把 revision 钉住、
-# 后续修复提交一起卡住（enrich-job.yaml 里有整段注释在讲这个代价）。
+# 后续修复提交一起卡住；裸 Job 带 TTL 时还会被 ArgoCD 反复重建、定期重跑。
 #
 # 而本作业**天生就要改参数反复跑**：先 DRY_RUN=1 看命中率，再 DRY_RUN=0 小批试写，
 # 最后分批推进 LIMIT。用裸 Job 等于每改一次就要 `kubectl delete job` —— 而删掉重建
@@ -118,7 +118,7 @@ spec:
                   memory: 256Mi
                 limits:
                   # 写 "1" 而非 1000m：API server 会把 1000m 规范化成 1，
-                  # 不一致会让 SSA diff 永久 OutOfSync（同 enrich-job.yaml 的教训）。
+                  # 不一致会让 SSA diff 永久 OutOfSync。
                   cpu: "1"
                   memory: 1Gi
               volumeMounts:

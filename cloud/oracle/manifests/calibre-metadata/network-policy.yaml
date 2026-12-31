@@ -1,7 +1,7 @@
 # calibre-metadata 各 Job 的网络策略（2026-11-10）
 #
 # 阶段 3：按书名去外部元数据源（Google Books 等）抓，出口收成白名单。选的是 app=calibre-metadata，
-# 即 backfill / correct / covers / llm 四个（enrich 与 updater 的 pod 没有标签，只受 ns 护栏约束）。
+# 即 backfill / correct / covers / llm 四个（updater 的 pod 没有标签，只受 ns 护栏约束）。
 # litellm 那条只对 llm 生效：其余三个同时受 personal-services 的护栏约束，护栏 deny 100.64/10，
 # deny 压过 allow；llm 被护栏的 endpointSelector 排除，所以只靠这里的白名单。
 #

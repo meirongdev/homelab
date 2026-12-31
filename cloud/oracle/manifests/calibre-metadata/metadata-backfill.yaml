@@ -1,6 +1,6 @@
 # Calibre 元数据回补（只填空字段版）
 #
-# 与它取代的 metadata-enrich.yaml 的**根本区别**，每一条都对应一个已发生的后果：
+# 与它取代的旧作业 metadata-enrich（2026-12-29 已删）的**根本区别**，每一条都对应一个已发生的后果：
 #
 #   1. **不盲取搜索第一条。** 旧脚本用 `openlibrary/search.json?...&limit=1` 直接拿
 #      docs[0]，等于「搜到什么算什么」。本脚本改走 calibre 自带的 Google 插件

@@ -141,7 +141,7 @@ spec:
                 cpu: 100m
                 memory: 256Mi
               limits:
-                cpu: "1" # 与 enrich-job 一致: 避免 1000m↔1 的 SSA 规范化 diff
+                cpu: "1" # 写 "1" 不写 1000m: 避免 1000m↔1 的 SSA 规范化 diff
                 memory: 1Gi
           volumes:
           - name: calibre-library

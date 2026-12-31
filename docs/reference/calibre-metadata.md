@@ -1,6 +1,6 @@
 # Calibre 元数据 — 覆盖率、污染与回补机制（架构事实）
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-29
 > Status: 生效事实
 > Scope: calibre 书库（oracle-k3s `personal-services`）的元数据现状、已知污染、
 > 回补作业的设计与判据，本文是 source of truth。书库本身的存储/备份口径见
@@ -31,8 +31,7 @@
 
 ## ☠️ 已知污染：mtime 冒充出版日期
 
-`metadata-enrich.yaml`（2026-07 那套，**已被取代**；清单保留只因它的 Job 已 Complete 且
-`spec.template` 不可变）盲取 `openlibrary/search.json?…&limit=1` 第一条，查不到就拿
+2026-07 的旧作业 `metadata-enrich`（2026-12-29 从仓库删除，见 git 历史）盲取 `openlibrary/search.json?…&limit=1` 第一条，查不到就拿
 **文件 mtime** 当出版日期，结果不可逆地混进了真数据：
 
 - 487 本 pubdate 是 `MM-DD=01-01`，其中 193 本年份 ≥2024（那是下载时间）。readlist 只认得出
