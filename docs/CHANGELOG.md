@@ -308,6 +308,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-31 | **Nakama 与 Godot 游戏大厅下线**：几乎没有真实访问。两个 Deployment、三个域名的路由、状态页的两个探活、首页的两张卡片和 apps-pg 入口白名单里的 nakama 一并删掉；`nakama` 库、它的 Vault 凭据角色和每晚的 pg_dump 都留着，要用时 revert 这次提交即可原样恢复 |
 | 2026-12-31 | **xiaogpt 退役**：12-07 起就是 0 副本。清单只留数据卷（带 `Prune=false`，登录用的 token 文件也在 restic 里），Vault 路径和网关里的 key 没动；要用时 revert 这次提交 |
 | 2026-12-31 | **删掉一直查不到数据的告警分支与看板面板**：DGX 卡死告警里的两个 pair 指标分支（12-19 换的引擎不再导出）和看板上对应的两块，请求结果改看失败与拒绝计数；Kyverno 看板换成 ValidatingPolicy 的新指标；`SecretStoreNotReady` 删掉（两个集群都没有 SecretStore） |
+| 2026-12-31 | **os-patch 清掉 edge 内核轨道，并加内核系列闸门**：k8s-node 装着 `-edge` 内核元包，无人值守升级把它抬到 7.3，重启就会换内核系列。剧本先模拟清除、核对只删 edge 包再动手；重启前内核系列会变就停（`-e os_patch_allow_series_change=true` 放行）。当晚五台主机按剧本补丁、逐台重启 |
 
 ### 审计与清理（历史）
 

@@ -46,9 +46,73 @@
       - "upgradable: {{ _lines | length }} (from -security: {{ _lines | select('search', '-security') | list | length }})"
       - "{{ _lines }}"
 
+# 全舰队跟 GA 内核：`-edge` 是下一个 HWE 内核的测试轨道，Ubuntu 不建议上生产；例行补丁也不该换内核系列
+# （同 proxmox/ansible/playbooks/install-updates.yaml 的闸门）。k8s-node 从 24.04 时代带着 hwe-24.04-edge，
+# 升到 26.04 后变成 hwe-26.04-edge，那时它和 GA 同指 7.0；2026-12-31 unattended-upgrades 跟着它装上了 7.3，
+# 下次重启就会悄悄换系列。这里把 edge 元包和它单独拉进来的那版内核一起清掉；在跑的内核、GA 元包指向的内核都不碰。
+- name: Edge kernel meta-packages, and the kernel ABIs only they pull in
+  ansible.builtin.shell: |
+    set -o pipefail
+    installed=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' | awk '$1 == "ii" {print $2}')
+    metas=$(grep -E '^linux-[a-z0-9.-]*-edge$' <<<"$installed" || true)
+    [ -n "$metas" ] || exit 0
+    # 从元包的 Depends 里取内核 ABI（linux-image-7.3.0-23-generic → 7.3.0-23）
+    abi_of() { dpkg-query -W -f='${Depends}\n' "$@" 2>/dev/null | tr ',|' '\n\n' \
+               | sed -nE 's/^ *linux-image-(unsigned-)?([0-9]+\.[0-9]+\.[0-9]+-[0-9]+)-[a-z0-9]+.*/\2/p' | sort -u; }
+    ga_metas=$(grep -E '^linux-image-(generic|virtual|oracle|kvm)$' <<<"$installed" || true)
+    test -n "$ga_metas" || { echo "no GA kernel meta-package installed; purging the edge ones would stop kernel updates" >&2; exit 1; }
+    keep=$(printf '%s\n%s\n' "$(uname -r | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+')" "$(abi_of $ga_metas)")
+    printf '%s\n' "$metas"
+    for abi in $(abi_of $(grep -E '^linux-image-' <<<"$metas")); do
+      grep -qxF "$abi" <<<"$keep" && continue
+      grep -E -- "-${abi//./\\.}(-[a-z0-9]+)?$" <<<"$installed" || true
+    done
+  args:
+    executable: /bin/bash
+  register: os_patch_edge
+  changed_when: false
+  check_mode: false
+
+- name: Simulate purging them
+  ansible.builtin.command:
+    argv: "{{ ['apt-get', '-s', 'purge'] + os_patch_edge.stdout_lines }}"
+  register: os_patch_edge_sim
+  changed_when: false
+  check_mode: false
+  when: os_patch_edge.stdout_lines | length > 0
+
+- name: Edge kernel track to purge first
+  ansible.builtin.debug:
+    msg: "{{ os_patch_edge.stdout_lines }}"
+  when: os_patch_edge.stdout_lines | length > 0
+
+# 正则与替换串放 vars、用单引号：写进 Jinja 字符串里 '\2' 会被转成 \x02
+- name: "Gate: the purge removes only those packages"
+  vars:
+    _sim_re: '^(Purg|Remv) (\S+).*$'
+    _sim_pkg: '\2'
+  ansible.builtin.assert:
+    that: >-
+      os_patch_edge_sim.stdout_lines | select('match', '^(Purg|Remv) ')
+      | map('regex_replace', _sim_re, _sim_pkg) | reject('in', os_patch_edge.stdout_lines) | list | length == 0
+    fail_msg: "清 edge 内核会多删东西：{{ os_patch_edge_sim.stdout_lines | select('match', '^(Purg|Remv) ') | list }}"
+  when: os_patch_edge.stdout_lines | length > 0
+
 - name: Stop here unless apply=true
   ansible.builtin.meta: end_host
   when: not (os_patch_apply | default(false) | bool)
+
+# 删内核包的钩子会重新生成 GRUB 菜单
+- name: Purge the edge kernel track
+  ansible.builtin.apt:
+    name: "{{ os_patch_edge.stdout_lines }}"
+    state: absent
+    purge: true
+    lock_timeout: 600
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    NEEDRESTART_SUSPEND: "1"
+  when: os_patch_edge.stdout_lines | length > 0
 
 # NEEDRESTART_SUSPEND：needrestart 不在 apt 钩子里重启服务。它重启 networkd 会清掉非 tailscaled 管理的
 # ip rule（records/2026-08-12），在 oracle 上重启 firewalld 会冲掉 Cilium 的 iptables 链（records/2026-10-01）。
@@ -80,6 +144,18 @@
     executable: /bin/bash
   register: os_patch_newest_kernel
   changed_when: false
+
+# 换系列（7.0 → 7.3 这种）是大升级，要人判读，别借例行补丁的重启换上去
+- name: "Gate: the reboot would not change the kernel series"
+  ansible.builtin.assert:
+    that: >-
+      (os_patch_newest_kernel.stdout | regex_search('^[0-9]+[.][0-9]+')) ==
+      (ansible_facts.kernel | regex_search('^[0-9]+[.][0-9]+'))
+      or (os_patch_allow_series_change | default(false) | bool)
+    fail_msg: >-
+      重启会从 {{ ansible_facts.kernel }} 换到 {{ os_patch_newest_kernel.stdout }}（换内核系列）。
+      确认要换就加 -e os_patch_allow_series_change=true 重跑；不要就先查是哪个元包装上的
+    success_msg: "kernel series unchanged: {{ ansible_facts.kernel }} → {{ os_patch_newest_kernel.stdout }}"
 
 - name: Recheck the reboot flag after upgrading
   ansible.builtin.stat:
