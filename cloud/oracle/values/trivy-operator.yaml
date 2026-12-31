@@ -490,6 +490,17 @@ trivy:
       # external-dns / ESO 同 homelab），过渡豁免，随各服务升级删除。
       - id: CVE-2026-37236
         statement: "grpc-gateway/v2 <2.29.0 ServeMux 接受 X-HTTP-Method-Override 改写方法, 可绕过前置代理按方法的访问控制(修复 2.29.0, 2026-08-28 披露); 两集群入口无按方法的访问规则, external-dns/ESO/loki/wait4x 实测不起 ServeMux, tempo 只有未启用的 OpenCensus receiver 用它, zitadel 鉴权按 gRPC 方法名在拦截器里做; 上游已有修复版但均需跨小版本升级, 过渡豁免, 2027-02 复审"
+      # --- 2026-12-31 分诊：egress-proxy 的 sing-box v1.14.11，pion/dtls 两条 Critical ---
+      # pion/dtls/v3 v3.1.5（修复 3.1.13 / 3.1.14）。sing-box 自己的代码不引用它（GitHub 代码搜索只在 go.mod 里），
+      # 按 v1.14.11 的 go mod graph 是 sing-openconnect 的依赖：OpenConnect 协议支持用 DTLS 跑 UDP 通道。
+      # 本实例的配置（cloud/oracle/manifests/egress-proxy/sing-box.yaml）只有 VLESS + Reality 入站、direct 出站、
+      # DoH 解析，不配 OpenConnect，DTLS 握手与会话缓存的代码走不到。上游 v1.14.12 与 v1.15.0-beta.7 仍是 3.1.5，没有可升的版本。
+      # ⚠️ 按 CVE ID 全集群生效：两集群里这两条只命中 sing-box（2026-12-31 全量核过）；将来出现在别的镜像上要重新判断。
+      # 复审触发：sing-box 发布把 pion/dtls 抬到 ≥3.1.14 的版本，就升镜像、删这两条。
+      - id: CVE-2026-135388
+        statement: "pion/dtls v3.1.5 DTLS 握手签名方案混淆致对端冒充(修复 3.1.13); sing-box 只经 sing-openconnect 间接依赖, 本实例只配 VLESS+Reality 与 direct, 不跑 DTLS; 上游 1.14.12 / 1.15.0-beta.7 均未 bump, 2027-02 复审"
+      - id: CVE-2026-135389
+        statement: "pion/dtls v3.1.5 DTLS 1.2 会话过早缓存致客户端认证绕过(修复 3.1.14); 同 CVE-2026-135388: 只有 OpenConnect 用 DTLS, 本实例不配, 上游无已修版本, 2027-02 复审"
 
     # ---- 暴露密钥（exposed secrets）的既知假阳性（2026-08-30 新增）----
     # 背景：`TrivyExposedSecretFound` 自上线起引用的指标名 `trivy_exposedsecrets_findings`
