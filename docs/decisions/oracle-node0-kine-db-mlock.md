@@ -45,7 +45,9 @@ kine 每 5 分钟压缩一次：删掉早于「当前版本号减 1000」、已�
   只给 `CAP_IPC_LOCK`，其余用 systemd 的沙箱选项收紧。库超过 1GiB 就不锁（`-m 1G`），交给告警报出来、重新评估。
 - WAL 不锁：kine 每轮压缩后都做一次完整检查点（`PRAGMA wal_checkpoint(FULL)`），压缩要读的旧行早已写回 `state.db`，
   WAL 里在用的部分都是刚写的。
-- 库文件只在 SQLite 的空闲页用完时才变长，长出来的部分不在锁里：`kine-db-lock-refresh.timer` 每天重锁一次。
+- 库文件只在 SQLite 的空闲页用完时才变长，长出来的部分不在锁里：`kine-db-lock-refresh.timer` 每天重锁一次，
+  另在开机 30 分钟时锁一次（2026-12-31 补）：整机重启时锁上在 startup VACUUM 之后，那时没有空闲页，开机那一阵的写入
+  让库马上长一截（当晚补丁重启实测：锁时 46 MiB，3 分钟后库 57 MiB）。
   k3s 重启时的 startup VACUUM 是原地改写再截短，锁住的还是同一批页，不用跟着重启。
 - `just oracle deploy-cilium` / `just oracle install-eso` 在 `helm upgrade` 之前把库读一遍，锁没在跑时靠这一步兜底。
   要在之前：Helm 存新版本记录时就剪掉超出 `--history-max` 的旧版本，那是升级的第一步，几分钟后的压缩就来回收它们。
@@ -63,7 +65,7 @@ kine 每 5 分钟压缩一次：删掉早于「当前版本号减 1000」、已�
 - node0 上有一块和 `state.db` 一样大的页缓存不能被回收：`/proc/meminfo` 的 `Mlocked`、kubelet 眼里的 working set 都多出这一块，
   `MemAvailable` 和 kubelet 的驱逐余量相应少了这一块。内存最紧时它挤占的是别的页缓存，这是有意的：保住的是整个控制面。
 - vmtouch 被 OOM killer 杀掉时锁随之释放（锁住的页按 RSS 算在它头上），30 秒后再锁。
-- 锁没在跑：`OracleNode0KineDBNotLocked` 报。库长出了锁住的范围（只锁了一部分）：告警看不出来，由每天的重锁兜住，
+- 锁没在跑：`OracleNode0KineDBNotLocked` 报。库长出了锁住的范围（只锁了一部分）：告警看不出来，由开机 30 分钟与每天的重锁兜住，
   `verify-node` 按库文件的大小查。
 - oracle 的采集器为这几条多留了几族指标（k3s 的启动时刻与 CPU、kine 库的大小、kine 耗时直方图里 1.024 秒起的几个桶），
   新增的序列很少。

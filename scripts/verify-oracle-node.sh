@@ -75,6 +75,7 @@ echo "kine_lock=$(systemctl is-active kine-db-lock.service 2>/dev/null)"
 echo "kine_relock=$(systemctl is-active kine-db-lock-refresh.timer 2>/dev/null)"
 echo "kine_db_bytes=$(sudo stat -c %s /var/lib/rancher/k3s/server/db/state.db 2>/dev/null)"
 echo "kine_locked_kb=$(p=$(systemctl show -p MainPID --value kine-db-lock.service 2>/dev/null); if [ "${p:-0}" -gt 0 ]; then awk "/^VmLck:/{print \$2}" /proc/$p/status 2>/dev/null; else echo 0; fi)"
+echo "uptime_s=$(awk "{print int(\$1)}" /proc/uptime)"
 ' 2>/dev/null)
 [ -z "$HOST" ] && { bad "SSH 到 ${TS_IP} 失败 —— 后续主机层检查全部跳过"; HOST=""; }
 g() { echo "$HOST" | awk -F= -v k="$1" '$1==k{sub(/^[^=]*=/,""); print}'; }
@@ -168,6 +169,9 @@ if [ -n "$HOST" ]; then
   if [ "$(g kine_lock)" = "active" ] \
     && awk -v l="$(g kine_locked_kb)" -v d="$(g kine_db_bytes)" 'BEGIN { exit !(d > 0 && l * 1024 >= d * 0.99) }'; then
     ok "kine 的库锁在内存里（kine-db-lock 锁住 $(g kine_locked_kb) KiB）"
+  elif [ "$(g kine_lock)" = "active" ] && [ "$(g uptime_s)" -lt 2400 ] 2>/dev/null; then
+    # 开机后锁上在 VACUUM 之后，开机那一阵库会先长一截；kine-db-lock-refresh.timer 开机 30 分钟时重锁。
+    warn "kine 的库只锁住一部分（$(g kine_locked_kb) KiB / 库 $(g kine_db_bytes) 字节），开机才 $(( $(g uptime_s) / 60 )) 分钟：开机 30 分钟时自动重锁，之后再跑一次 verify-node"
   else
     bad "kine 的库没锁住（kine-db-lock=$(g kine_lock)，锁住 $(g kine_locked_kb) KiB / 库 $(g kine_db_bytes) 字节）—— cd cloud/oracle && just apply-kine-db-lock"
   fi

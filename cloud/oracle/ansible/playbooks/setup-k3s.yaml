@@ -1118,6 +1118,9 @@
 
     # 库文件在 SQLite 的空闲页用完时才变长，vmtouch 只锁它启动那一刻的长度，长出来的部分不在锁里。
     # 每天重锁一次就够：新长出来的页本来就是刚写的。重锁时先放后锁，页都还在内存里，不读盘。
+    # 开机后另锁一次：整机重启时锁排在 k3s 后面、上在 startup VACUUM 之后（这时一个空闲页都没有），开机那一阵的写入
+    # 会让库马上长一截（2026-12-31 补丁重启实测：锁时 46 MiB，3 分钟后库 57 MiB、还在长），等每天那次要等到第二天。
+    # 30 分钟时开机的一阵已经过去，几轮压缩腾出了空闲页，库基本不再长。
     - name: Daily re-lock
       ansible.builtin.copy:
         dest: "/etc/systemd/system/{{ item.name }}"
@@ -1142,6 +1145,7 @@
             Description=Daily re-lock of the kine datastore
 
             [Timer]
+            OnBootSec=30min
             OnCalendar=daily
             RandomizedDelaySec=1h
 
@@ -1168,6 +1172,25 @@
         state: started
         daemon_reload: "{{ refresh_units is changed }}"
       when: not (ansible_check_mode and refresh_units is changed)
+
+    # 锁住的比库短（库在上次上锁后长了，比如刚开机）就重锁一次：先放后锁，页都还在内存里，不读盘。
+    # verify-node 报「没锁住」时让人跑的就是这个剧本，所以不能只在 unit 改了时才重启。
+    - name: Re-lock when the database has grown past the locked range
+      ansible.builtin.shell: |
+        set -euo pipefail
+        db_bytes=$(stat -c %s {{ kine_db }})
+        pid=$(systemctl show -p MainPID --value kine-db-lock.service)
+        locked_kb=0
+        if [ "${pid:-0}" -gt 0 ]; then locked_kb=$(awk '/^VmLck:/{print $2}' "/proc/$pid/status"); fi
+        if [ $(( locked_kb * 1024 )) -lt $(( db_bytes * 99 / 100 )) ]; then
+          systemctl restart kine-db-lock.service
+          echo "relocked: ${locked_kb} KiB were locked, the database is ${db_bytes} bytes"
+        fi
+      args:
+        executable: /bin/bash
+      register: relock
+      changed_when: relock.stdout is search('relocked')
+      when: not ansible_check_mode
 
     # 锁住多长看 vmtouch 的 VmLck（mlock 一开始就记账，不代表页已经读进来），真在内存里没有看 fincore。
     # 第一次上锁要从盘上把整个库读进来，等它最多一分钟；check 模式下什么都没改，不等。
