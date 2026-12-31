@@ -23,8 +23,9 @@ subnet_cidr = "10.0.1.0/24"
 # --- Instance ---
 # 镜像默认按 ubuntu_version（variables.tf，26.04）自动选 Canonical 最新的 aarch64 平台镜像，不用填 OCID。
 # 要钉死某一份才设：instance_image_ocid = "ocid1.image.oc1...."
-ocpus               = 4
-memory_gb           = 24
+# 与现网一致。☠️ 别照 Free Tier 上限写 4 / 24：A1 没有余量，改 shape 走 docs/runbooks/oracle-k3s-shape-downsize.md
+ocpus               = 2
+memory_gb           = 12
 boot_volume_size_gb = 200
 
 # --- SSH Access ---

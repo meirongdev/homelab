@@ -10,10 +10,10 @@ init:
     {{terraform}} init
 
 plan:
-    {{terraform}} plan -var="cloudflare_api_token=${CLOUDFLARE_API_TOKEN}"
+    {{terraform}} plan
 
 apply:
-    {{terraform}} apply -auto-approve -var="cloudflare_api_token=${CLOUDFLARE_API_TOKEN}"
+    {{terraform}} apply -auto-approve
 
 # 任意 terraform 子命令，带上 R2 后端凭据：如 `tf state list`、`tf output`
 [positional-arguments]

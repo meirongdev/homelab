@@ -1,4 +1,4 @@
-cloudflare_api_token  = "your-cloudflare-api-token"
+# API token 不写在这里，只放 .env（见 .env.example）。
 cloudflare_account_id = "<CLOUDFLARE_ACCOUNT_ID>" # Cloudflare 控制台 → 账户首页右侧的 Account ID
 tunnel_id             = "ce9fd9fe-1dc4-430a-b797-b3b3fc931978"
 

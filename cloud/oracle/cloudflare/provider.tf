@@ -25,6 +25,5 @@ terraform {
   }
 }
 
-provider "cloudflare" {
-  api_token = var.cloudflare_api_token
-}
+# token 不设变量：provider 自己读环境变量 CLOUDFLARE_API_TOKEN（justfile 从 .env 载入），不上命令行、不进 plan。
+provider "cloudflare" {}
