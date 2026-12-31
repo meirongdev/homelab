@@ -4,6 +4,10 @@
 # eth1：镜像的 /etc/network/interfaces 声明了 eth1（DHCP），这台 VPS 只有 eth0，于是 networking.service
 # 每次开机都 `ifup: failed to bring up eth1` 失败（升级之前的那次开机就是，不是补丁带来的）。无害，但会让「无失败 unit」
 # 这条验收永远红。只在 eth1 确实不存在时才删（以后服务商加了网卡就不动），删之前留 .bak，删之后核对 eth0 仍在。
+#
+# ☠️ 修一次不是一劳永逸：服务商侧的关机再开机会把镜像的这份文件原样写回。2026-12-27 那次是 poweroff 再开机，
+# 文件的修改时间落在关机与下次开机之间、内容与 12-19 的 .bak 逐字节相同（这台没有 cloud-init），eth1 就回来了；
+# 机器里自己 reboot 不会（12-31 补丁重启前后文件没动）。所以 os-patch 的验收报 networking.service failed 时，重跑本剧本即可。
 - name: Host hygiene on vps-1
   hosts: vps
   gather_facts: false

@@ -9,7 +9,10 @@
 #   just os-patch apply-no-reboot   # 只装
 #
 # 入参（-e）：os_patch_apply（默认 false = 只预检）· os_patch_reboot（默认 true）。
-# vps-1 上没有业务，重启只断 tailnet 与公网 sshd 一两分钟；ufw / fail2ban / tailscaled 都是开机自启，重启后的验收会逐项核。
+# 重启会连带断掉主机上的出口代理（sing-box：DGX 的主用出口与 tailnet 的 18080）、tailnet 与公网 sshd，一两分钟内回来；
+# 要紧时先让 DGX 切到备用出口（停机面见 docs/runbooks/os-patching.md §4）。重启前可先看有没有在跑的连接：
+#   ss -Htn state established '( sport = :443 or sport = :18080 )'
+# ufw / fail2ban / tailscaled / sing-box 都是开机自启，重启后的验收会逐项核。
 #
 # 为什么不全交给 unattended-upgrades（`just auto-upgrades` 装）：它只装 -security，-updates 与第三方源（tailscale）会越积越多，
 # 它装好的新内核也要有人重启才换得上。

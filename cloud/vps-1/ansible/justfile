@@ -29,7 +29,7 @@ firewall addr="":
     ansible-playbook playbooks/host-firewall.yaml ${extra[@]+"${extra[@]}"}
 
 # 系统补丁（-security 与 -updates、第三方源）。mode：check（默认，只预检）· apply（装，需要时重启 → 验收）· apply-no-reboot（只装）。
-# vps-1 上没有业务，重启只断 tailnet 与公网 sshd 一两分钟。
+# 重启会连带断掉出口代理（DGX 的主用出口与 tailnet 的 18080）、tailnet 与公网 sshd 一两分钟，停机面见 docs/runbooks/os-patching.md §4。
 os-patch mode="check":
     #!/usr/bin/env bash
     set -euo pipefail

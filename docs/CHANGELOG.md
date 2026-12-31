@@ -12,4 +12,5 @@
 
 | 时间 | 内容 |
 |------|------|
+| 2027-01-01 | **`vps-1` 补丁验收补上出口代理**：sing-box 是 Restart=always，崩溃循环进不了 failed，原来的验收看不见 DGX 的主用出口断了；现在核它在跑、tailnet 入站绑在 Tailscale 地址上。同一次补丁重启后 eth1 又让 `networking.service` 失败（12-27 服务商侧关机再开机把镜像文件写了回来），重跑 host-hygiene 修好 ([os-patching §6](runbooks/os-patching.md#6-执行记录)) |
 | 2027-01-01 | **`TetragonAppSpawnedShell` 放行容器入口的 shebang 跳转**：12-31 补丁重启后 apps-pg（postgres 镜像入口是 `bash` 形态）与 calibre-web（s6-overlay 用 `bash <脚本>` 拉起服务，一次启动约 22 条）各响一次。父进程、父参数、子参数三者同时匹配才放行，7 天回放只多排除这两个 pod 的启动 ([运行时检测](reference/tetragon-runtime-detection.md)) |
