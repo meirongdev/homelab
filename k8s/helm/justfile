@@ -362,11 +362,6 @@ connect-clustermesh homelab_endpoint oracle_endpoint:
         --allow-mismatching-ca
     just clustermesh-status
 
-# Hubble UI 端口转发
-hubble-ui:
-    @echo "Hubble UI is available at http://localhost:12000"
-    kubectl --context {{ctx}} port-forward -n kube-system svc/hubble-ui 12000:80
-
 # 检查部署状态（详细版）
 status:
     @echo "=== Helm Releases ==="
@@ -622,26 +617,23 @@ post-restart-check:
     @kubectl --context {{ctx}} get pods -A --field-selector='status.phase!=Running,status.phase!=Succeeded' 2>/dev/null | grep -v "^NAMESPACE" || echo "✅ All pods running"
     @echo ""
     @echo "=== ArgoCD Insecure Mode (防止 redirect loop) ==="
-    @kubectl --context {{ctx}} get configmap argocd-cmd-params-cm -n {{argocd_ns}} -o jsonpath='{.data.server\.insecure}' 2>/dev/null | grep -q "true" \
+    @kubectl --context {{argocd_ctx}} get configmap argocd-cmd-params-cm -n {{argocd_ns}} -o jsonpath='{.data.server\.insecure}' 2>/dev/null | grep -q "true" \
         && echo "✅ server.insecure=true (正常)" \
         || (echo "❌ server.insecure 未设置！请重跑 'just deploy-argocd' 让 Helm chart 重写 ConfigMap" && exit 1)
     @echo ""
-    @echo "=== ArgoCD Apps ==="
-    @kubectl --context {{ctx}} get applications -n {{argocd_ns}} 2>/dev/null
+    @echo "=== ArgoCD Apps（控制面在 oracle）==="
+    @kubectl --context {{argocd_ctx}} get applications -n {{argocd_ns}}
 
-# Vault UI info
+# Vault UI 端口转发（平时直接用 https://vault.meirong.dev，OIDC 登录；这条给隧道不通时用）
 vault-ui:
-    @echo "Vault UI is available at http://localhost:30820 (NodePort)"
-    @echo "Root Token for login:"
-    @jq -r ".root_token" vault-keys.json
-    @echo "Starting port-forward to http://localhost:8200 ... Press Ctrl+C to stop."
+    @echo "http://localhost:8200 — Ctrl+C 停止。登录方式与 break-glass 见 docs/runbooks/vault-break-glass.md"
     kubectl --context {{ctx}} port-forward -n {{vault_ns}} svc/vault 8200:8200
 
 # 一键恢复 homelab cluster 在 VM 重启后的常见 stuck 状态：
 #   1. unseal Vault（如果还密封）
 #   2. 重启 ESO controller（让 ClusterSecretStore 重新 validate）
-#   3. 重启 argocd-repo-server（DNS/Cilium bootstrap 期常踩 stuck）
-#   4. 等所有 ExternalSecret SecretSynced + ArgoCD Apps Healthy
+#   3. 核对 CoreDNS 的上游是 /etc/resolv.conf，不是就改回来
+#   4. 等所有 ExternalSecret SecretSynced，并列出 homelab 各 App 的状态
 # 幂等，多跑无副作用。
 homelab-recover:
     #!/usr/bin/env bash
@@ -678,8 +670,7 @@ homelab-recover:
     # 3) act on the definitive state — never silently assume "already unsealed"
     if [ "$sealed" = "true" ]; then
         echo "  Vault is sealed → unsealing from vault-keys.json"
-        key=$(jq -r ".unseal_keys_b64[0]" vault-keys.json)
-        kubectl --context "$ctx" exec -n {{vault_ns}} vault-0 -- vault operator unseal "$key" >/dev/null
+        just vault-unseal   # key 走 stdin，不进命令行
         echo "  ✓ unsealed"
     elif [ "$sealed" = "false" ]; then
         echo "  ✓ Vault already unsealed"
@@ -697,16 +688,18 @@ homelab-recover:
         echo "  ✓ ClusterSecretStore already valid"
     fi
 
-    echo "▶ [3/4] re-applying CoreDNS public upstreams (k3s addon reverts forward to MagicDNS-tainted /etc/resolv.conf on restart; Tailscale MagicDNS can't resolve public names)..."
+    # CoreDNS 必须 forward 到 /etc/resolv.conf（= 节点的 resolved stub，见 k8s/ansible/tasks/node-dns.yaml）。
+    # ☠️ 2026-12-29 前这一步反过来把它改成 1.1.1.1 / 8.8.8.8，而这个网段到公网解析器的 53 端口不通。
+    echo "▶ [3/4] checking CoreDNS upstream..."
     cf=$(kubectl --context "$ctx" -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')
-    newcf=$(printf '%s' "$cf" | sed 's|forward \. .*|forward . 1.1.1.1 8.8.8.8|')
+    newcf=$(printf '%s' "$cf" | sed 's|forward \. .*|forward . /etc/resolv.conf|')
     if [ "$cf" != "$newcf" ]; then
         kubectl --context "$ctx" -n kube-system patch configmap coredns --type merge -p "$(jq -n --arg c "$newcf" '{data:{Corefile:$c}}')"
         kubectl --context "$ctx" -n kube-system rollout restart deployment/coredns
         kubectl --context "$ctx" -n kube-system rollout status deployment/coredns --timeout=90s
-        echo "  ✓ CoreDNS forward reset to public upstreams + restarted"
+        echo "  ✓ CoreDNS forward restored to /etc/resolv.conf + restarted"
     else
-        echo "  ✓ CoreDNS forward already public"
+        echo "  ✓ CoreDNS forward is /etc/resolv.conf"
     fi
 
     # ☠️ 原 [4/5] 是 `rollout restart deployment/argocd-repo-server -n argocd`——**这条早就必炸**：
@@ -732,7 +725,7 @@ homelab-recover:
     if [ -n "$notsynced" ]; then
         echo "$notsynced" | awk '{print "  ❌ " $0}'
     else
-        echo "  ✓ all 12 ExternalSecrets SecretSynced"
+        echo "  ✓ all ExternalSecrets SecretSynced"
     fi
     echo ""
     # ☠️ ArgoCD 控制面 2026-08-02 起在 oracle-k3s，homelab 上根本没有 applications CRD：原来这行

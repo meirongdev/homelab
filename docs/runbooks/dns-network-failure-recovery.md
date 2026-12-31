@@ -1,202 +1,116 @@
 # DNS & Network Failure Recovery
 
-> **触发条件**：断网/路由器重启/ISP 中断之后服务不自愈：症状清单见 § Symptom
-> （隧道 530、pod ImagePullBackOff、`kubectl` i/o timeout、DNS NXDOMAIN）。
-> **成功判定**：§ Step 5 — Verify recovery 全部通过。
+> **触发条件**：断网、路由器重启或 ISP 中断之后，homelab 的服务不自愈（症状清单见下）。
+> **成功判定**：「5. 验收」全部通过。
 > **回滚**：不适用：本文本身就是恢复流程（R3 对恢复类 runbook 豁免回滚段）。
-> Last updated: 2026-09-01
+> Last updated: 2026-12-29
 
-## Symptom
+## 症状
 
-After a network interruption (router reboot, ISP outage, etc.), homelab services fail to
-recover automatically:
+- `*.meirong.dev` 里 homelab 的子域名返回 **530**（隧道没连上边缘）
+- 新起的 pod 停在 `ImagePullBackOff` / `ErrImagePull`
+- `kubectl --context k3s-homelab get nodes` 超时
+- 只有本机解析不出刚建的域名：不是集群问题，直接看「本机 Mac 解析不到新域名」
 
-- Cloudflare Tunnel returns **HTTP 530** (tunnel can't connect)
-- All pods stuck in `ImagePullBackOff` / `ErrImagePull`
-- `kubectl get nodes` → `dial tcp 10.10.10.10:6443: i/o timeout`
-- Local DNS returns **NXDOMAIN** for recently-created records
+☠️ 530 也可能是 cloudflared 握着僵尸连接，和 DNS 无关：节点能解析公网域名时，按
+[2026-08-26 复盘](../records/2026-08-26-cloudflared-zombie-connections-530.md) 处理。
 
-## Root Cause Chain
+## DNS 链路（先看懂再动手）
 
 ```text
-Network interruption
-  → Tailscale MagicDNS (100.100.100.100) caches NXDOMAIN for external domains
-      (negative TTL from SOA MINIMUM = 1800s)
-  → systemd-resolved on K3s node has no fallback DNS configured
-  → K3s gives CoreDNS the stub resolver (`127.0.0.53`) from `/etc/resolv.conf`
-  → CoreDNS (10.43.0.10) forwards external queries to that unreachable stub → SERVFAIL
-  → cloudflared can't resolve argotunnel.com → tunnel stays down → HTTP 530
-  → kubelet can't pull images (registry-1.docker.io unresolvable)
-      → ImagePullBackOff on ALL pods
-  → kubectl can't reach API server on 10.10.10.10 (local network path disrupted)
+pod → CoreDNS（forward . /etc/resolv.conf）→ 10.10.10.10:53（k8s-node 的 systemd-resolved）→ ISP 的 IPv6 解析器
 ```
 
-## Permanent Fixes Applied
+- `10.10.10.0/24` 网段到公网解析器的 53 端口（UDP 与 TCP）不通，只有 ISP 经 RA/DHCPv6 下发的 IPv6 解析器可用；pod 没有 IPv6，
+  所以由节点的 systemd-resolved 代为转发。
+- 涉及的两个文件都由 [`node-dns.yaml`](../../k8s/ansible/tasks/node-dns.yaml) 写（`just fix-dns` 与 `just setup-k8s` 共用）：
+  `/etc/rancher/k3s/resolv.conf`（内容是 `nameserver 10.10.10.10`，kubelet 经 `resolv-conf=` 交给 CoreDNS）、
+  `/etc/systemd/resolved.conf.d/fallback.conf`（清空全局 `DNS=`，加 `DNSStubListenerExtra=10.10.10.10`）。
 
-### 1. systemd-resolved Fallback DNS (K3s node)
+☠️ **别把 `8.8.8.8` / `1.1.1.1` 写进这两个文件，也别写进 Corefile**：这个网段到不了它们，写了等于断 DNS；覆盖 `fallback.conf` 还会
+丢掉 `DNSStubListenerExtra`，CoreDNS 的上游随之消失。
 
-File: `/etc/systemd/resolved.conf.d/fallback.conf`
+☠️ **别整份重写 `/etc/rancher/k3s/config.yaml`**：里面还有 `kubelet-arg`、`flannel-backend: none`、`disable-kube-proxy` 等，
+丢了集群网络起不来。只改需要的那一行。
 
-```ini
-[Resolve]
-DNS=8.8.8.8 1.1.1.1
-FallbackDNS=8.8.4.4
-```
+## 恢复步骤
 
-Applied automatically by `setup-k3s.yaml` Ansible playbook.
-Run manually on existing nodes: `cd k8s/ansible && just fix-dns`
-
-The same recovery playbook also reapplies the CoreDNS `forward . 1.1.1.1 8.8.8.8`
-setting, so the cluster does not depend on a one-off live patch.
-
-### 2. K3s kubelet uses the non-stub resolver file
-
-File: `/etc/rancher/k3s/config.yaml`
-
-```yaml
-kubelet-arg:
-  - resolv-conf=/run/systemd/resolve/resolv.conf
-```
-
-This makes `dnsPolicy: Default` pods such as CoreDNS inherit the real upstream resolver list
-(`8.8.8.8`, `1.1.1.1`, `100.100.100.100`) instead of the unreachable local stub
-`127.0.0.53`.
-
-### 3. K3s TLS SAN includes Tailscale IP
-
-File: `/etc/rancher/k3s/config.yaml`
-
-```yaml
-tls-san:
-  - 10.10.10.10       # local network
-  - 100.94.186.7      # Tailscale IP
-```
-
-Allows `kubectl` to connect via Tailscale when local network is down.
-Applied by `setup-k3s.yaml`. kubeconfig now uses Tailscale IP by default.
-
-### 4. cloudflared: 单副本 + liveness probe
-
-```yaml
-replicas: 1
-livenessProbe:
-  httpGet:
-    path: /ready
-    port: 2000   # --metrics endpoint
-  periodSeconds: 30
-  failureThreshold: 3
-```
-
-K8s auto-restarts any cloudflared pod that loses tunnel connectivity.
-
-⚠️ **2026-08-13 由 2 副本降为 1**，本节此前写的「2 replicas = zero-downtime during
-restarts」在本 runbook 的场景下从来没成立过：这份 runbook 处理的是 **DNS/网络级故障**，
-那是节点级事件，两个副本会**同时**死（见
-`records/2026-08-01-oracle-k3s-dns-outage.md`：「cloudflared 两副本在 22:49–22:55 UTC
-相继退出」）。真正的隧道冗余来自 cloudflared 自身持有的 4 条跨 colo 边缘连接。
-判据与完整依据见 `reference/cloudflare-tunnel-observability.md`。
-
-单副本下 pod 独立崩溃会有 ~15–25s 的 502（readiness `initialDelaySeconds: 10`），
-由告警 `CloudflaredAllReplicasDown` 兜底。
-
-## Emergency Recovery Procedure
-
-### Step 1 — SSH via Tailscale
+### 1. 登录节点
 
 ```bash
-ssh -i ~/.ssh/vgio root@100.94.186.7
+ssh -i ~/.ssh/vgio ubuntu@100.94.186.7        # Tailscale；在家里局域网也可以用 10.10.10.10
 ```
 
-> Local network path (`10.10.10.10`) may be down. Use Tailscale IP.
+两条路都不通时，经 pve 的 QEMU agent 进去（[tailscale-network.md](../reference/tailscale-network.md) 排障一节）。
 
-### Step 2 — Fix DNS on the node
+### 2. 查断在哪一跳
 
 ```bash
-mkdir -p /etc/systemd/resolved.conf.d
-cat > /etc/systemd/resolved.conf.d/fallback.conf << 'EOF'
-[Resolve]
-DNS=8.8.8.8 1.1.1.1
-FallbackDNS=8.8.4.4
-EOF
-
-mkdir -p /etc/rancher/k3s
-python3 - <<'PY'
-from pathlib import Path
-
-path = Path('/etc/rancher/k3s/config.yaml')
-text = path.read_text() if path.exists() else ''
-block = 'kubelet-arg:\n  - resolv-conf=/run/systemd/resolve/resolv.conf\n'
-if 'resolv-conf=/run/systemd/resolve/resolv.conf' not in text:
-    if text and not text.endswith('\n'):
-        text += '\n'
-    text += block
-    path.write_text(text)
-PY
-
-systemctl restart systemd-resolved
-systemctl restart k3s
-nslookup registry-1.docker.io  # verify
+# 在 k8s-node 上
+resolvectl status                                      # eth0 上应有 ISP 的 IPv6 解析器
+dig @10.10.10.10 +time=4 +short registry-1.docker.io   # 有结果 = 节点这一跳正常
 ```
 
-### Step 3 — Restore kubectl access via Tailscale
+```bash
+# 在运维终端上
+kubectl --context k3s-homelab -n kube-system get cm coredns -o jsonpath='{.data.Corefile}' | grep forward   # 应是 forward . /etc/resolv.conf
+kubectl --context k3s-homelab -n kube-system logs deploy/coredns --tail=50
+```
+
+- `eth0` 上没有 ISP 解析器：上游网络还没恢复，或 RA/DHCPv6 没重新下发。先修网络，再在节点上 `sudo networkctl renew eth0`。
+- 节点能解析、pod 不能：看 Corefile 的 `forward`，被改成公网解析器就改回 `/etc/resolv.conf`，再重启 CoreDNS
+  （`just helm homelab-recover` 的第 3 步会自动核对并改回）。
+
+### 3. 重新下发 DNS 配置
+
+```bash
+cd k8s/ansible && just fix-dns      # 幂等；末尾会用 10.10.10.10 实际解析一次
+kubectl --context k3s-homelab -n kube-system rollout restart deploy/coredns
+```
+
+### 4. 恢复 kubectl 与卡住的 pod
+
+kubeconfig 的 `k3s-homelab` 应指向 Tailscale 地址（局域网断了也能用）：
 
 ```bash
 kubectl config set-cluster k3s-homelab --server=https://100.94.186.7:6443
 ```
 
-If TLS error (`x509: certificate is not valid for 100.94.186.7`):
+报 `x509: certificate is not valid for 100.94.186.7` 时，确认节点 `/etc/rancher/k3s/config.yaml` 的 `tls-san` 列表里有
+`100.94.186.7`，缺了就只补这一行，再 `sudo systemctl restart k3s`。
+
+DNS 恢复后，镜像拉取和 cloudflared 都会自己重试（cloudflared 的 liveness 探 `/ready`，失败由 kubelet 重启）。等不及就只重启卡住的工作负载：
 
 ```bash
-# On the node:
-mkdir -p /etc/rancher/k3s
-cat > /etc/rancher/k3s/config.yaml << 'EOF'
-tls-san:
-  - 100.94.186.7
-  - 10.10.10.10
-EOF
-systemctl restart k3s
+kubectl --context k3s-homelab get pods -A | grep -E 'ImagePull|ErrImage|CrashLoop'
+kubectl --context k3s-homelab -n <ns> rollout restart deploy/<name>
 ```
 
-### Step 4 — Force restart stuck pods
+节点重启过的话 Vault 会是 sealed：跑 `just helm homelab-recover`。
+
+### 5. 验收
 
 ```bash
-for ns in argocd cloudflare personal-services; do
-  kubectl --context k3s-homelab delete pods -n $ns --all --force
-done
+curl -sI https://grafana.meirong.dev | head -1   # 302
+curl -sI https://vault.meirong.dev | head -1     # 307
+kubectl --context k3s-homelab get pods -A --field-selector='status.phase!=Running,status.phase!=Succeeded'   # 没有卡住的 pod
+kubectl --context k3s-homelab get externalsecret -A | grep -v SecretSynced                                    # 只剩表头
 ```
 
-### Step 5 — Verify recovery
+cloudflared 为什么是单副本、重启期间的空窗由什么兜底，见
+[cloudflare-tunnel-observability.md](../reference/cloudflare-tunnel-observability.md)。
 
-```bash
-curl -sI https://grafana.meirong.dev   # expect 302
-curl -sI https://vault.meirong.dev     # expect 307
-kubectl --context k3s-homelab get pods -A | grep -v Running
-```
+## 本机 Mac 解析不到新域名
 
-## Local Mac DNS: Tailscale Negative Cache
+**症状**：新建的 DNS 记录用 `dig @1.1.1.1` 能查到，本机却是 NXDOMAIN。
 
-**Symptom**: A newly-created DNS record resolves via `dig @1.1.1.1` but not locally.
+**原因**：Tailscale MagicDNS（`100.100.100.100`）在记录建好之前缓存了 NXDOMAIN。负缓存时长取自 SOA MINIMUM（1800s），最长约 30 分钟。
 
-**Cause**: Tailscale MagicDNS (`100.100.100.100`) cached NXDOMAIN before the record
-was created. SOA MINIMUM = 1800s, so the cache can persist up to 30 minutes.
-
-**Fix (temporary)**: Override system DNS to bypass Tailscale:
+等它过期，或临时绕开 Tailscale 的解析：
 
 ```bash
 networksetup -setdnsservers Wi-Fi 1.1.1.1 8.8.8.8
 sudo dscacheutil -flushcache && sudo killall -HUP mDNSResponder
-# ... use the service ...
-networksetup -setdnsservers Wi-Fi "Empty"  # restore to DHCP/Tailscale
+# 用完恢复成 DHCP / Tailscale
+networksetup -setdnsservers Wi-Fi "Empty"
 ```
-
-**Fix (wait)**: The negative cache expires automatically after ~30 min.
-
-## Key IPs & Ports
-
-| Resource | Address |
-| -------- | ------- |
-| Homelab node (local) | `10.10.10.10` |
-| Homelab node (Tailscale) | `100.94.186.7` |
-| K3s API server | `:6443` |
-| Vault UI | `100.94.186.7:31952` |
-| Loki OTLP NodePort | `100.94.186.7:31080` |

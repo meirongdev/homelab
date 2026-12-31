@@ -1,0 +1,58 @@
+# homelab 控制面节点与 pod 的 DNS。共用方：playbooks/setup-k3s.yaml（装 k3s 之前）与 playbooks/fix-dns-fallback.yaml（just fix-dns）。
+# 为什么这样设计，见 fix-dns-fallback.yaml 文件头；排障见 docs/runbooks/dns-network-failure-recovery.md。
+# ☠️ 别在这里写公网解析器：10.10.10.0/24 到它们的 53 端口不通，写了 pod 就解析不了任何域名。
+- name: Create DNS config directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - /etc/rancher/k3s
+    - /etc/systemd/resolved.conf.d
+
+- name: Point pods' upstream DNS at the node-local resolved stub
+  ansible.builtin.copy:
+    dest: /etc/rancher/k3s/resolv.conf
+    content: |
+      # Managed by ansible (fix-dns-fallback.yaml). Pods resolve via the node's
+      # systemd-resolved stub — public resolvers are unreachable on port 53 from
+      # this segment; only the ISP IPv6 resolvers work and pods have no IPv6.
+      nameserver 10.10.10.10
+    mode: "0644"
+
+- name: Configure resolved (clear dead globals, expose stub on node IP)
+  ansible.builtin.copy:
+    dest: /etc/systemd/resolved.conf.d/fallback.conf
+    content: |
+      # Managed by ansible (fix-dns-fallback.yaml), 2026-07-07 redesign.
+      # DNS= (empty) clears any global servers (incl. from resolved.conf) so the
+      # per-link ISP IPv6 resolvers on eth0 are the effective upstream — public
+      # v4 resolvers are unreachable on port 53 from this segment.
+      # DNSStubListenerExtra exposes resolved on the node IP for CoreDNS/pods.
+      [Resolve]
+      DNS=
+      FallbackDNS=8.8.4.4
+      DNSStubListenerExtra=10.10.10.10
+    mode: "0644"
+  register: node_dns_resolved_conf
+
+- name: Remove superseded interim drop-in (10-homelab-stub.conf)
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d/10-homelab-stub.conf
+    state: absent
+  register: node_dns_old_dropin
+
+- name: Run systemd-resolved with the current config
+  ansible.builtin.systemd:
+    name: systemd-resolved
+    state: "{{ 'restarted' if (node_dns_resolved_conf is changed or node_dns_old_dropin is changed) else 'started' }}"
+    enabled: true
+
+- name: Verify the stub answers external queries
+  ansible.builtin.command: dig @10.10.10.10 +time=4 +tries=2 +short cloudflare.com
+  register: node_dns_stub_check
+  until: node_dns_stub_check.stdout | default('') | length > 0
+  retries: 3
+  delay: 3
+  changed_when: false
+  when: not ansible_check_mode

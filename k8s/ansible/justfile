@@ -121,7 +121,7 @@ join-worker:
       --private-key ~/.ssh/vgio \
       -e "k3s_token=$TOKEN"
 
-# Fix DNS fallback on K3s nodes and reapply CoreDNS public upstreams
-# Run after network interruption if image pulls fail (CoreDNS can't resolve external names)
+# 断网恢复后镜像拉不下来（CoreDNS 解析不了外部域名）时跑，见 docs/runbooks/dns-network-failure-recovery.md
+# 重新下发 homelab 控制面的节点 / pod DNS 配置（幂等，末尾实际解析一次）
 fix-dns:
     ansible-playbook playbooks/fix-dns-fallback.yaml

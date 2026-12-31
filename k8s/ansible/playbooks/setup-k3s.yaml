@@ -117,19 +117,10 @@
         state: directory
         mode: "0755"
 
-    # Pods' upstream DNS. Deliberately NOT systemd-resolved's flat resolv.conf:
-    # that file flattens away split-DNS routing and carries Tailscale MagicDNS
-    # (100.100.100.100), which can't resolve public names → CoreDNS forward fails
-    # intermittently. A static public-DNS file keeps CoreDNS's default
-    # `forward . /etc/resolv.conf` correct and self-healing across reboots.
-    # The node's own resolution is unaffected (it uses the 127.0.0.53 stub).
-    - name: Write clean resolv.conf for kubelet (pods' upstream DNS, no MagicDNS)
-      ansible.builtin.copy:
-        dest: /etc/rancher/k3s/resolv.conf
-        content: |
-          nameserver 8.8.8.8
-          nameserver 1.1.1.1
-        mode: "0644"
+    # 节点与 pod 的 DNS，和 `just fix-dns` 是同一份任务。刻意不用 systemd-resolved 的扁平 resolv.conf：
+    # 它会带上 Tailscale MagicDNS（100.100.100.100），公网域名时好时坏。
+    - name: Node and pod DNS
+      ansible.builtin.import_tasks: ../tasks/node-dns.yaml
 
     - name: Write K3s config (TLS SANs + Cilium CNI mode)
       ansible.builtin.copy:
@@ -139,8 +130,7 @@
             - {{ ansible_host }}
             - {{ hostvars[inventory_hostname]['tailscale_ip'] | default('') }}
           kubelet-arg:
-            # Clean public-DNS resolv.conf (see the "Write clean resolv.conf" task
-            # above) — avoids the MagicDNS-tainted systemd-resolved flat file.
+            # 内容由上面的 node-dns 任务写（指向节点自己的 resolved stub）
             - resolv-conf=/etc/rancher/k3s/resolv.conf
             # Reserve resources for K3s server, containerd, Cilium agent
             - kube-reserved=cpu=200m,memory=512Mi,ephemeral-storage=2Gi
@@ -165,26 +155,6 @@
             - traefik
             - servicelb
         mode: "0644"
-
-    - name: Configure DNS fallback (prevent CoreDNS failure after network interruption)
-      ansible.builtin.file:
-        path: /etc/systemd/resolved.conf.d
-        state: directory
-        mode: "0755"
-
-    - name: Write DNS fallback config
-      ansible.builtin.copy:
-        dest: /etc/systemd/resolved.conf.d/fallback.conf
-        content: |
-          [Resolve]
-          DNS=8.8.8.8 1.1.1.1
-          FallbackDNS=8.8.4.4
-        mode: "0644"
-
-    - name: Restart systemd-resolved
-      ansible.builtin.systemd:
-        name: systemd-resolved
-        state: restarted
 
     # apiserver 的 OIDC 认证 / 审计日志 / Secret 静态加密（2026-12-08）：必须在**首次启动 k3s 之前**放好。
     # 安装脚本装完立刻启动 k3s；drop-in 引用的 authn.yaml 缺了 apiserver 就起不来，加密也要从第一次启动开着
