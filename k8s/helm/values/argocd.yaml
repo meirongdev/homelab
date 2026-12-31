@@ -47,6 +47,8 @@ configs:
     # 足以查看和同步），真要临时开回来：`kubectl -n argocd patch cm argocd-cm --type merge
     # -p '{"data":{"admin.enabled":"true"}}'`，用完重跑 `just deploy-argocd` 收回（kubectl 改过的字段
     # helm 会报 field manager 冲突，照 justfile 里 argocd_chart_version 上方的注释加 --force-conflicts）。
+    # 口令：bootstrap 留下的明文 argocd-initial-admin-secret 已于 2026-12-31 删掉。要登录就先从 argocd-secret 删掉
+    # admin.password 与 admin.passwordMtime 两个键、重启 argocd-server，它会生成新口令并重建那个 Secret（用完照样删）。
     admin.enabled: "false"
     # --- ZITADEL native OIDC SSO (no dex). clientID/clientSecret are pulled from the ESO-managed
     # secret `argocd-oidc` (labeled app.kubernetes.io/part-of=argocd) via ArgoCD's
