@@ -1,6 +1,6 @@
 # Homelab 文档组织规则 (R1–R8)
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > [docs/README.md](README.md)（门户）只做导航，写文档的规则集中在本页。
 >
 > 以下 8 条是强制的。新增或改动文档前先对照，违反的按下面的处理方式修。
@@ -40,7 +40,7 @@ CI 在每次 PR 与 push to main 时跑（`.github/workflows/docs-check.yml`）�
 
 **锚点与 `just` 配方**：
 - 锚点按 GitHub 规则从标题生成（小写、保留字母/数字/下划线/连字符，空格变 `-`，重名加 `-1`）。
-- `just` 只查写成代码的命令，认 `just <模块> <配方>`；`records/`、`decisions/`、`CHANGELOG` 不查；占位写法跳过；计划中或历史配方在同一行写 `<!-- just-ok: 理由 -->`。
+- `just` 只查写成代码的命令，认 `just <模块> <配方>`；`records/`、`decisions/`、`CHANGELOG` 与它的按年归档 `changelog/` 不查；占位写法跳过；计划中或历史配方在同一行写 `<!-- just-ok: 理由 -->`。
 
 ## R1 目录归属：一篇文档只属于一类
 

@@ -1,7 +1,7 @@
 # 对标 Mafyuh/iac 的 GitOps 与 CI 增强评估
 
 > 日期: 2026-09-26
-> 状态: 📐 待拍板（同批已落地 ArgoCD 告警与 gitleaks，见 CHANGELOG 2026-09-26；以下三项均会改变既有边界；ROADMAP #19）
+> 状态: 📐 待拍板（同批已落地 ArgoCD 告警与 gitleaks，见 [CHANGELOG 2026](../changelog/2026.md) 2026-09-26；以下三项均会改变既有边界；ROADMAP #19）
 > 结论: 视维护窗口与协作流程（是否改走 PR）逐项决定是否采纳。
 
 ## 候选项

@@ -392,7 +392,7 @@ def check_links(md, text):
 
 # ── JUST ──────────────────────────────────────────────────────────────────
 JUST_EXEMPT = "just-ok:"
-JUST_HISTORY = ("records", "decisions")
+JUST_HISTORY = ("records", "decisions", "changelog")
 JUST_CMD = re.compile(r"(?:^|[\s`(;|&$])just\s+((?:-[\w-]+(?:=\S+)?\s+)*)([\w][\w-]*)(?:\s+([\w][\w-]*))?")
 RECIPE_LINE = re.compile(r"^@?([A-Za-z_][\w-]*)(?:\s[^\n]*)?:(?!=)")
 

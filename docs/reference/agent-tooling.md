@@ -1,6 +1,6 @@
 # Agent 工具链与仓库边界 (Agent Tooling)
 
-> Last updated: 2026-12-18
+> Last updated: 2027-01-01
 > Status: 生效事实
 > 本文回答三件事：**AI 助手的上下文如何分层加载**、**哪些 agent 文件进 git**、
 > **哪些是本机每套 agent 各装一份的工具（不进 git）**，以及技能与边界的强制护栏。
@@ -39,7 +39,7 @@
 ## opsx / OpenSpec 已整套移除
 
 移除的是 `.agent/` `.codex/` `.gemini/` `openspec/` 整目录，加上 `.claude/{commands,skills/openspec-*}`
-`.github/{prompts,skills}` `.qwen/{commands,skills/openspec-*}`（全部 gitignore，ROADMAP 原 #14 停用，见 [CHANGELOG](../CHANGELOG.md) 2026-09-08）。
+`.github/{prompts,skills}` `.qwen/{commands,skills/openspec-*}`（全部 gitignore，ROADMAP 原 #14 停用，见 [CHANGELOG 2026](../changelog/2026.md) 2026-09-08）。
 
 停用原因：
 - ☠️ **产物不落库**：`openspec/` 被 gitignore，提案写完即丢。本仓库设计产物只走 `docs/plans/` 与 `docs/decisions/`。
