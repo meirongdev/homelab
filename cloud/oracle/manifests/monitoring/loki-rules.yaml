@@ -174,6 +174,13 @@ data:
           #     它再拉起 `/bin/sh` 跑同一个脚本，每次容器启动一条（7 天里 12-07、12-12 两次 pve 重启各一条，后者响了）。
           #     只放行「父进程是该脚本、父参数是 shebang 形态、子进程跑的也是该脚本」三者同时成立，三个正则都从
           #     路径开头写起。回放 7 天只少了这两条。
+          #   · postgres 官方镜像（apps-pg 用的 pgvector）：入口脚本的 shebang 是 `#!/usr/bin/env bash`，父参数记成
+          #     `bash /usr/local/bin/docker-entrypoint.sh postgres`，其余同上，每次容器启动两条（2026-12-31 apps-pg 滚动时响了）。
+          #     父参数的正则放宽成 `(/bin/sh|bash) …`；回放 7 天只多排除 apps-pg 新旧两个 pod 各 2 条。
+          #   · s6-overlay 的 init 也是同一种 shebang 跳转：`/command/exec` 用 `bash <脚本>` 拉起各服务脚本（`./run <服务>`、
+          #     `/etc/s6-overlay/s6-rc.d/<名>/run`、`/docker-mods`），子进程跑的就是那个脚本；calibre 的 postinstall 另起一条
+          #     `sh -c "xdg-desktop-menu install …"`。calibre-web 每次容器启动约 22 条，2026-12-31 node0 补丁重启时冒出来。
+          #     三段都按完整路径形态写；回放 7 天只多排除了 calibre-web 那一个 pod 的启动。
           # 基线：homelab 用完整管道回放 7 天，**只命中 11-20 两次策略测试的 tp-exp pod**（python3 → sh），这正好
           # 是正向对照；分别去掉 Prisma / supervisord 两条放行，对应的 12 / 2 条合法事件会冒出来。
           # ☠️ oracle 的基线截至 11-24 只有上线后的一小时：每天/每小时才跑一次的合法 shell 还可能冒出来，
@@ -192,7 +199,9 @@ data:
                   | (pargs!~".*node_modules/\\.bin/prisma.*" or args!~".*ldconfig -p.*")
                   | (parent!~".*/postgresql/[0-9]+/bin/postgres$" or args!~".*/controller/manager wal-(archive|restore) .*")
                   | (parent!~".*/s6-supervise$" or args!~"\\./run( .*)?")
-                  | (parent!~"/usr/local/bin/docker-entrypoint\\.sh" or pargs!~"/bin/sh /usr/local/bin/docker-entrypoint\\.sh( .*)?" or args!~"/usr/local/bin/docker-entrypoint\\.sh( .*)?")
+                  | (parent!~"/usr/local/bin/docker-entrypoint\\.sh" or pargs!~"(/bin/sh|bash) /usr/local/bin/docker-entrypoint\\.sh( .*)?" or args!~"/usr/local/bin/docker-entrypoint\\.sh( .*)?")
+                  | (parent!~"/command/exec" or pargs!~"bash (\\./run [a-z0-9-]+|/etc/s6-overlay/s6-rc\\.d/[a-z0-9-]+/run|/docker-mods)" or args!~"(\\./run [a-z0-9-]+|/etc/s6-overlay/s6-rc\\.d/[a-z0-9-]+/run|/docker-mods)")
+                  | (parent!~"/app/calibre/bin/calibre_postinstall" or args!~"-c \"xdg-desktop-menu install --noupdate \\./calibre-gui\\.desktop\"")
                   [5m]
                 )
               ) > 0
