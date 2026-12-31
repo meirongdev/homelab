@@ -27,6 +27,7 @@ on:
       - 'scripts/test-alert-rules.py'
       # 内嵌脚本的源文件：改了 .py 但忘了重新生成 ConfigMap，正是 E1 要拦的情况
       - 'k8s/helm/manifests/**/*.py'
+      - 'cloud/oracle/manifests/**/*.py'
       - '.github/workflows/static-checks.yml'
   push:
     branches: [main]
@@ -47,6 +48,7 @@ on:
       - 'scripts/test-alert-rules.py'
       # 内嵌脚本的源文件：改了 .py 但忘了重新生成 ConfigMap，正是 E1 要拦的情况
       - 'k8s/helm/manifests/**/*.py'
+      - 'cloud/oracle/manifests/**/*.py'
       - '.github/workflows/static-checks.yml'
 
 permissions:
