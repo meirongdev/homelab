@@ -455,7 +455,7 @@ metadata:
   # （k8s/helm/manifests/litellm/litellm.yaml）带 global 注解，才会把这里的 backend 合并进去。
   # ⚠️ 两侧都要有 Service 对象且都带 global 注解；只写一侧时能解析、没后端，症状是连接超时而不是 DNS 失败。
   # ⚠️ 本 pod 只会落在 node0（oracle-k3s）：vps-1 带 meirong.dev/edge 污点、litellm 不容忍。别给它加容忍——vps-1 对 homelab 不通（刻意没有 vps-1 → homelab），backend 落过去 homelab 就连不上。
-  # 依赖 ClusterMesh：mesh 断了，homelab 的消费方（jobs-sg enrich、open-notebook、openmaic、xiaogpt、exam-website、music-bot）
+  # 依赖 ClusterMesh：mesh 断了，homelab 的消费方（jobs-sg enrich、open-notebook、openmaic、exam-website、music-bot）
   # 连不上网关；oracle 内的调用不受影响。
   annotations:
     service.cilium.io/global: "true"
@@ -471,7 +471,7 @@ spec:
 ---
 # tailnet 运维入口：运维终端（mbpm5 等，ACL 是 `*`）经 Tailscale 直连本网关，不经 Cloudflare（长请求、管理命令走这里）。
 #
-# 谁不用：homelab 里的工作负载（jobs-sg、open-notebook、xiaogpt、exam-website、music-bot、openmaic）2026-12-20 起走上面那个全局 Service，
+# 谁不用：homelab 里的工作负载（jobs-sg、open-notebook、exam-website、music-bot、openmaic）2026-12-20 起走上面那个全局 Service，
 # 不再经这里；homelab 节点 → node0:31400 的 ACL 已于同日收回（tailscale/terraform/main.tf 的 tests 里有 deny 回归）。
 #
 # 为什么不让它们走公网 `llm.meirong.dev`：Cloudflare 会对非浏览器客户端返回 **`error code: 1010`（403）**，

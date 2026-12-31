@@ -1,6 +1,6 @@
 # Storage & Backup — 存储与备份
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: 生效事实
 >
 > 双集群存储布局（可写状态卷全 `local-path` + 媒体静态 NFS）、NFS 退役的确切范围、
@@ -84,7 +84,7 @@ Prometheus TSDB 重启时挂在僵死的 NFS client 上 →
 | 集群 · 落点 | PVC |
 |---|---|
 | homelab · `k8s-node`（13） | `data-vault-0`、`audit-vault-0`、`data-trivy-server-0`、`alertmanager-…-db`、`prometheus-…-db`、`kube-prometheus-stack-grafana`、`open-notebook-data-local`、`open-notebook-surreal-local`、`jobs-sg-data`、`apps-pg-data-local`（共享 Postgres）、`multica-backend-uploads`、`garage-data`（S3 对象存储，清单 `nodeSelector` 钉控制面）、`openmaic-data`（钉控制面） |
-| homelab · `k8s-worker-106`（4） | `navidrome-data-local`、`jellyfin-config-local`（媒体服务跟着数据走）、`music-bot-data-local`（`beets` 与下载索引 SQLite，钉 worker）、`xiaogpt-data`（清单 `nodeSelector` 钉 worker），由 worker 侧夜备覆盖 |
+| homelab · `k8s-worker-106`（4） | `navidrome-data-local`、`jellyfin-config-local`（媒体服务跟着数据走）、`music-bot-data-local`（`beets` 与下载索引 SQLite，钉 worker）、`xiaogpt-data`（服务 2026-12-31 退役，卷带 `Prune=false` 留着），由 worker 侧夜备覆盖 |
 | homelab · `media` ns 静态 NFS（6） | `media-{movie,tv,anime,music,podcast}`（只读）与 `media-music-rw`（仅 worker `192.168.50.107` 写入）：真身在 106 的 ZFS（raidz1+sanoid），刻意不进 restic（理由逐条写在 H4 的 `BACKUP_EXEMPT`） |
 | oracle-k3s（11） | `storage-loki-0`、`storage-tempo-0`、`calibre-books-local`、`calibre-web-automated-config-local`、`timeslot-pvc`、`trends-data`、`uptime-kuma-data-v2`、`data-trivy-server-0`、`readlist-data`、`zitadel-pg-1`、`apps-pg-1`（CNPG 共享库，见 [shared-postgres-platform.md](../decisions/shared-postgres-platform.md)） |
 

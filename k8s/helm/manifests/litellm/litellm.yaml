@@ -1,7 +1,7 @@
 # LiteLLM 在 homelab 里只剩这一个影子 Service（2026-12-20）。
 #
 # 网关本体在 oracle（cloud/oracle/manifests/litellm/）。homelab 的消费方（jobs-sg 的 enrich、open-notebook、openmaic、
-# xiaogpt、exam-website、music-bot）仍写 `litellm.litellm.svc:4000`：这是 ClusterMesh 全局 Service，**没有 selector**——
+# exam-website、music-bot）仍写 `litellm.litellm.svc:4000`：这是 ClusterMesh 全局 Service，**没有 selector**——
 # 本集群没有 litellm pod，只给名字与 ClusterIP，backend 全部来自 oracle 同名 Service 导出的 pod。
 # 范式同 cloud/oracle/manifests/personal-services/searxng-global.yaml（方向相反）。
 # ⚠️ 两侧都要带 global 注解；只写一侧时能解析、没后端，症状是连接超时而不是 DNS 失败。

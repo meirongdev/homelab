@@ -235,7 +235,7 @@ oracle 版本把 except 改成 `10.52.0.0/16` 和 `10.53.0.0/16`。
 | oracle | `personal-services` | 用 `endpointSelector` 排除 `app=uptime-kuma` 和 `app=calibre-metadata,role=llm` | uptime-kuma 的本职就是探内部；llm job 要访问 LiteLLM，交给阶段 3 用端口精确的白名单 |
 
 2026-11-10 落地时核对的补充：
-- personal-services 还有 **xiaogpt**（在 worker 上）。它走集群内的 `litellm.litellm.svc`，不需要 tailnet 例外。
+- personal-services 还有 **xiaogpt**（在 worker 上，2026-12-31 退役）。它走集群内的 `litellm.litellm.svc`，不需要 tailnet 例外。
 - ⚠️ **护栏挡不住 pod 访问节点 IP**：CIDR 规则默认匹配不到 host / remote-node 身份，所以 `10.10.10.10`、`192.168.50.107` 照样能连
   （sshd 只认 key，kubelet 和 API 要认证）。要挡只能按实体 deny `host`、`remote-node`，那会连 API server 一起断（multica 要用），所以不做。
 

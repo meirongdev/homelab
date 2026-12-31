@@ -7,7 +7,7 @@
 #
 # audit 窗口（cilium values 的 policyAuditMode=true）期间只记录不拦截：`just helm netpol-audit`。
 # 新服务要访问 tailnet / LAN 上的某个地址：把它写进下面 guard 的 except，否则会被拦。
-# 要调推理模型的：走集群内的 LiteLLM（litellm.litellm.svc:4000，xiaogpt、open-notebook 都是），不开 tailnet 例外。
+# 要调推理模型的：走集群内的 LiteLLM（litellm.litellm.svc:4000，open-notebook 就是），不开 tailnet 例外。
 ---
 # 阶段 1：整个 ns 禁止访问私网段。只拒绝列出的网段，其余出口照旧。
 apiVersion: cilium.io/v2

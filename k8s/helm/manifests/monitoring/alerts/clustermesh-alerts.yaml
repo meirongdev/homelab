@@ -43,7 +43,7 @@
 # left before the miniflux / oracle-backup credentials expire.
 #
 # **2026-12-20: live traffic depends on the mesh again → the three "mesh is broken" rules are `critical`.**
-# `litellm/litellm` is a global Service: homelab's consumers (jobs-sg enrich, open-notebook, openmaic, xiaogpt,
+# `litellm/litellm` is a global Service: homelab's consumers (jobs-sg enrich, open-notebook, openmaic,
 # exam-website, music-bot) resolve it to LiteLLM in oracle over ClusterMesh, so a mesh break fails their LLM calls
 # outright (same situation as dgx-proxy in 2026-08). The two "we cannot see the metrics" rules stay `warning`.
 #

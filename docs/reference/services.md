@@ -1,6 +1,6 @@
 # Services — 服务清单
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: 生效事实
 >
 > **这张表是服务清单的唯一真相源**：`docs/README.md`、`docs/ARCHITECTURE.md` 与各 runbook
@@ -36,7 +36,6 @@
 | Podcast (自录 RSS 发布) | homelab | `media` | `podcast.meirong.dev` | nginx 伺服 106 只读 NFS 的 mp3 + rss.xml |
 | music-bot (Telegram 选歌下载) | homelab | `media` | Internal only | 钉 `k8s-worker-106`（唯一 `/storage/music` 写通道 `media-music-rw` + local-path `music-bot-data-local`）；Telegram 长轮询 + LiteLLM ASR/解析 + `yt-dlp` M4A + `beets` + Navidrome 扫库（见 [music-ingest.md](../guides/music-ingest.md)） |
 | SearXNG (元搜索引擎) | homelab | `personal-services` | Internal only | `searxng.personal-services.svc:8080`，**无认证所以不上公网**，无 PVC。☠️ wikipedia / wikidata / openstreetmap 三个引擎暂缺，见备忘 |
-| xiaogpt (小爱音箱接 LLM) | homelab | `personal-services` | Internal only | ⏸️ 2026-12-07 起有意停用（`replicas: 0`，小米登录被风控，恢复条件见清单注释）。钉 `k8s-worker-106`；无 Web 界面，走小米云 + 集群内 LiteLLM。☠️ 登录身份看 token 文件不看账号配置，见备忘 |
 | Grafana | homelab | `monitoring` | `grafana.meirong.dev` | |
 | HashiCorp Vault | homelab | `vault` | `vault.meirong.dev` | |
 | ArgoCD | oracle-k3s | `argocd` | `argocd.meirong.dev` | GitOps 控制面，经 Tailscale 纳管 homelab |
@@ -140,19 +139,6 @@ chart / feature_flags / 前端 middleware 三处都没有关掉它的开关，�
   Wikimedia / OSM，是运维者的联系方式，没填。其余 70 多个引擎照常。要启用见清单头注释。
 - `secret_key` 每次启动现生成、不入 Git 也不入 Vault：限流与图片代理都关着，没有东西依赖它跨重启不变。
   以后若开 limiter / image_proxy，要改成 ESO 下发的固定值。
-
-### xiaogpt — 登录身份看 token 文件，不看账号配置
-
-清单与换 token 步骤在 [`xiaogpt.yaml`](../../k8s/helm/manifests/personal-services/xiaogpt.yaml) 文件头。
-
-☠️ **miservice 只要 token 里有 passToken 就直接用它登录，`MI_USER`/`MI_PASS` 根本不参与。**
-token 若是另一个小米账号的，表现是「音箱永远 offline（ubus 返回 `Device is offline` 608）+
-米家 0 设备」，跟跨境网络故障一模一样。排障第一步：核对 token 的 `userId` 等于 `MI_USER`；
-米家里出现以陌生数字命名的空家庭就是这个信号。
-
-⚠️ 海外 IP 用密码登录大陆账号会被风控拒（`KeyError: 'userId'`），只能用浏览器取的 passToken；
-它每次登录都轮换，所以落在 PVC 上，Vault 里那份只是种子。**单实例**：两个实例会重复回答并互相
-轮换掉 token。「无日志」≠ 正常：对话接口为空时 xiaogpt 什么都不打。
 
 ---
 

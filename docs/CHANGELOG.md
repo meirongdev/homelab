@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > 已经做完的事，一条一行，按阶段/时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 2026-09-02 从 ROADMAP 拆出：那份文件长到 23.8KB，9 条开放项被 65 条历史淹没，
@@ -306,6 +306,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-31 | **k3s 重启与 kine 慢语句告警**：`K3sServerRestarted`、`KineCompactionSlow`（压缩语句慢于 2 秒）、`KineDatastoreStalled`（任何语句慢于 8 秒），两个集群；node0 另有 `OracleNode0KineDBNotLocked`。阈值按 node0 8 天的 kine 慢语句日志定；oracle 采集器多留 k3s 启动时刻与 CPU、kine 库大小和 1.024 秒以上的桶 |
 | 2026-12-31 | **RSSHub（连同 browserless、redis）退役**：日志里只剩健康检查，miniflux 里唯一走它的订阅 04-01 起就没再抓过。三个 Deployment、两条入口规则、Tetragon 与 Trivy 里只为它们留的放行一并删掉，miniflux 留着；oracle 少约 1.4Gi requests。要用时 revert 这次提交 |
 | 2026-12-31 | **Nakama 与 Godot 游戏大厅下线**：几乎没有真实访问。两个 Deployment、三个域名的路由、状态页的两个探活、首页的两张卡片和 apps-pg 入口白名单里的 nakama 一并删掉；`nakama` 库、它的 Vault 凭据角色和每晚的 pg_dump 都留着，要用时 revert 这次提交即可原样恢复 |
+| 2026-12-31 | **xiaogpt 退役**：12-07 起就是 0 副本。清单只留数据卷（带 `Prune=false`，登录用的 token 文件也在 restic 里），Vault 路径和网关里的 key 没动；要用时 revert 这次提交 |
 
 ### 审计与清理（历史）
 

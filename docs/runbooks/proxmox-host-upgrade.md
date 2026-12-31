@@ -1,6 +1,6 @@
 # Proxmox 宿主升级（内核 + PVE 本体）
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: SOP：两台宿主均已按本文执行过一轮（2026-08-29 / 08-30，见 §8），之后的补丁都走 `install-updates`。
 > ⚠️ **同系列内核、同 ZFS 大版本的例行补丁不走本文**：`just proxmox-ansible install-updates`
 > 把 §2 的闸门、§4.5 的验收、§5 的停机顺序都做进了剧本，用法见 [os-patching.md](os-patching.md)。
@@ -242,7 +242,7 @@ kubectl --context k3s-homelab -n media exec deploy/jellyfin -- ls /media >/dev/n
 
 ```bash
 # 1) 腾空 worker 节点（在笔记本上）
-# ☠️ drain **不是平滑迁移**：这台上的 jellyfin / navidrome / podcast / music-bot / xiaogpt /
+# ☠️ drain **不是平滑迁移**：这台上的 jellyfin / navidrome / podcast / music-bot /
 #    external-dns / sloth / opencost / cf-analytics-exporter 全部硬钉
 #    `nodeSelector: {kubernetes.io/hostname: k8s-worker-106}`，赶下来也**无处可去**，
 #    只会变 Pending（0/2 nodes … didn't match Pod's node affinity/selector）。

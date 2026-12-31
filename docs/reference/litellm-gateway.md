@@ -1,6 +1,6 @@
 # LiteLLM 网关（运维事实与坑）
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: 生效事实
 > Scope: `llm.meirong.dev` 这个 LLM 网关的配置生效路径、鉴权分层、路由与 key（上游与兼容层在 [litellm-upstreams.md](litellm-upstreams.md)），
 > 本文是 source of truth。为什么选 LiteLLM、上游怎么选、兜底为何几经更换，见
@@ -133,7 +133,7 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | 带 `aliases` 的内部 key | 403（不进白名单；要 DGX 就用 `dgx/main`）| 改道 `homelab/studio-first`：Studio → DGX |
 
 带 `aliases` 的内部 key：`LITELLM_VK`（sha256 前缀 2c15baf776…，三台 Mac 的 Qwen Code / codex / k8sgpt）、
-`m2-magpie`、`m5-magpie`、`studio-magpie`、`open-notebook`、`calibre-metadata-llm`、`xiaogpt`、`mba-m1`（家人的 Air）、
+`m2-magpie`、`m5-magpie`、`studio-magpie`、`open-notebook`、`calibre-metadata-llm`、`xiaogpt`（服务 2026-12-31 退役，key 还在）、`mba-m1`（家人的 Air）、
 `exam-website`、`multica-restricted`、`music-bot`。
 `jobs-sg` 刻意没带：它只用 `dgx/main`（就要打 DGX、不降级），这个名字也不在改道表里。
 
@@ -316,7 +316,6 @@ curl -s -H "Authorization: Bearer $MK" -H "Content-Type: application/json" \
 | Studio 受限 multica daemon（专用用户 `multica`，接 Telegram / 告警等不可信输入）的 Qwen Code | 直接请求 `homelab/studio-first`（Studio → DGX，不写具体模型），专用 key `key_alias=multica-restricted`（白名单只有这一组，另带同样的 `aliases`，好让上面的回读判据照旧成立；rpm 60、并发 4，不过期）。任务读得到这把 key，所以只给一组 | key 原文在 Vault `secret/homelab/multica`（字段 `studio_litellm_key`）；`cd macbook/ansible && just multica-studio` 写进该用户 `~/.qwen/settings.json` 的 `env`（0600）|
 | k8sgpt（默认 `--backend openai`，唯一的后端）| `studio/main`（`LITELLM_VK`，改道 Studio → DGX）| `~/Library/Application Support/k8sgpt/k8sgpt.yaml`（本机）。⚠️ k8sgpt 实际按 2048 token 截断（无视 `maxtokens: 4096`），思维链模型想太久就 explain 为空（网关记 `success`、`completion_tokens=2048`，10 月 DGX 那次就是）。网关上没有关思考的别名可退：Studio 的 Muse Glimmer 1.5 默认档实测一条 explain 要 1,600–1,900 token，离截断很近（2026-12-29 直连，两次都答完）；explain 变空，先查 spend log 是不是顶到 2048 |
 | oracle 上的 calibre 元数据作业 | `studio/main`（走集群内 `litellm.litellm.svc:4000`；key 带 `aliases`，Studio 首选、DGX 兜底）。⚠️ Studio 的 Muse Glimmer 1.5 默认档会顶满 2000 token、正文为空，脚本因此带 `reasoning_effort: low`（2026-12-29 直连，合成摘录 206–288 token）；真书没跑过，下次先 `DRY_RUN=1` | [清单内嵌脚本](../../cloud/oracle/manifests/calibre-metadata/metadata-llm.yaml) |
-| xiaogpt（小爱音箱，homelab `personal-services`）| `studio/main`，专用 key `key_alias=xiaogpt`（带 `aliases`，改道后多了 DGX 兜底）| [xiaogpt.yaml](../../k8s/helm/manifests/personal-services/xiaogpt.yaml) 的 ConfigMap |
 | Open Notebook（homelab `personal-services`）| `studio/main`（默认位与播客接线；key 带 `aliases`，Studio 首选、DGX 兜底）+ OMLX 原名的 4 个别名（embedding / ASR / TTS×2：Ming-3.0-tts 默认、CustomVoice 备选），专用 key `key_alias=open-notebook` | [open-notebook.md](open-notebook.md)；key 由 provisioner 写进两个凭据 |
 | exam-website 写作 AI 预批（homelab `personal-services`）| `studio/main`，专用 key `key_alias=exam-website`（带 `aliases`，Studio 首选、DGX 兜底；rpm 60、并发 1，不过期），2026-12-08 起。并发 1 与应用的串行 worker 一致。☠️ 发的是学生作文，白名单只放自托管别名，不得加 `openrouter/*`。Studio 不可用时由 DGX 作答，但应用的草稿表照样记 `studio/main`，分清谁答的要看 spend log 的 `api_base` | key 原文在 Vault `secret/homelab/exam-website`（字段 `llm_api_key`），ESO 注入；接线见 [exam-website.yaml](../../k8s/helm/manifests/personal-services/exam-website.yaml) 的 `LLM_*` |
 | OpenMAIC（homelab `personal-services`，2026-12-13 起）| 对话 `homelab/dgx-first`（不带 `aliases`：DGX 首选、Studio 兜底）、TTS `mlx-community__Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`（默认音色 serena；Ming 在句中乱停顿，12-13 换掉，白名单里还留着）、ASR `mlx-community__Qwen3-ASR-1.7B-8bit`、出图 `macpro/flux.2-klein-4b`（画不了中文字）、不配出片（网关没有出片后端，`video` 槽位未设），专用 key `key_alias=openmaic`。白名单只放自托管别名 | [openmaic.yaml](../../k8s/helm/manifests/personal-services/openmaic.yaml) 的 ConfigMap `openmaic-config` |

@@ -1,6 +1,6 @@
 # k3s 集群版本升级（两集群）
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: SOP：已按本文完整执行过三次（最近一次 2026-11-20，minor 升到 v1.36.6+k3s1），顺序均为 oracle → homelab 控制面 → worker。
 > **当前决定：停在 1.36，等 Cilium 1.21 正式版再升 1.37**（§3.2）。
 > 没在线上实跑过的两段：§10 回滚（2026-12-08 在 k3s 容器里演练过 DB + 密钥的还原）、§8 的 `vps-1`（它在最近一次升级之后才入编）。
@@ -194,7 +194,7 @@ kubectl 与集群同 minor 即可，所以只有升 minor 时才需要动它）�
 |---|---|---|
 | 升 **oracle-k3s** | ArgoCD 控制面（GitOps 暂停）· ZITADEL（全站 SSO 登录）· LiteLLM（两集群与各 Mac 经网关的 LLM 调用）· Loki/Tempo（日志与追踪断档）· Calibre | 业务只有 node0 能接，全集群短暂不可用 |
 | 升 **homelab 控制面** | Vault（→ oracle 侧 ExternalSecret 报错）· Prometheus/Grafana/Alertmanager · 该节点上的全部应用 | 同上 |
-| 升 **homelab worker** | jellyfin / navidrome / podcast / music-bot（媒体）· xiaogpt · external-dns · sloth · opencost · cf-analytics-exporter | ☠️ 这些**硬钉在 worker 上、迁不走**，drain 只会让它们 Pending，停机时长 = 整个 worker 升级窗口，见 §8 陷阱 ② |
+| 升 **homelab worker** | jellyfin / navidrome / podcast / music-bot（媒体）· external-dns · sloth · opencost · cf-analytics-exporter | ☠️ 这些**硬钉在 worker 上、迁不走**，drain 只会让它们 Pending，停机时长 = 整个 worker 升级窗口，见 §8 陷阱 ② |
 
 三条已知的连带反应，**都是预期内、不要去修**：
 
@@ -398,7 +398,7 @@ worker 上这几个 Deployment 全部**硬钉**在本节点：
 nodeSelector: {kubernetes.io/hostname: k8s-worker-106}
 ```
 
-`jellyfin` · `navidrome` · `podcast` · `music-bot` · `xiaogpt` · `external-dns` · `sloth` · `opencost` ·
+`jellyfin` · `navidrome` · `podcast` · `music-bot` · `external-dns` · `sloth` · `opencost` ·
 `cf-analytics-exporter`（现查：`kubectl --context k3s-homelab get deploy -A -o json | jq -r '.items[]|select(.spec.template.spec.nodeSelector["kubernetes.io/hostname"]=="k8s-worker-106")|.metadata.name'`）。
 另有几个 CronJob（worker 夜备、krr、blog-stats-rollup）也钉在这里，窗口别压着它们的时刻。drain 把它们赶下来之后**无处可去**，症状是
 
