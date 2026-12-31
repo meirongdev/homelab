@@ -310,6 +310,7 @@ Cloudflare Zone 级 WAF · Uptime Kuma · 双集群从 Flannel 迁 Cilium
 | 2026-12-31 | **删掉一直查不到数据的告警分支与看板面板**：DGX 卡死告警里的两个 pair 指标分支（12-19 换的引擎不再导出）和看板上对应的两块，请求结果改看失败与拒绝计数；Kyverno 看板换成 ValidatingPolicy 的新指标；`SecretStoreNotReady` 删掉（两个集群都没有 SecretStore） |
 | 2026-12-31 | **os-patch 清掉 edge 内核轨道，并加内核系列闸门**：k8s-node 装着 `-edge` 内核元包，无人值守升级把它抬到 7.3，重启就会换内核系列。剧本先模拟清除、核对只删 edge 包再动手；重启前内核系列会变就停（`-e os_patch_allow_series_change=true` 放行）。当晚五台主机按剧本补丁、逐台重启 |
 | 2026-12-31 | **网络策略第二批（对外应用的入口白名单）定为不做**：提前做它的理由对照 Cilium 官方威胁模型不成立，灰度与维护代价不小，演练价值第一批已拿到；本地分支 `netpol-wave2` 删掉，WireGuard ADR 的理由 2 一并更正（[方案 §7.6](plans/2026-11-10-cilium-network-policy.md)） |
+| 2026-12-31 | **node0 用 atop 记逐进程的资源历史**：两次短时内存挤压都没查出是谁占的，cAdvisor 只有容器、sar 只有整机。atop 每 30 秒记一次全部进程与 cgroup（期间退出的靠进程记账补上），留 7 天；剧本 `just oracle apply-atop`，`verify-node` 加查（[查法](reference/k8s-qos-resource-management.md)） |
 
 ### 审计与清理（历史）
 

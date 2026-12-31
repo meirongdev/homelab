@@ -1,6 +1,6 @@
 # K8s 资源管理与 QoS 策略
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: 生效事实（本文只定原则，不存具体数值）
 
 本文定 CPU/Memory requests & limits 与 Pod Priority 的原则和判据。**具体数值不在本文维护**，
@@ -315,6 +315,10 @@ mmap/顺序读文件重的负载（TSDB、对象存储缓存、大 SQLite），w
   `rssBytes` 聚合。
 - requests 只反映申报、不反映实占（两者可差数百 Mi）。requests 占 allocatable 的比例只说明排程账面
   （满了新 pod 会 Pending），与真实内存压力无关。
+- **事后查某一刻是谁占的（oracle node0）**：cAdvisor 只有容器，k3s 自身、containerd、系统服务这些宿主进程没有时序。
+  node0 上 atop 每 30 秒记一次全部进程与 cgroup，留 7 天（`just oracle apply-atop`）：
+  `sudo atop -r /var/log/atop/atop_YYYYMMDD -b HH:MM`（日期和时间都按节点时区 +08），进去按 `m` 看各进程内存、
+  `G` 看 cgroup，`t` / `T` 前后翻；一段时间的整机内存与 swap 用 `sudo atopsar -r <文件> -m -b HH:MM -e HH:MM`。
 
 ## 相关文档
 

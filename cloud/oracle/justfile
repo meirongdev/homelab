@@ -49,6 +49,11 @@ apply-zram-swap *args:
 apply-kine-db-lock *args:
     cd ansible && ansible-playbook playbooks/setup-k3s.yaml --tags kine-db-lock {{args}}
 
+# 只装/更新 node0 的 atop：每 30 秒记一次全部进程与 cgroup 的资源用量，留 7 天，事后查内存挤压是谁占的。说明见 setup-k3s.yaml 的 atop 段。
+# 预览：`just apply-atop --check --diff`
+apply-atop *args:
+    cd ansible && ansible-playbook playbooks/setup-k3s.yaml --tags atop {{args}}
+
 # Fetch kubeconfig and merge into local ~/.kube/config
 fetch-kubeconfig:
     cd ansible && just fetch-kubeconfig

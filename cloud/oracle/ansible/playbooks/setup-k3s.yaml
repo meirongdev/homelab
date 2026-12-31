@@ -1235,6 +1235,96 @@
         success_msg: "{{ lock_live.stdout_lines | join('; ') }}"
       when: not ansible_check_mode
 
+# ── node0 逐进程的资源历史（atop，2026-12-31）────────────────────────────────────────────
+# 为什么：12-29 和 12-31 16:10 两次短时内存挤压都没查出是谁占的。cAdvisor 只看得到容器（没有哪个明显变大），
+# sar 只有整机数字，k3s 自身、containerd、系统服务这些宿主进程都没有时序。
+# atop 每 {{ atop_interval }} 秒记一次全部进程与 cgroup 的内存、CPU、磁盘，两次采样之间退出的进程靠进程记账（atopacctd）补上；
+# 原始文件按天一个，留 {{ atop_keep_days }} 天。查法见 docs/reference/k8s-qos-resource-management.md「内存余量」一节。
+# 不压低它的 CPU / IO 优先级：内存挤压时正是最需要它按时采样的时候。开销看最后一步读出的 RSS 与当天文件大小。
+# 只跑这段：`just oracle apply-atop`（预览加 --check --diff）。
+- name: Per-process resource history (atop)
+  hosts: oracle_masters
+  become: true
+  gather_facts: false
+  tags: [atop]
+  vars:
+    atop_interval: 30
+    atop_keep_days: 7
+  tasks:
+    - name: Install atop
+      ansible.builtin.apt:
+        name: atop
+        state: present
+        install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
+      register: atop_pkg
+
+    # 包里的 /etc/default/atop 是 conffile，os-patch 用 --force-confold 升级，这份会保留。
+    # LOGGENERATIONS 按天算：atop.service 每次启动时删掉更早的文件，atop-rotate.timer 每天零点（节点时区 Asia/Singapore，文件名里的日期也按它）重启它、换新文件。
+    - name: Sampling interval and retention
+      ansible.builtin.copy:
+        dest: /etc/default/atop
+        content: |
+          # Managed by Ansible: cloud/oracle/ansible/playbooks/setup-k3s.yaml (tag atop)
+          LOGOPTS=""
+          LOGINTERVAL={{ atop_interval }}
+          LOGGENERATIONS={{ atop_keep_days }}
+          LOGPATH=/var/log/atop
+        owner: root
+        group: root
+        mode: "0644"
+      register: atop_conf
+
+    # check 模式下包没真装，unit 不存在，systemd 模块会报错，跳过。改了间隔要重启 atop 才用上。
+    - name: Run atop, its process accounting and the daily rotation
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: "{{ 'restarted' if (item == 'atop.service' and atop_conf is changed) else 'started' }}"
+      loop: [atopacct.service, atop.service, atop-rotate.timer]
+      when: not (ansible_check_mode and atop_pkg is changed)
+
+    - name: Read the atop state
+      ansible.builtin.shell: |
+        set -euo pipefail
+        pid=$(systemctl show -p MainPID --value atop.service)
+        echo "atop=$(systemctl is-active atop.service || true)"
+        echo "acct=$(systemctl is-active atopacct.service || true)"
+        echo "rotate=$(systemctl is-active atop-rotate.timer || true)"
+        if [ "${pid:-0}" -gt 0 ]; then
+          echo "interval=$(tr '\0' '\n' < "/proc/$pid/cmdline" | tail -n 1)"
+          echo "rss_kb=$(awk '/^VmRSS:/{print $2}' "/proc/$pid/status")"
+        else
+          echo "interval=none"
+          echo "rss_kb=0"
+        fi
+        f=$(ls -t /var/log/atop/atop_* 2>/dev/null | head -n 1 || true)
+        echo "file=${f:-none}"
+        echo "file_bytes=$( [ -n "$f" ] && stat -c %s "$f" || echo 0)"
+      args:
+        executable: /bin/bash
+      register: atop_live
+      changed_when: false
+      check_mode: false
+
+    - name: atop is recording at the configured interval
+      vars:
+        live: "{{ dict(atop_live.stdout_lines | map('regex_findall', '^([a-z_]+)=(.*)$') | map('first')) }}"
+      ansible.builtin.assert:
+        that:
+          - live.atop == 'active'
+          - live.acct == 'active'
+          - live.rotate == 'active'
+          - live.interval == (atop_interval | string)
+        fail_msg: >-
+          {{ atop_live.stdout_lines | join('; ') }}.
+          atop 没在跑：`systemctl status atop.service`、`journalctl -u atop`。
+          atopacct 起不来：它和 acct / psacct 互斥（unit 里的 Conflicts），先查是不是装了别的进程记账。
+          间隔不对：/etc/default/atop 改了没重启，`systemctl restart atop.service`。
+        success_msg: "{{ atop_live.stdout_lines | join('; ') }}"
+      when: not ansible_check_mode
+
 - name: Verify cluster
   hosts: oracle_masters
   become: true

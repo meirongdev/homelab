@@ -76,6 +76,8 @@ echo "kine_relock=$(systemctl is-active kine-db-lock-refresh.timer 2>/dev/null)"
 echo "kine_db_bytes=$(sudo stat -c %s /var/lib/rancher/k3s/server/db/state.db 2>/dev/null)"
 echo "kine_locked_kb=$(p=$(systemctl show -p MainPID --value kine-db-lock.service 2>/dev/null); if [ "${p:-0}" -gt 0 ]; then awk "/^VmLck:/{print \$2}" /proc/$p/status 2>/dev/null; else echo 0; fi)"
 echo "uptime_s=$(awk "{print int(\$1)}" /proc/uptime)"
+echo "atop=$(systemctl is-active atop.service 2>/dev/null)"
+echo "atop_age=$(f=$(ls -t /var/log/atop/atop_* 2>/dev/null | head -n 1); if [ -n "$f" ]; then echo $(( $(date +%s) - $(stat -c %Y "$f") )); else echo none; fi)"
 ' 2>/dev/null)
 [ -z "$HOST" ] && { bad "SSH 到 ${TS_IP} 失败 —— 后续主机层检查全部跳过"; HOST=""; }
 g() { echo "$HOST" | awk -F= -v k="$1" '$1==k{sub(/^[^=]*=/,""); print}'; }
@@ -177,6 +179,13 @@ if [ -n "$HOST" ]; then
   fi
   [ "$(g kine_relock)" = "active" ] && ok "kine 库每天重锁的 timer 在" \
     || bad "kine-db-lock-refresh.timer 不在（$(g kine_relock)）—— 库长出来的部分不会被锁上；cd cloud/oracle && just apply-kine-db-lock"
+  # 2026-12-31 起 atop 每 30 秒记一次全部进程（setup-k3s.yaml 的 atop 段）。停了没有别的症状：要等下一次内存挤压、
+  # 回头想查是谁占的时候才发现没有记录。最新的原始文件 2 分钟内没写入就算停了。
+  if [ "$(g atop)" = "active" ] && [ "$(g atop_age)" != "none" ] && [ "$(g atop_age)" -lt 120 ] 2>/dev/null; then
+    ok "atop 在记录（最新原始文件 $(g atop_age)s 前写入）"
+  else
+    bad "atop 没在记录（atop=$(g atop)，最新原始文件 $(g atop_age)s 前写入）—— cd cloud/oracle && just apply-atop"
+  fi
 fi
 
 # ── 节点账目 ───────────────────────────────────────────────────────────
