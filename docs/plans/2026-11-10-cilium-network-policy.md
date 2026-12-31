@@ -8,8 +8,8 @@
 >       先做 homelab，稳定一周后再做 oracle。
 >       例外：oracle 的 IMDS 不等 audit 窗口，单独先做（关 IMDSv1，加一条只拦 TCP 80 的 CCNP，见 §5.1）。
 > 还剩什么（2026-12-29，ROADMAP #24）：
->       ① 翻 enforce 后第一次计划内重启时，核 kube-system 的 `reserved:init` 流量有没有拖慢 coredns 启动；
->       ② 手动触发 `calibre-metadata-*` 验出口（会改书库元数据，先问用户）；③ 对外应用的入口白名单（§7.6 第二批）未推；
+>       ① ~~翻 enforce 后第一次计划内重启时，核 kube-system 的 `reserved:init` 流量有没有拖慢 coredns 启动~~ 2026-12-31 已验（§7.4 末）；
+>       ② 手动触发 `calibre-metadata-*` 验出口（会改书库元数据，先问用户）；③ ~~对外应用的入口白名单（§7.6 第二批）~~ 2026-12-31 定为不做（§7.6 末）；
 >       ④ 按 §10 回写并删除本文件，再重评节点间加密。
 > 进度：
 >       ✅ 2026-11-10 §5.1 oracle IMDS；两集群阶段 0（观测与刹车）与阶段 1–3 的策略先后上线，先全局 audit；PoC（§7.1）证伪了 §3.3-3。
@@ -18,7 +18,7 @@
 >          ClusterMesh 两侧 `retrieved=true`，oracle agent 未被滚动、仍是 audit）。§7.4 正反向检查全过，结果见 §7.4 末。
 >       ✅ 2026-12-20 oracle 翻 enforce（用户拍板，早于原定的 12-26）：`deploy-cilium` → `connect-clustermesh` → agent 两次被滚动，两个 agent（oracle-k3s、vps-1）`PolicyAuditMode: Disabled`，
 >          ClusterMesh 两侧 `1/1 remote clusters ready`。§7.4 正反向检查全过，结果见 §7.4 末。
->       ✅ 2026-12-20 oracle 入口白名单（§7.6）已写好并用 30 天调用边预检通过；第一批（观测链 + opencost）12-24 已转 enforce；第二批（对外应用）未推。
+>       ✅ 2026-12-20 oracle 入口白名单（§7.6）已写好并用 30 天调用边预检通过；第一批（观测链 + opencost）12-24 已转 enforce；第二批（对外应用）2026-12-31 定为不做，理由见 §7.6 末。
 > 关联: [security.md §8 / §11-2](../reference/security.md) · [security-hardening 末节](../runbooks/security-hardening.md) ·
 >       [tailscale-network.md](../reference/tailscale-network.md) · [networking-ingress.md](../reference/networking-ingress.md)
 
@@ -401,8 +401,8 @@ spec:
 - 新增两条入口规则：`rsshub-browserless`（没有 TOKEN）和 `rsshub-redis`（没有密码）只接受 rsshub。
   2026-12-31 rsshub 三件套退役，这两条和上面出口白名单里的「同 ns」一条随之删掉，rss-system 只剩 miniflux。
 - `calibre-metadata-updater`、`ebook-sync-monitor`、`open-notebook-ingest` 的 pod 没有标签，只受 ns 护栏约束。
-- ⚠️ oracle 的 `open-notebook-ingest` 指向 `open-notebook.personal-services.svc:5055`，而 oracle 上没有这个 Service（open-notebook 在 homelab），
-  这个手动 Job 本来就跑不通，与策略无关；§7.3 的手动触发清单里它可以跳过。
+- oracle 的 `open-notebook-ingest` 落地时指向集群内的 `open-notebook.personal-services.svc:5055`（oracle 上没有这个 Service，跑不通）；
+  后来改成经公网 `notebook.meirong.dev/api` 推送（清单 ConfigMap 的 `API`，集群内地址只剩脚本里的默认值），2026-12-31 核过，§7.3 的手动触发清单照常跑它。
 
 ### 6.3 阶段 4（可选）：对外 ns 入口隔离
 
@@ -411,6 +411,8 @@ spec:
 有了阶段 1–3，它多防住的只剩「打穿一个对外应用后再横向进另一个对外应用」，依赖面却最宽。
 ~~建议阶段 1–3 enforce 满一个月、`CiliumPolicyDrops` 一直安静时，再决定做不做。~~
 **2026-12-20 提前做了（oracle）**：原因是公网 edge 节点 vps-1 入了 oracle-k3s，威胁面从「被打穿的应用横向」变成「被攻破的节点直连」，这条建议的前提变了，见 §7.6。homelab 没有公网节点，维持原建议。
+**2026-12-31 更正**：这个理由不成立。Cilium 官方威胁模型把节点 root 列在身份策略的防护范围之外（root 能以任意身份的 pod 发包），
+节点失守要在节点这一层防；观测链那批已经 enforce，对外应用那批不做，见 §7.6 末。
 
 ## 7. 灰度与验收（每个集群走一遍：先 homelab，稳定一周后 oracle）
 
@@ -515,7 +517,10 @@ Grafana 能查 Loki 和 Tempo；ArgoCD 两侧的 App 全部 Synced。
 - 反向：⚠️ `jobs-sg` 的镜像没有 shell，`kubectl exec` 起不来；改从 litellm（同样被 `guard-private-egress` 选中、带 python）测：
   去 `192.168.50.4:8006` 立即 `No route to host`（ICMP 拒绝生效），去 Studio OMLX 的 tailnet 例外照常连通。
   这一次丢包在 Loki（`just helm netpol-verdicts`）里带着命中的策略名，并触发了一次 `CiliumPolicyDrops`（新序列由告警的 `unless … offset` 分支接住）。
-- 遗留：§7.3 记的「翻 enforce 后第一次计划内重启，核 kube-system 的 `reserved:init` 流量有没有拖慢 coredns 启动」还没机会验。
+- §7.3 记的「翻 enforce 后第一次计划内重启，核 kube-system 的 `reserved:init` 流量有没有拖慢 coredns 启动」：2026-12-31 补丁时
+  两集群逐台计划内重启（k8s-node、k8s-worker-106、node0），coredns 起来后 1 秒内 Ready，`just helm netpol-verdicts` 里没有一条
+  `reserved:init`。另见到一次与它无关的：k8s-node 关机那一分钟，节点上发往 oracle `otel-gateway:4318` 的 20 个连接按
+  `remote-node` 被拒（触发一次 `CiliumPolicyDrops`），之后再没有；重启演练时别当成策略回归。
 
 **oracle 2026-12-20 结果**（翻之前核：72h 的 2 组 audit 判决都已解释，见 security.md §8；14 条策略全部 `Valid=True`；homelab 翻后 36h 唯一一次 DROPPED 是自己的反向检查）：
 - ☠️ **翻 enforce 比预想的快、也比文档写的多一步**：`deploy-cilium` 期间 agent 被直接滚了（原因没查；不是文档里「只改 ConfigMap、要手动 `rollout restart`」的那种情形），所以 helm 还在 `pending-upgrade` 时 enforce 已经生效；
@@ -575,7 +580,14 @@ external-secrets、external-dns、trivy-system、cnpg-system、tetragon、reload
 **第一批转 enforce（2026-12-24）**：观察期内的判决逐条有解释，monitoring 全部 endpoint 已 `Disabled` 回读；
 同日 oracle 的 Cilium 滚动重启，opencost 随之回到全局 enforce。转换后核过 Loki 各推送来源返回 204、homelab 的 Grafana 能查 Tempo。
 同时把 NodePort 限定在 tailnet 网段（[values/cilium.yaml](../../cloud/oracle/values/cilium.yaml) 的 `nodePort.addresses`）。
-第二批（对外应用）仍未推。
+
+**第二批（对外应用）不做（2026-12-31）**：
+1. 12-20 提前做它的理由不成立：它针对的是节点失守，而 Cilium 官方威胁模型不把按身份放行的规则当作对节点 root 的防线（见 §6.3 末）。
+2. 对它本来的用途「打穿一个对外应用后横向进另一个」增量小：这些应用本来就经网关对外服务；按外部输入抓 URL 的负载，出口在阶段 3 已经收紧。
+3. 代价不小：灰度要对这些 pod 开 endpoint 级 audit 至少 48h，期间它们的私网 / IMDS 出口护栏也只记录不拦（§7.6 第 2 条）；
+   以后每多一个跨 ns 或 tailnet 的调用方都要两边一起改，漏了就是静默超时。
+4. 演练价值第一批已经拿到：回放预检、endpoint 级 audit、转 enforce 整套走过一遍。
+写好的那版策略只在本地分支 `netpol-wave2` 上，没推过，2026-12-31 随这个决定删掉；要重做按本节第 1 条重新回放预检。
 
 外部来源一律写 tailnet 的 `/32`，不写 `100.64.0.0/10`：vps-1 自己在 tailnet 里，写整段等于没挡。
 ☠️ **loki-gateway 的 8080 推送与查询共用同一个口**，白名单不区分读写：放行谁推日志，就等于放行谁读。
@@ -622,3 +634,4 @@ vps-1 以后要外送日志，走 otel-collector 的 OTLP 写入口（只收不�
    代价：open-notebook 里两个不归 provisioner 管的旧条目经网关后不可用，已扫 SurrealDB 确认无引用后删除，
    第二备选改为 `studio/qwen3.8-27b`。
 4. **阶段 2b**（Loki、Tempo、Alertmanager 的入口白名单）和**阶段 4**做不做？
+   → 12-20 改为做（§7.6）：观测链一批 12-24 已 enforce；对外应用那批 2026-12-31 定为不做，理由见 §7.6 末。

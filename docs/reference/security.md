@@ -1,6 +1,6 @@
 # K3s 集群安全架构 (Security Architecture)
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: 生效事实
 > Scope: 双集群（homelab + oracle-k3s）的纵深防御模型，本文是 source of truth。
 > 部署/验证/回滚步骤见 [../runbooks/security-hardening.md](../runbooks/security-hardening.md)。
@@ -159,7 +159,7 @@
     ⚠️ **新增或改名节点要先改这份名单**（`cloud/oracle/manifests/rbac/admission-policies.yaml`）。
   - **隔离靠污点、不靠标签**：节点能改自己的非保留标签，改不了污点。我们自己的 DaemonSet（node-exporter / node-mem-profile / otel-collector）
     只容忍控制面污点，nodeAffinity 留作第二道。**新增 DaemonSet 禁写无 key 的 `operator: Exists`**。
-  - **pod 网络**：各 ns 的入口白名单按 [方案 §7.6](../plans/2026-11-10-cilium-network-policy.md) 先灰度再转 enforce；节点间加密不开，理由与重评条件见 [ADR](../decisions/cilium-wireguard-not-enabled.md)。
+  - **pod 网络**：入口白名单按 [方案 §7.6](../plans/2026-11-10-cilium-network-policy.md) 先灰度再转 enforce，观测链一批已做；对外应用那批 2026-12-31 定为不做（理由见方案 §7.6 末）。节点间加密不开，理由与重评条件见 [ADR](../decisions/cilium-wireguard-not-enabled.md)。
 - **出口代理的安全边界**（部署、切换与撤权见 [egress-proxy.md](egress-proxy.md)）：
   - 两个出口都只代理公网目标：先在出口解析域名，路由层再拒绝 `ip_is_private`，外面还有一层兜底（防 DNS rebinding）。
   - **`vps-1`**：`sing-box` 以无特权用户运行（只给 `CAP_NET_BIND_SERVICE`）。兜底是内核规则 `SINGBOX_EGRESS_GUARD`：按 uid 匹配，放行 `REPLY`，拒绝它主动连私网 / Tailscale 网段 / IMDS 与全部 IPv6。
@@ -223,7 +223,7 @@ Loki ruler（策略命中 / 应用起 shell / 无文件执行 / 攻击工具命�
 ## 11. 已知缺口与路线图
 
 1. **运行时检测调优**（观察版已部署，§8.5）：待做的是异常外联、ServiceAccount token 读取两类，都要先有「谁该读 / 该连谁」的基线，否则满屏误报；`kubectl exec` 起的 shell 有意不报（走 apiserver 审计）；观察一段时间后再评估是否提严，**拦截型策略要先写 ADR**。Falco 规则的取舍见 [ADR](../decisions/runtime-detection-tetragon-both-clusters.md)。
-2. **网络默认拒绝**：不做集群级，按 ns 逐个加入口白名单，做法与进度见 [方案 §7.6](../plans/2026-11-10-cilium-network-policy.md) 与 ROADMAP #24。
+2. **网络默认拒绝**：不做集群级，只给皇冠资产与观测链加定向入口白名单（对外应用那批 2026-12-31 定为不做），做法与进度见 [方案 §7.6](../plans/2026-11-10-cilium-network-policy.md) 与 ROADMAP #24。
 3. **审计告警的放行清单**（会自己写 RBAC 的组件、admin 证书的合法来源）按实测定，误报时改 `loki-rules.yaml` 的 `k8s-audit` 组；M5 的 kubeconfig 切到 OIDC 之后，把 M5 的过渡放行一并删掉（ROADMAP #29）。
 4. **Kyverno Audit→Deny**（[admission-control.md](admission-control.md) §2）：剩 `require-probes`（先按 ns 豁免批处理）与 `restrict-image-registries`（长期保持 Audit，它抓的是镜像串写法，不是来源）。提下一条之前先打开并实测 PolicyException 通道（现在是关的）。
    另一项待评：把 `disallow-latest-tag` 用原生 ValidatingAdmissionPolicy 装到 oracle。可以手写（同 `rbac/admission-policies.yaml`），也可以让 Kyverno 生成（controller 的 `--generateValidatingAdmissionPolicy=true` 已开，策略里的开关是 `spec.autogen.validatingAdmissionPolicy.enabled`，现在都是 `false`）。⚠️ Kyverno 生成的 VAP 是否真生效**尚未实测**，先拿一个 ns 试一条并 `kubectl get vap` 核对。

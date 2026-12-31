@@ -1,6 +1,6 @@
 # Homelab Roadmap
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > 本文只回答两件事：**还剩什么没做**，和**为什么不做**。做过什么在
 > [CHANGELOG.md](CHANGELOG.md)。
 > **实施细节不写在这里**（R8 强制开放项表格行 ≤ 300 字符）：每条只写现状/卡点/下一步，展开看链接指向的
@@ -27,7 +27,7 @@
 | 19 | **对标 Mafyuh/iac 余下三项** | manual-helm 四件套只对账 App / `system-upgrade-controller` / PR 渲染 diff，均改变既有边界，待拍板（[方案](plans/2026-09-26-gitops-ci-enhancements.md)） |
 | 21 | **Trivy 自动化收尾** | 告警触发 agent 已接通；剩项目 skill `/trivy-triage` 待确认（原 Renovate 两项随 11-25 撤销；[决策](decisions/trivy-cve-automation.md)） |
 | 23 | **Vault 去 root 与动态凭据收尾** | 已上线，动态凭据跨过多轮自然刷新（12-29 复核），两项可随时收尾：① 属主组改 NOLOGIN + 清旧 ExternalSecret / KV 静态口令；② break-glass 演练后吊销 root token（[方案](plans/2026-12-02-vault-oidc-and-dynamic-db-creds.md)） |
-| 24 | **Cilium 网络策略收尾** | 两集群已翻 enforce，观察期 12-27 已满；oracle 入口白名单的观测链 12-24 已转 enforce。剩：首次计划内重启核 kube-system 的 `reserved:init`、手动触发 `calibre-metadata-*`、对外应用的入口白名单（[方案 §7.6](plans/2026-11-10-cilium-network-policy.md)）；完了回写 security.md、删方案、重评[节点间加密](decisions/cilium-wireguard-not-enabled.md) |
+| 24 | **Cilium 网络策略收尾** | 两集群已翻 enforce，观察期 12-27 已满；oracle 入口白名单的观测链 12-24 已转 enforce，对外应用那批 12-31 定为不做（[方案 §7.6](plans/2026-11-10-cilium-network-policy.md)）；12-31 计划内重启已核 `reserved:init`。剩：手动触发 `calibre-metadata-*`；完了回写 security.md、删方案、重评[节点间加密](decisions/cilium-wireguard-not-enabled.md) |
 | 26 | **平台凭据动态化** | 阶段 A–C（106 sftp-only / 快照 SA / ArgoCD 24h token）已完成，12-29 复核都跨过了过期边界；剩 D 夜备 SSH 证书、E k3s 引导 token、G 零散项（F 转 #29；[方案](plans/2026-12-04-dynamic-platform-credentials.md)） |
 | 28 | **收窄 106 `/storage` NFS 导出** | 目标只给 pve `.4`（同为 `.4` 的 k8s-node 12-19 已在 pve 上拦）。☠️ 直接改会让 worker 已挂的媒体卷全部 ESTALE（12-19 实测）；要先停掉 worker 上 4 个媒体 pod、确认卷全卸载，再改导出、起 pod（[storage.md](reference/storage.md)） |
 | 29 | **K3s 身份与权限收尾** | OIDC/审计/静态加密/agent 只读身份 12-08 已上线。剩：main 禁 force push、审计告警调噪声、M5 切 kubelogin 删 admin 证书、agent 改走 GitHub App+PR（[方案](plans/2026-12-07-k8s-identity-and-access.md)） |

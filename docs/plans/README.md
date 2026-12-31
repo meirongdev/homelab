@@ -19,7 +19,7 @@ plan 文件，不再归档。旧方案在 git 历史里：
 | 2026-12-07 | [K3s 身份与权限：OIDC 人员访问、agent 只读身份、审计与准入](2026-12-07-k8s-identity-and-access.md) | 🚧 审计、Secret 加密、人员 OIDC、agent 只读身份、Tailscale ACL 都已上线；剩 GitHub 侧设置、M5 收尾、P4 的持续验证（ROADMAP #29） |
 | 2026-12-04 | [平台凭据动态化：夜备 SSH / Vault token、ArgoCD 纳管 token 及其余长期凭据](2026-12-04-dynamic-platform-credentials.md) | 🚧 阶段 A–C 完成（106 收口、快照 token、ArgoCD token），12-29 复核正常；剩 D、E、G，F 已转 #29；ROADMAP #26 |
 | 2026-12-02 | [Vault 人员 OIDC 接入与应用数据库动态凭据](2026-12-02-vault-oidc-and-dynamic-db-creds.md) | 🚧 阶段 0–4 都已上线，动态凭据跨过多轮自然刷新；剩清静态口令（§9.1）与 break-glass 演练后吊销 root（§9.2）；ROADMAP #23 |
-| 2026-11-10 | [Cilium 网络策略：双集群定向收口](2026-11-10-cilium-network-policy.md) | 🚧 两集群均已翻 enforce（homelab 12-19、oracle 12-20）并过完观察期；剩收尾核查与第二批入口白名单（ROADMAP #24） |
+| 2026-11-10 | [Cilium 网络策略：双集群定向收口](2026-11-10-cilium-network-policy.md) | 🚧 两集群均已翻 enforce（homelab 12-19、oracle 12-20）并过完观察期；剩收尾核查（第二批入口白名单 12-31 定为不做；ROADMAP #24） |
 | 2026-09-26 | [对标 Mafyuh/iac 的 GitOps 与 CI 增强评估](2026-09-26-gitops-ci-enhancements.md) | 📐 待拍板（manual-helm 只对账 App / system-upgrade-controller / PR 渲染 diff；ROADMAP #19） |
 | 2026-09-09 | [Proxmox 宿主层收尾（体检遗留六项）](2026-09-09-proxmox-host-cleanup.md) | 📐 待拍板（API token / TFA / sanoid+vzdump / pve-baseline / bpg provider / governor；ROADMAP #16） |
 | 2026-09-03 | [DGX 换模型提速：事故式切换 → 改一个值 + 跑两条命令](2026-09-03-dgx-model-swap-optimizations.md) | 📐 设计（未实施；[换栈 SOP §8](../runbooks/dgx-model-swap-homelab-followup.md) 的展开） |
