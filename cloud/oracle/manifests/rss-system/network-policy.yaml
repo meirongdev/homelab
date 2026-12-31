@@ -1,10 +1,9 @@
 # rss-system 的网络策略（2026-11-10）
 #
-# 为什么：这是两集群里头号 SSRF 面。miniflux 按 feed 抓任意 URL，rsshub 抓各站点，
-# browserless 是无头 Chrome，会执行它打开的网页里的 JS（网页可以让它去请求内网，配合
-# DNS rebinding 还能读到响应）。应用层校验 URL 防不住这些，只有按真实目的 IP 判的网络层能防。
-# 节点的 Tailscale ACL 是 *:*，pod 出口经节点 SNAT 后能访问 tailnet 全部设备（homelab 的
+# 为什么：miniflux 按 feed 抓任意 URL，是 SSRF 面。应用层校验 URL 防不住，只有按真实目的 IP
+# 判的网络层能防。节点的 Tailscale ACL 是 *:*，pod 出口经节点 SNAT 后能访问 tailnet 全部设备（homelab 的
 # Prometheus :31090、两台 Mac、DGX、pve）。
+# 2026-12-31 起本 ns 只剩 miniflux：rsshub、browserless、redis 已退役（没有调用方），原清单与它们的两条入口规则在 git 历史里。
 #
 # 写法约定见 docs/plans/2026-11-10-cilium-network-policy.md §3.3。
 # 2026-12-20 起已 enforce（cloud/oracle/values/cilium.yaml 的 policyAuditMode=false）：违规流量被拦；
@@ -36,7 +35,7 @@ spec:
         - cidr: 169.254.0.0/16  # 含 IMDS；DNS 走 CoreDNS 10.53.0.10，不受影响（§3.3-8）
         - cidr: 100.64.0.0/10
 ---
-# 阶段 3：出口白名单。整个 ns 一条：只能出公网、访问同 ns 和 miniflux 的库。
+# 阶段 3：出口白名单。整个 ns 一条：只能出公网和访问 miniflux 的库。
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -59,8 +58,6 @@ spec:
         - ports:
             - port: "53"
               protocol: ANY   # 纯 L4，不启用 DNS 代理
-    - toEndpoints:
-        - {}                  # 同 ns：miniflux → rsshub → browserless / redis
     # miniflux 的库（secrets.yaml 的 database-url）。
     - toEndpoints:
         - matchLabels:
@@ -75,48 +72,3 @@ spec:
     - toCIDRSet:
         - cidr: 0.0.0.0/0
           except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
----
-# browserless 没有 TOKEN：集群里任何 pod 都能连 ws://rsshub-browserless:3000 开一个 Chrome 随便用。
-# 入口只留给 rsshub（PUPPETEER_WS_ENDPOINT）。kubelet 探针来自本机 host，Cilium 默认放行。
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: browserless-ingress
-  namespace: rss-system
-spec:
-  description: browserless 只接受 rsshub
-  log:
-    value: browserless-ingress
-  endpointSelector:
-    matchLabels:
-      app: rsshub-browserless
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            app: rsshub
-      toPorts:
-        - ports:
-            - port: "3000"
-              protocol: TCP
----
-# redis 无密码，同理只留给 rsshub（REDIS_URL）。
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: rsshub-redis-ingress
-  namespace: rss-system
-spec:
-  description: rsshub-redis 只接受 rsshub
-  log:
-    value: rsshub-redis-ingress
-  endpointSelector:
-    matchLabels:
-      app: rsshub-redis
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            app: rsshub
-      toPorts:
-        - ports:
-            - port: "6379"
-              protocol: TCP

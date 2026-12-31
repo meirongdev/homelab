@@ -148,7 +148,7 @@ trivy:
       #
       # CVE-2026-31789：24/73(33%),横跨 9 个镜像(cloudflared / excalidraw / it-tools /
       # alpine-k8s / nginx / rsshub / squoosh / wait4x / zitadel-login；meilisearch 已于
-      # 2026-08-14 随 karakeep 退役)。
+      # 2026-08-14 随 karakeep 退役，rsshub 已于 2026-12-31 退役)。
       # **架构上不适用**：OpenSSL 官方公告(openssl-library.org, 2026-04-07)原文
       # "only 32 bit platforms are affected"，且触发需要 >1GB 的 X.509 证书被打印/记录，
       # 故官方定级 **Low**。NVD 却给了 9.8/Critical —— 典型的 NVD 过度评分。
@@ -158,7 +158,7 @@ trivy:
       - id: CVE-2026-31789
         statement: "OpenSSL 官方定级 Low 且明确 only 32 bit platforms affected(需 >1GB 证书); 本集群 arm64 不适用; NVD 9.8 为过度评分, 2026-11 复审"
       # CVE-2026-59873：11/73(15%),横跨 5 个镜像(excalidraw-room / homepage /
-      # rsshub / uptime-kuma / zitadel-login)全是 npm 传递依赖 tar。修复版 7.5.19，
+      # rsshub(2026-12-31 已退役) / uptime-kuma / zitadel-login)全是 npm 传递依赖 tar。修复版 7.5.19，
       # 这 5 个上游镜像**都还没重建到该版本**(homepage/excalidraw 已实测在 latest digest)。
       # 与 homelab 那份 values 里 open_notebook 的同 CVE 豁免同口径：gzip 炸弹 DoS，
       # 这些服务运行时都不解包不可信归档。
@@ -170,9 +170,7 @@ trivy:
       # 2.5.0，逐个进镜像核过：liquidjs 10.26.0（=修复版）、fast-xml-parser 5.8.0
       # （>修复版 5.3.5）→ 那两条已删。protobufjs 在 2.5.0 里**仍是 7.2.6**
       # （修复版 7.5.5），所以这条留着。
-      # ⚠️ 这条原先也命中 rsshub。刷新 rsshub digest 后实测其 protobufjs 已是 7.6.5
-      # → 本条现在只对 uptime-kuma 生效，不会掩盖 rsshub。若将来 rsshub 又报此条，
-      # 说明 digest 回退了，别当成本豁免的正常覆盖范围。
+      # 这条原先也命中 rsshub（刷新 digest 后已修掉，rsshub 2026-12-31 退役），现在只对 uptime-kuma 生效。
       # 实际暴露面：protobufjs 注入需要能投喂 .proto 定义，uptime-kuma 里没有这条路径
       # （gRPC 监控类型的 proto 由已认证管理员配置），status.meirong.dev 不开放注册。
       - id: CVE-2026-41242
@@ -193,10 +191,9 @@ trivy:
       # Red Hat 定级 7.5 / 7.1（High），NVD 给 9.1 / 9.8 —— 同 CVE-2026-31789 那条的
       # NVD 过度评分模式。
       # ⚠️ 覆盖范围警告：trivy ignoreFile 按 CVE ID **全集群**生效。这两条此前也命中
-      # cnpg-postgresql 17.6 与 rsshub，但都已被 782a6cb/697ff50 的镜像升级真修掉
+      # cnpg-postgresql 17.6 与 rsshub（2026-12-31 已退役），但都已被 782a6cb/697ff50 的镜像升级真修掉
       # （现报告为 0），所以本豁免当下不掩盖任何已知问题；**若将来这两条又出现在
-      # postgres/rsshub 上，说明镜像回退了，别当成本豁免的正常覆盖范围**（同上面
-      # protobufjs 那条的口径）。
+      # postgres 上，说明镜像回退了，别当成本豁免的正常覆盖范围**。
       - id: CVE-2026-33845
         statement: "libgnutls30 deb12u6(修复 u7); uptime-kuma:2.5.0-slim 基底待上游重建; DTLS 握手重组漏洞而本实例是出向 HTTPS 客户端非 DTLS 服务端; RedHat 定级 7.5, 2026-11 复审"
       - id: CVE-2026-42010
@@ -360,8 +357,7 @@ trivy:
       # Candidate 实测就是它；Debian tracker 三条在 trixie 均标 fixed），但两个镜像**情况
       # 不一样、修法也不同，别当成同一条处理**：
       #   · rsshub → 上游 :latest 已重建到 +deb13u1 → **升 digest**（sha256:2580aabb…），
-      #     部署后实测新报告 `criticalCount=0`。见
-      #     cloud/oracle/manifests/rss-system/rsshub.yaml 的 2026-09-14 注释。
+      #     部署后实测新报告 `criticalCount=0`（rsshub 2026-12-31 退役，清单留在 git 历史里）。
       #   · calibre-web 的 init 容器 → **无已修镜像可升**：当时 `python:3.11-slim` 的
       #     :latest 指的正是报告里那个 digest（9534e5a8…，built 2026-09-01），且
       #     3.11/3.12/3.13/3.14-slim 出自同一 base（abc9cb88…）、同一晚构建 —— 官方 python
@@ -518,11 +514,6 @@ trivy:
           - "**/slapdtest/certs/client.key"
           - "**/slapdtest/certs/server.key"
         statement: "python-ldap slapdtest 的测试夹具私钥(calibre-web-automated 镜像内, 命中 personal-services 的 18 个 workload); 上游公开测试数据, 2027-02 复审"
-      - id: private-key
-        paths:
-          - "**/dist/caixin-*.mjs"
-          - "app/dist/caixin-*.mjs"
-        statement: "RSSHub 公开镜像内置的 caixin 路由解密私钥, 属上游公开代码而非本仓库凭据; 文件名带内容哈希故用 glob; 上游移除该内置 key 后即可删本条, 2026-11 复审"
 
   # 扫描 Job（client）资源
   resources:

@@ -341,7 +341,7 @@ spec:
         app: litellm
     spec:
       # oracle 是单节点，不需要 nodeSelector。不挂 priorityClassName: bulk —— 这是全站 LLM 入口，
-      # 内存吃紧时不该比 calibre / rsshub 先被驱逐；默认档（0）正好落在 bulk 之上、critical（ZITADEL）之下。
+      # 内存吃紧时不该比 calibre / miniflux 先被驱逐；默认档（0）正好落在 bulk 之上、critical（ZITADEL）之下。
       containers:
         - name: litellm
           # 官方 Python proxy（Rust 网关当前仅 /v1/realtime）。这个 digest 是 litellm **v1.114.2**，

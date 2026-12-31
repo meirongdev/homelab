@@ -49,7 +49,7 @@ values 引用了只在一侧定义的 class，那一侧滚动时旧 pod 已删�
 | `critical` | 1000 | Vault、ArgoCD 全家、zitadel-pg |
 | `high` | 900 | external-dns、cloudflared、otel-collector（两集群）、Prometheus、Alertmanager、Loki、Tempo、uptime-kuma |
 | （默认） | 0 | 其余，含 ZITADEL 应用本身、LiteLLM、apps-pg、Grafana、ESO、kube-state-metrics、node-exporter |
-| `bulk` | -10 | 可牺牲的个人应用（calibre-web/bentopdf/browserless/open-notebook/jobs-sg-web 等）、非关键观测/扫描组件（opencost、trivy-operator、tetragon、kyverno） |
+| `bulk` | -10 | 可牺牲的个人应用（calibre-web/bentopdf/open-notebook/jobs-sg-web 等）、非关键观测/扫描组件（opencost、trivy-operator、tetragon、kyverno） |
 
 当前归属在仓库根跑 `grep -rn 'priorityClassName' k8s/helm cloud/oracle` 为准。分档判据是「掉了会怎样」：
 

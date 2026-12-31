@@ -312,10 +312,11 @@ oracle 版本把 except 改成 `10.52.0.0/16` 和 `10.53.0.0/16`。
    **不等 audit 窗口**，因为 pod 访问 IMDS 的 HTTP 没有任何合法用途：集群没装 OCI CCM/CSI，仓库里也没有用 OCI SDK 的负载。
    以后 oracle 开全局 audit 的那段时间，这条会退化成只记录不拦截；那时第 2 步仍然挡着 SSRF，可以接受。
 
-   验收命令（2026-11-10 的基线：`oraclevcn: ENOTFOUND`、`external: 4 A records`、`imds v2: 200`）：
+   验收命令（2026-11-10 的基线：`oraclevcn: ENOTFOUND`、`external: 4 A records`、`imds v2: 200`；
+   当时在 rsshub 和 uptime-kuma 里各跑了一遍，rsshub 2026-12-31 退役后只用 uptime-kuma）：
 
    ```bash
-   kubectl --context oracle-k3s -n rss-system exec deploy/rsshub -- node -e '
+   kubectl --context oracle-k3s -n personal-services exec deploy/uptime-kuma -- node -e '
    const r=new (require("dns").promises.Resolver)();r.setServers(["10.53.0.10"]);
    r.resolve4("x.oraclevcn.com").then(a=>console.log("oraclevcn:",a),e=>console.log("oraclevcn:",e.code));
    r.resolve4("dl-cdn.alpinelinux.org").then(a=>console.log("external:",a.length,"A records"),e=>console.log("external:",e.code));
@@ -398,6 +399,7 @@ spec:
 
 **2026-11-10 oracle 落地时的调整**（依据：清单里的连接串、5 分钟 Hubble 采样、oracle agent 的 conntrack 全表）：
 - 新增两条入口规则：`rsshub-browserless`（没有 TOKEN）和 `rsshub-redis`（没有密码）只接受 rsshub。
+  2026-12-31 rsshub 三件套退役，这两条和上面出口白名单里的「同 ns」一条随之删掉，rss-system 只剩 miniflux。
 - `calibre-metadata-updater`、`ebook-sync-monitor`、`open-notebook-ingest` 的 pod 没有标签，只受 ns 护栏约束。
 - ⚠️ oracle 的 `open-notebook-ingest` 指向 `open-notebook.personal-services.svc:5055`，而 oracle 上没有这个 Service（open-notebook 在 homelab），
   这个手动 Job 本来就跑不通，与策略无关；§7.3 的手动触发清单里它可以跳过。

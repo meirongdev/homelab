@@ -1,5 +1,5 @@
 ---
-# oracle-rss —— RSS 管道（miniflux + rsshub 三个 Deployment/Service + 两个 ExternalSecret）。
+# oracle-rss —— RSS 阅读器 miniflux（Deployment/Service + 两个 ExternalSecret）。rsshub 三件套 2026-12-31 退役。
 #
 # 2026-09-08 从单体 `oracle-k3s` App 拆出，是 ROADMAP 开放项 #13 的第一组（最小、
 # 纯无状态、无 PVC，拿它练手）。拆分动机与四步流程见

@@ -16,7 +16,7 @@
 #    出口进入默认拒绝，DNS 也一起断。
 #
 # hostNetwork 进程（oracle-cloud-agent、cloud-init）不受 pod 策略约束，照常访问 IMDS。
-# 验收（在 rsshub pod 里用 node 跑）：带 `Authorization: Bearer Oracle` 头请求 /opc/v2/instance/id，
+# 验收（在 personal-services 的 uptime-kuma pod 里用 node 跑，命令见网络策略方案 §5.1）：带 `Authorization: Bearer Oracle` 头请求 /opc/v2/instance/id，
 #   应在超时后失败；经 10.53.0.10 解析 x.oraclevcn.com，必须仍是 NXDOMAIN（ENOTFOUND）。
 #   如果变成 SERVFAIL，说明误拦了 53，立刻 revert。回滚 = git revert。
 apiVersion: cilium.io/v2

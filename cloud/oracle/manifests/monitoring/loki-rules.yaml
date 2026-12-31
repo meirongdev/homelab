@@ -162,13 +162,13 @@ data:
           #     探测 OpenSSL，每次 pod 启动 6 条。只放行「父进程是 prisma 且命令是 ldconfig -p」这一种组合。
           #   · open-notebook：supervisord（python）按配置拉起 worker（`dash -c "uv run …"`），等同容器入口。
           #   · kube-bench（审计命令）、apk（backup 的包触发器）按父进程排除。
-          #   以下四条是 2026-11-24 oracle 上线头一小时冒出来的（homelab 没有这些负载，7 天基线里看不到）：
+          #   以下两条是 2026-11-24 oracle 上线头一小时冒出来的（homelab 没有这些负载，7 天基线里看不到）：
           #   · CNPG：postgres 的 archive_command 是 `sh -c "/controller/manager wal-archive …"`，每次切 WAL 段一次
           #     （zitadel-pg、apps-pg）。只放行「父进程是 postgres 且命令是 manager wal-archive/restore」。
           #   · s6-overlay：`s6-supervise` 用 `bash ./run <服务>` 拉起服务（calibre 那组），等同 supervisord。
-          #   · rsshub-browserless：node `./build/index.js` 用 `sh -c "cat /proc/stat … | grep cpu"` 取 CPU 负载。
-          #   · rsshub：容器入口经 npm 起 `dash -c "cross-env NODE_ENV=production … node dist/index.mjs"`。
-          #   后两类在 Tetragon 启动时会给存量进程补发 exec 事件（flags=procFS），所以每次 agent 或容器重启都会再来。
+          #   同批还有 rsshub（npm 入口）和 browserless（读 /proc/stat）各一条，2026-12-31 随这两个负载退役删掉
+          #   （删前回放 3 天，两条只命中 rsshub 自己）。
+          #   常驻的 shell 在 Tetragon 启动时会被补发 exec 事件（flags=procFS），每次 agent 或容器重启都会再来一遍。
           #   · HashiCorp 镜像（vault-0）：入口脚本的 shebang 是 `#!/usr/bin/dumb-init /bin/sh`，Tetragon 把 dumb-init
           #     记成脚本本身（parent=docker-entrypoint.sh，参数 `/bin/sh /usr/local/bin/docker-entrypoint.sh …`），
           #     它再拉起 `/bin/sh` 跑同一个脚本，每次容器启动一条（7 天里 12-07、12-12 两次 pve 重启各一条，后者响了）。
@@ -192,8 +192,6 @@ data:
                   | (pargs!~".*node_modules/\\.bin/prisma.*" or args!~".*ldconfig -p.*")
                   | (parent!~".*/postgresql/[0-9]+/bin/postgres$" or args!~".*/controller/manager wal-(archive|restore) .*")
                   | (parent!~".*/s6-supervise$" or args!~"\\./run( .*)?")
-                  | (pargs!~"\\./build/index\\.js" or args!~".*cat /proc/stat 2>/dev/null [|] grep cpu.*")
-                  | (parent!~".*/node$" or args!~".*cross-env NODE_ENV=production .*node dist/index[.]mjs.*")
                   | (parent!~"/usr/local/bin/docker-entrypoint\\.sh" or pargs!~"/bin/sh /usr/local/bin/docker-entrypoint\\.sh( .*)?" or args!~"/usr/local/bin/docker-entrypoint\\.sh( .*)?")
                   [5m]
                 )

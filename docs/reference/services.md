@@ -23,7 +23,6 @@
 | Timeslot | oracle-k3s | `personal-services` | `slot.meirong.dev` | 整组资源在 `cloud/oracle/manifests/personal-services/timeslot.yaml`，GitOps 托管；管理口令在 Vault `oracle-k3s/timeslot`，经 ESO 下发 |
 | Uptime Kuma | oracle-k3s | `personal-services` | `status.meirong.dev` | ⚠️ monitor 声明式管理，见备忘 |
 | Miniflux | oracle-k3s | `rss-system` | `rss.meirong.dev` | |
-| RSSHub (+browserless/redis) | oracle-k3s | `rss-system` | Internal only | |
 | Calibre-Web | oracle-k3s | `personal-services` | `book.meirong.dev` | |
 | Open Notebook (AI 研读) | homelab | `personal-services` | `notebook.meirong.dev` | 模型全部经 LiteLLM 网关（[open-notebook.md](open-notebook.md)） |
 | Multica (AI 编码 agent 协作台) | homelab | `personal-services` | `multica.meirong.dev` | ☠️ **服务是两半的**，执行任务的 daemon 在 Mac Studio 上；另有 `/` 重定向坑，见备忘 |

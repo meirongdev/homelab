@@ -33,8 +33,7 @@ eBPF 运行时威胁检测（容器内起 shell、读敏感文件、提权、无
   - `TetragonAppSpawnedShell`：父进程是应用（node、python…）的 shell，webshell / 命令注入最典型的形态。
     父进程是 containerd-shim / runc 的（容器入口、exec 探针、`kubectl exec`）分不开、又占绝大多数，
     **不报**，所以 `kubectl exec` 起的 shell 不在视野里。放行按「父进程参数 + 命令」精确写，不按 namespace：
-    Prisma 的 `ldconfig -p`、supervisord、vault-0 的入口链（HashiCorp 镜像入口脚本的 shebang 是 dumb-init）；oracle 独有的 CNPG `manager wal-archive`、s6 的 `./run`、browserless
-    读 `/proc/stat`、rsshub 的 npm 入口。
+    Prisma 的 `ldconfig -p`、supervisord、vault-0 的入口链（HashiCorp 镜像入口脚本的 shebang 是 dumb-init）；oracle 独有的 CNPG `manager wal-archive`、s6 的 `./run`。
   - `TetragonFilelessExec`：从 `/dev/shm`、memfd（`/proc/*/fd/N`）、`/tmp`、`/var/tmp` 执行或
     二进制已删除。`/dev/shm` 在容器里实测可执行。
   - `TetragonAttackToolExec`：`nc`/`ncat`/`socat` 带 `-e`/`-c`/`EXEC:`；grep/find/rg 翻私钥标记、
