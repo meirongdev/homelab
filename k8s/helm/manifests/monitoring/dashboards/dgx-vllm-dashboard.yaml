@@ -395,18 +395,18 @@ data:
             },
             {
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
-              "expr": "sum by (nodename) (rate(tensorfold:pair_failed{job=\"dgx-inference\", nodename=~\"$nodename\"}[$__rate_interval]))",
-              "legendFormat": "rank 对断开致失败",
+              "expr": "sum by (nodename) (rate(tensorfold:request_failures_total{job=\"dgx-inference\", nodename=~\"$nodename\"}[$__rate_interval]))",
+              "legendFormat": "失败（无拒绝码）",
               "refId": "C"
             },
             {
               "datasource": {"type": "prometheus", "uid": "${datasource}"},
-              "expr": "sum by (nodename) (rate(tensorfold:service_refused{job=\"dgx-inference\", nodename=~\"$nodename\"}[$__rate_interval]))",
-              "legendFormat": "service refused",
+              "expr": "sum by (nodename) (rate(tensorfold:request_refusals_total{job=\"dgx-inference\", nodename=~\"$nodename\"}[$__rate_interval]))",
+              "legendFormat": "拒绝（容量 / 准入 / 非法请求）",
               "refId": "D"
             }
           ],
-          "description": "TensorFold 不导出 HTTP 状态码，换成这几个计数。rank 对断开致失败 >0 = 两台之间的 TP 链路出过事（与 DgxSparkInferenceStuck 的 pair_* 分支同源）。pair_failed / service_refused 是 counter 但名字没有 _total。",
+          "description": "TensorFold 不导出 HTTP 状态码，换成这几个计数。失败 = 结束时没有拒绝码的失败、拒绝 = 容量 / 准入 / 非法请求，两者都按 reason 分（这里求和）。12-19 换成的 Zig 版不再导出旧的 pair_failed / service_refused，2026-12-31 改用这两个。",
           "title": "请求结果 / Requests",
           "type": "timeseries"
         },
@@ -786,103 +786,7 @@ data:
           "title": "每轮解码产出 token / Tokens per decode round",
           "type": "timeseries"
         },
-        {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 58}, "id": 106, "title": "🔗 Rank 对与显存 / Pair & memory", "type": "row"},
-        {
-          "datasource": {"type": "prometheus", "uid": "${datasource}"},
-          "fieldConfig": {
-            "defaults": {
-              "color": {"mode": "palette-classic"},
-              "custom": {
-                "axisPlacement": "auto",
-                "drawStyle": "line",
-                "fillOpacity": 0,
-                "gradientMode": "none",
-                "lineInterpolation": "linear",
-                "lineWidth": 1,
-                "pointSize": 5,
-                "scaleDistribution": {"type": "linear"},
-                "showPoints": "never",
-                "spanNulls": false,
-                "stacking": {"group": "A", "mode": "none"}
-              },
-              "unit": "ms",
-              "min": 0,
-              "mappings": []
-            },
-            "overrides": []
-          },
-          "gridPos": {"h": 8, "w": 8, "x": 0, "y": 59},
-          "id": 17,
-          "options": {
-            "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true},
-            "tooltip": {"mode": "multi", "sort": "desc"}
-          },
-          "targets": [
-            {
-              "datasource": {"type": "prometheus", "uid": "${datasource}"},
-              "expr": "max by (nodename) (tensorfold:pair_busy_ms{job=\"dgx-inference\", nodename=~\"$nodename\"})",
-              "legendFormat": "busy",
-              "refId": "A"
-            },
-            {
-              "datasource": {"type": "prometheus", "uid": "${datasource}"},
-              "expr": "max by (nodename) (tensorfold:pair_stall_ms{job=\"dgx-inference\", nodename=~\"$nodename\"})",
-              "legendFormat": "stall 上限",
-              "refId": "B"
-            }
-          ],
-          "description": "pair_busy_ms 一直涨到 pair_stall_ms（stall 上限，实测 120000）就会判定 rank 对卡死并断开。平时应贴着 0。",
-          "title": "引擎线程忙而无进展 / Pair busy",
-          "type": "timeseries"
-        },
-        {
-          "datasource": {"type": "prometheus", "uid": "${datasource}"},
-          "fieldConfig": {
-            "defaults": {
-              "color": {"mode": "palette-classic"},
-              "custom": {
-                "axisPlacement": "auto",
-                "drawStyle": "line",
-                "fillOpacity": 0,
-                "gradientMode": "none",
-                "lineInterpolation": "linear",
-                "lineWidth": 1,
-                "pointSize": 5,
-                "scaleDistribution": {"type": "linear"},
-                "showPoints": "never",
-                "spanNulls": false,
-                "stacking": {"group": "A", "mode": "none"}
-              },
-              "unit": "none",
-              "min": 0,
-              "mappings": []
-            },
-            "overrides": []
-          },
-          "gridPos": {"h": 8, "w": 8, "x": 8, "y": 59},
-          "id": 18,
-          "options": {
-            "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true},
-            "tooltip": {"mode": "multi", "sort": "desc"}
-          },
-          "targets": [
-            {
-              "datasource": {"type": "prometheus", "uid": "${datasource}"},
-              "expr": "max by (nodename) (tensorfold:pair_stalled{job=\"dgx-inference\", nodename=~\"$nodename\"})",
-              "legendFormat": "stalled",
-              "refId": "A"
-            },
-            {
-              "datasource": {"type": "prometheus", "uid": "${datasource}"},
-              "expr": "max by (nodename) (tensorfold:pair_broken{job=\"dgx-inference\", nodename=~\"$nodename\"})",
-              "legendFormat": "broken",
-              "refId": "B"
-            }
-          ],
-          "description": "pair_stalled=1：超过 stall 上限仍无进展；pair_broken=1：rank 对已断（默认配置下进程随即以 status 75 退出）。任一为 1 持续 5 分钟触发 DgxSparkInferenceStuck。",
-          "title": "Rank 对状态 / Pair state (0/1)",
-          "type": "timeseries"
-        },
+        {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 58}, "id": 106, "title": "💾 显存 / Device memory", "type": "row"},
         {
           "datasource": {"type": "prometheus", "uid": "${datasource}"},
           "fieldConfig": {
@@ -907,7 +811,7 @@ data:
             },
             "overrides": []
           },
-          "gridPos": {"h": 8, "w": 8, "x": 16, "y": 59},
+          "gridPos": {"h": 8, "w": 24, "x": 0, "y": 59},
           "id": 19,
           "options": {
             "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true},

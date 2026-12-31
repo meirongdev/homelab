@@ -69,14 +69,9 @@ spec:
             summary: "ClusterSecretStore {{ $labels.name }} not ready on {{ $labels.cluster }}"
             description: "Ready=False for >10m — Vault is likely sealed or its auth token expired/was revoked. Every ExternalSecret backed by this store has stopped refreshing."
 
-        - alert: SecretStoreNotReady
-          expr: secretstore_status_condition{condition="Ready",status="False"} == 1
-          for: 10m
-          labels:
-            severity: critical
-          annotations:
-            summary: "SecretStore {{ $labels.namespace }}/{{ $labels.name }} not ready on {{ $labels.cluster }}"
-            description: "Ready=False for >10m — the backing Vault store is unreachable for this namespace."
+        # No rule for namespaced SecretStores: neither cluster has one (all ExternalSecrets go through a
+        # ClusterSecretStore), so a `secretstore_status_condition` rule could never fire. It was removed
+        # 2026-12-31; add it back together with the first namespaced SecretStore.
 
         # Meta-failure: if ESO metrics vanish entirely (controller crashed or the
         # scrape broke), the condition alerts above CAN'T fire — no data, no alert.

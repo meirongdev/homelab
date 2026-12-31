@@ -1106,7 +1106,8 @@ spec:
     # ☠️ `vllm:*` / `sglang:*` 两族序列已全部消失 → 下面几条原来的并集表达式**恒为空**、
     #    Prometheus 不报错（runbook §4.0 那类静默失效又来了一次）。本次全部改成 `tensorfold:*`。
     #    标签只有 {cluster, instance, job, nodename}（KV 那条多一个 pool），**没有 model_name**。
-    # 新引擎自带 rank 对健康指标 `tensorfold:pair_stalled` / `pair_broken`，Stuck 用上了。
+    # 11-15 那版引擎自带 rank 对健康指标 `tensorfold:pair_stalled` / `pair_broken`，Stuck 用过；12-19 换成的 Zig 版
+    # 不再导出（/metrics 与 /health 都没有 pair 字段），这两个分支 2026-12-31 删掉。
     # 验证：promtool test rules（与现网同版本）喂合成序列，正反用例见 Stuck 的注释。
     # ════════════════════════════════════════════════════════════════════════════
     - name: dgx-spark-inference
@@ -1163,9 +1164,10 @@ spec:
           #      每次抓取都在变，`changes()` 补上了上面那个盲区。
           #    仍然看不见的是**超长 prefill**（prefill 期间三者都不动）：262k 窗口的满窗 prefill 要多久（按约 2,300 tok/s 估约 2 分钟）
           #    还没实测，这正是 [20m] 窗口保留下来的原因。
-          # 3. 引擎自报的 rank 对状态：`pair_stalled`=1 是引擎线程超过 stall 上限（实测 120s）仍无进展，
-          #    `pair_broken`=1 是 rank 对已断。默认配置下断了就以 status 75 退出（→ 走 InferenceDown），
-          #    `TF_DS_PAIR_BROKEN=degrade` 时进程留着、请求逐个失败 —— 那种形态只有这里看得见。
+          # 3. 原来还有两个分支读引擎自报的 rank 对状态（`pair_stalled` / `pair_broken`）。12-19 换成的 Zig 版
+          #    不导出这组指标，那两个分支恒为空，2026-12-31 删掉。rank 对断开时引擎以 status 75 退出，
+          #    走 InferenceDown；「进程留着、请求逐个失败」那种形态现在只能靠上面的零进度分支。
+          #    ☠️ 换引擎后先 `curl -s http://100.97.87.120:8000/metrics` 核对这里引用的每个指标名还在。
           # 每个分支都先 `max/sum by (nodename)` 再 `and on(nodename)`：单 target 时标签本来就一致，
           # 但 KV 等指标带 pool 维度，养成显式 join 的习惯，免得下次换引擎又踩「标签不全等 → 恒空」。
           expr: |
@@ -1179,10 +1181,6 @@ spec:
                 and on(nodename)
               sum by (nodename) (changes(tensorfold:generation_tokens_running{job="dgx-inference"}[20m])) == 0
             )
-            or
-            max by (nodename) (tensorfold:pair_stalled{job="dgx-inference"}) == 1
-            or
-            max by (nodename) (tensorfold:pair_broken{job="dgx-inference"}) == 1
             or
             (
               (sum by (nodename) (vllm:num_requests_running{job="dgx-inference"})
@@ -1231,14 +1229,14 @@ spec:
             description: |
               引擎**看着是活的**（up==1、/v1/models 200）但一步都没往前走，或引擎自报 rank 对卡住/断开。
               ☠️ 别拿 `/v1/models` 判断，它在这个故障里照样返回 200。先看引擎自报的状态：
-                `curl -s http://100.97.87.120:8000/health`（看 `pair.stalled` / `pair.broken` / `live`）
+                `curl -s http://100.97.87.120:8000/health`（看 `status` / `live`）
               有判别力的真生成探针：
                 `curl -s -m 60 -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' -d '{"model":"DeepSeek-V4.1-Flash-1214","messages":[{"role":"user","content":"OK"}],"max_tokens":8}' http://100.97.87.120:8000/v1/chat/completions`
               （model 填 `curl -s http://100.97.87.120:8000/v1/models` 报的 served name；2026-12-19 起是 TensorFold，填错也照样作答）
               ☠️ 别拿"发个请求成功了"判断模型对不对：TensorFold 和 SGLang 一样**接受任意 model 名**，
               响应体里的 `model` 才是真名。
               现场取证：
-                `curl -s http://100.97.87.120:8000/metrics | grep -E 'requests_(running|waiting)|generation_tokens|pair_'`
+                `curl -s http://100.97.87.120:8000/metrics | grep -E 'requests_(running|waiting)|generation_tokens'`
               恢复：`cd ~/projects/meirongdev/nv-dgx-spark && make restart`（两个 rank 成对起停）。
               没有探针会替你动手 —— 这条响了就是要人动手。
         - alert: DgxSparkInferenceRestarted

@@ -1,7 +1,10 @@
 ---
 # Grafana 看板：Kyverno 准入策略（评估结果 / Enforce 拦截 / 按策略违规 / webhook 延迟）。
 # Security 文件夹；指标来自 Kyverno 各 controller 的 ServiceMonitor（values/kyverno.yaml）。
-# 注：kyverno_policy_results_total 是 counter，看趋势/速率用 rate/increase；
+# 注：kyverno_validating_policy_results_total 是 counter，看趋势/速率用 rate/increase；
+#     2026-12-31 从 kyverno_policy_results_total 换过来：策略换成 ValidatingPolicy 后旧指标一条序列都没有，四格和 cluster 变量一直空着。
+#     新标签：result（pass/fail/skip）、policy_validation_mode（Audit/Deny，首字母大写）、execution_cause（admission_request/background_scan）。
+#     两个 stat 末尾的 `or (0 * sum(…))`：指标在而没有 fail 时显示 0，指标整个没了仍是空（别改成 or vector(0)，那会把下次改名藏成 0）。
 #     "当前存量违规"看 `kubectl get polr -A`（点状态，counter 不适合）。
 apiVersion: v1
 kind: ConfigMap
@@ -24,7 +27,7 @@ data:
       "templating": {
         "list": [
           { "name": "datasource", "type": "constant", "query": "prometheus", "current": { "text": "prometheus", "value": "prometheus" }, "hide": 2 },
-          { "name": "cluster", "type": "query", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "query": "label_values(kyverno_policy_results_total, cluster)", "refresh": 2, "includeAll": true, "multi": true, "current": { "text": "All", "value": "$__all" } }
+          { "name": "cluster", "type": "query", "datasource": { "type": "prometheus", "uid": "${datasource}" }, "query": "label_values(kyverno_validating_policy_results_total, cluster)", "refresh": 2, "includeAll": true, "multi": true, "current": { "text": "All", "value": "$__all" } }
         ]
       },
       "panels": [
@@ -33,14 +36,14 @@ data:
           "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "fieldConfig": { "defaults": { "thresholds": { "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] }, "color": { "mode": "thresholds" } } },
-          "targets": [ { "expr": "sum(increase(kyverno_policy_results_total{policy_validation_mode=\"enforce\", rule_result=\"fail\", cluster=~\"$cluster\"}[24h]))", "refId": "A" } ]
+          "targets": [ { "expr": "sum(increase(kyverno_validating_policy_results_total{policy_validation_mode=\"Deny\", result=\"fail\", execution_cause=\"admission_request\", cluster=~\"$cluster\"}[24h])) or (0 * sum(kyverno_validating_policy_results_total{cluster=~\"$cluster\"}))", "refId": "A" } ]
         },
         {
           "id": 2, "type": "stat", "title": "Audit fail 评估（近 1h）",
           "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "fieldConfig": { "defaults": { "thresholds": { "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 1 } ] }, "color": { "mode": "thresholds" } } },
-          "targets": [ { "expr": "sum(increase(kyverno_policy_results_total{policy_validation_mode=\"audit\", rule_result=\"fail\", cluster=~\"$cluster\"}[1h]))", "refId": "A" } ]
+          "targets": [ { "expr": "sum(increase(kyverno_validating_policy_results_total{policy_validation_mode=\"Audit\", result=\"fail\", cluster=~\"$cluster\"}[1h])) or (0 * sum(kyverno_validating_policy_results_total{cluster=~\"$cluster\"}))", "refId": "A" } ]
         },
         {
           "id": 3, "type": "stat", "title": "准入请求速率 (req/s)",
@@ -56,16 +59,16 @@ data:
           "targets": [ { "expr": "histogram_quantile(0.99, sum by (le) (rate(kyverno_admission_review_duration_seconds_bucket{cluster=~\"$cluster\"}[5m])))", "refId": "A" } ]
         },
         {
-          "id": 5, "type": "timeseries", "title": "策略评估结果速率（按 rule_result）",
+          "id": 5, "type": "timeseries", "title": "策略评估结果速率（按 result）",
           "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "targets": [ { "expr": "sum by (rule_result) (rate(kyverno_policy_results_total{cluster=~\"$cluster\"}[5m]))", "legendFormat": "{{rule_result}}", "refId": "A" } ]
+          "targets": [ { "expr": "sum by (result) (rate(kyverno_validating_policy_results_total{cluster=~\"$cluster\"}[5m]))", "legendFormat": "{{result}}", "refId": "A" } ]
         },
         {
           "id": 6, "type": "table", "title": "各策略 fail 评估（近 1h，按 policy/mode）",
           "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "targets": [ { "expr": "sum by (policy_name, policy_validation_mode) (increase(kyverno_policy_results_total{rule_result=\"fail\", cluster=~\"$cluster\"}[1h]))", "format": "table", "instant": true, "refId": "A" } ],
+          "targets": [ { "expr": "sum by (policy_name, policy_validation_mode) (increase(kyverno_validating_policy_results_total{result=\"fail\", cluster=~\"$cluster\"}[1h]))", "format": "table", "instant": true, "refId": "A" } ],
           "transformations": [ { "id": "organize", "options": { "excludeByName": { "Time": true } } } ]
         },
         {
