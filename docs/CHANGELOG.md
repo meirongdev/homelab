@@ -12,3 +12,4 @@
 
 | 时间 | 内容 |
 |------|------|
+| 2027-01-01 | **`TetragonAppSpawnedShell` 放行容器入口的 shebang 跳转**：12-31 补丁重启后 apps-pg（postgres 镜像入口是 `bash` 形态）与 calibre-web（s6-overlay 用 `bash <脚本>` 拉起服务，一次启动约 22 条）各响一次。父进程、父参数、子参数三者同时匹配才放行，7 天回放只多排除这两个 pod 的启动 ([运行时检测](reference/tetragon-runtime-detection.md)) |
