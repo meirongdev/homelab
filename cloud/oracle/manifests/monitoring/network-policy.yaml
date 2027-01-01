@@ -232,12 +232,17 @@ spec:
               protocol: TCP
             - port: "8888"
               protocol: TCP
-    # 本集群的 Fluent Bit（2027-01-01，ArgoCD fluent-bit-oracle；现在只在 vps-1 上）：只推 OTLP，不抓网关指标
+    # 本集群的 Fluent Bit（2027-01-01，ArgoCD fluent-bit-oracle 的两个 release：vps-1 的 fluent-bit-oracle、
+    # node0 的 fluent-bit-node0）：只推 OTLP，不抓网关指标
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: monitoring
             app.kubernetes.io/name: fluent-bit-collector
             app.kubernetes.io/instance: fluent-bit-oracle
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: fluent-bit-collector
+            app.kubernetes.io/instance: fluent-bit-node0
       toPorts:
         - ports:
             - port: "4318"

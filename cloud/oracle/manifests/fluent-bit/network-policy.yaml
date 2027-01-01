@@ -3,11 +3,13 @@
 # 与 homelab 的 k8s/helm/manifests/fluent-bit/network-policy.yaml 同一个写法：它以 root 读节点上的容器日志与审计日志，
 # 出口却很窄，收成白名单收益大、漏写的风险小。写法约定见 docs/plans/2026-11-10-cilium-network-policy.md §3.3。
 #
-# 现在只跑在 edge 节点 vps-1 上（cloud/oracle/values/fluent-bit.yaml），不用 kubernetes processor、不连 apiserver，
-# 所以出口只有 DNS 与 OTel 网关（都在 node0 上，走 Cilium 隧道、按 pod 身份匹配）。网关那头的入口白名单
-# 在 cloud/oracle/manifests/monitoring/network-policy.yaml 的 otel-gateway-ingress。
-# 入口：不给任何人抓指标（vps-1 不通 homelab 的 Prometheus）；kubelet 探针来自本机 host 身份，Cilium 默认放行，不用写。
-# 轮到 node0 时要连 apiserver（kubernetes processor）并让 Prometheus 抓 2020，照 homelab 那份补上。
+# 两个 release 两条策略（同一个 App 的两个 Helm 源，按 app.kubernetes.io/instance 区分）：
+# · fluent-bit（release fluent-bit-oracle，edge 节点 vps-1，cloud/oracle/values/fluent-bit.yaml）：不用 kubernetes processor、
+#   不连 apiserver，出口只有 DNS 与 OTel 网关（都在 node0 上，走 Cilium 隧道、按 pod 身份匹配）；不给任何人抓指标。
+# · fluent-bit-node0（release fluent-bit-node0，控制面 node0，cloud/oracle/values/fluent-bit-node0.yaml）：多连 apiserver
+#   （kubernetes processor 取 pod 对象），并让同节点的 otel-collector 抓 2020 的自身指标。
+# 网关那头的入口白名单在 cloud/oracle/manifests/monitoring/network-policy.yaml 的 otel-gateway-ingress。
+# kubelet 探针来自本机 host 身份，Cilium 默认放行，不用写。
 # 被拒是静默丢包（客户端超时）：`just helm netpol-verdicts` 看明细，CiliumPolicyDrops 会响。
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -34,6 +36,55 @@ spec:
         - ports:
             - port: "53"
               protocol: ANY   # 纯 L4，不启用 DNS 代理
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app: otel-gateway
+      toPorts:
+        - ports:
+            - port: "4318"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: fluent-bit-node0
+  namespace: monitoring
+spec:
+  description: node0 的 Fluent Bit 只连 apiserver、DNS 与 OTel 网关，只让 otel-collector 抓指标
+  log:
+    value: fluent-bit-node0
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: fluent-bit-collector
+      app.kubernetes.io/instance: fluent-bit-node0
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app: otel-collector
+      toPorts:
+        - ports:
+            - port: "2020"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY   # 纯 L4，不启用 DNS 代理
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: monitoring
