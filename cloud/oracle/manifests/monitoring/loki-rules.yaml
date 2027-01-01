@@ -427,9 +427,9 @@ data:
       - name: host-audit
         interval: 1m
         rules:
-          # 宿主 auditd 日志（2026-12-17）：五台 Linux 宿主，规则在 security/host/templates/zz-homelab.rules.j2，
+          # 宿主 auditd 日志（2026-12-17）：六台 Linux 宿主（vps-1 2027-01-01 加入），规则在 security/host/templates/zz-homelab.rules.j2，
           # 采集见 k8s/helm/values/opentelemetry-collector.yaml 的 filelog/host-audit。按 service_instance_id 分主机：
-          #   k8s 节点是 K8s 节点名（k8s-node / k8s-worker-106 / oracle-k3s），两台 PVE 是主机名（pve / storage）。
+          #   k8s 节点是 K8s 节点名（k8s-node / k8s-worker-106 / oracle-k3s / vps-1），两台 PVE 是主机名（pve / storage）。
           #   ⚠️ oracle 的主机名是 node0、节点名是 oracle-k3s，流里是后者（OTel 取 K8S_NODE_NAME）；
           #   2026-12-17 首版写成 node0，HostAuditLogMissing 对一条从未存在的流误报了一天多。
           # 宿主层的另一半（补丁 / CVE / 加固）在 Prometheus：k8s/helm/manifests/monitoring/alerts/host-security-alerts.yaml。
@@ -449,6 +449,8 @@ data:
               absent_over_time({service_name="host-audit", service_instance_id="k8s-worker-106"} |= "text=host-audit-heartbeat" [2h])
               or
               absent_over_time({service_name="host-audit", service_instance_id="oracle-k3s"} |= "text=host-audit-heartbeat" [2h])
+              or
+              absent_over_time({service_name="host-audit", service_instance_id="vps-1"} |= "text=host-audit-heartbeat" [2h])
             for: 10m
             labels:
               severity: warning
@@ -460,7 +462,8 @@ data:
                   1. auditd 在写吗：ssh 到该主机，`sudo grep -c host-audit-heartbeat /var/log/audit/audit.log`、`sudo auditctl -s`、
                      `systemctl list-timers host-audit-heartbeat.timer`
                      （没在写 → `systemctl status auditd`；规则丢了 → 重跑对应的 host-security 剧本）
-                  2. 谁在读：k8s 节点是该节点上的 otel-collector pod（日志里搜 host-audit）；
+                  2. 谁在读：k8s 节点是该节点上的 otel-collector pod（日志里搜 host-audit）；vps-1 是它上面的 Fluent Bit
+                     （`kubectl --context oracle-k3s -n monitoring logs ds/fluent-bit`）；
                      PVE 是宿主上的 `systemctl status otelcol-host-audit`、`journalctl -u otelcol-host-audit -n 30`
                   3. homelab 与 PVE 的日志都要过 Tailscale 到 oracle 的 OTel 网关（NodePort 31318）再进 Loki，
                      跟别的日志一起断的话先查链路
