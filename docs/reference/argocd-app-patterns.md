@@ -135,7 +135,7 @@ Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[�
   （[决策](../decisions/otel-2026-alignment.md)）。
 - **`loki` / `tempo`** 在 oracle；`sloth` 留 homelab（规则评估在 homelab，oracle 指标已 remote-write 过来）。
 - **`otel-gateway`**（oracle，2026-12-29）：与 homelab 的 `otel-collector` 用同一个 chart，版本由 CI 的 V1 绑在一起；切换进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
-- **`fluent-bit`**（homelab，2026-12-30）：逐台替换 `otel-collector` 的日志采集，按主机名的 nodeAffinity 决定跑在哪几台；
+- **`fluent-bit`**（homelab，2026-12-30）：逐台替换 `otel-collector` 的日志采集，按主机名的 nodeAffinity 决定跑在哪几台（2027-01-01 起 k8s-worker-106）；
   git 源另带 `path: k8s/helm/manifests/fluent-bit`（网络策略，chart 不带）。进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
 - **`fluent-bit-oracle`**（oracle，2027-01-01）：同一个 chart、同一个版本，values 在 `cloud/oracle/values/fluent-bit.yaml`，
   网络策略在 `cloud/oracle/manifests/fluent-bit/`（第二个源）。先只排到 edge 节点 vps-1。

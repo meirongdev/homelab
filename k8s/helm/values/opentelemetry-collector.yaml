@@ -27,6 +27,20 @@ command:
 
 fullnameOverride: otel-collector   # 全新部署（无既有 selector 可撞），对象名对齐 oracle 侧
 
+# 日志采集逐台换成 Fluent Bit（docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md §5）：
+# 换过去的节点写进 NotIn，与 k8s/helm/values/fluent-bit.yaml 的 In 名单互补。切一台一个提交，回退就是 revert。
+# 先让 Fluent Bit 在那台发起来、本 DaemonSet 的发送队列为空再让出，两边重叠几分钟、不留缺口。
+# ⚠️ Service 是 internalTrafficPolicy: Local（chart 的 daemonset 默认）：让出的节点上的 pod 打 otel-collector.monitoring.svc
+# 会连不上。2027-01-01 核过没有工作负载往这里发 OTLP（两集群节点采集器的 OTLP 接收端 7 天为 0，12-30 查）。
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: NotIn
+              values: [k8s-worker-106]
+
 # 节点日志代理要读 /var/log/pods 并写 /var/lib/otelcol checkpoint（hostPath, root:root）
 # → 显式 root 运行（fluent-bit/promtail 同类惯例）。monitoring ns 本就是 PSA privileged
 # （node-exporter 同住，见 justfile psa_privileged_ns）。

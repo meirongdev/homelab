@@ -462,8 +462,8 @@ data:
                   1. auditd 在写吗：ssh 到该主机，`sudo grep -c host-audit-heartbeat /var/log/audit/audit.log`、`sudo auditctl -s`、
                      `systemctl list-timers host-audit-heartbeat.timer`
                      （没在写 → `systemctl status auditd`；规则丢了 → 重跑对应的 host-security 剧本）
-                  2. 谁在读：k8s 节点是该节点上的 otel-collector pod（日志里搜 host-audit）；vps-1 是它上面的 Fluent Bit
-                     （`kubectl --context oracle-k3s -n monitoring logs ds/fluent-bit`）；
+                  2. 谁在读：k8s 节点是该节点上的 otel-collector pod（日志里搜 host-audit）；k8s-worker-106 与 vps-1 是它上面的 Fluent Bit
+                     （`kubectl --context <k3s-homelab 或 oracle-k3s> -n monitoring logs ds/fluent-bit`）；
                      PVE 是宿主上的 `systemctl status otelcol-host-audit`、`journalctl -u otelcol-host-audit -n 30`
                   3. homelab 与 PVE 的日志都要过 Tailscale 到 oracle 的 OTel 网关（NodePort 31318）再进 Loki，
                      跟别的日志一起断的话先查链路

@@ -26,6 +26,7 @@ Loki/Tempo 放 oracle：homelab 是内存与磁盘吃紧的笔记本 VM，而 Lo
 ```
 homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
   otel-collector  --logs/trace--> :31318 ---> otel-gateway --> Loki / Tempo
+  fluent-bit (k8s-worker-106) --logs--> :31318
   Grafana  --query-->  :31080 (Loki) / :31320 (Tempo)
   Prometheus :31090  <------- PRW ---------  otel-collector (prometheus/* receivers)
                                               otel-collector (filelog / otlp) --> otel-gateway --> Loki / Tempo
@@ -79,6 +80,17 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
 `k8s.node.name` 由环境变量补。每条记录的字段作为 OTLP 日志属性发到同一个 OTel 网关，网关的 `groupbyattrs/fluent-bit` 把会成为
 Loki 索引标签的那些提到 resource 上，Loki 里的标签与结构化元数据与 `otel-collector` 发的逐个相同（少一个没人用的 `observed_timestamp`）。
 经集群内网（Cilium 隧道）发送，网关入口按 pod 身份放行，Tailscale ACL 不用改。整条链由 `HostAuditLogMissing` 的 vps-1 心跳把关。
+
+### homelab 换成 Fluent Bit 的节点（k8s-worker-106）
+
+2027-01-01 起 `k8s-worker-106` 的日志由 Fluent Bit 收（ArgoCD `fluent-bit`，values `k8s/helm/values/fluent-bit.yaml`），
+`otel-collector-agent` 按主机名 `NotIn` 让出这台，k8s-node 还是它。经 Tailscale 发到 node0 的 NodePort 31318，同 otel-collector。
+homelab 的流比 oracle 多出工作负载与 `service_*` 标签（k8sattributes 给的），Fluent Bit 这边由 kubernetes processor 取 pod 对象、
+一段 lua 照 k8sattributes 的规则算，`service_name` 同样是「注解 → `app.kubernetes.io/instance` → `name` → 工作负载名」，
+所以两种节点上同一个应用的流标签相同。结构化元数据不带镜像名 / tag、由镜像推出的 `service_version`、`k8s_pod_start_time`、
+`k8s_cluster_uid`（没人用；要看跑的是哪个镜像查 Prometheus 的 `kube_pod_container_info`）。
+发不出去、丢了、缓冲过半由 `FluentBitOutputStalled` / `FluentBitDroppedLogs` / `FluentBitBufferFilling` 报
+（`k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml`）；它的缓冲满了是丢最早的，不是暂停读取。
 
 ### OTel 网关（oracle）
 
@@ -167,7 +179,7 @@ Loki 3.x 原生收 OTLP（`/otlp/v1/logs`），把 OTel resource attributes 提�
 | `k8s_namespace_name` | container operator + k8sattributes | `personal-services` |
 | `k8s_pod_name` | 同上 | `calibre-web-569cc4444d-rfw67` |
 | `k8s_container_name` | 同上；同 pod 多容器各成一路 | `calibre-web` / `permission-fixer` |
-| `k8s_deployment_name` | k8sattributes；其余工作负载是同名规律的 `k8s_statefulset_name` / `k8s_daemonset_name` / `k8s_cronjob_name` / `k8s_job_name` | `calibre-web` |
+| `k8s_deployment_name` | k8sattributes（换成 Fluent Bit 的 homelab 节点由 lua 照同样规则算）；其余工作负载是同名规律的 `k8s_statefulset_name` / `k8s_daemonset_name` / `k8s_cronjob_name` / `k8s_job_name` | `calibre-web` |
 | `service_name` | OTel resource attr（SDK 上报的服务；Cilium 流量日志与审计日志由 filelog 写死） | `calibre-web` / `hubble-flows` |
 | `service_instance_id` | 只对 `host-audit` 有意义：节点名 | `k8s-node` |
 
@@ -443,7 +455,8 @@ oracle 的容器指标经 OTel 进来，是 `job="kubelet-cadvisor"` 且没有 `
 # collector 状态与日志（⚠️ DaemonSet 名两边不同：homelab 带 -agent 后缀；Service 都叫 otel-collector）
 kubectl --context k3s-homelab -n monitoring get ds otel-collector-agent
 kubectl --context oracle-k3s  -n monitoring get ds otel-collector
-kubectl --context oracle-k3s  -n monitoring get ds fluent-bit            # Fluent Bit（现在只在 vps-1 上）
+kubectl --context oracle-k3s  -n monitoring get ds fluent-bit            # Fluent Bit（oracle 上现在只在 vps-1）
+kubectl --context k3s-homelab -n monitoring get ds fluent-bit            # Fluent Bit（homelab 上现在只在 k8s-worker-106）
 kubectl --context k3s-homelab -n monitoring logs daemonset/otel-collector-agent -f
 kubectl --context oracle-k3s  -n monitoring logs daemonset/otel-collector -f
 ```
