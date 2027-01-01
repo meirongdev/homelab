@@ -159,8 +159,9 @@ spec:
               先看进程内存（`otelcol_process_memory_rss`）是否贴着 limit，再看同一进程的 exporter 队列是否已满。
 
     # Fluent Bit 节点采集端（2027-01-01 起逐台替换 otel-collector 的日志采集，迁移方案第 5 步）。
-    # homelab 的由 chart 的 PodMonitor 直抓（job="fluent-bit"，output 的 name 是别名 gateway）。oracle vps-1 上那份
-    # 不开指标抓取，它断了由 HostAuditLogMissing（Loki 规则）端到端兜底。
+    # homelab 的由 chart 的 PodMonitor 直抓（job="fluent-bit"，output 的 name 是别名 gateway）；oracle node0 上那份
+    # 由同节点的 otel-collector 抓、远程写过来（同样 job="fluent-bit"，cluster="oracle-k3s"，2027-01-01）。
+    # oracle vps-1 上那份不开指标抓取，它断了由 HostAuditLogMissing（Loki 规则）端到端兜底。
     # 与上面的区别：Fluent Bit 的计数器进程一启动就带着 0 出现，没有「生来就带值」的问题，increase() 够用。
     - name: fluent-bit
       rules:
@@ -169,21 +170,21 @@ spec:
         # （storage.total_limit_size）按先进先出挤掉最早的 chunk——它不会暂停读取，满了就开始丢。
         - alert: FluentBitDroppedLogs
           expr: |
-            sum by (job, pod, name) (increase(fluentbit_output_dropped_records_total[15m])) > 0
+            sum by (cluster, job, pod, name) (increase(fluentbit_output_dropped_records_total[15m])) > 0
           labels:
             severity: warning
           annotations:
             summary: "{{ $labels.pod }} 丢了日志（Fluent Bit output {{ $labels.name }}）"
             description: |
               最近 15 分钟 {{ $labels.pod }} 的 {{ $labels.name }} 丢了 {{ $value }} 条日志，不会再发。
-              看 `kubectl --context k3s-homelab -n monitoring logs {{ $labels.pod }} | grep -E 'evicted|error'`：
+              看 `kubectl --context {{ if eq $labels.cluster "oracle-k3s" }}oracle-k3s{{ else }}k3s-homelab{{ end }} -n monitoring logs {{ $labels.pod }} | grep -E 'evicted|error'`：
               `evicted from output queue` = 磁盘缓冲满了（先前 FluentBitBufferFilling 应该响过，查下游为什么堵）；
               `HTTP status=4xx` = 网关拒收（看网关日志）。
 
         # 磁盘缓冲（output 的 storage.total_limit_size）用过一半并持续 15 分钟：下游不在或跟不上，满了就开始丢。
         - alert: FluentBitBufferFilling
           expr: |
-            min by (job, pod, name) (fluentbit_output_chunk_available_capacity_percent) < 50
+            min by (cluster, job, pod, name) (fluentbit_output_chunk_available_capacity_percent) < 50
           for: 15m
           labels:
             severity: warning
@@ -197,9 +198,9 @@ spec:
         # 缓冲有几百 MiB，等 FluentBitBufferFilling 过半要很久，所以单独报。按 pod 分，一台卡住不被别的掩盖。
         - alert: FluentBitOutputStalled
           expr: |
-            sum by (job, pod, name) (increase(fluentbit_output_retries_total[15m])) > 0
-            unless on (job, pod, name)
-            sum by (job, pod, name) (increase(fluentbit_output_proc_records_total[15m])) > 0
+            sum by (cluster, job, pod, name) (increase(fluentbit_output_retries_total[15m])) > 0
+            unless on (cluster, job, pod, name)
+            sum by (cluster, job, pod, name) (increase(fluentbit_output_proc_records_total[15m])) > 0
           for: 10m
           labels:
             severity: warning
@@ -207,5 +208,5 @@ spec:
             summary: "{{ $labels.pod }} 发不出日志（Fluent Bit output {{ $labels.name }}）"
             description: |
               {{ $labels.pod }} 的 {{ $labels.name }} 在重试，但 25 分钟以上没有成功发出过一条。
-              `kubectl --context k3s-homelab -n monitoring logs {{ $labels.pod }} --tail=50`：连接超时 = 网关或链路不通
+              `kubectl --context {{ if eq $labels.cluster "oracle-k3s" }}oracle-k3s{{ else }}k3s-homelab{{ end }} -n monitoring logs {{ $labels.pod }} --tail=50`：连接超时 = 网关或链路不通
               （网络策略拒绝是静默丢包，`just helm netpol-verdicts`）；`HTTP status=5xx` 反复出现 = 网关或 Loki 拒这一批。

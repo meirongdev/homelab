@@ -1,8 +1,8 @@
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
-  # 持久化存储（bbolt）：filelog checkpoint + otlphttp/otlp 发送队列共用一个实例
-  #（每个组件在目录下各得一个独立文件）
+  # 持久化存储（bbolt）：otlp_http/gateway 的发送队列（hostPath /var/lib/otelcol，每个组件在目录下各得一个文件）。
+  # 2027-01-01 前还存着 filelog 的读取位置；节点日志改由 Fluent Bit 读后不再有。
   file_storage:
     directory: /var/lib/otelcol
     create_directory: true
@@ -16,89 +16,11 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
 
-  filelog:
-    include:
-      - /var/log/pods/*/*/*.log
-    # 不收采集链自己的日志：它们的报错正发生在这条链断的时候，收进来只会在同一条链上打转（自激）。
-    # 排查看 kubectl logs 和下面 prometheus/otel-* 抓的自身指标。
-    exclude:
-      - /var/log/pods/monitoring_otel-collector*/*/*.log
-      - /var/log/pods/monitoring_otel-gateway*/*/*.log
-    start_at: end
-    include_file_path: true
-    include_file_name: false
-    # checkpoint 落盘：重启从断点续读（此前无 checkpoint + start_at:end，
-    # 每次重启都会丢掉停机窗口内产生的日志）
-    storage: file_storage
-    operators:
-      # container operator：自动识别 docker/containerd/CRI 三种格式、按 CRI logtag
-      # 重组分段长行（>16KB 日志此前会被手写链拆成多条）、从文件路径提取
-      # k8s.pod.uid/name、k8s.namespace.name、k8s.container.name 等资源属性。
-      # 2026-07-31 取代此前 ~60 行手写 router/regex/move 链（与 homelab 对齐）。
-      - type: container
-        add_metadata_from_filepath: true
-
-  # Cilium 流量日志（2026-11-15）：agent 的 hubble 导出器写的 JSON 行，每行一条流量。
-  # 原样送 Loki，不解析（查询时 `| json`）；只靠 service.name 区分两条流。
-  # 过滤规则和字段在 cloud/oracle/values/cilium.yaml 的 hubble.export，这里不重复。
-  # start_at: beginning + checkpoint：首次读整个文件，之后从断点续读，collector 重启不丢不重。
-  filelog/hubble-flows:
-    include: [/var/run/cilium/hubble/flows.log]
-    start_at: beginning
-    storage: file_storage
-    operators:
-      - type: add
-        field: resource["service.name"]
-        value: hubble-flows
-  filelog/hubble-verdicts:
-    include: [/var/run/cilium/hubble/verdicts.log]
-    start_at: beginning
-    storage: file_storage
-    operators:
-      - type: add
-        field: resource["service.name"]
-        value: hubble-verdicts
-
-  # apiserver 审计日志 → Loki 的 {service_name="kube-apiserver-audit"}。与 homelab 侧
-  # （k8s/helm/values/opentelemetry-collector.yaml）同一段配置，改一边要同步另一边，取舍写在那边。
-  filelog/apiserver-audit:
-    include: [/var/log/kubernetes/audit/audit*.log]
-    start_at: end
-    include_file_name: false
-    storage: file_storage
-    operators:
-      - type: regex_parser
-        regex: '"requestReceivedTimestamp":"(?P<ts>[^"]+)"'
-        timestamp:
-          parse_from: attributes.ts
-          layout_type: gotime
-          layout: "2006-01-02T15:04:05.999999999Z07:00"
-      - type: remove
-        field: attributes.ts
-      - type: add
-        field: resource["service.name"]
-        value: kube-apiserver-audit
-
-  # 宿主 auditd 日志 → Loki 的 {service_name="host-audit", service_instance_id="<节点名>"}。与 homelab 侧
-  # （k8s/helm/values/opentelemetry-collector.yaml）、PVE 宿主上的 security/host/templates/otelcol-host-audit.yaml.j2
-  # 同一段配置，改一处要同步另外两处，取舍写在 homelab 那边。
-  filelog/host-audit:
-    include: [/var/log/audit/audit.log*]
-    start_at: end
-    include_file_name: false
-    storage: file_storage
-    operators:
-      - type: regex_parser
-        regex: 'msg=audit\((?P<ts>\d+\.\d+):'
-        timestamp:
-          parse_from: attributes.ts
-          layout_type: epoch
-          layout: s.ms
-      - type: remove
-        field: attributes.ts
-      - type: add
-        field: resource["service.name"]
-        value: host-audit
+  # 节点上的日志（容器、Cilium 流量日志、apiserver 审计、宿主 auditd）2027-01-01 起由 Fluent Bit 读
+  #（cloud/oracle/values/fluent-bit-node0.yaml，迁移方案 docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md §5），
+  # 这里不再有 filelog。切换后已删掉 filelog 在 /var/lib/otelcol 留下的读取位置（receiver_filelog_*），所以 git revert
+  # 回退时容器日志与两份审计从末尾读、不重发；hubble 两路是 start_at: beginning，会把当前文件整份重发一次。
+  # ☠️ 那几个位置文件没删就回退，会从切换那一刻接着读，把这段时间 Fluent Bit 已发过的再发一遍。
 
   # cloudflared metrics — ClusterIP within cloudflare namespace
   prometheus/cloudflared:
@@ -571,6 +493,31 @@ receivers:
             - source_labels: [__name__]
               regex: 'otelcol_(exporter|receiver)_.*|otelcol_process_(memory_rss|cpu_seconds|uptime)'
               action: keep
+  # node0 上的 Fluent Bit（2027-01-01）：按 pod 发现，同上。job 名与 homelab 的 PodMonitor 相同，
+  # homelab 的 FluentBit* 告警（k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml）因此也管它；按 cluster 区分。
+  # 只抓 node0 那个 release：vps-1 那个不开入口（cloud/oracle/manifests/fluent-bit/network-policy.yaml）。
+  prometheus/fluent-bit:
+    config:
+      scrape_configs:
+        - job_name: 'fluent-bit'
+          scrape_interval: 60s
+          metrics_path: /api/v2/metrics/prometheus
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces:
+                names: [monitoring]
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_instance, __meta_kubernetes_pod_container_port_name]
+              regex: 'fluent-bit-node0;http'
+              action: keep
+            - source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+            - target_label: cluster
+              replacement: oracle-k3s
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: 'fluentbit_(input|output|storage)_.*|fluentbit_uptime'
+              action: keep
 
 processors:
   memory_limiter:
@@ -607,15 +554,6 @@ processors:
       - key: k8s.cluster.name
         value: oracle-k3s
         action: upsert
-  # 审计日志按主机分：service.instance.id 是 Loki 默认建索引的标签，host.name 是 semconv 的正名
-  resource/host-audit:
-    attributes:
-      - key: service.instance.id
-        value: ${env:K8S_NODE_NAME}
-        action: upsert
-      - key: host.name
-        value: ${env:K8S_NODE_NAME}
-        action: upsert
   batch:
     send_batch_size: 10000
     timeout: 5s
@@ -625,7 +563,8 @@ exporters:
   # 由网关写 Loki / Tempo。此前是直连 loki-gateway 与 tempo；回退就把这里改回那两个 exporter。
   # 发送队列改回落盘（2026-08-02 直连 Loki 时去掉过，理由是同节点内不需要）：中间多了网关，它滚动更新、重启的那一阵
   # 数据要留在本节点磁盘上（hostPath /var/lib/otelcol）。
-  # · 按字节计、上限 1GiB：默认是 1000 个请求，4 条日志管道各 5 秒出一批，网关停 20 分钟左右就满；node0 盘空间宽裕。
+  # · 按字节计、上限 1GiB：默认是 1000 个请求，当年 4 条日志管道各 5 秒出一批，网关停 20 分钟左右就满；node0 盘空间宽裕。
+  #   2027-01-01 起节点日志改走 Fluent Bit，这里只剩 OTLP 推来的日志与追踪。
   # · 重试不设上限：默认 5 分钟后丢弃，网关停得久一点，队列没满也会一批批丢掉。不设上限时数据留在队列里，
   #   满了新数据进不来，由 OtelExporterEnqueueFailed 报出来。400 这类永久错误不重试，不受这条影响。
   # 组件名用 0.156 的正式写法（otlp_http）；本文件其余组件还是旧别名，能用、会打一行弃用警告，以后统一改。
@@ -658,23 +597,10 @@ service:
       level: warn
   pipelines:
     logs:
-      receivers: [filelog, otlp]
+      receivers: [otlp]
       processors: [memory_limiter, k8sattributes, resource, batch]
       exporters: [otlp_http/gateway]
     # 流量日志不是 pod 日志，不过 k8sattributes
-    logs/hubble:
-      receivers: [filelog/hubble-flows, filelog/hubble-verdicts]
-      processors: [memory_limiter, resource, batch]
-      exporters: [otlp_http/gateway]
-    # 审计日志同样不是 pod 日志，不过 k8sattributes
-    logs/apiserver-audit:
-      receivers: [filelog/apiserver-audit]
-      processors: [memory_limiter, resource, batch]
-      exporters: [otlp_http/gateway]
-    logs/host-audit:
-      receivers: [filelog/host-audit]
-      processors: [memory_limiter, resource, resource/host-audit, batch]
-      exporters: [otlp_http/gateway]
     traces:
       receivers: [otlp]
       processors: [memory_limiter, resource, batch]
@@ -740,6 +666,6 @@ service:
       processors: [memory_limiter, resource, batch]
       exporters: [prometheusremotewrite]
     metrics/otel-pipeline:
-      receivers: [prometheus/otel-collector, prometheus/otel-gateway]
+      receivers: [prometheus/otel-collector, prometheus/otel-gateway, prometheus/fluent-bit]
       processors: [memory_limiter, resource, batch]
       exporters: [prometheusremotewrite]

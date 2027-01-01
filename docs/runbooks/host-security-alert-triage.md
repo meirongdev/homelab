@@ -203,12 +203,12 @@ OTel DaemonSet，homelab 两台 k8s 节点与 vps-1 是 Fluent Bit，PVE 是宿�
    - k8s 节点：找到该节点上的采集器 pod，看它读 `/var/log/audit` 有没有报错：
      ```bash
      kubectl --context k3s-homelab -n monitoring get pods -l app.kubernetes.io/instance=fluent-bit --field-selector spec.nodeName=k8s-node   # 或 k8s-worker-106
-     kubectl --context oracle-k3s -n monitoring get pods -l app=otel-collector --field-selector spec.nodeName=oracle-k3s
+     kubectl --context oracle-k3s -n monitoring get pods -l app.kubernetes.io/instance=fluent-bit-node0 --field-selector spec.nodeName=oracle-k3s
      kubectl --context oracle-k3s -n monitoring get pods -l app.kubernetes.io/instance=fluent-bit-oracle --field-selector spec.nodeName=vps-1
      kubectl --context <对应集群> -n monitoring logs <pod> | grep -iE 'host-audit|/var/log/audit'
      ```
-     接收器在 `k8s/helm/values/opentelemetry-collector.yaml` 与 `cloud/oracle/manifests/monitoring/otel-collector-config.yaml` 的 `filelog/host-audit`；
-     Fluent Bit 的是两份 `fluent-bit.yaml`（`k8s/helm/values/`、`cloud/oracle/values/`）里的 `host-audit` 输入。
+     输入是三份 Fluent Bit values（`k8s/helm/values/fluent-bit.yaml`、`cloud/oracle/values/fluent-bit-node0.yaml`、
+     `cloud/oracle/values/fluent-bit.yaml`）里的 `host-audit`。
    - PVE：宿主上 `systemctl status fluent-bit-host-audit`、`journalctl -u fluent-bit-host-audit -n 30`
      （配置模板 `security/host/templates/fluent-bit-host-audit.yaml.j2`，`/opt/fluent-bit/bin/fluent-bit --config=… --dry-run` 校验）。
 3. **链路**：同时有 `OtelGatewayDown`、`OtelExporter*` 告警，或别的日志也一起断了，按

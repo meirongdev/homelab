@@ -138,8 +138,10 @@ Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[�
 - **`otel-gateway`**（oracle，2026-12-29）：与 homelab 的 `otel-collector` 用同一个 chart，版本由 CI 的 V1 绑在一起；切换进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
 - **`fluent-bit`**（homelab，2026-12-30）：逐台替换 `otel-collector` 的日志采集，按主机名的 nodeAffinity 决定跑在哪几台（2027-01-01 起 k8s-worker-106、k8s-node）；
   git 源另带 `path: k8s/helm/manifests/fluent-bit`（网络策略，chart 不带）。进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
-- **`fluent-bit-oracle`**（oracle，2027-01-01）：同一个 chart、同一个版本，values 在 `cloud/oracle/values/fluent-bit.yaml`，
-  网络策略在 `cloud/oracle/manifests/fluent-bit/`（第二个源）。先只排到 edge 节点 vps-1。
+- **`fluent-bit-oracle`**（oracle，2027-01-01）：同一个 chart、同一个版本装两个 release：`fluent-bit-oracle`（vps-1，
+  `cloud/oracle/values/fluent-bit.yaml`，没有 RBAC）与 `fluent-bit-node0`（node0，`cloud/oracle/values/fluent-bit-node0.yaml`，
+  只读 pods / namespaces RBAC）。第二个 Helm 源必须写 `helm.releaseName`，不写就用 App 名、两个源撞成同一个 release。
+  网络策略在 `cloud/oracle/manifests/fluent-bit/`（git 源兼放 values）。
 - **`cnpg-operator`** 必须与它管的 CNPG `Cluster`（`zitadel-pg`、`apps-pg`）同集群（[identity.md](identity.md)）。
 - **`monitoring-dashboards`** 的 App 名是历史名。改 Application 名会触发删旧建新，不值得。
 - **`trivy-operator-oracle`** 负责 oracle 镜像的 CVE 扫描（[trivy-cve-ops.md](trivy-cve-ops.md)）。

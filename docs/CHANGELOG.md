@@ -12,6 +12,7 @@
 
 | 时间 | 内容 |
 |------|------|
+| 2027-01-01 | **oracle node0 的日志也改由 Fluent Bit 送，节点日志采集全部换完**：单独一个带只读 RBAC 的 release（`fluent-bit-node0`）补 `k8s_deployment_name`，标签与原来逐个相同；`otel-collector` 只剩抓指标与收 OTLP。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |
 | 2027-01-01 | **两台 PVE 宿主的审计日志改由 Fluent Bit 送**（官方 .deb 钉版本与 sha256，`fluent-bit-host-audit.service`），原来的 `otelcol-host-audit` 已删。顺带修了 Fluent Bit 审计输入在日志轮转后整份重读的问题（只匹配正在写的文件）。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |
 | 2027-01-01 | **`k8s-node` 的日志也改由 Fluent Bit 送**：含 apiserver 审计，首次启动只读新写的行、不重发旧日志。homelab 的 `otel-collector` 已让出全部节点、留作回退，homelab 暂时没有接应用 OTLP 追踪的入口（之前 7 天无人使用）。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |
 | 2027-01-01 | **`k8s-worker-106` 的日志改由 Fluent Bit 送**：`otel-collector` 让出这台。homelab 流的工作负载与 `service_*` 标签由 lua 照 k8sattributes 的规则算，与原来逐个相同；不再带镜像名等没人用的元数据。加了 Fluent Bit 的丢弃 / 积压 / 停发告警。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |

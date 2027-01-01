@@ -8,7 +8,7 @@
 # 从头读，读取位置记在宿主的 /var/fluent-bit/data（storage.enabled），pod 重建从记下的位置接着读。
 #
 # 字段要与 otel-collector 发的逐个一致（Loki 标签、保留期、规则、面板都按它们选）：
-# · 路径里的 namespace / pod / uid / 容器 / 重启次数，与 oracle 侧（cloud/oracle/values/fluent-bit.yaml）同一段解析；
+# · 路径里的 namespace / pod / uid / 容器 / 重启次数，与 oracle 两份（cloud/oracle/values/fluent-bit{,-node0}.yaml）同一段解析；
 # · homelab 的 otel-collector 还用 k8sattributes 补了工作负载与 service.*，这里由 kubernetes processor 取 pod 对象、
 #   再由 lua 照 k8sattributes v0.156.0 的规则算出来（规则见 lua 上方的注释）；
 # · 全部作为 OTLP 日志属性发出，由网关的 groupbyattrs/fluent-bit 把 Loki 索引标签那几个提到 resource 上。

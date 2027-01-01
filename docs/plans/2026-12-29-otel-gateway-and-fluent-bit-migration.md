@@ -7,7 +7,8 @@
 >       同日 `k8s-worker-106` 由试跑转为发网关（homelab 的工作负载与 service.* 由 lua 照 k8sattributes 的规则算，§6 有对照），
 >       同日控制面 `k8s-node` 也切了（多一份 apiserver 审计，首次启动改为从末尾读，§6），homelab 的 otel-collector 不再调度到
 >       任何节点（留作回退），homelab 随之没有接应用 OTLP 的入口（§5：换之前 7 天无人用）；同日两台 PVE 宿主的
->       otelcol-host-audit 换成 Fluent Bit（官方 .deb 钉版本与 sha256，§6）；只剩 oracle node0；
+>       otelcol-host-audit 换成 Fluent Bit（官方 .deb 钉版本与 sha256，§6）；同日最后一台 oracle node0 也切了
+       （单独一个有只读 RBAC 的 release 补 `k8s.deployment.name`，otel-collector 只剩指标与 OTLP，§6），节点采集全部换完；
 >       第 6 步（脱敏、归档）待拍板；
 >       第 7 步收尾等观察期
 > 目标: 两个集群和两台 PVE 宿主的日志、追踪先汇到 oracle 上的 OTel 网关，再由它统一写 Loki / Tempo；
@@ -114,8 +115,8 @@ pve / storage-106 宿主采集端 ───────────→      │
 - **PVE 宿主**：两台是 PVE 9.3（Debian 13），官方软件源里有 Debian 13 的 5.2.2，与 k8s 侧同版本。不把官方 apt 源加进系统：
   `install-updates` 跑的是 dist-upgrade，加了源就会在打补丁时被顺手升级，版本不再归 Git 管。照 trivy、otelcol 现在的做法，
   把 .deb 的版本和 sha256 写进剧本；systemd 资源限制照搬 otelcol-host-audit（`MemoryMax=128M`、`CPUQuota=20%`、`Nice=10`）。
-- **顺序**：（`vps-1`、`k8s-worker-106`、`k8s-node`、两台宿主，2027-01-01 已切）→ oracle node0。node0 的 otel-collector 还在抓整个集群的指标、远程写到 homelab，
-  Fluent Bit 在那台只能接管日志，换完会同时跑两个采集代理，所以放最后，最好与 D3（指标改 Prometheus agent）一起做。宿主上是整个换掉 otelcol，先做。
+- **顺序**：`vps-1`、`k8s-worker-106`、`k8s-node`、两台宿主、oracle node0，2027-01-01 全部切完。node0 的 otel-collector 还在抓整个集群的指标、远程写到 homelab，
+  Fluent Bit 在那台只接管日志，现在那台同时跑两个采集代理；原想与 D3（指标改 Prometheus agent）一起做，D3 未定，先切日志。宿主上是整个换掉 otelcol。
 
 ## 6. 推送前做过的验证（2026-12-29）
 
@@ -228,6 +229,26 @@ otel-collector 发的同一批流比：
 - 交接在剧本里：先起 Fluent Bit，等 30 秒（otelcol 的 batch 最多攒 10 秒）再停 otelcol，随后删掉它的 unit、二进制、配置、
   队列目录与用户。两台先 `--check --diff` 再实跑（storage 先、pve 后）：两边的流标签不变，交接那一分钟两边各有一部分、
   前后没有空档，交接后手写的心跳经 Fluent Bit 进了 Loki。常驻内存（cgroup）比原来的 otelcol 小一个数量级以上。
+
+### oracle node0（2027-01-01）
+
+- 单独一个 release：oracle 的流带 `k8s_deployment_name`（otel-collector 的 k8sattributes 从 API 补的），只看文件路径得不到；
+  vps-1 那个 release 按「root 可能被拿走」不挂 token，同一个 DaemonSet 又没法只在一台上挂，所以 node0 另起 `fluent-bit-node0`
+  （`fluent-bit-oracle` App 的第二个 Helm 源，`releaseName` 必写，不然与第一个源撞名），带 chart 自带的只读 pods / namespaces RBAC，
+  kubernetes processor 取 pod 对象，lua 只算 Deployment 名（同 homelab 那段的 ReplicaSet 分支）。
+- 推送前本机对照：本机的 Fluent Bit 经只听本机的 `kubectl proxy` 取 oracle 的 pod 对象，给 node0 上全部容器的路径各写一行，
+  算出的标签与 Loki 里 24 小时内有日志的 node0 流逐个相同。
+- 上线（e7e7352c）：网关入口白名单在 `oracle-monitoring` App，比 `fluent-bit-oracle` 晚同步约 3 分钟，这段时间 Fluent Bit 连网关被静默丢包，
+  缓冲落盘、恢复后 45 秒内补发完，没丢；但它每个 tag 各自重连，丢包判定把 hubble-verdicts 灌了 4 分钟（每分钟约九千条，
+  两个采集端各送一份），`CiliumPolicyDrops` 响了一次。下次新增集群内发送方，先推入口白名单、再推发送方。
+- 对照：两边同时发期间，node0 的 pod 流没有一条换了标签，没有时间早于启动的行；两份审计按文件在一个封闭时间窗里逐条对过，
+  两边合起来恰好等于文件行数，结构化元数据只少 `observed_timestamp`。同一条 apiserver 审计偶有 1ns 之差（Fluent Bit 解析时间的舍入），不影响查询。
+  ⚠️ Loki 对同流、同时间戳、同内容的行会丢掉后到的那份，但不总是（这次有的两份都留着），所以按来源分别数行数证明不了完整，
+  要拿文件行数或 `fluentbit_input_records_total` 对。
+- 交接：otel-collector 去掉 filelog 与四条日志管道和那几个 hostPath，留着指标与 OTLP；它的 filelog 读取位置
+  （`/var/lib/otelcol/receiver_filelog_*`）随后删掉，回退时才不会从切换那一刻接着读、把 Fluent Bit 发过的再发一遍。
+  node0 这份 Fluent Bit 的自身指标由 otel-collector 抓（job `fluent-bit`），`FluentBit*` 告警两集群共用，按 `cluster` 分。
+- Fluent Bit 不收自己的日志（同 homelab）：交接前 node0 上它的日志由 otel-collector 顺带收着，交接后没有了，排查看 `kubectl logs`。
 
 ## 7. 风险与待查
 

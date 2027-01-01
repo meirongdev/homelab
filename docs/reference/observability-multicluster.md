@@ -59,17 +59,20 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
 
 ### oracle-k3s → OTel 网关 → Loki（集群内）
 
-配置在 `cloud/oracle/manifests/monitoring/otel-collector-config.yaml`（receivers/pipelines 全在这里，同目录
-`otel-collector.yaml` 只有 RBAC/Service/DaemonSet）。管道 `filelog → memory_limiter → k8sattributes → resource → batch → otlphttp`：
+2027-01-01 起 oracle 两台节点的日志都由 Fluent Bit 收：同一个 ArgoCD App `fluent-bit-oracle` 装两个 release，
+node0（K8s 节点名 `oracle-k3s`）是 `fluent-bit-node0`（values `cloud/oracle/values/fluent-bit-node0.yaml`），
+vps-1 见下一节。node0 收容器日志、hubble 两份、apiserver 审计与宿主 auditd：
 
-1. filelog 读 `/var/log/pods/*/*/*.log`，`container` operator 从文件路径提取 namespace / pod / uid / container，写进 `resource["k8s.*"]`
-2. k8sattributes 按 `k8s.pod.uid` 查 K8s API，补 `k8s.deployment.name`、`k8s.node.name` 等
-3. resource 打 `cluster: oracle-k3s`
-4. 发到 OTel 网关 `http://otel-gateway.monitoring.svc.cluster.local:4318`（exporter `otlp_http/gateway`，发送队列落盘、不限重试次数），
-   由网关写 Loki，见下一节
+1. namespace / pod / uid / 容器 / 重启次数取自 `/var/log/pods` 的文件路径，`k8s.node.name` 来自环境变量
+2. 只有 node0 这份有只读 pods / namespaces 的 RBAC：kubernetes processor 取 pod 对象，一段 lua 照 k8sattributes 的规则补
+   `k8s.deployment.name`（oracle 的流一直有这个标签，以前由 otel-collector 的 k8sattributes 补），用完就删掉 pod 对象
+3. 出口处打 `cluster` / `k8s.cluster.name: oracle-k3s`，发到 OTel 网关 `http://otel-gateway.monitoring.svc.cluster.local:4318`
+   （缓冲落盘、不限重试）；网关的 `groupbyattrs/fluent-bit` 把会成为 Loki 索引标签的属性提到 resource 上，由网关写 Loki，见 [OTel 网关](#otel-网关oracle)
 
-☠️ 路径提取的属性必须先进 resource，k8sattributes 才关联得上 pod，否则日志在 Loki 里全是
-`unknown_service`、没有 namespace/pod 标签（见 [Troubleshooting](#oracle-日志在-loki-里是-unknown_service)）。
+标签与结构化元数据与 otel-collector 发的逐个相同（少一个没人用的 `observed_timestamp`）。
+`otel-collector`（`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`）不再读节点文件，留着抓指标（见 [Metrics Pipeline](#metrics-pipeline)）、
+收 OTLP（现在没有调用方）。node0 那份 Fluent Bit 的自身指标也由它抓（job `fluent-bit`、`cluster=oracle-k3s`），
+`FluentBit*` 告警两集群共用；vps-1 那份不开指标入口，由 `HostAuditLogMissing` 的心跳兜底。
 
 ### edge 节点（vps-1）的日志
 
@@ -136,7 +139,7 @@ kubectl --context oracle-k3s -n monitoring logs deploy/otel-gateway --tail=50
 
 ```
 Cilium agent（hubble 动态导出器）→ /var/run/cilium/hubble/{flows,verdicts}.log
-  → 节点采集端的 hubble-* 输入（Fluent Bit 或 otel-collector，各加 service.name）→ Loki，保留 30 天
+  → 节点上 Fluent Bit 的 hubble-* 输入（各加 service.name）→ OTel 网关 → Loki，保留 30 天
 ```
 
 | 流 | 内容 | 用途 |
@@ -157,12 +160,14 @@ Cilium agent（hubble 动态导出器）→ /var/run/cilium/hubble/{flows,verdic
 
 ### 审计日志（两集群 → Loki）
 
-节点上的两份审计文件由同一个 collector 读走，各自一条 filelog，两侧配置要同步改：
+节点上的两份审计文件由同一个 Fluent Bit 读走，各一路 tail 输入，三份 values（`k8s/helm/values/fluent-bit.yaml`、
+`cloud/oracle/values/fluent-bit.yaml`、`cloud/oracle/values/fluent-bit-node0.yaml`）要同步改。
+只读正在写的那个文件、不带轮转出的旧文件：路径匹配到旧文件的话，Fluent Bit 放掉它之后会当新文件整份重读。
 
 | 流 | 来源 |
 |----|------|
-| `{service_name="kube-apiserver-audit"}` | apiserver 审计，`/var/log/kubernetes/audit/audit*.log`，每行一条 JSON，查询时 `\| json` |
-| `{service_name="host-audit", service_instance_id="<节点名>"}` | 宿主 auditd，`/var/log/audit/audit.log*`。两台 PVE 不是 K8s 节点，由宿主上单独的 Fluent Bit 送（`security/host/`，2027-01-01 前是 otelcol） |
+| `{service_name="kube-apiserver-audit"}` | apiserver 审计，`/var/log/kubernetes/audit/audit.log`，每行一条 JSON，查询时 `\| json` |
+| `{service_name="host-audit", service_instance_id="<节点名>"}` | 宿主 auditd，`/var/log/audit/audit.log`。两台 PVE 不是 K8s 节点，由宿主上单独的 Fluent Bit 送（`security/host/`，2027-01-01 前是 otelcol） |
 
 两条都有 Loki 规则告警，见 [observability-alerting-slo.md](observability-alerting-slo.md)。
 
@@ -460,7 +465,8 @@ oracle 的容器指标经 OTel 进来，是 `job="kubelet-cadvisor"` 且没有 `
 # collector 状态与日志（⚠️ DaemonSet 名两边不同：homelab 带 -agent 后缀；Service 都叫 otel-collector）
 kubectl --context k3s-homelab -n monitoring get ds otel-collector-agent  # 2027-01-01 起 0 个 pod，留作回退
 kubectl --context oracle-k3s  -n monitoring get ds otel-collector
-kubectl --context oracle-k3s  -n monitoring get ds fluent-bit            # Fluent Bit（oracle 上现在只在 vps-1）
+kubectl --context oracle-k3s  -n monitoring get ds fluent-bit            # Fluent Bit（oracle 的 vps-1）
+kubectl --context oracle-k3s  -n monitoring get ds fluent-bit-node0      # Fluent Bit（oracle 的 node0）
 kubectl --context k3s-homelab -n monitoring get ds fluent-bit            # Fluent Bit（homelab 的两台节点）
 kubectl --context k3s-homelab -n monitoring logs daemonset/fluent-bit -f
 kubectl --context oracle-k3s  -n monitoring logs daemonset/otel-collector -f
@@ -486,12 +492,12 @@ curl -s --retry 15 --retry-delay 1 --retry-connrefused http://localhost:33100/lo
 报 `the query would read too many bytes`。Tetragon 的流量最大，7 天以上整段扫描一定会被拒。
 先看一个选择器一段时间有多大：`curl -s -G localhost:33100/loki/api/v1/index/stats --data-urlencode 'query={k8s_namespace_name="tetragon"}' --data-urlencode "start=$(( $(date +%s) - 86400 ))000000000"`。
 
-### oracle 日志在 Loki 里是 `unknown_service`
+### 日志在 Loki 里是 `unknown_service`、没有 namespace/pod 标签
 
-k8sattributes 关联不上 pod：从文件路径提取的属性没有进到 resource 属性。
+Fluent Bit 发来的字段是日志属性，要由网关的 `groupbyattrs/fluent-bit` 提到 resource 上才成为 Loki 的索引标签。
 
-- 查：`{cluster="oracle-k3s", service_name="unknown_service"}` 的行有没有 `k8s_namespace_name` / `k8s_pod_name` 标签，没有就是这个原因。
-- 修：确认 filelog 里 `container` operator 还在、`add_metadata_from_filepath: true`，且 `include_file_path: true`（见 [Log Pipeline](#log-pipeline)）。
+- 查：`{service_name="unknown_service"}` 的行在结构化元数据里有没有 `k8s_namespace_name` / `k8s_pod_name`，有就是这个原因。
+- 修：对照 `cloud/oracle/values/otel-gateway.yaml` 里 `groupbyattrs/fluent-bit` 的键表（新加的标签要两边一起加）。
 
 ### Loki 收不到日志
 
@@ -500,8 +506,9 @@ Loki 在 oracle，两集群的发送方都可能出问题：
 1. 在 homelab 节点上测连通性：写入口 `curl http://100.107.166.37:31318/v1/logs`（OTel 网关）、查询口 `curl http://100.107.166.37:31080/otlp/v1/logs`，
    返回 4xx 而不是超时即通。
 2. oracle 侧 NodePort 在不在：`kubectl --context oracle-k3s -n monitoring get svc loki-gateway-external`。
-3. 发送方：homelab 与 vps-1 是 Fluent Bit（`kubectl --context <k3s-homelab 或 oracle-k3s> -n monitoring logs daemonset/fluent-bit | grep -E 'error|warn'`，
-   对照 `FluentBit*` 告警），oracle 其余是 `kubectl --context oracle-k3s -n monitoring logs daemonset/otel-collector | grep -iE "url:|error"`。
+3. 发送方：各节点上的 Fluent Bit（`kubectl --context <k3s-homelab 或 oracle-k3s> -n monitoring logs daemonset/fluent-bit | grep -E 'error|warn'`，
+   oracle 的 node0 是 `daemonset/fluent-bit-node0`；对照 `FluentBit*` 告警）。`connection timeout` 多半是网络策略静默丢包：
+   新加的发送方要同时在自己的出口策略和网关的入口策略里（两者常在不同的 ArgoCD App，同步有先后，先到的那几分钟会超时重试）。
 4. 换了发送方（新机器、新 Tailscale 地址）：它在不在 oracle 的入口白名单里（`cloud/oracle/manifests/monitoring/network-policy.yaml`）。
 
 ### Prometheus 里没有 oracle 指标
@@ -551,8 +558,10 @@ collector 选型见 [decisions/otel-2026-alignment.md](../decisions/otel-2026-al
 
 ## 相关文件索引
 
-- homelab collector：`k8s/helm/values/opentelemetry-collector.yaml` · `argocd/applications/otel-collector.yaml`（chart 版本）
-- oracle collector：`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`（管道）· `otel-collector.yaml`（RBAC/DS）
+- 节点日志（Fluent Bit）：`k8s/helm/values/fluent-bit.yaml`（homelab）· `cloud/oracle/values/fluent-bit-node0.yaml`（node0）·
+  `cloud/oracle/values/fluent-bit.yaml`（vps-1）· `argocd/applications/fluent-bit.yaml`、`fluent-bit-oracle.yaml` · 网络策略在两侧 `manifests/fluent-bit/`
+- homelab collector（0 个 pod，留作回退）：`k8s/helm/values/opentelemetry-collector.yaml` · `argocd/applications/otel-collector.yaml`（chart 版本）
+- oracle collector（指标与 OTLP）：`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`（管道）· `otel-collector.yaml`（RBAC/DS）
 - OTel 网关：`cloud/oracle/values/otel-gateway.yaml` · `argocd/applications/otel-gateway.yaml`（chart 版本）· 告警 `k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml`
 - Prometheus 抓取与 Grafana 数据源：`k8s/helm/values/kube-prometheus-stack.yaml`
 - Loki / Tempo：`cloud/oracle/values/loki.yaml`（promtail 已关）· `cloud/oracle/values/tempo.yaml`

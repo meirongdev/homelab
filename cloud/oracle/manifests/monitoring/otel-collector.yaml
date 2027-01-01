@@ -1,13 +1,14 @@
 ---
 # OTel Collector DaemonSet for oracle-k3s
 # Collects:
-#   - container logs        → OTel 网关（otel-gateway，同 ns）→ Loki（2026-12-29 起；此前直连 Loki）
+#   - OTLP logs             → OTel 网关（otel-gateway，同 ns）→ Loki（2026-12-29 起；此前直连 Loki）
+#     节点上的日志（容器、hubble、两份审计）2027-01-01 起由 Fluent Bit 读（cloud/oracle/values/fluent-bit-node0.yaml）
 #   - cloudflared metrics   → homelab Prometheus via Tailscale (prometheusremotewrite)
 #   - cilium-envoy metrics  → homelab Prometheus（网关 L7 RED 指标，oracle 网关 SLO 数据源）
 #   - application traces    → OTel 网关 → Tempo（同日志）
 # ⚠️ 日志/追踪与指标的方向**不再一致**：Loki/Tempo 在本集群，Prometheus 仍在 homelab
 #    （它要贴着抓取目标，不搬）。排查时别默认「所有遥测都往同一个方向走」。
-# Architecture: apps/filelog/prometheus -> memory_limiter/k8sattributes/resource/batch -> otlphttp / prometheusremotewrite / otlp
+# Architecture: apps(OTLP)/prometheus -> memory_limiter/k8sattributes/resource/batch -> otlp_http / prometheusremotewrite
 # 2026-07-31 对齐 2026 OTel 实践（docs/decisions/otel-2026-alignment.md）：
 #   filelog 换 container operator；file_storage checkpoint + 跨 Tailscale 持久发送队列；
 #   补 k8s.cluster.name semconv；镜像 0.120.0→0.156.0（与 homelab collector 同版本）。
@@ -101,7 +102,7 @@ spec:
       priorityClassName: high
       serviceAccountName: otel-collector
       # edge 节点（vps-1，2GB 内存的公网 VPS，2026-12-20 作为 agent 加入）不跑这个 DaemonSet：它要 256Mi，还带着指标 / 追踪与集群级抓取。
-      # 那台的日志（宿主审计、系统 pod、hubble）由 Fluent Bit 收（2027-01-01，ArgoCD fluent-bit-oracle，没有 RBAC）。
+      # 那台的日志（宿主审计、系统 pod、hubble）由 Fluent Bit 收（2027-01-01，ArgoCD fluent-bit-oracle，没有 RBAC；node0 的同日也改由它收）。
       # 防线两道：① 本 DaemonSet 的 tolerations 不容忍 edge 的 `meirong.dev/edge` 污点——**这是防篡改的那道**：节点改不了自己的污点
       #（NodeRestriction），带污点注册由 rbac/admission-policies.yaml 的 node-registration-allowlist 保证；
       # ② 这条 nodeAffinity 靠标签，而节点**能改自己的非保留标签**（2026-12-20 在本地同版本 k3s 实测：节点摘掉自己的 node-class 标签后，旧的「容忍一切 + NotIn」写法立刻被调度上去），
@@ -156,8 +157,8 @@ spec:
             limits:
               cpu: 500m
               memory: 768Mi
-          # 显式 root：/var/log/pods 只读 + /var/lib/otelcol checkpoint/队列可写
-          # （hostPath root:root；节点日志代理的通行惯例，同 homelab collector）
+          # 显式 root：/var/lib/otelcol 的发送队列可写（hostPath root:root，已有文件属 root）。
+          # 2027-01-01 前它还读节点日志，那几个 hostPath 已随日志交给 Fluent Bit 一起去掉。
           securityContext:
             runAsUser: 0
             runAsGroup: 0
@@ -166,26 +167,8 @@ spec:
               mountPath: /etc/otel/config.yaml
               subPath: config.yaml
               readOnly: true
-            - name: varlogpods
-              mountPath: /var/log/pods
-              readOnly: true
-            - name: varlibdockercontainers
-              mountPath: /var/lib/docker/containers
-              readOnly: true
             - name: otel-state
               mountPath: /var/lib/otelcol
-            # Cilium 流量日志（filelog/hubble-*，见 otel-collector-config.yaml）
-            - name: hubble-flowlogs
-              mountPath: /var/run/cilium/hubble
-              readOnly: true
-            # apiserver 审计日志（filelog/apiserver-audit，见 otel-collector-config.yaml）
-            - name: apiserver-audit
-              mountPath: /var/log/kubernetes/audit
-              readOnly: true
-            # 宿主 auditd 日志（filelog/host-audit，见 otel-collector-config.yaml）
-            - name: host-audit
-              mountPath: /var/log/audit
-              readOnly: true
           env:
             - name: K8S_NODE_NAME
               valueFrom:
@@ -203,32 +186,10 @@ spec:
         - name: config
           configMap:
             name: otel-collector-config
-        - name: varlogpods
-          hostPath:
-            path: /var/log/pods
-        - name: varlibdockercontainers
-          hostPath:
-            path: /var/lib/docker/containers
-        # filelog checkpoint + 发送队列的持久化目录（bbolt 文件）
+        # 发送队列的持久化目录（bbolt 文件）
         - name: otel-state
           hostPath:
             path: /var/lib/otelcol
-            type: DirectoryOrCreate
-        # Cilium agent 的 hubble 导出器写在这里（cloud/oracle/values/cilium.yaml 的 hubble.export）。
-        # DirectoryOrCreate：collector 先于导出器起来也不卡 ContainerCreating。
-        - name: hubble-flowlogs
-          hostPath:
-            path: /var/run/cilium/hubble
-            type: DirectoryOrCreate
-        # apiserver 审计日志（2026-12-08，k8s/ansible/files/apiserver/ 的 drop-in 打开），目录 0700 root。
-        - name: apiserver-audit
-          hostPath:
-            path: /var/log/kubernetes/audit
-            type: DirectoryOrCreate
-        # 宿主 auditd 日志（2026-12-17，ansible 的 host-security 剧本装的，见 security/host/）
-        - name: host-audit
-          hostPath:
-            path: /var/log/audit
             type: DirectoryOrCreate
       tolerations:
         # 只容忍控制面可能带的污点（oracle-k3s 现在没有，将来加了也要跑）。

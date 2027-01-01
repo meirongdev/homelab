@@ -17,7 +17,7 @@
 | storage-106（`storage`） | homelab / `192.168.50.106:9100` | manual | 14 天 | apt · lynis · trivy | 宿主进程 `fluent-bit-host-audit` |
 | k8s-node | homelab / `10.10.10.10:9100` | auto | 2 天 | apt · lynis | homelab 的 Fluent Bit DaemonSet |
 | k8s-worker-106 | homelab / `192.168.50.107:9100` | auto | 2 天 | apt · lynis | homelab 的 Fluent Bit DaemonSet |
-| oracle node0 | oracle-k3s / `10.0.0.26:9100` | auto | 2 天 | apt · lynis | oracle OTel DaemonSet |
+| oracle node0 | oracle-k3s / `10.0.0.26:9100` | auto | 2 天 | apt · lynis | oracle 的 Fluent Bit DaemonSet（`fluent-bit-node0`） |
 | vps-1 | vps-1 / `100.127.205.116:9100` | auto | 2 天 | apt · lynis | oracle 的 Fluent Bit DaemonSet |
 
 - **auto** = unattended-upgrades 每天自动装安全更新，超期说明自动补丁坏了；内核更新要重启才生效，重启走
@@ -101,10 +101,9 @@ push 之后才生效。
 ### 日志进 Loki
 
 - 流：`{service_name="host-audit", service_instance_id="<宿主>"}`，`service_instance_id` 取值 `pve` / `storage` / `k8s-node` / `k8s-worker-106` / `oracle-k3s`。
-  k8s 节点取的是 K8s 节点名（OTel 的 `K8S_NODE_NAME`），PVE 取主机名；oracle 节点的主机名是 node0，但流里是 `oracle-k3s`。
+  k8s 节点取的是 K8s 节点名（Fluent Bit 由 downward API 的 `NODE_NAME` 给），PVE 取主机名；oracle 节点的主机名是 node0，但流里是 `oracle-k3s`。
 - k8s 节点与 vps-1：集群里 Fluent Bit DaemonSet 的 `host-audit` 输入以只读 hostPath 读 `/var/log/audit/audit.log`
-  （`k8s/helm/values/fluent-bit.yaml`、`cloud/oracle/values/fluent-bit.yaml`）；oracle 的 node0 暂时还是 OTel DaemonSet 的
-  `filelog/host-audit`（`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`）。
+  （`k8s/helm/values/fluent-bit.yaml`、`cloud/oracle/values/fluent-bit-node0.yaml`、`cloud/oracle/values/fluent-bit.yaml`）。
 - PVE：`fluent-bit-host-audit.service`（官方 .deb 的 `/opt/fluent-bit/bin/fluent-bit`，钉版本与 sha256、不加 apt 源；
   `adm` 组身份，`MemoryMax=128M`、`CPUQuota=20%`），配置 `/etc/fluent-bit-host-audit/fluent-bit.yaml`（模板
   `security/host/templates/fluent-bit-host-audit.yaml.j2`），读位置与发送缓冲落盘在 `/var/lib/fluent-bit-host-audit/`。

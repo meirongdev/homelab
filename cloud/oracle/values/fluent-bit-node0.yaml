@@ -107,7 +107,7 @@ config:
       time_format: '%s.%L'
       time_keep: false
   pipeline:
-    # 五路输入对应 otel-collector-config.yaml 的 filelog、filelog/hubble-*、filelog/apiserver-audit、filelog/host-audit。
+    # 五路输入对应 otel-collector 交出日志前（2027-01-01）的 filelog、filelog/hubble-*、filelog/apiserver-audit、filelog/host-audit。
     # 从哪读：首次启动时已有的文件一律从末尾读（那些 otel-collector 已发过）；启动后新出现的文件（新 pod、轮转出的新文件）
     # 从头读（read_newly_discovered_files_from_head 默认 true）；有 db 记录的文件从记下的位置接着读。
     # · refresh_interval 10：新文件 10 秒内发现（默认 60 秒）。

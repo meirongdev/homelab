@@ -1,7 +1,7 @@
 # 由 ansible 管理（security/host/tasks/audit-shipper.yaml），别在节点上手改。
 # 不在 k8s 里的宿主（两台 PVE）把 auditd 日志经 oracle 的 OTel 网关送进 Loki，2027-01-01 起由 Fluent Bit 送（此前是 otelcol-k8s）。
-# host-audit 这一路与集群里 Fluent Bit 的同名输入是同一段（k8s/helm/values/fluent-bit.yaml、cloud/oracle/values/fluent-bit.yaml），
-# 改一处要同步另外两处；oracle node0 上暂时还是 otel-collector 的 filelog/host-audit（otel-collector-config.yaml）。
+# host-audit 这一路与集群里 Fluent Bit 的同名输入是同一段（k8s/helm/values/fluent-bit.yaml、cloud/oracle/values/fluent-bit{,-node0}.yaml），
+# 改一处要同步另外几处。
 service:
   flush: 1
   log_level: warn
