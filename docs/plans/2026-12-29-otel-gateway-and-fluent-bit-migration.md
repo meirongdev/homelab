@@ -247,6 +247,8 @@ otel-collector 发的同一批流比：
   要拿文件行数或 `fluentbit_input_records_total` 对。
 - 交接：otel-collector 去掉 filelog 与四条日志管道和那几个 hostPath，留着指标与 OTLP；它的 filelog 读取位置
   （`/var/lib/otelcol/receiver_filelog_*`）随后删掉，回退时才不会从切换那一刻接着读、把 Fluent Bit 发过的再发一遍。
+  homelab 两台上 otel-collector 留下的同样几个位置文件同日一并删掉（连同改名前的 `otlphttp/loki`、`otlp/tempo` 撂下的旧队列），
+  所以回退 homelab 也一样：容器日志与两份审计从末尾读（`start_at: end`），hubble 两路是 `start_at: beginning`，当前文件会整份重发一次。
   node0 这份 Fluent Bit 的自身指标由 otel-collector 抓（job `fluent-bit`），`FluentBit*` 告警两集群共用，按 `cluster` 分。
 - Fluent Bit 不收自己的日志（同 homelab）：交接前 node0 上它的日志由 otel-collector 顺带收着，交接后没有了，排查看 `kubectl logs`。
 
