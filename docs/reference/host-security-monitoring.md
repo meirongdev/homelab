@@ -1,8 +1,8 @@
 # 宿主层安全监控：补丁状态 · auditd · Lynis · Trivy rootfs
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: 生效事实
-> Scope: 五台 Linux 宿主（两台 PVE + 三台 k8s 节点）的补丁状态、关键文件审计、加固基线与 OS 包 CVE 指标，
+> Scope: 六台 Linux 宿主（两台 PVE + 三台 k8s 节点 + vps-1）的补丁状态、关键文件审计、加固基线与 OS 包 CVE 指标，
 > 以及它们的告警与运维入口。为什么这么选见 [decisions/host-security-monitoring.md](../decisions/host-security-monitoring.md)；
 > 逐层状态总表在 [security.md](security.md)（R6）。
 
@@ -18,27 +18,32 @@
 | k8s-node | homelab / `10.10.10.10:9100` | auto | 2 天 | apt · lynis | homelab OTel DaemonSet |
 | k8s-worker-106 | homelab / `192.168.50.107:9100` | auto | 2 天 | apt · lynis | homelab OTel DaemonSet |
 | oracle node0 | oracle-k3s / `10.0.0.26:9100` | auto | 2 天 | apt · lynis | oracle OTel DaemonSet |
+| vps-1 | vps-1 / `100.127.205.116:9100` | auto | 2 天 | apt · lynis | 不装 auditd（见下） |
 
 - **auto** = unattended-upgrades 每天自动装安全更新，超期说明自动补丁坏了；内核更新要重启才生效，重启走
-  `just ansible os-patch`（k8s 节点）。**manual** = 两台 PVE 不自动装，补丁走 `just proxmox-ansible install-updates`
+  `just ansible os-patch`（k8s 节点）、`just vps-ansible os-patch`（vps-1，会断 DGX 的主用出口一两分钟）。**manual** = 两台 PVE 不自动装，补丁走 `just proxmox-ansible install-updates`
   的维护窗口（重启 pve = homelab 控制面停机）。
 - Trivy 只在两台 PVE 上跑：Trivy 0.72 处理 Ubuntu 26.04 的包列表内存失控（[ADR](../decisions/host-security-monitoring.md#trivy-只扫包库只在-pve)）。
-- 不在范围内：DGX Spark 两台、Mac 舰队，以及 vps-1（补丁、SSH 与防火墙由 `cloud/vps-1/ansible` 管，`just vps-ansible …`）。`HostSecurityCollectorMissing` 只看 `cluster=~"homelab|oracle-k3s"`。
+- vps-1（2027-01-01 加入）：node_exporter 是 Ubuntu 包，textfile 目录由 `just vps-ansible node-exporter` 指到
+  `/var/lib/node_exporter/textfile`，`cluster` 标签由抓取配置给成 `vps-1`。不装 auditd（剧本传 `host_audit_enabled: false`）：服务商镜像的内核参数带 `audit=0`，
+  要开得改 GRUB 再重启，审计日志怎么送出去也还没定（edge 节点不跑 oracle 的 OTel DaemonSet），所以 Loki 的 `HostAuditLogMissing` 不含它。
+- 不在范围内：DGX Spark 两台、Mac 舰队。`HostSecurityCollectorMissing` 只看 `cluster=~"homelab|oracle-k3s|vps-1"`。
 
 ## 2. 部署
 
 共用任务在 `security/host/`（`tasks/main.yaml` 采集器 + auditd，`tasks/audit-shipper.yaml` PVE 的日志转发），
-三棵 ansible 树各有一个 `host-security.yaml` 剧本传入集群名、补丁方式和资源上限：
+四棵 ansible 树各有一个 `host-security.yaml` 剧本传入集群名、补丁方式和资源上限：
 
 ```bash
 just proxmox-ansible host-security     # 两台 PVE（含 otelcol-host-audit）
 just ansible host-security             # homelab 两个 k8s 节点；单台：just ansible host-security k8s-worker-106
 just oracle-ansible host-security      # oracle node0
-just proxmox-ansible host-security pve-1 --check --diff   # 只看差异不写；三个配方都能加，前两个要先写 limit
+just vps-ansible host-security         # vps-1（先跑过 just vps-ansible node-exporter）
+just proxmox-ansible host-security pve-1 --check --diff   # 只看差异不写；四个配方都能加，前两个要先写 limit
 ```
 
 剧本逐台（`serial: 1`）执行，最后跑一次采集器并读回 `.prom` 断言 `success 1`，还断言 auditd 的规则与 fail-open 开关真在内核里、心跳进了 `audit.log`。apt 每次都跑；Lynis（一次十分钟以上）和 trivy 只在脚本变了或还没有成功结果时跑，所以首次部署一台要十几分钟，之后重跑一两分钟。
-`--check` 预演时照样读回内核里的 auditd 规则核对，规则文件有待改动时跳过（预演不会真加载）；采集器不跑、心跳不写，这两项不核；换 trivy / otelcol 版本时，解压和换软链也跳过。
+`--check` 预演时照样读回内核里的 auditd 规则核对，规则文件有待改动时跳过（预演不会真加载）；采集器不跑、心跳不写，这两项不核；换 trivy / otelcol 版本时，解压和换软链也跳过；第一次部署的宿主上 unit 文件还不存在，启用 timer 与写心跳也跳过。
 ⚠️ 剧本只管宿主一侧。集群一侧（OTel 的 `filelog/host-audit`、Loki 的 90 天保留、PrometheusRule、Loki ruler 规则）走 GitOps，
 push 之后才生效。
 

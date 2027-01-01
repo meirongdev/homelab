@@ -1,0 +1,65 @@
+---
+# vps-1 的宿主层安全监控：补丁状态 / Lynis 两个 textfile 采集器，与 k8s 节点、node0 同一份共用任务
+# （security/host/，取舍见 docs/decisions/host-security-monitoring.md）。这台 12-19 才重装入网，晚于 12-17 那轮
+# 五台部署，2027-01-01 补上。
+#
+# 用法（cloud/vps-1/ansible/ 下）：just host-security       （根目录：just vps-ansible host-security）
+# 预演：just vps-ansible host-security --check --diff
+#
+# 前置：先跑过 just vps-ansible node-exporter。Ubuntu 包的 node_exporter 默认读 /var/lib/prometheus/node-exporter，
+# 要由那个剧本把 textfile 目录指到采集器写的 /var/lib/node_exporter/textfile，否则采集器写成功了 Prometheus 也看不到。
+# 所以本剧本最后按 Prometheus 的路径抓一次，核对指标真的露出去了。
+#
+# 补丁方式是 auto：unattended-upgrades 每天自动装安全更新（just vps-ansible auto-upgrades），待装超过 2 天说明自动补丁坏了。
+# 内核更新要重启才生效：重启走 just vps-ansible os-patch，会断 DGX 的主用出口（停机面见 docs/runbooks/os-patching.md §4）。
+#
+# 不装 auditd（host_audit_enabled: false）：服务商镜像的内核参数带 audit=0，auditd 起不来（Cannot open netlink audit socket）。
+# 要开得先改 GRUB 去掉它再重启（会断 DGX 的主用出口），还得先定审计日志怎么送出去：edge 节点上不跑 oracle 的 OTel DaemonSet，
+# PVE 那种宿主转发进程要连的 node0:31318 也不在 vps-1 的 ACL 里。两件事都待定；Loki 的 HostAuditLogMissing
+# （按主机逐台写死）因此没有列 vps-1。开的时候把 host_audit_extra_watches 补上（/etc/rancher/k3s、/etc/sing-box、/etc/ufw）。
+#
+# 2G 内存：采集器的 cgroup 上限和别的宿主一样（apt / Lynis 各 256M），CPUWeight=idle，不跟 sing-box 抢 CPU。
+- name: Host security monitoring on vps-1
+  hosts: vps
+  become: true
+  vars:
+    host_security_dir: "{{ playbook_dir }}/../../../../security/host"
+    # 只进审计日志转发的 Loki 标签（这里不装），按它所在的集群写。Prometheus 里它的 cluster 标签是 vps-1（抓取配置给的）
+    host_security_cluster: oracle-k3s
+    host_patch_mode: auto
+    host_patch_security_sla_days: 2
+    # Trivy 0.72 处理 Ubuntu 26.04 的包列表内存失控（见 security/host/files/host-trivy-textfile 文件头），
+    # 暂不跑；补丁靠 unattended-upgrades + host-apt-textfile 的待装期限告警
+    host_trivy_enabled: false
+    host_audit_enabled: false
+  tasks:
+    - name: Collectors
+      ansible.builtin.include_tasks: "{{ host_security_dir }}/tasks/main.yaml"
+
+    # 采集器写成功 ≠ Prometheus 抓得到（textfile 目录见文件头）。check 模式下采集器没跑，没有新结果可核，跳过。
+    - name: The collectors' metrics are exposed where Prometheus scrapes
+      when: not ansible_check_mode
+      block:
+        - name: Scrape node_exporter over the Tailscale address
+          ansible.builtin.uri:
+            url: "http://{{ ansible_host }}:9100/metrics"
+            return_content: true
+          register: host_security_scrape
+          changed_when: false
+
+        - name: Lines the scrape must contain
+          ansible.builtin.set_fact:
+            host_security_scrape_need: >-
+              {{ ['host_security_collectors_expected ' ~ (host_security_collectors | length), 'node_textfile_scrape_error 0']
+                 + (host_security_collectors | map('regex_replace', '^', 'host_security_collector_success{collector="')
+                    | map('regex_replace', '$', '"} 1') | list) }}
+
+        - name: Expected count, every collector's success, and no textfile errors are in the scrape
+          ansible.builtin.assert:
+            that: item in host_security_scrape.content.splitlines()
+            fail_msg: >-
+              抓取结果里没有「{{ item }}」：看 /etc/default/prometheus-node-exporter 里的 --collector.textfile.directory
+              （应为 /var/lib/node_exporter/textfile，由 just vps-ansible node-exporter 写），以及
+              ls -l /var/lib/node_exporter/textfile/
+            quiet: true
+          loop: "{{ host_security_scrape_need }}"

@@ -62,6 +62,11 @@ host-hygiene:
 node-exporter:
     ansible-playbook playbooks/node-exporter.yaml
 
+# 宿主层安全监控（与其余五台共用 security/host/）：补丁状态 / Lynis 两个采集器（内核带 audit=0，不装 auditd）。
+# 先跑过 node-exporter（textfile 目录）。幂等；首次要等 Lynis 跑完，十几分钟。预演：just host-security --check --diff
+host-security *args:
+    ansible-playbook playbooks/host-security.yaml {{ args }}
+
 # 出口代理（sing-box）：Tailscale 地址:18080（mixed，账密）+ 可选公网 :443（VLESS+Reality），两路共用双重私网/SSRF 封禁。
 # vars = 本地凭据文件（含 egress_proxy_users），☠️ 放在被 gitignore 的 .private/，不进仓库、不进 argv；格式见剧本文件头。
 egress-proxy vars *args:

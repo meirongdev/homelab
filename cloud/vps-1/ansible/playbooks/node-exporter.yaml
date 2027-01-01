@@ -10,6 +10,9 @@
 #
 # 监听地址不用 `:9100`：ufw 已经把公网入站默认拒绝，但「绑在 Tailscale 地址上」是第二道，防火墙哪天被改错也不会把指标露出去。
 # 代价是开机时 tailscaled 还没给出地址就会绑定失败，所以 drop-in 里 After=tailscaled、Restart=always，并且不限重启次数。
+#
+# textfile 目录改成 /var/lib/node_exporter/textfile（2027-01-01）：Ubuntu 包默认读 /var/lib/prometheus/node-exporter，
+# 而宿主安全采集器（just vps-ansible host-security，共用 security/host/）和其余五台宿主一样写前者。
 - name: node_exporter on vps-1
   hosts: vps
   gather_facts: false
@@ -20,6 +23,7 @@
     # sing-box / sing-box-egress-guard（2026-12-27 加）：DGX 的主出口，告警在
     # k8s/helm/manifests/monitoring/alerts/egress-proxy-alerts.yaml。☠️ 没列进来的 unit 根本没有序列，那边的告警就永远不响。
     node_exporter_units: "(ssh|tailscaled|fail2ban|ufw|networking|prometheus-node-exporter|sing-box|sing-box-egress-guard).(service|socket)"
+    node_exporter_textfile_dir: /var/lib/node_exporter/textfile
   tasks:
     - name: Install prometheus-node-exporter (no recommends)
       ansible.builtin.apt:
@@ -29,12 +33,21 @@
         update_cache: true
         cache_valid_time: 3600
 
+    # 采集器以 root 写、node_exporter 以 prometheus 用户读，0755 就够；host-security 剧本见它已存在就不改属主和权限
+    - name: Textfile directory (the host security collectors write here)
+      ansible.builtin.file:
+        path: "{{ node_exporter_textfile_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
     - name: Arguments (listen on the Tailscale address only)
       ansible.builtin.copy:
         dest: /etc/default/prometheus-node-exporter
         content: |
           # Managed by homelab cloud/vps-1/ansible/playbooks/node-exporter.yaml — do not edit by hand.
-          ARGS="--web.listen-address={{ node_exporter_listen }} --collector.systemd --collector.systemd.unit-include={{ node_exporter_units }}"
+          ARGS="--web.listen-address={{ node_exporter_listen }} --collector.systemd --collector.systemd.unit-include={{ node_exporter_units }} --collector.textfile.directory={{ node_exporter_textfile_dir }}"
         owner: root
         group: root
         mode: "0644"
@@ -102,12 +115,14 @@
              | select('match', '^node_scrape_collector_success\{')
              | select('search', ' 1$')
              | map('regex_replace', '^.*collector="([^"]+)".*$', '\1') | list }}
-        _need: [cpu, meminfo, filesystem, diskstats, netdev, loadavg, vmstat, stat, pressure, systemd]
+        _need: [cpu, meminfo, filesystem, diskstats, netdev, loadavg, vmstat, stat, pressure, systemd, textfile]
         _missing: "{{ _need | difference(_ok) }}"
       ansible.builtin.assert:
         that:
           - _missing | length == 0
           - "'node_systemd_unit_state' in node_exporter_scrape.content"
+          # 某个 .prom 解析失败时为 1（这种失败不反映在上面的 collector success 里）
+          - "'node_textfile_scrape_error 0' in node_exporter_scrape.content.splitlines()"
           - node_exporter_bound.stdout_lines | length == 1
           - (node_exporter_bound.stdout_lines | first) is search(node_exporter_listen | regex_escape)
         fail_msg: >-

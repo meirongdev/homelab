@@ -140,6 +140,9 @@ tests:
     values: 1x40
   - series: host_security_collectors_expected{cluster="oracle-k3s",instance="10.0.0.26:9100"}
     values: 2x40
+  # vps-1 的 cluster 标签就是 vps-1（抓取配置给的），没部署也要报
+  - series: node_uname_info{cluster="vps-1",instance="100.127.205.116:9100",nodename="vps-1"}
+    values: 1x40
   # 不在范围内的机器（DGX / Mac）
   - series: node_uname_info{cluster="dgx-spark",instance="100.97.87.120:9100",nodename="dgx-spark-1"}
     values: 1x40
@@ -152,6 +155,11 @@ tests:
         component: host
         cluster: homelab
         instance: 192.168.50.106:9100
+    - exp_labels:
+        severity: warning
+        component: host
+        cluster: vps-1
+        instance: 100.127.205.116:9100
   - eval_time: 3h
     alertname: HostSecurityCollectorIncomplete
     exp_alerts:

@@ -1,7 +1,7 @@
 # 宿主层安全监控：补丁状态 + auditd + Lynis + Trivy rootfs，不上 Wazuh
 
 > 日期: 2026-12-17
-> 状态: ✅ 已实施（五台宿主 2026-12-17 部署）
+> 状态: ✅ 已实施（五台宿主 2026-12-17 部署；vps-1 2027-01-01 补上补丁状态与 Lynis，auditd 暂不装）
 > 关联：[reference/host-security-monitoring.md](../reference/host-security-monitoring.md) ·
 > [reference/security.md](../reference/security.md) ·
 > [runtime-detection-tetragon-both-clusters](runtime-detection-tetragon-both-clusters.md)
@@ -72,7 +72,8 @@
 ## Consequences
 
 - 新加的宿主（或重建的宿主）要跑对应树的 `just host-security`，否则 `HostSecurityCollectorMissing` 会响：
-  这条告警按「有 node_exporter 但没有 expected 文件」找漏网的机器，范围是 homelab 与 oracle-k3s 两个集群标签。
+  这条告警按「有 node_exporter 但没有 expected 文件」找漏网的机器，范围是 homelab、oracle-k3s 与 vps-1 三个集群标签
+  （vps-1 不在 k8s 的抓取里，标签由它单独的抓取 job 给）。
 - DGX Spark 两台与两台 Mac 不在范围内（不归本仓库的 ansible 管，或不是 Linux）。
-- 重评条件：Trivy 新版本修好 Ubuntu 26.04 的内存问题 → 三台 Ubuntu 打开 `host_trivy_enabled`；
+- 重评条件：Trivy 新版本修好 Ubuntu 26.04 的内存问题 → 四台 Ubuntu 打开 `host_trivy_enabled`；
   拿到 Ubuntu Pro → 评估 USG 替换 Ubuntu 上的 Lynis；有宿主上真出过的入侵事件需要命令行级取证 → 重新评估 execve 规则与密钥泄露的代价。

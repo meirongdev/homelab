@@ -1,6 +1,6 @@
 # 宿主层安全告警的处置
 
-> Last updated: 2026-12-30
+> Last updated: 2027-01-01
 > Status: 生效 SOP
 > 触发条件：Telegram 收到宿主层安全监控的告警（共 13 条）：Prometheus 的 `host-patching`、`host-exposure`、`host-collectors` 三组（标签 `component: host`），或 Loki ruler 的 `host-audit` 组（`component: audit`）。每条的触发条件见 [reference §5](../reference/host-security-monitoring.md#5-告警)。
 > 成功判定：Telegram 收到对应的 `✅ RESOLVED`；在那之前，用 [§5](#5-验证) 的查询确认指标或心跳已回到正常。
@@ -20,9 +20,10 @@ ssh -i ~/.ssh/vgio root@192.168.50.106      # storage-106
 ssh -i ~/.ssh/vgio ubuntu@100.94.186.7      # k8s-node
 ssh -i ~/.ssh/vgio ubuntu@192.168.50.107    # k8s-worker-106（提示符里的主机名是 k3s-exp）
 ssh -i ~/.ssh/vgio ubuntu@100.107.166.37    # oracle node0
+ssh -i ~/.ssh/vgio root@100.127.205.116     # vps-1
 ```
 
-下文标「宿主上」的命令都在这里跑。两台 PVE 以 root 登录，命令前的 `sudo` 去掉（`pve` 上没装 sudo）。
+下文标「宿主上」的命令都在这里跑。两台 PVE 和 vps-1 以 root 登录，命令前的 `sudo` 去掉（`pve` 上没装 sudo）。
 
 - **几条一起响时先看 `host-collectors`**：采集器坏了，补丁和暴露面两组的数据就是旧的，它们「没响」也不可信。
 - **trivy 只在 `pve`、`storage-106` 上跑**：`HostFixableCriticalVulnerability`、`HostOSEndOfLife` 只会来自这两台。
@@ -46,6 +47,7 @@ grep collector_success /var/lib/node_exporter/textfile/host_<采集器>.prom
 just proxmox-ansible host-security <pve-1|storage>
 just ansible host-security <k8s-node|k8s-worker-106>
 just oracle-ansible host-security
+just vps-ansible host-security          # 先跑过 just vps-ansible node-exporter
 ```
 
 新加入的宿主还要加进 `HostAuditLogMissing`：那条规则逐台写死了主机（`cloud/oracle/manifests/monitoring/loki-rules.yaml`
@@ -110,7 +112,7 @@ apt-get -s dist-upgrade | grep '^Inst' | grep -i security   # 只看安全更新
   sudo tail -50 /var/log/unattended-upgrades/unattended-upgrades.log
   systemctl list-timers apt-daily-upgrade.timer
   ```
-  查明原因后补装：`just ansible os-patch`（预检）→ `just ansible os-patch apply-no-reboot`；oracle 换成 `just oracle-ansible os-patch`。
+  查明原因后补装：`just ansible os-patch`（预检）→ `just ansible os-patch apply-no-reboot`；oracle 换成 `just oracle-ansible os-patch`，vps-1 换成 `just vps-ansible os-patch`。
 - **PVE**：维护窗口没跑。`just proxmox-ansible install-updates`（预检）→ `just proxmox-ansible install-updates apply-no-reboot`。
 - 装上的有新内核，重启另排维护窗口（见下面 `HostRebootPendingTooLong`）。
 
@@ -123,7 +125,7 @@ apt-get -s dist-upgrade | grep '^Inst' | grep -i security   # 只看安全更新
 
 宿主上确认：`/var/run/reboot-required` 在，或 `/boot` 里同系列最新的内核比 `uname -r` 新。重启走维护窗口
 （[os-patching.md §3](os-patching.md#3-顺序)，停机面见 [§4](os-patching.md#4-停机面)）：重启 `pve` 是 homelab 控制面停机，
-重启 oracle node0 是整个 oracle-k3s 停机，`storage-106` 会带着 worker 一起停，先约好时间。暂时排不上，就按 [§6](#6-暂时处理不了静音) 静音到约定的那天。
+重启 oracle node0 是整个 oracle-k3s 停机，`storage-106` 会带着 worker 一起停，重启 vps-1 会断 DGX 的主用出口，先约好时间。暂时排不上，就按 [§6](#6-暂时处理不了静音) 静音到约定的那天。
 
 ### `HostAptListsStale`：包列表 3 天没刷新
 

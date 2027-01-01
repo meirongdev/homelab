@@ -1,8 +1,9 @@
 ---
-# 宿主层安全监控的告警：五台 Linux 宿主（两台 PVE、k8s-node、k8s-worker-106、oracle 的 node0）。
+# 宿主层安全监控的告警：六台 Linux 宿主（两台 PVE、k8s-node、k8s-worker-106、oracle 的 node0、vps-1）。
 # 指标来自 security/host/files/ 下的 textfile 采集器（host_apt.prom / host_lynis.prom，两台 PVE 另有 host_trivy.prom）
 # 和 ansible 写的 host_security_expected.prom，经各自的 node_exporter textfile collector 暴露
-# （PVE：宿主 node_exporter；k8s 节点：kps 的 node-exporter；oracle：exporters.yaml，经 otel remote-write 汇入）。
+# （PVE：宿主 node_exporter；k8s 节点：kps 的 node-exporter；oracle：exporters.yaml，经 otel remote-write 汇入；
+#  vps-1：Ubuntu 包的 node_exporter，job node-exporter-vps-1，cluster 标签就是 vps-1）。
 # 审计日志（auditd）那一半的告警在 Loki ruler：cloud/oracle/manifests/monitoring/loki-rules.yaml 的 host-audit 组。
 # 现状与指标说明：docs/reference/host-security-monitoring.md；取舍：docs/decisions/host-security-monitoring.md。
 # 处置 SOP（含 Loki 那组）：docs/runbooks/host-security-alert-triage.md。
@@ -12,7 +13,7 @@
 #   host-exposure     暴露面：有修复版本的 CRITICAL CVE、发行版 EOL、加固指数倒退
 #   host-collectors   采集器自身：没部署、缺了某个、跑失败、停更 —— 这组不响，前两组的「没告警」才可信
 #
-# 只看 cluster=homelab / oracle-k3s：Prometheus 里还有 DGX Spark 与 Mac 的 node_exporter，不在这套监控的范围内。
+# 只看 cluster=homelab / oracle-k3s / vps-1：Prometheus 里还有 DGX Spark 与 Mac 的 node_exporter，不在这套监控的范围内。
 # label release=kube-prometheus-stack 是 operator ruleSelector 收编的必要条件。
 # 单元测试：scripts/alert-rule-tests/host-security-alerts.test.yaml。
 apiVersion: monitoring.coreos.com/v1
@@ -63,7 +64,7 @@ spec:
             description: |
               最早一个待装的包已经挂了 {{ $value | humanizeDuration }}。
               PVE：`just proxmox-ansible install-updates`；homelab 节点：`just ansible os-patch`；
-              oracle：`just oracle-ansible os-patch`（都先跑 check，再 apply）。
+              oracle：`just oracle-ansible os-patch`；vps-1：`just vps-ansible os-patch`（都先跑 check，再 apply）。
 
         # 内核和 libc 这类更新装了不重启不生效。重启 pve / oracle 都是整个集群停几分钟，所以给 30 天。
         - alert: HostRebootPendingTooLong
@@ -79,7 +80,8 @@ spec:
             description: |
               已装的最新内核和正在跑的不一样（或系统标记了 /var/run/reboot-required），已经超过 30 天。
               重启走维护窗口：PVE `just proxmox-ansible install-updates apply`，
-              homelab 节点 `just ansible os-patch apply`，oracle `just oracle-ansible os-patch apply`。
+              homelab 节点 `just ansible os-patch apply`，oracle `just oracle-ansible os-patch apply`，
+              vps-1 `just vps-ansible os-patch apply`（会断 DGX 的主用出口一两分钟）。
 
         # 包列表陈旧时「0 个待装」不可信，上面三条会静默。Ubuntu 的 apt-daily 与 PVE 的 pve-daily-update 每天都刷。
         - alert: HostAptListsStale
@@ -144,7 +146,7 @@ spec:
         # （新建 / 重建的节点最容易漏）。
         - alert: HostSecurityCollectorMissing
           expr: |
-            count by (cluster, instance) (node_uname_info{cluster=~"homelab|oracle-k3s"})
+            count by (cluster, instance) (node_uname_info{cluster=~"homelab|oracle-k3s|vps-1"})
               unless on (cluster, instance) host_security_collectors_expected
           for: 2h
           labels:
@@ -155,7 +157,7 @@ spec:
             description: |
               这台宿主有 node_exporter 却没有 host_security_expected.prom，补丁 / CVE / 加固三类告警对它都是盲的。
               跑对应的剧本：PVE `just proxmox-ansible host-security`、homelab 节点 `just ansible host-security`、
-              oracle `just oracle-ansible host-security`。
+              oracle `just oracle-ansible host-security`、vps-1 `just vps-ansible host-security`。
 
         # 部署了，但采集器个数对不上（某个从没跑出过文件，或文件被删了）。
         - alert: HostSecurityCollectorIncomplete
