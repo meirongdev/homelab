@@ -208,6 +208,12 @@ otel-collector 发的同一批流比：
 - apiserver 审计：otel-collector 发的只有 `service.name`、`cluster`、`k8s.cluster.name` 三个 resource 属性（`include_file_name: false`，
   时间取 `requestReceivedTimestamp`），Fluent Bit 这一路相同（解析时间见 106 一节）。Fluent Bit 查 pod 的 GET 走 ServiceAccount，
   审计策略对 ServiceAccount 的 get / list / watch 记 `None`，不会自己往审计里灌。
+- 轮转（2027-01-01 切 PVE 前本机复现后改）：两份审计原来照 otel-collector 匹配带轮转文件的路径（`audit.log*`、`audit*.log`）。
+  Fluent Bit 跟着改名后的文件读完、过 `rotate_wait` 就放掉并删掉它在 db 里的位置，路径再匹配到它就当新文件从头重读，
+  每次轮转整份重发一遍（官方文档 tail「File rotation」写明路径不能匹配轮转出的文件；otel-collector 按文件开头的指纹认文件，
+  没有这个问题）。三处（homelab、oracle 的 values 与 PVE 的模板）都改成只匹配正在写的文件、`rotate_wait: 30`，本机验过
+  两次轮转、两次重启每行恰好一份。切过来之后三台都还没轮转过，所以线上没发生过。代价是 Fluent Bit 停着的时候发生轮转，
+  停机到轮转之间写进旧文件的行收不到。
 
 ## 7. 风险与待查
 
