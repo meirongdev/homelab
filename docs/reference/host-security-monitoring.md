@@ -13,8 +13,8 @@
 
 | 宿主 | `cluster` / `instance` | 补丁方式 | 安全更新期限 | 采集器 | 审计日志怎么进 Loki |
 |------|------------------------|----------|--------------|--------|---------------------|
-| pve-1（`pve`） | homelab / `192.168.50.4:9100` | manual | 14 天 | apt · lynis · trivy | 宿主进程 `otelcol-host-audit` |
-| storage-106（`storage`） | homelab / `192.168.50.106:9100` | manual | 14 天 | apt · lynis · trivy | 宿主进程 `otelcol-host-audit` |
+| pve-1（`pve`） | homelab / `192.168.50.4:9100` | manual | 14 天 | apt · lynis · trivy | 宿主进程 `fluent-bit-host-audit` |
+| storage-106（`storage`） | homelab / `192.168.50.106:9100` | manual | 14 天 | apt · lynis · trivy | 宿主进程 `fluent-bit-host-audit` |
 | k8s-node | homelab / `10.10.10.10:9100` | auto | 2 天 | apt · lynis | homelab 的 Fluent Bit DaemonSet |
 | k8s-worker-106 | homelab / `192.168.50.107:9100` | auto | 2 天 | apt · lynis | homelab 的 Fluent Bit DaemonSet |
 | oracle node0 | oracle-k3s / `10.0.0.26:9100` | auto | 2 天 | apt · lynis | oracle OTel DaemonSet |
@@ -36,7 +36,7 @@
 四棵 ansible 树各有一个 `host-security.yaml` 剧本传入集群名、补丁方式和资源上限：
 
 ```bash
-just proxmox-ansible host-security     # 两台 PVE（含 otelcol-host-audit）
+just proxmox-ansible host-security     # 两台 PVE（含 fluent-bit-host-audit）
 just ansible host-security             # homelab 两个 k8s 节点；单台：just ansible host-security k8s-worker-106
 just oracle-ansible host-security      # oracle node0
 just vps-ansible host-security         # vps-1（先跑过 just vps-ansible node-exporter 与 host-hygiene）
@@ -102,13 +102,16 @@ push 之后才生效。
 
 - 流：`{service_name="host-audit", service_instance_id="<宿主>"}`，`service_instance_id` 取值 `pve` / `storage` / `k8s-node` / `k8s-worker-106` / `oracle-k3s`。
   k8s 节点取的是 K8s 节点名（OTel 的 `K8S_NODE_NAME`），PVE 取主机名；oracle 节点的主机名是 node0，但流里是 `oracle-k3s`。
-- k8s 节点：两集群 OTel DaemonSet 的 `filelog/host-audit` 以只读 hostPath 读 `/var/log/audit/audit.log*`
-  （`k8s/helm/values/opentelemetry-collector.yaml`、`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`）；
-  已换成 Fluent Bit 的节点（k8s-node、k8s-worker-106、vps-1）是它的 `host-audit` 输入（`k8s/helm/values/fluent-bit.yaml`、`cloud/oracle/values/fluent-bit.yaml`）。
-- PVE：`otelcol-host-audit.service`（otelcol-k8s 二进制，`adm` 组身份，`MemoryMax=128M`、`CPUQuota=20%`），配置
-  `/etc/otelcol-host-audit/config.yaml`（模板 `security/host/templates/otelcol-host-audit.yaml.j2`），读位置与发送队列持久化在
-  `/var/lib/otelcol-host-audit/`。2026-12-30 起发给 oracle 的 OTel 网关（NodePort 31318，经 Tailscale），由网关写 Loki；
-  发送队列落盘、不限重试次数，网关或链路断一阵子不丢。
+- k8s 节点与 vps-1：集群里 Fluent Bit DaemonSet 的 `host-audit` 输入以只读 hostPath 读 `/var/log/audit/audit.log`
+  （`k8s/helm/values/fluent-bit.yaml`、`cloud/oracle/values/fluent-bit.yaml`）；oracle 的 node0 暂时还是 OTel DaemonSet 的
+  `filelog/host-audit`（`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`）。
+- PVE：`fluent-bit-host-audit.service`（官方 .deb 的 `/opt/fluent-bit/bin/fluent-bit`，钉版本与 sha256、不加 apt 源；
+  `adm` 组身份，`MemoryMax=128M`、`CPUQuota=20%`），配置 `/etc/fluent-bit-host-audit/fluent-bit.yaml`（模板
+  `security/host/templates/fluent-bit-host-audit.yaml.j2`），读位置与发送缓冲落盘在 `/var/lib/fluent-bit-host-audit/`。
+  2027-01-01 起替换原来的 `otelcol-host-audit`。发给 oracle 的 OTel 网关（NodePort 31318，经 Tailscale），由网关写 Loki；
+  缓冲落盘、不限重试次数，网关或链路断一阵子不丢，缓冲满了（256MiB）丢最早的。
+- Fluent Bit 只读正在写的 `audit.log`，不匹配轮转出的 `audit.log.N`（匹配了会在每次轮转后整份重读，见迁移方案 §6）：
+  改名后的旧文件由它跟着读完；它停着的时候发生轮转，停机到轮转之间写进旧文件的行收不到。
 - 保留 90 天，与 apiserver 审计共用 `cloud/oracle/values/loki.yaml` 里的同一条 `retention_stream`。
 - 命令行查询的方式见 [observability-multicluster.md](observability-multicluster.md)，例：
   `{service_name="host-audit"} |= "type=SYSCALL" |~ "key=\"(identity|sudoers|sshd|ssh-keys)\""`。

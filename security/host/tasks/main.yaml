@@ -7,8 +7,8 @@
 # 装的东西：
 #   · node_exporter textfile 采集器：补丁状态（每小时）、加固基线（Lynis，每周），以及只在两台 PVE 上的
 #     OS 包 CVE（trivy rootfs，每天；Ubuntu 26.04 上 Trivy 0.72 内存失控，理由见 host-trivy-textfile 文件头）
-#   · auditd：只记关键文件的写入与内核模块装卸，外加每 30 分钟一条心跳；日志由 OTel 送进 Loki
-#     （k8s 节点走集群里的 DaemonSet——vps-1 是 oracle 的 Fluent Bit——PVE 走 audit-shipper.yaml 装的宿主进程）
+#   · auditd：只记关键文件的写入与内核模块装卸，外加每 30 分钟一条心跳；日志经 oracle 的 OTel 网关送进 Loki
+#     （k8s 节点与 vps-1 走集群里的 Fluent Bit DaemonSet，oracle node0 还是 otel-collector，PVE 走 audit-shipper.yaml 装的 Fluent Bit）
 #
 # 调用方必须传：
 #   host_security_dir             本目录的绝对路径（模板和脚本从这里取）

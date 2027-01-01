@@ -162,7 +162,7 @@ Cilium agent（hubble 动态导出器）→ /var/run/cilium/hubble/{flows,verdic
 | 流 | 来源 |
 |----|------|
 | `{service_name="kube-apiserver-audit"}` | apiserver 审计，`/var/log/kubernetes/audit/audit*.log`，每行一条 JSON，查询时 `\| json` |
-| `{service_name="host-audit", service_instance_id="<节点名>"}` | 宿主 auditd，`/var/log/audit/audit.log*`。pve 不是 K8s 节点，由宿主上单独的 otelcol 送（`security/host/`） |
+| `{service_name="host-audit", service_instance_id="<节点名>"}` | 宿主 auditd，`/var/log/audit/audit.log*`。两台 PVE 不是 K8s 节点，由宿主上单独的 Fluent Bit 送（`security/host/`，2027-01-01 前是 otelcol） |
 
 两条都有 Loki 规则告警，见 [observability-alerting-slo.md](observability-alerting-slo.md)。
 

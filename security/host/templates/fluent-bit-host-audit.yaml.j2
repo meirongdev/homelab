@@ -1,0 +1,70 @@
+# 由 ansible 管理（security/host/tasks/audit-shipper.yaml），别在节点上手改。
+# 不在 k8s 里的宿主（两台 PVE）把 auditd 日志经 oracle 的 OTel 网关送进 Loki，2027-01-01 起由 Fluent Bit 送（此前是 otelcol-k8s）。
+# host-audit 这一路与集群里 Fluent Bit 的同名输入是同一段（k8s/helm/values/fluent-bit.yaml、cloud/oracle/values/fluent-bit.yaml），
+# 改一处要同步另外两处；oracle node0 上暂时还是 otel-collector 的 filelog/host-audit（otel-collector-config.yaml）。
+service:
+  flush: 1
+  log_level: warn
+  http_server: off
+  # 读位置（tail 的 db）与发送缓冲都落盘：重启不丢不重，链路断了先攒在盘上
+  storage.path: /var/lib/fluent-bit-host-audit
+  storage.sync: normal
+  storage.backlog.mem_limit: 5M
+
+parsers:
+  # 记录时间取事件自己的 msg=audit(<epoch>.<ms>:<序号>)，跨 Tailscale 断线后补发的事件时间才对
+  - name: audit-time
+    format: regex
+    regex: 'msg=audit\((?<audit_time>\d+\.\d+):'
+    time_key: audit_time
+    time_format: '%s.%L'
+    time_keep: false
+
+pipeline:
+  inputs:
+    # 每行一条 auditd 记录，原样送、查询时用 `|=` / `| logfmt`。
+    # · ☠️ 只匹配 audit.log，不带轮转出的 audit.log.N：轮转是改名，Fluent Bit 跟着改名后的文件读完、过 rotate_wait 就放掉
+    #   并删掉它在 db 里的位置，路径再匹配到它就当新文件从头重读（官方文档 tail「File rotation」；2027-01-01 本机复现过）。
+    #   代价：Fluent Bit 停着的时候发生轮转，停机到轮转之间写进旧文件的行就收不到了。
+    # · 首次启动时已有的文件从末尾读（不回灌，也不重发 otelcol 发过的）；启动后新出现的文件（轮转出的新 audit.log）从头读。
+    - name: tail
+      alias: host-audit
+      path: /var/log/audit/audit.log
+      rotate_wait: 30
+      tag: audit.host
+      read_from_head: false
+      refresh_interval: 10
+      buffer_max_size: 1M
+      skip_long_lines: true
+      storage.type: filesystem
+      db: /var/lib/fluent-bit-host-audit/host-audit.db
+      processors:
+        logs:
+          - name: parser
+            key_name: log
+            parser: audit-time
+            reserve_data: true
+            preserve_key: true
+          - name: modify
+            add:
+              - service.name host-audit
+              # service.instance.id 是 Loki 的索引标签，告警按它分主机；host.name 是 semconv 的正名（进结构化元数据）
+              - service.instance.id {{ host_audit_instance }}
+              - host.name {{ host_audit_instance }}
+              - cluster {{ host_security_cluster }}
+
+  outputs:
+    # oracle 的 OTel 网关（node0 的 NodePort 31318，经 Tailscale），网关的 groupbyattrs/fluent-bit 把 service.* 与 cluster
+    # 提到 resource 上再写 Loki，流标签与原来 otelcol 发的相同。记录里的 log 字段是正文，其余作为日志属性。
+    # 重试不设上限、缓冲落盘，上限 256MiB（审计日志量小）；满了按先进先出丢最早的 chunk，不是暂停读取。
+    - name: opentelemetry
+      alias: gateway
+      match: "*"
+      host: 100.107.166.37
+      port: 31318
+      logs_uri: /v1/logs
+      logs_body_key: $log
+      logs_body_key_attributes: true
+      compress: gzip
+      retry_limit: no_limits
+      storage.total_limit_size: 256M

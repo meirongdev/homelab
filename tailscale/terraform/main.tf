@@ -61,7 +61,7 @@ locals {
       { src = ["node0", "node0-vcn"], dst = ["k8s-node-lan", "worker-lan"], ip = ["tcp:4240", "udp:8472", "icmp:*"] },
       # G oracle 夜备 → 106 的 restic sftp
       { src = ["node0"], dst = ["storage"], ip = ["tcp:22"] },
-      # I 两台 PVE 宿主的审计日志（otelcol-host-audit）→ oracle 的 OTel 网关（31318，2026-12-30 起）；
+      # I 两台 PVE 宿主的审计日志（2027-01-01 起 fluent-bit-host-audit）→ oracle 的 OTel 网关（31318，2026-12-30 起）；
       #   31080（直连 Loki）留到迁移收尾再删，回退时还要用
       { src = ["pve", "storage"], dst = ["node0"], ip = ["tcp:31080", "tcp:31318"] },
       # J homelab 的 Prometheus → vps-1 的 node_exporter（只监听 Tailscale 地址）

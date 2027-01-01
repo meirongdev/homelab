@@ -1,95 +1,104 @@
 ---
-# 不在 k8s 里的宿主（两台 PVE）：装一个 OTel collector 把 /var/log/audit 送进 Loki。
-# k8s 节点不 include 本文件，它们的审计日志由集群里的 OTel DaemonSet 读。
+# 不在 k8s 里的宿主（两台 PVE）：装 Fluent Bit 把 /var/log/audit 经 oracle 的 OTel 网关送进 Loki。
+# k8s 节点不 include 本文件，它们的审计日志由集群里的 Fluent Bit DaemonSet 读。
 # 先跑 tasks/main.yaml（它装 auditd、读入 vars.yaml、把日志组改成 adm）。
+# 2027-01-01 起替换原来的 otelcol-host-audit：先起 Fluent Bit，再停掉并清理 otelcol（文件末尾一段；迁移方案第 5 步）。
 #
 # 调用方必须传：host_security_dir、host_security_cluster、host_audit_instance（Loki 里的 service_instance_id）
 
-- name: Collector user (reads audit logs through the adm group, nothing else)
+- name: The pinned Fluent Bit package is built for this Debian release
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Debian'
+      - ansible_facts.distribution_release == host_fluentbit_suite
+      - ansible_facts.architecture == 'x86_64'
+    fail_msg: >-
+      vars.yaml 钉的是 {{ host_fluentbit_suite }}/amd64 的包，这台是
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_release }}/{{ ansible_facts.architecture }}：换 suite 和校验和
+
+- name: Shipper user (reads audit logs through the adm group, nothing else)
   ansible.builtin.user:
-    name: otelcol-host-audit
+    name: fluent-bit-host-audit
     system: true
     shell: /usr/sbin/nologin
     create_home: false
     groups: [adm]
     append: true
 
-- name: Download otelcol-k8s
+- name: Download the pinned Fluent Bit package
   ansible.builtin.get_url:
-    url: "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{{ host_otelcol_version }}/otelcol-k8s_{{ host_otelcol_version }}_linux_amd64.tar.gz"
-    dest: "/var/cache/otelcol-k8s_{{ host_otelcol_version }}_linux_amd64.tar.gz"
-    checksum: "sha256:{{ host_otelcol_sha256 }}"
+    url: "https://packages.fluentbit.io/debian/{{ host_fluentbit_suite }}/pool/main/f/fluent-bit/fluent-bit_{{ host_fluentbit_version }}_amd64.deb"
+    dest: "/var/cache/fluent-bit_{{ host_fluentbit_version }}_amd64.deb"
+    checksum: "sha256:{{ host_fluentbit_sha256 }}"
     mode: "0644"
+  register: host_fluentbit_download
 
-- name: Versioned otelcol-k8s directory
-  ansible.builtin.file:
-    path: "/usr/local/lib/otelcol-k8s/{{ host_otelcol_version }}"
-    state: directory
-    mode: "0755"
-  register: host_otelcol_dir
+# 依赖里宿主缺 libpq5，apt 从 Debian 源补上。check 模式不真下载，包还不在就只能跳过
+- name: Install Fluent Bit
+  ansible.builtin.apt:
+    deb: "/var/cache/fluent-bit_{{ host_fluentbit_version }}_amd64.deb"
+  register: host_fluentbit_pkg
+  when: not (ansible_check_mode and host_fluentbit_download is changed)
 
-# check 模式不真下载、不真建目录：换版本时新目录和新二进制都还没有，下面两步一跑就报错，只能跳过
-- name: Extract otelcol-k8s
-  ansible.builtin.unarchive:
-    src: "/var/cache/otelcol-k8s_{{ host_otelcol_version }}_linux_amd64.tar.gz"
-    dest: "/usr/local/lib/otelcol-k8s/{{ host_otelcol_version }}"
-    remote_src: true
-    include: [otelcol-k8s]
-    creates: "/usr/local/lib/otelcol-k8s/{{ host_otelcol_version }}/otelcol-k8s"
-  when: not (ansible_check_mode and host_otelcol_dir is changed)
+# check 模式装不了包：第一次部署时下面用到二进制和包自带 unit 的几步只能跳过
+- name: Fluent Bit binary is present
+  ansible.builtin.stat:
+    path: /opt/fluent-bit/bin/fluent-bit
+  register: host_fluentbit_bin
 
-- name: /usr/local/bin/otelcol-k8s points at the pinned version
-  ansible.builtin.file:
-    src: "/usr/local/lib/otelcol-k8s/{{ host_otelcol_version }}/otelcol-k8s"
-    dest: /usr/local/bin/otelcol-k8s
-    state: link
-  register: host_otelcol_binary
-  when: not (ansible_check_mode and host_otelcol_dir is changed)
+# 包自带的 fluent-bit.service 读 /etc/fluent-bit 的示例配置（cpu 输入打到 stdout），装上不会自动启用；保持停用
+- name: Packaged fluent-bit.service stays off
+  ansible.builtin.systemd:
+    name: fluent-bit
+    enabled: false
+    state: stopped
+  when: host_fluentbit_bin.stat.exists
 
-- name: Config and checkpoint directories
+- name: Config and state directories
   ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
     owner: "{{ item.owner }}"
-    group: otelcol-host-audit
+    group: fluent-bit-host-audit
     mode: "{{ item.mode }}"
   loop:
-    - {path: /etc/otelcol-host-audit, owner: root, mode: "0750"}
-    - {path: /var/lib/otelcol-host-audit, owner: otelcol-host-audit, mode: "0700"}
+    - {path: /etc/fluent-bit-host-audit, owner: root, mode: "0750"}
+    - {path: /var/lib/fluent-bit-host-audit, owner: fluent-bit-host-audit, mode: "0700"}
 
-- name: Collector config
+- name: Shipper config
   ansible.builtin.template:
-    src: "{{ host_security_dir }}/templates/otelcol-host-audit.yaml.j2"
-    dest: /etc/otelcol-host-audit/config.yaml
+    src: "{{ host_security_dir }}/templates/fluent-bit-host-audit.yaml.j2"
+    dest: /etc/fluent-bit-host-audit/fluent-bit.yaml
     owner: root
-    group: otelcol-host-audit
+    group: fluent-bit-host-audit
     mode: "0640"
-  register: host_otelcol_config
+  register: host_fluentbit_config
 
-- name: Config is valid for this collector build
-  ansible.builtin.command: /usr/local/bin/otelcol-k8s validate --config=/etc/otelcol-host-audit/config.yaml
+# 只读，不写状态目录；配置错了退出码非 0。check 模式下包可能还没装、新配置也还没写上去
+- name: Config is valid for this Fluent Bit build
+  ansible.builtin.command: /opt/fluent-bit/bin/fluent-bit --config=/etc/fluent-bit-host-audit/fluent-bit.yaml --dry-run
   changed_when: false
+  when: host_fluentbit_bin.stat.exists and not (ansible_check_mode and host_fluentbit_config is changed)
 
-- name: Collector service
+- name: Shipper service
   ansible.builtin.copy:
-    dest: /etc/systemd/system/otelcol-host-audit.service
+    dest: /etc/systemd/system/fluent-bit-host-audit.service
     mode: "0644"
     content: |
       # 由 ansible 管理（security/host/tasks/audit-shipper.yaml）
       [Unit]
-      Description=Ship auditd logs to Loki (OTel collector)
+      Description=Ship auditd logs to Loki (Fluent Bit)
       After=network-online.target auditd.service
       Wants=network-online.target
 
       [Service]
-      User=otelcol-host-audit
-      Group=otelcol-host-audit
+      User=fluent-bit-host-audit
+      Group=fluent-bit-host-audit
       SupplementaryGroups=adm
-      ExecStart=/usr/local/bin/otelcol-k8s --config=/etc/otelcol-host-audit/config.yaml
+      ExecStart=/opt/fluent-bit/bin/fluent-bit --config=/etc/fluent-bit-host-audit/fluent-bit.yaml
       Restart=always
       RestartSec=10
-      # pve 是全舰队内存最紧的机器：硬上限 + Go 软上限，宁可丢日志也不挤 VM
-      Environment=GOMEMLIMIT=96MiB
+      # pve 是全舰队内存最紧的机器：硬上限，宁可丢日志也不挤 VM（实测常驻十几 MiB）
       MemoryMax=128M
       CPUQuota=20%
       Nice=10
@@ -97,27 +106,77 @@
       ProtectSystem=strict
       ProtectHome=yes
       PrivateTmp=yes
-      ReadWritePaths=/var/lib/otelcol-host-audit
+      ReadWritePaths=/var/lib/fluent-bit-host-audit
 
       [Install]
       WantedBy=multi-user.target
-  register: host_otelcol_unit
+  register: host_fluentbit_unit
 
-- name: Collector is running (restarted when binary, config or unit changed)
+- name: Shipper is running (restarted when package, config or unit changed)
   ansible.builtin.systemd:
-    name: otelcol-host-audit
+    name: fluent-bit-host-audit
     daemon_reload: true
     enabled: true
     state: >-
-      {{ 'restarted' if (host_otelcol_binary is changed or host_otelcol_config is changed or host_otelcol_unit is changed)
+      {{ 'restarted' if (host_fluentbit_pkg is changed or host_fluentbit_config is changed or host_fluentbit_unit is changed)
          else 'started' }}
+  when: not (ansible_check_mode and host_fluentbit_unit is changed)
 
 # 只读，check 模式下也真跑：被跳过的 command 输出为空，until 会重试到失败
-- name: Collector stays up
-  ansible.builtin.command: systemctl is-active otelcol-host-audit
-  register: host_otelcol_active
+- name: Shipper stays up
+  ansible.builtin.command: systemctl is-active fluent-bit-host-audit
+  register: host_fluentbit_active
   retries: 3
   delay: 10
-  until: host_otelcol_active.stdout == 'active'
+  until: host_fluentbit_active.stdout == 'active'
   changed_when: false
   check_mode: false
+  when: not (ansible_check_mode and host_fluentbit_unit is changed)
+
+# ── 退役 otelcol-host-audit（2027-01-01 前的送法）。两台都换完、观察期过了删掉这一段 ──
+# 顺序：Fluent Bit 起来以后再停 otelcol。Fluent Bit 首次启动从文件末尾读，otelcol 的 batch 最多攒 10 秒，
+# 等 30 秒让它把 Fluent Bit 启动前读到的发完；重叠的这几十秒两边发的同一行，Loki 对同一流只返回一份。
+- name: Is the old otelcol-host-audit still installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/otelcol-host-audit.service
+  register: host_otelcol_unit
+
+- name: Let otelcol send what it read before Fluent Bit started
+  ansible.builtin.pause:
+    seconds: 30
+  when: host_otelcol_unit.stat.exists and not ansible_check_mode
+
+- name: Stop and disable otelcol-host-audit
+  ansible.builtin.systemd:
+    name: otelcol-host-audit
+    enabled: false
+    state: stopped
+  when: host_otelcol_unit.stat.exists
+
+- name: Remove otelcol-host-audit files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/otelcol-host-audit.service
+    - /etc/otelcol-host-audit
+    - /var/lib/otelcol-host-audit
+    - /usr/local/bin/otelcol-k8s
+    - /usr/local/lib/otelcol-k8s
+    - /var/cache/otelcol-k8s_0.156.0_linux_amd64.tar.gz
+  register: host_otelcol_removed
+
+- name: Remove the otelcol-host-audit user
+  ansible.builtin.user:
+    name: otelcol-host-audit
+    state: absent
+
+- name: Remove the otelcol-host-audit group
+  ansible.builtin.group:
+    name: otelcol-host-audit
+    state: absent
+
+- name: systemd forgets the removed unit
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: host_otelcol_removed is changed and not ansible_check_mode

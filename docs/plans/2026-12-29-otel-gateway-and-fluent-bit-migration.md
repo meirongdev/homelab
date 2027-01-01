@@ -6,7 +6,8 @@
 >       2027-01-01 起 oracle 的 edge 节点 `vps-1` 用 Fluent Bit 发网关（开 auditd 时顺带，§6 有本机对照），网关加了 groupbyattrs；
 >       同日 `k8s-worker-106` 由试跑转为发网关（homelab 的工作负载与 service.* 由 lua 照 k8sattributes 的规则算，§6 有对照），
 >       同日控制面 `k8s-node` 也切了（多一份 apiserver 审计，首次启动改为从末尾读，§6），homelab 的 otel-collector 不再调度到
->       任何节点（留作回退），homelab 随之没有接应用 OTLP 的入口（§5：换之前 7 天无人用）；
+>       任何节点（留作回退），homelab 随之没有接应用 OTLP 的入口（§5：换之前 7 天无人用）；同日两台 PVE 宿主的
+>       otelcol-host-audit 换成 Fluent Bit（官方 .deb 钉版本与 sha256，§6）；只剩 oracle node0；
 >       第 6 步（脱敏、归档）待拍板；
 >       第 7 步收尾等观察期
 > 目标: 两个集群和两台 PVE 宿主的日志、追踪先汇到 oracle 上的 OTel 网关，再由它统一写 Loki / Tempo；
@@ -113,7 +114,7 @@ pve / storage-106 宿主采集端 ───────────→      │
 - **PVE 宿主**：两台是 PVE 9.3（Debian 13），官方软件源里有 Debian 13 的 5.2.2，与 k8s 侧同版本。不把官方 apt 源加进系统：
   `install-updates` 跑的是 dist-upgrade，加了源就会在打补丁时被顺手升级，版本不再归 Git 管。照 trivy、otelcol 现在的做法，
   把 .deb 的版本和 sha256 写进剧本；systemd 资源限制照搬 otelcol-host-audit（`MemoryMax=128M`、`CPUQuota=20%`、`Nice=10`）。
-- **顺序**：（`vps-1`、`k8s-worker-106`、`k8s-node`，2027-01-01 已切）→ 两台宿主 → oracle node0。node0 的 otel-collector 还在抓整个集群的指标、远程写到 homelab，
+- **顺序**：（`vps-1`、`k8s-worker-106`、`k8s-node`、两台宿主，2027-01-01 已切）→ oracle node0。node0 的 otel-collector 还在抓整个集群的指标、远程写到 homelab，
   Fluent Bit 在那台只能接管日志，换完会同时跑两个采集代理，所以放最后，最好与 D3（指标改 Prometheus agent）一起做。宿主上是整个换掉 otelcol，先做。
 
 ## 6. 推送前做过的验证（2026-12-29）
@@ -214,6 +215,19 @@ otel-collector 发的同一批流比：
   没有这个问题）。三处（homelab、oracle 的 values 与 PVE 的模板）都改成只匹配正在写的文件、`rotate_wait: 30`，本机验过
   两次轮转、两次重启每行恰好一份。切过来之后三台都还没轮转过，所以线上没发生过。代价是 Fluent Bit 停着的时候发生轮转，
   停机到轮转之间写进旧文件的行收不到。
+
+### 两台 PVE 宿主（2027-01-01）
+
+- 装法：官方 apt 源里 trixie 的 `fluent-bit_5.2.2_amd64.deb`，只下载这一个文件、不加源。校验和逐环核过：`InRelease`
+  用官方安装文档给的签名密钥指纹验签 → 其中 `Packages.gz` 的 SHA256 → 该版本 .deb 的 SHA256。包的 postinst 只在升级时
+  try-restart 自带的 `fluent-bit.service`，新装不启用；剧本保持它停用，另起 `fluent-bit-host-audit.service`
+  （专用用户 + `adm` 组，`MemoryMax=128M`、`CPUQuota=20%`、`Nice=10`，沙箱同原来的 otelcol）。依赖里两台都只缺 `libpq5`，由 apt 从 Debian 源补。
+- 配置本机先跑过：`--dry-run` 不写状态目录、配置错了退出码 1；首次启动从末尾读、事件时间从 `msg=audit(…)` 解析到毫秒相同；
+  轮转见上一条。字段与原来 otelcol 发的相同（流标签 `cluster`、`service_name`、`service_instance_id`，结构化元数据
+  `host_name`），没有 `k8s.cluster.name`，与原来一样。
+- 交接在剧本里：先起 Fluent Bit，等 30 秒（otelcol 的 batch 最多攒 10 秒）再停 otelcol，随后删掉它的 unit、二进制、配置、
+  队列目录与用户。两台先 `--check --diff` 再实跑（storage 先、pve 后）：两边的流标签不变，交接那一分钟两边各有一部分、
+  前后没有空档，交接后手写的心跳经 Fluent Bit 进了 Loki。常驻内存（cgroup）比原来的 otelcol 小一个数量级以上。
 
 ## 7. 风险与待查
 

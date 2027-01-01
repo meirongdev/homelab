@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: 生效事实
 
 ## 速览
@@ -217,7 +217,7 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、Vault、ClusterMesh |
 | node0、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 同上第 4 行的反方向 |
 | node0 | storage | tcp 22 | oracle 夜备 restic sftp |
-| pve、storage | node0 | tcp 31318 / 31080 | 宿主审计日志（`otelcol-host-audit`）：2026-12-30 起发给 OTel 网关（31318）；直连 Loki 的 31080 留作回退，迁移收尾时删 |
+| pve、storage | node0 | tcp 31318 / 31080 | 宿主审计日志（2027-01-01 起是 `fluent-bit-host-audit`，此前 `otelcol-host-audit`）：2026-12-30 起发给 OTel 网关（31318）；直连 Loki 的 31080 留作回退，迁移收尾时删 |
 | k8s-node、worker | node0 | tcp 31318 | 采集器的日志 / 追踪发给 OTel 网关（2026-12-30 起，与第 4 行是同一条 grant；31080 之后只剩 Grafana 查询，31317 迁移收尾时删） |
 
 - ☠️ **只有 allow、没有 deny**：任何一条 src 覆盖某台服务器的宽规则都会让它收不紧，所以服务器一律按 IP 点名，

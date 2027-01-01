@@ -12,6 +12,7 @@
 
 | 时间 | 内容 |
 |------|------|
+| 2027-01-01 | **两台 PVE 宿主的审计日志改由 Fluent Bit 送**（官方 .deb 钉版本与 sha256，`fluent-bit-host-audit.service`），原来的 `otelcol-host-audit` 已删。顺带修了 Fluent Bit 审计输入在日志轮转后整份重读的问题（只匹配正在写的文件）。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |
 | 2027-01-01 | **`k8s-node` 的日志也改由 Fluent Bit 送**：含 apiserver 审计，首次启动只读新写的行、不重发旧日志。homelab 的 `otel-collector` 已让出全部节点、留作回退，homelab 暂时没有接应用 OTLP 追踪的入口（之前 7 天无人使用）。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |
 | 2027-01-01 | **`k8s-worker-106` 的日志改由 Fluent Bit 送**：`otel-collector` 让出这台。homelab 流的工作负载与 `service_*` 标签由 lua 照 k8sattributes 的规则算，与原来逐个相同；不再带镜像名等没人用的元数据。加了 Fluent Bit 的丢弃 / 积压 / 停发告警。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |
 | 2027-01-01 | **`vps-1` 开 auditd，日志由 Fluent Bit 送进 Loki**：镜像内核参数的 `audit=0` 由 `host-hygiene` 从 GRUB 去掉、重启生效；多监视 k3s、出口代理与防火墙配置。vps-1 是 oracle 上第一台用 Fluent Bit 的节点（`fluent-bit-oracle`，没有 RBAC），网关用 groupbyattrs 对齐 Loki 标签。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |

@@ -12,11 +12,14 @@ host_trivy_assets:
     file: trivy_0.72.0_Linux-ARM64.tar.gz
     sha256: 2ca2c023109c2db6b2b77366b6717291452d4531167377d95c79547f0c8e3467
 
-# OTel collector（只装在两台 PVE 上）：与 homelab DaemonSet 同发行版同版本
-# （k8s/helm/values/opentelemetry-collector.yaml 的 image.tag），一起升。
-# 校验和取自 release 的 opentelemetry-collector-releases_otelcol-k8s_checksums.txt。
-host_otelcol_version: "0.156.0"
-host_otelcol_sha256: 2e6fb53af441062ca788785d8bdfd827fbb75d4405d3906eecac449e24475a80
+# Fluent Bit（只装在两台 PVE 上，送审计日志）：与集群里的 Fluent Bit 同版本（k8s/helm/values/fluent-bit.yaml 的
+# image.tag），一起升。官方 apt 源的 .deb，只下载这一个文件、不加源（install-updates 是 dist-upgrade，加了源就会被顺手升级）。
+# 包按 Debian 版本分，换大版本要换 suite 和校验和。校验和这样取（链上每一环都核对）：dists/<suite>/InRelease 用官方签名密钥
+# 验签（指纹 C3C0 A285 34B9 293E AF51 FABD 9F9D DC08 3888 C1CD，见官方安装文档）→ 其中 main/binary-amd64/Packages.gz 的
+# SHA256 → Packages.gz 里该版本 .deb 的 SHA256。
+host_fluentbit_version: "5.2.2"
+host_fluentbit_suite: trixie
+host_fluentbit_sha256: 64d6009c8cc5d819cb6de996738f4a69a0c0e3dc6a9828549a5cba7c1f81855c
 
 # auditd 只记这些路径的写入（-p wa，目录递归）。key 是 Loki 里按类查询和告警的依据：
 #   identity / sudoers / sshd / ssh-keys 这四类有告警（loki-rules.yaml 的 HostAuditSensitiveFileChanged），

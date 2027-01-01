@@ -465,7 +465,7 @@ data:
                      （没在写 → `systemctl status auditd`；规则丢了 → 重跑对应的 host-security 剧本）
                   2. 谁在读：oracle-k3s 是 node0 上的 otel-collector pod（日志里搜 host-audit）；k8s-node、k8s-worker-106 与 vps-1 是它上面的 Fluent Bit
                      （`kubectl --context <k3s-homelab 或 oracle-k3s> -n monitoring logs ds/fluent-bit`）；
-                     PVE 是宿主上的 `systemctl status otelcol-host-audit`、`journalctl -u otelcol-host-audit -n 30`
+                     PVE 是宿主上的 `systemctl status fluent-bit-host-audit`、`journalctl -u fluent-bit-host-audit -n 30`
                   3. homelab 与 PVE 的日志都要过 Tailscale 到 oracle 的 OTel 网关（NodePort 31318）再进 Loki，
                      跟别的日志一起断的话先查链路
 

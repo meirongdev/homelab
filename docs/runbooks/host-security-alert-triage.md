@@ -188,7 +188,7 @@ LogQL 在 Grafana Explore → Loki 里跑，时间范围收在事件前后、别
 ### `HostAuditLogMissing`：心跳 2 小时没进 Loki
 
 链路：auditd 写 `audit.log` → `host-audit-heartbeat.timer` 每 30 分钟写一条心跳 → 读日志的一方（oracle 节点是集群里的
-OTel DaemonSet，homelab 两台 k8s 节点与 vps-1 是 Fluent Bit，PVE 是宿主上的 `otelcol-host-audit`）→ homelab 与 PVE 经 Tailscale、vps-1 经集群内网
+OTel DaemonSet，homelab 两台 k8s 节点与 vps-1 是 Fluent Bit，PVE 是宿主上的 `fluent-bit-host-audit`）→ homelab 与 PVE 经 Tailscale、vps-1 经集群内网
 发到 oracle 的 OTel 网关 → Loki。逐段查：
 
 1. **auditd 在写吗**（宿主上）：
@@ -209,7 +209,8 @@ OTel DaemonSet，homelab 两台 k8s 节点与 vps-1 是 Fluent Bit，PVE 是宿�
      ```
      接收器在 `k8s/helm/values/opentelemetry-collector.yaml` 与 `cloud/oracle/manifests/monitoring/otel-collector-config.yaml` 的 `filelog/host-audit`；
      Fluent Bit 的是两份 `fluent-bit.yaml`（`k8s/helm/values/`、`cloud/oracle/values/`）里的 `host-audit` 输入。
-   - PVE：宿主上 `systemctl status otelcol-host-audit`、`journalctl -u otelcol-host-audit -n 30`。
+   - PVE：宿主上 `systemctl status fluent-bit-host-audit`、`journalctl -u fluent-bit-host-audit -n 30`
+     （配置模板 `security/host/templates/fluent-bit-host-audit.yaml.j2`，`/opt/fluent-bit/bin/fluent-bit --config=… --dry-run` 校验）。
 3. **链路**：同时有 `OtelGatewayDown`、`OtelExporter*` 告警，或别的日志也一起断了，按
    [observability-multicluster.md 的「Loki 收不到日志」](../reference/observability-multicluster.md#loki-收不到日志)查。
    PVE 上测到网关通不通：`timeout 3 bash -c '</dev/tcp/100.107.166.37/31318' && echo ok`。PVE 的发送队列落盘、

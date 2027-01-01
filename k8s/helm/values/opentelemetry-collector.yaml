@@ -139,8 +139,8 @@ config:
           field: resource["service.name"]
           value: kube-apiserver-audit
     # 宿主 auditd 日志 → Loki 的 {service_name="host-audit", service_instance_id="<节点名>"}，留 90 天。
-    # 与 oracle 的 otel-collector-config.yaml、PVE 宿主上的 security/host/templates/otelcol-host-audit.yaml.j2
-    # 是同一段，改一处要同步另外两处。告警在 cloud/oracle/manifests/monitoring/loki-rules.yaml 的 host-audit 组。
+    # 与 oracle 的 otel-collector-config.yaml 是同一段，改一处要同步另一处（PVE 宿主 2027-01-01 起换成了 Fluent Bit，
+    # security/host/templates/fluent-bit-host-audit.yaml.j2）。告警在 cloud/oracle/manifests/monitoring/loki-rules.yaml 的 host-audit 组。
     # · 每行一条 auditd 记录，原样送、查询时 `|=` / `| logfmt`；规则（记什么）在 security/host/templates/zz-homelab.rules.j2。
     # · include 带上轮转出的 audit.log.N：auditd 轮转是改名。start_at: end + checkpoint，同上面的审计日志。
     # · 记录时间取 msg=audit(<epoch>.<ms>:<序号>)，断线补发的事件时间才对。
