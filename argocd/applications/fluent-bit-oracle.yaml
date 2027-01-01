@@ -1,0 +1,41 @@
+---
+# Fluent Bit（oracle-k3s）：节点日志采集，逐台替换 otel-collector 的日志采集，发到 OTel 网关
+# Chart: fluent/fluent-bit-collector（OCI）· Values: cloud/oracle/values/fluent-bit.yaml
+# 网络策略: cloud/oracle/manifests/fluent-bit/（第二个源）
+#
+# 2027-01-01 新增，先只排到 edge 节点 vps-1。方案与切换顺序：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md §5。
+# chart 版本与 homelab 的 fluent-bit App 相同（CI 的 V1 强制同一 chart 同一版本）。
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fluent-bit-oracle
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: oracle-k3s
+
+  sources:
+    - repoURL: ghcr.io/fluent/helm-charts
+      chart: fluent-bit-collector
+      targetRevision: "1.2.1"   # appVersion 5.2.2
+      helm:
+        valueFiles:
+          - $values/cloud/oracle/values/fluent-bit.yaml
+    - repoURL: https://github.com/meirongdev/homelab
+      targetRevision: main
+      path: cloud/oracle/manifests/fluent-bit
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # monitoring ns 由 oracle-k3s kustomize App 拥有（同 otel-gateway.yaml）
+      - CreateNamespace=false
+      - ServerSideApply=true

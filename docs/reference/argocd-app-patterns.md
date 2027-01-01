@@ -1,6 +1,6 @@
 # ArgoCD Application Patterns
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: 生效事实
 >
 > GitOps 现状：App 结构与源写法、控制面形态、Application 清单、新增 App 的坑；文末是未采用的备选 pattern。
@@ -115,7 +115,7 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
 `oracle-k3s` · `oracle-rss` · `oracle-uptime-kuma` · `oracle-personal-services` · `oracle-litellm` ·
 `oracle-egress-proxy` · `oracle-monitoring` · `oracle-zitadel` · `calibre-metadata` · `cnpg-operator` ·
 `external-dns-oracle` · `tetragon-oracle` · `tetragon-policies-oracle` · `loki` · `reloader-oracle` · `tempo` ·
-`otel-gateway` · `trivy-operator-oracle` · `opencost-oracle`
+`otel-gateway` · `fluent-bit-oracle` · `trivy-operator-oracle` · `opencost-oracle`
 
 **project `default`（元 App，只写 argocd ns）**: `root`（App-of-Apps）· `projects`（托管 `argocd/projects/`）
 
@@ -137,6 +137,8 @@ Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[�
 - **`otel-gateway`**（oracle，2026-12-29）：与 homelab 的 `otel-collector` 用同一个 chart，版本由 CI 的 V1 绑在一起；切换进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
 - **`fluent-bit`**（homelab，2026-12-30）：逐台替换 `otel-collector` 的日志采集，按主机名的 nodeAffinity 决定跑在哪几台；
   git 源另带 `path: k8s/helm/manifests/fluent-bit`（网络策略，chart 不带）。进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
+- **`fluent-bit-oracle`**（oracle，2027-01-01）：同一个 chart、同一个版本，values 在 `cloud/oracle/values/fluent-bit.yaml`，
+  网络策略在 `cloud/oracle/manifests/fluent-bit/`（第二个源）。先只排到 edge 节点 vps-1。
 - **`cnpg-operator`** 必须与它管的 CNPG `Cluster`（`zitadel-pg`、`apps-pg`）同集群（[identity.md](identity.md)）。
 - **`monitoring-dashboards`** 的 App 名是历史名。改 Application 名会触发删旧建新，不值得。
 - **`trivy-operator-oracle`** 负责 oracle 镜像的 CVE 扫描（[trivy-cve-ops.md](trivy-cve-ops.md)）。
@@ -190,7 +192,7 @@ application repo https://xxx.github.io/chart is not permitted in project 'homela
 `argocd/projects/` 由 `projects` App 托管，改完 `git push` 即生效（全新装的 ArgoCD 靠 `just deploy-argocd`
 第 2 步 bootstrap）。`project` 字段本身也分集群，见「跨集群」。
 
-- **OCI registry**（`multica`、`cnpg-operator`、`fluent-bit`）：`repoURL` 与 `sourceRepos` 都写不带 `oci://` 前缀的裸地址
+- **OCI registry**（`multica`、`cnpg-operator`、`fluent-bit` / `fluent-bit-oracle`）：`repoURL` 与 `sourceRepos` 都写不带 `oci://` 前缀的裸地址
   （`ghcr.io/multica-ai/charts`；官方文档 "note: the `oci://` syntax is not included."）。公开 registry 不需要
   repository Secret（`enableOCI` 只对私有的有意义）。⚠️ 本地 helm 反而要带前缀：
   `helm show values oci://ghcr.io/<org>/<path>/<chart>`，容易来回踩。

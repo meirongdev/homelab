@@ -143,7 +143,7 @@
   - 只审控制面节点；要覆盖 worker 的 node 级检查项（kubelet 文件权限等），就改成 DaemonSet 式逐节点审计，或给 worker 加一个 `--targets node` 的第二 CronJob。
 - **主机 SSH**：全舰队 sshd 只认 key。三台 Ubuntu 节点（k8s-node / worker / oracle）cloud-init 出厂即如此；两台 PVE 宿主（pve-1 / storage-106）由 `just proxmox-ansible sshd-harden`、公网 VPS vps-1 由 `just vps-ansible sshd-harden` 落 drop-in `00-homelab-hardening.conf`（PVE 安装器写死了 `PermitRootLogin yes`，靠它盖掉）。8006 网页登录走 pveproxy + PAM，不受影响，SSH 进不去时从那里进。
 - **主机防火墙**：oracle 用 firewalld + fail2ban，vps-1 用 ufw + fail2ban（`just vps-ansible firewall`）；homelab 控制面的 ufw 由 `setup-k3s.yaml` 关闭，节点之间的访问由 Tailscale ACL 按需放行（§8）。
-- **宿主层监控**（2026-12-17 起五台 Linux 宿主，2027-01-01 加上 vps-1）：补丁状态（安全更新待装期限 auto 2 天 / PVE 14 天、维护窗口 35 天、待重启 30 天）、auditd 只记关键文件写入并进 Loki 留 90 天（vps-1 暂不装）、Lynis 周跑、两台 PVE 每天 Trivy 扫包库，采集器自身的缺失 / 失败 / 停更也告警。取舍见 [ADR](../decisions/host-security-monitoring.md)，指标、告警与部署入口见 [host-security-monitoring.md](host-security-monitoring.md)。
+- **宿主层监控**（2026-12-17 起五台 Linux 宿主，2027-01-01 加上 vps-1）：补丁状态（安全更新待装期限 auto 2 天 / PVE 14 天、维护窗口 35 天、待重启 30 天）、auditd 只记关键文件写入并进 Loki 留 90 天、Lynis 周跑、两台 PVE 每天 Trivy 扫包库，采集器自身的缺失 / 失败 / 停更也告警。取舍见 [ADR](../decisions/host-security-monitoring.md)，指标、告警与部署入口见 [host-security-monitoring.md](host-security-monitoring.md)。
 - **节点加固**（`setup-k3s.yaml`）：先落盘 `/etc/sysctl.d/31-k8s-protect-kernel.conf`，再在 config.yaml 开 `protect-kernel-defaults:true`。改了要在维护窗口 `systemctl restart k3s` 才生效。
 - **API 审计日志与 Secret 静态加密**（2026-12-08 起，两集群）：apiserver 参数以 drop-in 放在节点 `/etc/rancher/k3s/config.yaml.d/`，
   源文件在 `k8s/ansible/files/apiserver/`，两集群的 `setup-k3s.yaml` 在首次启动 k3s 之前就放好（重建出的节点从第一次启动起就加密、审计），

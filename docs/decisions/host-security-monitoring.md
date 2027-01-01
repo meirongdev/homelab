@@ -1,7 +1,7 @@
 # 宿主层安全监控：补丁状态 + auditd + Lynis + Trivy rootfs，不上 Wazuh
 
 > 日期: 2026-12-17
-> 状态: ✅ 已实施（五台宿主 2026-12-17 部署；vps-1 2027-01-01 补上补丁状态与 Lynis，auditd 暂不装）
+> 状态: ✅ 已实施（五台宿主 2026-12-17 部署；vps-1 2027-01-01 补上补丁状态、Lynis 与 auditd）
 > 关联：[reference/host-security-monitoring.md](../reference/host-security-monitoring.md) ·
 > [reference/security.md](../reference/security.md) ·
 > [runtime-detection-tetragon-both-clusters](runtime-detection-tetragon-both-clusters.md)

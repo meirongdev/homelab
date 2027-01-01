@@ -18,15 +18,16 @@
 | k8s-node | homelab / `10.10.10.10:9100` | auto | 2 天 | apt · lynis | homelab OTel DaemonSet |
 | k8s-worker-106 | homelab / `192.168.50.107:9100` | auto | 2 天 | apt · lynis | homelab OTel DaemonSet |
 | oracle node0 | oracle-k3s / `10.0.0.26:9100` | auto | 2 天 | apt · lynis | oracle OTel DaemonSet |
-| vps-1 | vps-1 / `100.127.205.116:9100` | auto | 2 天 | apt · lynis | 不装 auditd（见下） |
+| vps-1 | vps-1 / `100.127.205.116:9100` | auto | 2 天 | apt · lynis | oracle 的 Fluent Bit DaemonSet |
 
 - **auto** = unattended-upgrades 每天自动装安全更新，超期说明自动补丁坏了；内核更新要重启才生效，重启走
   `just ansible os-patch`（k8s 节点）、`just vps-ansible os-patch`（vps-1，会断 DGX 的主用出口一两分钟）。**manual** = 两台 PVE 不自动装，补丁走 `just proxmox-ansible install-updates`
   的维护窗口（重启 pve = homelab 控制面停机）。
 - Trivy 只在两台 PVE 上跑：Trivy 0.72 处理 Ubuntu 26.04 的包列表内存失控（[ADR](../decisions/host-security-monitoring.md#trivy-只扫包库只在-pve)）。
 - vps-1（2027-01-01 加入）：node_exporter 是 Ubuntu 包，textfile 目录由 `just vps-ansible node-exporter` 指到
-  `/var/lib/node_exporter/textfile`，`cluster` 标签由抓取配置给成 `vps-1`。不装 auditd（剧本传 `host_audit_enabled: false`）：服务商镜像的内核参数带 `audit=0`，
-  要开得改 GRUB 再重启，审计日志怎么送出去也还没定（edge 节点不跑 oracle 的 OTel DaemonSet），所以 Loki 的 `HostAuditLogMissing` 不含它。
+  `/var/lib/node_exporter/textfile`，`cluster` 标签由抓取配置给成 `vps-1`。服务商镜像的内核参数带 `audit=0`（auditd 起不来），
+  由 `just vps-ansible host-hygiene` 从 GRUB 里去掉，重启后生效。审计日志由 oracle 的 Fluent Bit（ArgoCD `fluent-bit-oracle`）读，
+  经集群内网发到 OTel 网关，`service_instance_id` 是 `vps-1`。
 - 不在范围内：DGX Spark 两台、Mac 舰队。`HostSecurityCollectorMissing` 只看 `cluster=~"homelab|oracle-k3s|vps-1"`。
 
 ## 2. 部署
@@ -38,7 +39,7 @@
 just proxmox-ansible host-security     # 两台 PVE（含 otelcol-host-audit）
 just ansible host-security             # homelab 两个 k8s 节点；单台：just ansible host-security k8s-worker-106
 just oracle-ansible host-security      # oracle node0
-just vps-ansible host-security         # vps-1（先跑过 just vps-ansible node-exporter）
+just vps-ansible host-security         # vps-1（先跑过 just vps-ansible node-exporter 与 host-hygiene）
 just proxmox-ansible host-security pve-1 --check --diff   # 只看差异不写；四个配方都能加，前两个要先写 limit
 ```
 
@@ -83,7 +84,8 @@ push 之后才生效。
 | `sshd` | `/etc/ssh/sshd_config` · `/etc/ssh/sshd_config.d` |
 | `ssh-keys` | `/root/.ssh` · `/home/ubuntu/.ssh` |
 | `pam` · `cron` · `systemd-units` · `audit-config` | `/etc/pam.d` · crontab 与 cron 目录 · `/etc/systemd/system` · `/etc/audit` |
-| `k3s-config` | `/etc/rancher/k3s`（只在 k8s 节点） |
+| `k3s-config` | `/etc/rancher/k3s`（k8s 节点与 vps-1） |
+| `egress-proxy` · `firewall` | `/etc/sing-box` · `/etc/ufw`（只在 vps-1） |
 | `kernel-modules` | `init_module` / `finit_module` / `delete_module` 系统调用 |
 
 - 只记写入与属性变更（`-p wa`），**不记 execve**：命令行里的口令会跟着进 Loki。登录与 sudo 的 `USER_LOGIN` / `USER_CMD` 由 PAM 产生，不需要规则。

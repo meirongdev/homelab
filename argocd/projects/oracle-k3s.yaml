@@ -32,6 +32,7 @@ spec:
     - https://kubernetes-sigs.github.io/external-dns/       # external-dns-oracle
     - https://stakater.github.io/stakater-charts            # reloader-oracle（动态凭据换了就重启）
     - https://open-telemetry.github.io/opentelemetry-helm-charts  # otel-gateway（2026-12-29）
+    - ghcr.io/fluent/helm-charts                            # fluent-bit-oracle（2027-01-01；OCI，同上不带前缀）
 
   clusterResourceWhitelist:
     - group: "*"

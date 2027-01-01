@@ -1,6 +1,6 @@
 # Multi-Cluster Observability Architecture
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 > Status: 生效事实
 >
 > 遥测的**采集与汇聚侧**：三条管线怎么跨集群流动、应用怎么接日志/追踪、坏了怎么查。
@@ -16,7 +16,8 @@
 - **指标**汇聚在 homelab（Prometheus/Alertmanager）：oracle 经 `prometheusremotewrite` 跨 Tailscale 写入。
 - **Grafana** 留在 homelab 贴着 Prometheus，经 NodePort 跨 Tailscale 查 oracle 的 Loki/Tempo。
 - **外部主机**：dgx-spark ×2、macbook、mac-studio 只有指标，由 homelab Prometheus 经 Tailscale 拉取。vps-1 也这样拉：
-  它虽是 oracle-k3s 的 edge 节点，但两个采集 DaemonSet（otel-collector、node-exporter）不上去。
+  它虽是 oracle-k3s 的 edge 节点，但两个采集 DaemonSet（otel-collector、node-exporter）不上去。它的日志（宿主审计、系统 pod、hubble）
+  由 Fluent Bit（2027-01-01）经集群内网发给 OTel 网关，见 [下文](#edge-节点vps-1的日志)。
 
 Loki/Tempo 放 oracle：homelab 是内存与磁盘吃紧的笔记本 VM，而 Loki/Tempo 是纯「写入-存储」组件，
 不像 Prometheus 要贴着抓取目标，是 LGTM 里唯一能安全切出去的子集。附带收益：homelab 整机故障时
@@ -28,6 +29,7 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
   Grafana  --query-->  :31080 (Loki) / :31320 (Tempo)
   Prometheus :31090  <------- PRW ---------  otel-collector (prometheus/* receivers)
                                               otel-collector (filelog / otlp) --> otel-gateway --> Loki / Tempo
+                                              fluent-bit (vps-1) --> otel-gateway
 ```
 
 ⚠️ Tempo 的写入口（4317/gRPC → 31317）与查询口（3200/HTTP → 31320）是两个端口，Loki gateway
@@ -68,6 +70,15 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
 
 ☠️ 路径提取的属性必须先进 resource，k8sattributes 才关联得上 pod，否则日志在 Loki 里全是
 `unknown_service`、没有 namespace/pod 标签（见 [Troubleshooting](#oracle-日志在-loki-里是-unknown_service)）。
+
+### edge 节点（vps-1）的日志
+
+`otel-collector` 不上 edge 节点。vps-1 的日志由 Fluent Bit 收（ArgoCD `fluent-bit-oracle`，values `cloud/oracle/values/fluent-bit.yaml`，2027-01-01），
+是 [迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md) 第 5 步在 oracle 上的第一台：宿主 auditd 日志、本节点 pod 日志与 hubble 流量日志。
+没有 RBAC、不挂 ServiceAccount token，所以不用 kubernetes processor：namespace / pod / uid / 容器 / 重启次数全取自 `/var/log/pods` 的文件路径，
+`k8s.node.name` 由环境变量补。每条记录的字段作为 OTLP 日志属性发到同一个 OTel 网关，网关的 `groupbyattrs/fluent-bit` 把会成为
+Loki 索引标签的那些提到 resource 上，Loki 里的标签与结构化元数据与 `otel-collector` 发的逐个相同（少一个没人用的 `observed_timestamp`）。
+经集群内网（Cilium 隧道）发送，网关入口按 pod 身份放行，Tailscale ACL 不用改。整条链由 `HostAuditLogMissing` 的 vps-1 心跳把关。
 
 ### OTel 网关（oracle）
 
@@ -432,6 +443,7 @@ oracle 的容器指标经 OTel 进来，是 `job="kubelet-cadvisor"` 且没有 `
 # collector 状态与日志（⚠️ DaemonSet 名两边不同：homelab 带 -agent 后缀；Service 都叫 otel-collector）
 kubectl --context k3s-homelab -n monitoring get ds otel-collector-agent
 kubectl --context oracle-k3s  -n monitoring get ds otel-collector
+kubectl --context oracle-k3s  -n monitoring get ds fluent-bit            # Fluent Bit（现在只在 vps-1 上）
 kubectl --context k3s-homelab -n monitoring logs daemonset/otel-collector-agent -f
 kubectl --context oracle-k3s  -n monitoring logs daemonset/otel-collector -f
 ```

@@ -6,6 +6,7 @@
 #   · 容忍一切污点的 DaemonSet（cilium、cilium-envoy、tetragon）会自动上来，合计占掉约 0.5GB；我们自己的另外三个
 #     （node-exporter、node-mem-profile、otel-collector）已改成只容忍控制面污点、不再「容忍一切」，由 edge 污点挡在外面，
 #     另留 nodeAffinity 作第二道（标签节点能自己改，不可信，见 cloud/oracle/manifests/monitoring/ 里的注释）。
+#     专为 edge 写的只有 Fluent Bit（2027-01-01，ArgoCD fluent-bit-oracle：只收日志、没有 RBAC，约 32Mi），它显式容忍 edge 污点。
 #   · trivy-operator 会给每个节点建一个钉死主机名的 node-collector Job，不容忍污点就永远 Pending（加节点当天出现过），
 #     已在 cloud/oracle/values/trivy-operator.yaml 用 `nodeCollector.excludeNodes` 排除 edge 节点。
 #     ☠️ **这些 Git 改动必须先推送再跑本剧本**：节点一注册，没排除的 DaemonSet 立刻涌上来，2GB 的机器可能被打到 OOM。

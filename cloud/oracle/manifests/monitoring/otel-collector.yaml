@@ -100,7 +100,8 @@ spec:
     spec:
       priorityClassName: high
       serviceAccountName: otel-collector
-      # edge 节点（vps-1，2GB 内存的公网 VPS，2026-12-20 作为 agent 加入）不跑这个 DaemonSet：它要 256Mi，而 edge 上没有业务 pod 的日志可收（只有 Cilium / Tetragon 这类系统 pod）。
+      # edge 节点（vps-1，2GB 内存的公网 VPS，2026-12-20 作为 agent 加入）不跑这个 DaemonSet：它要 256Mi，还带着指标 / 追踪与集群级抓取。
+      # 那台的日志（宿主审计、系统 pod、hubble）由 Fluent Bit 收（2027-01-01，ArgoCD fluent-bit-oracle，没有 RBAC）。
       # 防线两道：① 本 DaemonSet 的 tolerations 不容忍 edge 的 `meirong.dev/edge` 污点——**这是防篡改的那道**：节点改不了自己的污点
       #（NodeRestriction），带污点注册由 rbac/admission-policies.yaml 的 node-registration-allowlist 保证；
       # ② 这条 nodeAffinity 靠标签，而节点**能改自己的非保留标签**（2026-12-20 在本地同版本 k3s 实测：节点摘掉自己的 node-class 标签后，旧的「容忍一切 + NotIn」写法立刻被调度上去），

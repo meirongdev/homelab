@@ -47,7 +47,7 @@ grep collector_success /var/lib/node_exporter/textfile/host_<采集器>.prom
 just proxmox-ansible host-security <pve-1|storage>
 just ansible host-security <k8s-node|k8s-worker-106>
 just oracle-ansible host-security
-just vps-ansible host-security          # 先跑过 just vps-ansible node-exporter
+just vps-ansible host-security          # 先跑过 just vps-ansible node-exporter 与 host-hygiene（去掉 audit=0，要重启）
 ```
 
 新加入的宿主还要加进 `HostAuditLogMissing`：那条规则逐台写死了主机（`cloud/oracle/manifests/monitoring/loki-rules.yaml`
@@ -188,7 +188,8 @@ LogQL 在 Grafana Explore → Loki 里跑，时间范围收在事件前后、别
 ### `HostAuditLogMissing`：心跳 2 小时没进 Loki
 
 链路：auditd 写 `audit.log` → `host-audit-heartbeat.timer` 每 30 分钟写一条心跳 → 读日志的一方（k8s 节点是集群里的
-OTel DaemonSet，PVE 是宿主上的 `otelcol-host-audit`）→ homelab 与 PVE 经 Tailscale 发到 oracle 的 OTel 网关 → Loki。逐段查：
+OTel DaemonSet，vps-1 是 oracle 的 Fluent Bit，PVE 是宿主上的 `otelcol-host-audit`）→ homelab 与 PVE 经 Tailscale、vps-1 经集群内网
+发到 oracle 的 OTel 网关 → Loki。逐段查：
 
 1. **auditd 在写吗**（宿主上）：
    ```bash
@@ -196,12 +197,14 @@ OTel DaemonSet，PVE 是宿主上的 `otelcol-host-audit`）→ homelab 与 PVE 
    sudo grep -c host-audit-heartbeat /var/log/audit/audit.log
    sudo auditctl -s
    ```
-   计数是 0：看 `systemctl status auditd`。`sudo auditctl -l` 里没有规则：重跑这台的 `host-security` 剧本。
+   计数是 0：看 `systemctl status auditd`。vps-1 上报 `Cannot open netlink audit socket`：`cat /proc/cmdline` 里又有 `audit=0` 了，
+   跑 `just vps-ansible host-hygiene -e host_hygiene_reboot=true`（会重启）。`sudo auditctl -l` 里没有规则：重跑这台的 `host-security` 剧本。
 2. **谁在读**：
    - k8s 节点：找到该节点上的采集器 pod，看它读 `/var/log/audit` 有没有报错：
      ```bash
      kubectl --context k3s-homelab -n monitoring get pods -l component=agent-collector --field-selector spec.nodeName=k8s-node   # 或 k8s-worker-106
      kubectl --context oracle-k3s -n monitoring get pods -l app=otel-collector --field-selector spec.nodeName=oracle-k3s
+     kubectl --context oracle-k3s -n monitoring get pods -l app.kubernetes.io/instance=fluent-bit-oracle --field-selector spec.nodeName=vps-1
      kubectl --context <对应集群> -n monitoring logs <pod> | grep -iE 'host-audit|/var/log/audit'
      ```
      接收器在 `k8s/helm/values/opentelemetry-collector.yaml` 与 `cloud/oracle/manifests/monitoring/otel-collector-config.yaml` 的 `filelog/host-audit`。

@@ -1,6 +1,6 @@
 # `cloud/oracle/manifests/` 所有权地图
 
-> Last updated: 2026-12-29
+> Last updated: 2027-01-01
 > Status: 生效事实
 > 本文只回答一件事：**这棵目录树里，哪个子目录由哪个 ArgoCD App 同步**。
 > 继续往外拆 App 的手法与回滚见
@@ -26,6 +26,7 @@
 | `litellm/` | **`oracle-litellm`** | 目录源 | LiteLLM 网关（[litellm-gateway.md](../../../docs/reference/litellm-gateway.md)）。⚠️ `namespace.yaml` 留在根树；库租户在 `databases/litellm-tenant.yaml` |
 | `egress-proxy/` | **`oracle-egress-proxy`** | 目录源 | 日本出口代理（`sing-box` VLESS+Reality，非 `hostNetwork`，`hostPort: 443` 仅绑 `10.0.0.26`，[ADR](../../../docs/decisions/oracle-egress-proxy-inbound-443.md)）。⚠️ `namespace.yaml` 留在根树 |
 | `calibre-metadata/` | `calibre-metadata` | kustomize（目录里有 `kustomization.yaml`） | 书库元数据的定时 / 挂起作业 |
+| `fluent-bit/` | **`fluent-bit-oracle`** | Helm App 的第二个源（目录） | Fluent Bit 的网络策略；chart 与 values 见 `cloud/oracle/values/fluent-bit.yaml`（2027-01-01） |
 
 ## ☠️ 三条改这棵树前必须知道的
 

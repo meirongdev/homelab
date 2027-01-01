@@ -12,6 +12,7 @@
 
 | 时间 | 内容 |
 |------|------|
+| 2027-01-01 | **`vps-1` 开 auditd，日志由 Fluent Bit 送进 Loki**：镜像内核参数的 `audit=0` 由 `host-hygiene` 从 GRUB 去掉、重启生效；多监视 k3s、出口代理与防火墙配置。vps-1 是 oracle 上第一台用 Fluent Bit 的节点（`fluent-bit-oracle`，没有 RBAC），网关用 groupbyattrs 对齐 Loki 标签。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |
 | 2027-01-01 | **`vps-1` 接入宿主层安全监控**：12-17 那轮只上了五台，vps-1 12-19 才重装入网，补丁状态、待重启与 Lynis 一直没人看。现在跑同一份共用任务，只装 apt 与 Lynis 两个采集器：镜像内核带 `audit=0`，auditd 先不装；node_exporter 的 textfile 目录改到与其余五台一致，`HostSecurityCollectorMissing` 把 vps-1 纳入 ([宿主安全监控](reference/host-security-monitoring.md)) |
 | 2027-01-01 | **`vps-1` 补丁验收补上出口代理**：sing-box 是 Restart=always，崩溃循环进不了 failed，原来的验收看不见 DGX 的主用出口断了；现在核它在跑、tailnet 入站绑在 Tailscale 地址上。同一次补丁重启后 eth1 又让 `networking.service` 失败（12-27 服务商侧关机再开机把镜像文件写了回来），重跑 host-hygiene 修好 ([os-patching §6](runbooks/os-patching.md#6-执行记录)) |
 | 2027-01-01 | **`TetragonAppSpawnedShell` 放行容器入口的 shebang 跳转**：12-31 补丁重启后 apps-pg（postgres 镜像入口是 `bash` 形态）与 calibre-web（s6-overlay 用 `bash <脚本>` 拉起服务，一次启动约 22 条）各响一次。父进程、父参数、子参数三者同时匹配才放行，7 天回放只多排除这两个 pod 的启动 ([运行时检测](reference/tetragon-runtime-detection.md)) |
