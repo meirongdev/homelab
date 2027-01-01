@@ -4,7 +4,8 @@
 > 状态: 🚧 第 1–4 步 12-29～12-30 已上线并验收：两集群的采集器与两台 PVE 宿主的日志、追踪都经网关写 Loki / Tempo；
 >       第 5 步（Fluent Bit）12-30 定了部署方式与版本（§5），同日起在 `k8s-worker-106` 只读试跑（输出丢弃，§6）；
 >       2027-01-01 起 oracle 的 edge 节点 `vps-1` 用 Fluent Bit 发网关（开 auditd 时顺带，§6 有本机对照），网关加了 groupbyattrs；
->       同日 `k8s-worker-106` 由试跑转为发网关（homelab 的工作负载与 service.* 由 lua 照 k8sattributes 的规则算，§6 有对照）；
+>       同日 `k8s-worker-106` 由试跑转为发网关（homelab 的工作负载与 service.* 由 lua 照 k8sattributes 的规则算，§6 有对照），
+>       接着是控制面 `k8s-node`（多一份 apiserver 审计，首次启动改为从末尾读，§6）；
 >       第 6 步（脱敏、归档）待拍板；
 >       第 7 步收尾等观察期
 > 目标: 两个集群和两台 PVE 宿主的日志、追踪先汇到 oracle 上的 OTel 网关，再由它统一写 Loki / Tempo；
@@ -111,7 +112,7 @@ pve / storage-106 宿主采集端 ───────────→      │
 - **PVE 宿主**：两台是 PVE 9.3（Debian 13），官方软件源里有 Debian 13 的 5.2.2，与 k8s 侧同版本。不把官方 apt 源加进系统：
   `install-updates` 跑的是 dist-upgrade，加了源就会在打补丁时被顺手升级，版本不再归 Git 管。照 trivy、otelcol 现在的做法，
   把 .deb 的版本和 sha256 写进剧本；systemd 资源限制照搬 otelcol-host-audit（`MemoryMax=128M`、`CPUQuota=20%`、`Nice=10`）。
-- **顺序**：（`vps-1`、`k8s-worker-106`，2027-01-01 已切）→ `k8s-node` → 两台宿主 → oracle node0。node0 的 otel-collector 还在抓整个集群的指标、远程写到 homelab，
+- **顺序**：（`vps-1`、`k8s-worker-106`、`k8s-node`，2027-01-01 已切）→ 两台宿主 → oracle node0。node0 的 otel-collector 还在抓整个集群的指标、远程写到 homelab，
   Fluent Bit 在那台只能接管日志，换完会同时跑两个采集代理，所以放最后，最好与 D3（指标改 Prometheus agent）一起做。宿主上是整个换掉 otelcol，先做。
 
 ## 6. 推送前做过的验证（2026-12-29）
@@ -194,6 +195,18 @@ otel-collector 发的同一批流比：
 - 发送缓冲满了 Fluent Bit 是按先进先出丢最早的 chunk，不是暂停读取（`src/flb_input_chunk.c`），与 otel-collector 队列满了拒收不同。
   所以加了 `FluentBitDroppedLogs` / `FluentBitBufferFilling` / `FluentBitOutputStalled`（`otel-pipeline-alerts.yaml` 的 fluent-bit 组，
   promtool 单测覆盖正反两面；把 Stalled 的 `unless` 改成 `and` 单测会失败），在线上 Prometheus 上求值无误报。
+
+### k8s-node（2027-01-01）
+
+用户定不等 106 的观察期，直接切。与 106 不同的两处：
+
+- 首次启动从哪读：106 试跑时已有 db，切过来从记下的位置接着读；k8s-node 上没跑过 Fluent Bit，原来容器日志与 hubble 从头读，
+  会把盘上已由 otel-collector 发过的旧日志整份重发一遍。改成已有文件一律从末尾读，启动后新出现的文件（新 pod、轮转）
+  仍从头读（`read_newly_discovered_files_from_head` 默认 true，`plugins/in_tail/tail.c`）。本机验过：已有文件里的旧行不发，
+  启动后追加的行与新文件的行都发。106 有 db 记录，不受影响。两边重叠到 otel-collector 让出，不留缺口。
+- apiserver 审计：otel-collector 发的只有 `service.name`、`cluster`、`k8s.cluster.name` 三个 resource 属性（`include_file_name: false`，
+  时间取 `requestReceivedTimestamp`），Fluent Bit 这一路相同（解析时间见 106 一节）。Fluent Bit 查 pod 的 GET 走 ServiceAccount，
+  审计策略对 ServiceAccount 的 get / list / watch 记 `None`，不会自己往审计里灌。
 
 ## 7. 风险与待查
 
