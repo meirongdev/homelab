@@ -5,7 +5,8 @@
 >       第 5 步（Fluent Bit）12-30 定了部署方式与版本（§5），同日起在 `k8s-worker-106` 只读试跑（输出丢弃，§6）；
 >       2027-01-01 起 oracle 的 edge 节点 `vps-1` 用 Fluent Bit 发网关（开 auditd 时顺带，§6 有本机对照），网关加了 groupbyattrs；
 >       同日 `k8s-worker-106` 由试跑转为发网关（homelab 的工作负载与 service.* 由 lua 照 k8sattributes 的规则算，§6 有对照），
->       接着是控制面 `k8s-node`（多一份 apiserver 审计，首次启动改为从末尾读，§6）；
+>       同日控制面 `k8s-node` 也切了（多一份 apiserver 审计，首次启动改为从末尾读，§6），homelab 的 otel-collector 不再调度到
+>       任何节点（留作回退），homelab 随之没有接应用 OTLP 的入口（§5：换之前 7 天无人用）；
 >       第 6 步（脱敏、归档）待拍板；
 >       第 7 步收尾等观察期
 > 目标: 两个集群和两台 PVE 宿主的日志、追踪先汇到 oracle 上的 OTel 网关，再由它统一写 Loki / Tempo；

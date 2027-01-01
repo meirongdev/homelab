@@ -32,6 +32,8 @@ fullnameOverride: otel-collector   # 全新部署（无既有 selector 可撞）
 # 先让 Fluent Bit 在那台发起来、本 DaemonSet 的发送队列为空再让出，两边重叠几分钟、不留缺口。
 # ⚠️ Service 是 internalTrafficPolicy: Local（chart 的 daemonset 默认）：让出的节点上的 pod 打 otel-collector.monitoring.svc
 # 会连不上。2027-01-01 核过没有工作负载往这里发 OTLP（两集群节点采集器的 OTLP 接收端 7 天为 0，12-30 查）。
+# 2027-01-01 起两台都让出，本 DaemonSet 不调度到任何节点，homelab 也就没有接应用 OTLP 的入口了（Fluent Bit 不开 OTLP 输入）。
+# 留着是为了回退（revert 即回来，落盘队列与读位置还在宿主上），观察期过了再退役整个 App。
 affinity:
   nodeAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:
@@ -39,7 +41,7 @@ affinity:
         - matchExpressions:
             - key: kubernetes.io/hostname
               operator: NotIn
-              values: [k8s-worker-106]
+              values: [k8s-worker-106, k8s-node]
 
 # 节点日志代理要读 /var/log/pods 并写 /var/lib/otelcol checkpoint（hostPath, root:root）
 # → 显式 root 运行（fluent-bit/promtail 同类惯例）。monitoring ns 本就是 PSA privileged
@@ -253,7 +255,7 @@ ports:
   zipkin:
     enabled: false
 
-# ClusterIP Service：集群内应用把 OTLP 打到 otel-collector.monitoring.svc:4317/4318
+# ClusterIP Service：集群内应用把 OTLP 打到 otel-collector.monitoring.svc:4317/4318（2027-01-01 起没有 pod，见上）
 service:
   enabled: true
 

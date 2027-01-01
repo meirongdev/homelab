@@ -187,8 +187,8 @@ LogQL 在 Grafana Explore → Loki 里跑，时间范围收在事件前后、别
 
 ### `HostAuditLogMissing`：心跳 2 小时没进 Loki
 
-链路：auditd 写 `audit.log` → `host-audit-heartbeat.timer` 每 30 分钟写一条心跳 → 读日志的一方（k8s 节点是集群里的
-OTel DaemonSet，k8s-worker-106 与 vps-1 是 Fluent Bit，PVE 是宿主上的 `otelcol-host-audit`）→ homelab 与 PVE 经 Tailscale、vps-1 经集群内网
+链路：auditd 写 `audit.log` → `host-audit-heartbeat.timer` 每 30 分钟写一条心跳 → 读日志的一方（oracle 节点是集群里的
+OTel DaemonSet，homelab 两台 k8s 节点与 vps-1 是 Fluent Bit，PVE 是宿主上的 `otelcol-host-audit`）→ homelab 与 PVE 经 Tailscale、vps-1 经集群内网
 发到 oracle 的 OTel 网关 → Loki。逐段查：
 
 1. **auditd 在写吗**（宿主上）：
@@ -202,8 +202,7 @@ OTel DaemonSet，k8s-worker-106 与 vps-1 是 Fluent Bit，PVE 是宿主上的 `
 2. **谁在读**：
    - k8s 节点：找到该节点上的采集器 pod，看它读 `/var/log/audit` 有没有报错：
      ```bash
-     kubectl --context k3s-homelab -n monitoring get pods -l component=agent-collector --field-selector spec.nodeName=k8s-node
-     kubectl --context k3s-homelab -n monitoring get pods -l app.kubernetes.io/instance=fluent-bit --field-selector spec.nodeName=k8s-worker-106
+     kubectl --context k3s-homelab -n monitoring get pods -l app.kubernetes.io/instance=fluent-bit --field-selector spec.nodeName=k8s-node   # 或 k8s-worker-106
      kubectl --context oracle-k3s -n monitoring get pods -l app=otel-collector --field-selector spec.nodeName=oracle-k3s
      kubectl --context oracle-k3s -n monitoring get pods -l app.kubernetes.io/instance=fluent-bit-oracle --field-selector spec.nodeName=vps-1
      kubectl --context <对应集群> -n monitoring logs <pod> | grep -iE 'host-audit|/var/log/audit'

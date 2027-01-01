@@ -1,7 +1,7 @@
 ---
 # 日志 / 追踪采集链的自监控（2026-12-29，随 OTel 网关一起加）。
 #
-# 链路：各节点采集端（homelab 的 otel-collector-agent、oracle 的 otel-collector；逐台换成 Fluent Bit，见文件末的 fluent-bit 组）
+# 链路：各节点采集端（oracle 的 otel-collector；homelab 两台节点与 vps-1 已换成 Fluent Bit，见文件末的 fluent-bit 组）
 #       → oracle 的 otel-gateway → Loki / Tempo。
 # 数据在哪一段丢，只有那一段自己的指标知道：Loki 的丢弃计数只记它拒掉的，采集端重试用尽后丢掉的批次只在采集端计数里。
 # 12-19 homelab 采集端回放积压撞上 Loki 限速、整批 6114 条被丢，当时没有任何告警，事后从采集器日志才拼出来。
@@ -82,8 +82,8 @@ spec:
             description: |
               最近 15 分钟 {{ $labels.exporter }} 有 {{ $value }} 条日志发送失败后被丢弃（不会再重试）。
               原因在发送方日志里，找 `Exporting failed. Dropping data.` 那一行的 error：
-              homelab `kubectl --context k3s-homelab -n monitoring logs ds/otel-collector-agent | grep -i dropping`，
-              oracle 把 context 换成 oracle-k3s、ds/otel-collector 或 deploy/otel-gateway。
+              `kubectl --context oracle-k3s -n monitoring logs ds/otel-collector | grep -i dropping`（或 deploy/otel-gateway）；
+              homelab 的节点采集已换成 Fluent Bit，它丢日志报的是 FluentBitDroppedLogs。
               429 = Loki 限速（对一下 `loki_discarded_samples_total`）；`received message larger than max` 或 413 = 单批太大；
               连接错误 / 超时 = 后端不在或网络断。
 
