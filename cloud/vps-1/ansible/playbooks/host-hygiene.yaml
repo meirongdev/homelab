@@ -8,9 +8,20 @@
 # ☠️ 修一次不是一劳永逸：服务商侧的关机再开机会把镜像的这份文件原样写回。2026-12-27 那次是 poweroff 再开机，
 # 文件的修改时间落在关机与下次开机之间、内容与 12-19 的 .bak 逐字节相同（这台没有 cloud-init），eth1 就回来了；
 # 机器里自己 reboot 不会（12-31 补丁重启前后文件没动）。所以 os-patch 的验收报 networking.service failed 时，重跑本剧本即可。
+#
+# audit=0：镜像在 /etc/default/grub 的 GRUB_CMDLINE_LINUX 里写了它，内核审计整个关掉，auditd 起不来
+# （Cannot open netlink audit socket）。2027-01-01 起这台开 auditd（host-security.yaml），这里把它去掉并 update-grub。
+# 改内核参数要重启才生效，而重启会断 DGX 的主用出口，所以默认只改不重启、报「欠重启」（`just verify` 也会红）；
+# 要重启就带 -e host_hygiene_reboot=true，重启后跑同一份验收。12-27 那次服务商关机再开机没动过这份文件（修改时间还是 12-19），
+# 真被写回了，Loki 的 HostAuditLogMissing 会响（auditd 起不来、心跳断了），重跑本剧本再重启即可。
+#
+# 用法：just host-hygiene            # 只改
+#       just host-hygiene -e host_hygiene_reboot=true   # 改完需要时重启、验收
 - name: Host hygiene on vps-1
   hosts: vps
   gather_facts: false
+  vars:
+    host_hygiene_reboot: false
   tasks:
     - name: Does eth1 exist?
       ansible.builtin.command: ip -br link show eth1
@@ -43,6 +54,47 @@
           - "'eth0' in ifquery_list.stdout_lines"
           - "eth1_link.rc == 0 or 'eth1' not in ifquery_list.stdout_lines"
         quiet: true
+
+    # —— audit=0（见文件头）——
+    - name: Drop audit=0 from the kernel command line in /etc/default/grub
+      ansible.builtin.replace:
+        path: /etc/default/grub
+        regexp: '^(GRUB_CMDLINE_LINUX(?:_DEFAULT)?=".*?)\s*\baudit=0\b'
+        replace: '\1'
+        backup: true
+      register: grub_audit
+
+    - name: Regenerate grub.cfg
+      ansible.builtin.command: update-grub
+      when: grub_audit is changed
+      changed_when: true
+
+    - name: The kernel command line this boot was started with
+      ansible.builtin.command: cat /proc/cmdline
+      register: proc_cmdline
+      changed_when: false
+      check_mode: false
+
+    - name: Reboot owed for the kernel command line
+      ansible.builtin.set_fact:
+        host_hygiene_reboot_owed: "{{ 'audit=0' in proc_cmdline.stdout.split() }}"
+
+    - name: Reboot owed but host_hygiene_reboot=false — a later reboot applies it
+      ansible.builtin.debug:
+        msg: "内核参数还带着 audit=0（下次开机才去掉）。要现在重启：just host-hygiene -e host_hygiene_reboot=true（断 DGX 的主用出口一两分钟）"
+      when: host_hygiene_reboot_owed and not (host_hygiene_reboot | bool)
+
+    - name: Reboot
+      ansible.builtin.reboot:
+        msg: "host-hygiene: reboot to drop audit=0 from the kernel command line"
+        reboot_timeout: 900
+        post_reboot_delay: 20
+      when: host_hygiene_reboot_owed and (host_hygiene_reboot | bool) and not ansible_check_mode
+      register: host_hygiene_rebooted
+
+    - name: Post-reboot health checks
+      ansible.builtin.import_tasks: ../tasks/verify.yaml
+      when: host_hygiene_rebooted is changed
 
   handlers:
     # 只清掉「failed」标记，不重启 networking.service：它的 stop 是 `ifdown -a`，会把正在承载 ssh 的 eth0 拉下来。

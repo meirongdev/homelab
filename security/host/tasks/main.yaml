@@ -8,7 +8,7 @@
 #   · node_exporter textfile 采集器：补丁状态（每小时）、加固基线（Lynis，每周），以及只在两台 PVE 上的
 #     OS 包 CVE（trivy rootfs，每天；Ubuntu 26.04 上 Trivy 0.72 内存失控，理由见 host-trivy-textfile 文件头）
 #   · auditd：只记关键文件的写入与内核模块装卸，外加每 30 分钟一条心跳；日志由 OTel 送进 Loki
-#     （k8s 节点走集群里的 DaemonSet，PVE 走 audit-shipper.yaml 装的宿主进程）；vps-1 不装（host_audit_enabled: false）
+#     （k8s 节点走集群里的 DaemonSet——vps-1 是 oracle 的 Fluent Bit——PVE 走 audit-shipper.yaml 装的宿主进程）
 #
 # 调用方必须传：
 #   host_security_dir             本目录的绝对路径（模板和脚本从这里取）
@@ -18,7 +18,7 @@
 #   host_trivy_enabled            要不要跑 trivy 采集器（false 时会把装过的拆掉）
 #   host_trivy_memory_max         trivy 扫描的 cgroup 内存上限（host_trivy_enabled 时）
 # 可选：host_audit_extra_watches（追加的 auditd 监视路径）
-#       host_audit_enabled（默认 true；false 时整段 auditd 不装，只留采集器。vps-1 用：服务商镜像的内核参数带 audit=0）
+#       host_audit_enabled（默认 true；false 时整段 auditd 不装，只留采集器。现在没有主机用：vps-1 去掉内核参数 audit=0 之前用过）
 
 - name: Required variables are set
   ansible.builtin.assert:
@@ -292,7 +292,7 @@
       host_security_collectors_expected {{ host_security_collectors | length }}
 
 # ── auditd ───────────────────────────────────────────────────────────────────
-# 关掉（host_audit_enabled: false）时整段不装；之前装过的不会被拆掉（目前只有 vps-1 关着，它从没装过）。
+# 关掉（host_audit_enabled: false）时整段不装；之前装过的不会被拆掉。
 - name: auditd
   when: host_security_audit | bool
   block:

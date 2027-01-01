@@ -54,9 +54,10 @@ users vars *args:
 verify:
     ansible-playbook playbooks/verify.yaml
 
-# 服务商镜像的残留（eth1 声明让 networking.service 每次开机失败）。幂等
-host-hygiene:
-    ansible-playbook playbooks/host-hygiene.yaml
+# 服务商镜像的残留（eth1 声明让 networking.service 每次开机失败；内核参数 audit=0）。幂等，默认不重启：
+# 要重启就 just host-hygiene -e host_hygiene_reboot=true（断 DGX 的主用出口一两分钟）
+host-hygiene *args:
+    ansible-playbook playbooks/host-hygiene.yaml {{ args }}
 
 # 主机指标：prometheus-node-exporter 只监听 Tailscale 地址，供 homelab 的 Prometheus 抓（job node-exporter-vps-1）。幂等
 node-exporter:

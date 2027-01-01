@@ -19,10 +19,10 @@ just os-patch                  # 系统补丁预检；apply 装并按需重启 �
 just users <文件>                # 建普通登录用户 + 写公钥（sudo 逐用户显式开）；放在 gitignored 的 .private/
 just verify                    # 只读健康验收：内核是已装最高版本、tailscaled / ufw / fail2ban 正常、无失败 unit、node_exporter 可抓
 just node-exporter             # 主机指标：只监听 Tailscale 地址:9100，homelab 的 Prometheus 抓（job node-exporter-vps-1）
-just host-security             # 宿主安全监控：补丁状态 / Lynis 采集器（与其余五台共用 security/host/；不装 auditd；先跑 node-exporter）
+just host-security             # 宿主安全监控：补丁状态 / Lynis 采集器 + auditd（与其余五台共用 security/host/；先跑 node-exporter 与 host-hygiene）
 just egress-proxy <文件>         # 出口代理 sing-box；<文件> 用绝对路径（配方在本目录执行），凭据放 .private/vps-1-egress-proxy.yaml
 just k3s-agent                 # 加入 oracle-k3s 当 edge agent（先读剧本文件头；前置：DaemonSet 排除 edge 的 Git 改动已同步、ACL grant L/M/N 已 apply）
-just host-hygiene              # 服务商镜像的残留（eth1 声明让 networking.service 每次开机失败）
+just host-hygiene              # 服务商镜像的残留（eth1 声明、内核参数 audit=0）；默认不重启，-e host_hygiene_reboot=true 才重启
 ```
 
 根目录等价写法：`just vps-ansible <配方>`。升级一律走这些配方，不要在节点上手敲 `apt`。

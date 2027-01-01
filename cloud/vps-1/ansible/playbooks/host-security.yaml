@@ -1,7 +1,7 @@
 ---
-# vps-1 的宿主层安全监控：补丁状态 / Lynis 两个 textfile 采集器，与 k8s 节点、node0 同一份共用任务
+# vps-1 的宿主层安全监控：补丁状态 / Lynis 两个采集器 + auditd，与 k8s 节点、node0 同一份共用任务
 # （security/host/，取舍见 docs/decisions/host-security-monitoring.md）。这台 12-19 才重装入网，晚于 12-17 那轮
-# 五台部署，2027-01-01 补上。
+# 五台部署，2027-01-01 补上采集器，同日开 auditd。
 #
 # 用法（cloud/vps-1/ansible/ 下）：just host-security       （根目录：just vps-ansible host-security）
 # 预演：just vps-ansible host-security --check --diff
@@ -13,10 +13,10 @@
 # 补丁方式是 auto：unattended-upgrades 每天自动装安全更新（just vps-ansible auto-upgrades），待装超过 2 天说明自动补丁坏了。
 # 内核更新要重启才生效：重启走 just vps-ansible os-patch，会断 DGX 的主用出口（停机面见 docs/runbooks/os-patching.md §4）。
 #
-# 不装 auditd（host_audit_enabled: false）：服务商镜像的内核参数带 audit=0，auditd 起不来（Cannot open netlink audit socket）。
-# 要开得先改 GRUB 去掉它再重启（会断 DGX 的主用出口），还得先定审计日志怎么送出去：edge 节点上不跑 oracle 的 OTel DaemonSet，
-# PVE 那种宿主转发进程要连的 node0:31318 也不在 vps-1 的 ACL 里。两件事都待定；Loki 的 HostAuditLogMissing
-# （按主机逐台写死）因此没有列 vps-1。开的时候把 host_audit_extra_watches 补上（/etc/rancher/k3s、/etc/sing-box、/etc/ufw）。
+# auditd：服务商镜像的内核参数带 audit=0，带着它 auditd 起不来（Cannot open netlink audit socket）。先跑
+# just host-hygiene -e host_hygiene_reboot=true 去掉并重启（会断 DGX 的主用出口），再跑本剧本。
+# 审计日志由 oracle 的 Fluent Bit DaemonSet 读（ArgoCD fluent-bit-oracle，values 在 cloud/oracle/values/fluent-bit.yaml），
+# 经集群内网发到 OTel 网关，这里不装转发进程。多监视三处这台特有的配置：k3s agent、出口代理、防火墙。
 #
 # 2G 内存：采集器的 cgroup 上限和别的宿主一样（apt / Lynis 各 256M），CPUWeight=idle，不跟 sing-box 抢 CPU。
 - name: Host security monitoring on vps-1
@@ -24,16 +24,31 @@
   become: true
   vars:
     host_security_dir: "{{ playbook_dir }}/../../../../security/host"
-    # 只进审计日志转发的 Loki 标签（这里不装），按它所在的集群写。Prometheus 里它的 cluster 标签是 vps-1（抓取配置给的）
+    # 共用任务拿它做审计日志的 cluster 标签（转发进程才用，这里没装），按它所在的集群写。Prometheus 里它的 cluster 标签是 vps-1（抓取配置给的）
     host_security_cluster: oracle-k3s
     host_patch_mode: auto
     host_patch_security_sla_days: 2
     # Trivy 0.72 处理 Ubuntu 26.04 的包列表内存失控（见 security/host/files/host-trivy-textfile 文件头），
     # 暂不跑；补丁靠 unattended-upgrades + host-apt-textfile 的待装期限告警
     host_trivy_enabled: false
-    host_audit_enabled: false
+    host_audit_extra_watches:
+      - {path: /etc/rancher/k3s, key: k3s-config}
+      - {path: /etc/sing-box, key: egress-proxy}
+      - {path: /etc/ufw, key: firewall}
+  pre_tasks:
+    - name: The kernel command line this boot was started with
+      ansible.builtin.command: cat /proc/cmdline
+      register: host_security_cmdline
+      changed_when: false
+      check_mode: false
+
+    - name: Kernel audit is not switched off (audit=0)
+      ansible.builtin.assert:
+        that: "'audit=0' not in host_security_cmdline.stdout.split()"
+        fail_msg: "内核参数还带着 audit=0，auditd 起不来：先跑 just vps-ansible host-hygiene -e host_hygiene_reboot=true（会重启、断 DGX 的主用出口）"
+        quiet: true
   tasks:
-    - name: Collectors
+    - name: Collectors and auditd
       ansible.builtin.include_tasks: "{{ host_security_dir }}/tasks/main.yaml"
 
     # 采集器写成功 ≠ Prometheus 抓得到（textfile 目录见文件头）。check 模式下采集器没跑，没有新结果可核，跳过。

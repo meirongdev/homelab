@@ -1,7 +1,8 @@
 ---
 # vps-1 的健康验收，两处共用：playbooks/os-patch.yaml（重启之后）与 playbooks/verify.yaml（`just verify`，随时可跑）。
 # 核：跑的内核就是装好的最高版本（否则是欠重启）· tailscaled Running · ufw 开着 · fail2ban 的 sshd jail 在读日志 ·
-# 没有失败的 unit · node_exporter 可抓 · 出口代理 sing-box 在跑、tailnet 入站已绑上 Tailscale 地址 · apt 源干净。
+# 没有失败的 unit · node_exporter 可抓 · 出口代理 sing-box 在跑、tailnet 入站已绑上 Tailscale 地址 · apt 源干净 ·
+# 内核参数里没有 audit=0（服务商镜像写的，host-hygiene.yaml 去掉；带着它 auditd 起不来）。
 - name: Gather facts (kernel)
   ansible.builtin.setup:
     gather_subset: [min]
@@ -23,6 +24,7 @@
     - { name: f2b, cmd: "fail2ban-client status sshd" }
     - { name: failed, cmd: "systemctl list-units --failed --no-legend" }
     - { name: apt, cmd: "apt-get update" }
+    - { name: cmdline, cmd: "cat /proc/cmdline" }
   loop_control:
     label: "{{ item.name }}"
   register: verify_state
@@ -64,8 +66,10 @@
       - verify_egress.stdout | trim == 'active'
       - (ansible_host ~ ':18080') in verify_listen.stdout
       - "'E:' not in _by.apt and 'W:' not in _by.apt"
+      - "'audit=0' not in _by.cmdline.split()"
     fail_msg: >-
       验收没过。running kernel {{ ansible_facts.kernel }}（已装最高 {{ verify_newest_kernel.stdout }}）·
       tailscaled {{ (_by.tailscale | from_json).BackendState }} · 失败的 unit：{{ _by.failed | trim | default('无', true) }} · node_exporter HTTP {{ verify_node_exporter.status | default('不通') }} ·
-      sing-box {{ verify_egress.stdout | trim | default('?', true) }}（tailnet 入站{{ '已' if (ansible_host ~ ':18080') in verify_listen.stdout else '未' }}监听）
+      sing-box {{ verify_egress.stdout | trim | default('?', true) }}（tailnet 入站{{ '已' if (ansible_host ~ ':18080') in verify_listen.stdout else '未' }}监听）·
+      内核参数{{ '还带着 audit=0（跑 just host-hygiene 再重启）' if 'audit=0' in _by.cmdline.split() else '正常' }}
     success_msg: "vps-1 健康：内核 {{ ansible_facts.kernel }}，tailscaled / ufw / fail2ban / sing-box 正常，无失败 unit"
