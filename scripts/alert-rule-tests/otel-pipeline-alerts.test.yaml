@@ -5,6 +5,7 @@
 #   · 同一计数器两种名字：homelab 直抓的不带 `_total`、oracle 远程写过来的带，两种都要能触发；
 #   · 失败计数「生来就带值」：只有一个点、increase() 为 0 的新序列也要报，而存在已久的老失败序列不报。
 #   · 网关 target 消失：oracle 别的遥测在时报；oracle 整体断流时不报（归 OracleTelemetryAbsent）。
+# 2027-01-01 加 Fluent Bit 三条：丢了就报、缓冲过半 15 分钟才报、光重试不成功 25 分钟才报（偶尔重试一次不报）。
 # ☠️ 输入序列的 interval 必须 ≤ 5m（PromQL 的 lookback），否则评估点之间看不到数据、for: 计时被清零。
 source: k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml
 rule_files:
@@ -235,3 +236,84 @@ tests:
         job: otel-gateway
         exporter: otlp_http/loki
         pod: gw
+
+- name: fluent bit sends fine -> no drop alert
+  interval: 1m
+  input_series:
+  - series: fluentbit_output_dropped_records_total{job="fluent-bit",pod="fluent-bit-a",name="gateway"}
+    values: 0x60
+  alert_rule_test:
+  - eval_time: 45m
+    alertname: FluentBitDroppedLogs
+    exp_alerts: []
+
+- name: fluent bit evicts chunks -> drop alert right away
+  interval: 1m
+  input_series:
+  - series: fluentbit_output_dropped_records_total{job="fluent-bit",pod="fluent-bit-a",name="gateway"}
+    values: 0x20 500x40
+  alert_rule_test:
+  - eval_time: 19m
+    alertname: FluentBitDroppedLogs
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: FluentBitDroppedLogs
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: fluent-bit
+        pod: fluent-bit-a
+        name: gateway
+  - eval_time: 50m
+    alertname: FluentBitDroppedLogs
+    exp_alerts: []
+
+- name: fluent bit buffer over half for 15m -> filling alert
+  interval: 1m
+  input_series:
+  - series: fluentbit_output_chunk_available_capacity_percent{job="fluent-bit",pod="fluent-bit-a",name="gateway"}
+    values: 100x10 40x50
+  alert_rule_test:
+  - eval_time: 24m
+    alertname: FluentBitBufferFilling
+    exp_alerts: []
+  - eval_time: 27m
+    alertname: FluentBitBufferFilling
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: fluent-bit
+        pod: fluent-bit-a
+        name: gateway
+
+- name: fluent bit retries now and then but keeps sending -> not stalled
+  interval: 1m
+  input_series:
+  - series: fluentbit_output_retries_total{job="fluent-bit",pod="fluent-bit-a",name="gateway"}
+    values: 0+1x60
+  - series: fluentbit_output_proc_records_total{job="fluent-bit",pod="fluent-bit-a",name="gateway"}
+    values: 0+50x60
+  alert_rule_test:
+  - eval_time: 55m
+    alertname: FluentBitOutputStalled
+    exp_alerts: []
+
+- name: fluent bit only retries, nothing sent -> stalled after window + 10m
+  interval: 1m
+  input_series:
+  - series: fluentbit_output_retries_total{job="fluent-bit",pod="fluent-bit-a",name="gateway"}
+    values: 0x20 1+1x50
+  - series: fluentbit_output_proc_records_total{job="fluent-bit",pod="fluent-bit-a",name="gateway"}
+    values: 0+50x20 1000x50
+  alert_rule_test:
+  - eval_time: 40m
+    alertname: FluentBitOutputStalled
+    exp_alerts: []
+  - eval_time: 47m
+    alertname: FluentBitOutputStalled
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: fluent-bit
+        pod: fluent-bit-a
+        name: gateway

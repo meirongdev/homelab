@@ -4,6 +4,7 @@
 > 状态: 🚧 第 1–4 步 12-29～12-30 已上线并验收：两集群的采集器与两台 PVE 宿主的日志、追踪都经网关写 Loki / Tempo；
 >       第 5 步（Fluent Bit）12-30 定了部署方式与版本（§5），同日起在 `k8s-worker-106` 只读试跑（输出丢弃，§6）；
 >       2027-01-01 起 oracle 的 edge 节点 `vps-1` 用 Fluent Bit 发网关（开 auditd 时顺带，§6 有本机对照），网关加了 groupbyattrs；
+>       同日 `k8s-worker-106` 由试跑转为发网关（homelab 的工作负载与 service.* 由 lua 照 k8sattributes 的规则算，§6 有对照）；
 >       第 6 步（脱敏、归档）待拍板；
 >       第 7 步收尾等观察期
 > 目标: 两个集群和两台 PVE 宿主的日志、追踪先汇到 oracle 上的 OTel 网关，再由它统一写 Loki / Tempo；
@@ -110,7 +111,7 @@ pve / storage-106 宿主采集端 ───────────→      │
 - **PVE 宿主**：两台是 PVE 9.3（Debian 13），官方软件源里有 Debian 13 的 5.2.2，与 k8s 侧同版本。不把官方 apt 源加进系统：
   `install-updates` 跑的是 dist-upgrade，加了源就会在打补丁时被顺手升级，版本不再归 Git 管。照 trivy、otelcol 现在的做法，
   把 .deb 的版本和 sha256 写进剧本；systemd 资源限制照搬 otelcol-host-audit（`MemoryMax=128M`、`CPUQuota=20%`、`Nice=10`）。
-- **顺序**：（`vps-1`，2027-01-01 已切）→ `k8s-worker-106` → `k8s-node` → 两台宿主 → oracle node0。node0 的 otel-collector 还在抓整个集群的指标、远程写到 homelab，
+- **顺序**：（`vps-1`、`k8s-worker-106`，2027-01-01 已切）→ `k8s-node` → 两台宿主 → oracle node0。node0 的 otel-collector 还在抓整个集群的指标、远程写到 homelab，
   Fluent Bit 在那台只能接管日志，换完会同时跑两个采集代理，所以放最后，最好与 D3（指标改 Prometheus agent）一起做。宿主上是整个换掉 otelcol，先做。
 
 ## 6. 推送前做过的验证（2026-12-29）
@@ -169,6 +170,30 @@ otel-collector 作参照（vps-1 若用它时的配置，`cluster` 改名以区�
 - 唯一的差别：Fluent Bit 发的记录没有 `observed_timestamp` 结构化元数据。仓库里没有规则、面板、脚本用它。
 - otel-collector 发的日志经过加了 groupbyattrs 的网关，标签与线上现有的流相同（那几个键在它的 resource 上、不在日志属性里）。
 - 同样输入下常驻内存：Fluent Bit 约 12MiB，otel-collector 约 36MiB。
+
+### k8s-worker-106 切换前的本机对照（2027-01-01）
+
+homelab 的 otel-collector 还有 k8sattributes（`extract.metadata` 全集 + `otel_annotations: true`），Loki 标签比 oracle 多出
+工作负载（`k8s_deployment_name` 等）与 `service_namespace` / `service_instance_id`，`service_name` 也由它按规则算，不是容器名。
+Fluent Bit 这边：kubernetes processor 取 pod 对象（打开 `labels`、`annotations`、`owner_references`），再由一段 lua
+照 k8sattributes v0.156.0 的 `extractPodAttributes` 逐条算（读的是它的源码，规则与差别写在 values 的 lua 上方）。
+
+本机用 5.2.2 镜像与 chart 渲染出的配置跑真的 kubernetes processor：经只听本机的 `kubectl proxy` 取 homelab 的真实 pod 对象，
+按当时集群里全部 107 个容器的 `/var/log/pods` 路径各写一行，经本机网关（线上同配置）进本机 Loki，再与线上 Loki 里
+otel-collector 发的同一批流比：
+
+- 标签：线上 12 小时内有日志的 39 条流（Deployment / DaemonSet / StatefulSet 的 pod）逐个相同；Job 的 pod 另按记录本身对照
+  线上 4 天里的 17 条流，`k8s_job_name`、`k8s_cronjob_name` 与 `service_name`（CronJob 名）也都相同。
+  带 `app.kubernetes.io/instance` 的 pod（如 external-secrets 的三个组件都叫 `external-secrets`）与 init 容器按同一规则得出。
+- 结构化元数据：去掉下面有意不带的几项，键与值都相同。不带的是 `container_image_name`、`container_image_tag`、由镜像推出的
+  `service_version`、`k8s_pod_start_time`、`k8s_cluster_uid`、`observed_timestamp`：仓库里没有规则、面板、脚本用它们，
+  而 Fluent Bit 拿到的是运行时报的镜像（这次有 55 个容器与 spec 里的写法不同），照抄会是错的值。
+- 两份审计的事件时间从记录里解析，到纳秒相同；hubble 与 vps-1 一样。Fluent Bit 与 otel-collector 自己的日志不收。
+- 试跑读的是 `/var/log/containers` 下的软链，这次改读 `/var/log/pods`：tail 的 db 默认只按 inode 认文件，本机换路径后只读到新追加的行，
+  切过来不会重发盘上的旧日志。
+- 发送缓冲满了 Fluent Bit 是按先进先出丢最早的 chunk，不是暂停读取（`src/flb_input_chunk.c`），与 otel-collector 队列满了拒收不同。
+  所以加了 `FluentBitDroppedLogs` / `FluentBitBufferFilling` / `FluentBitOutputStalled`（`otel-pipeline-alerts.yaml` 的 fluent-bit 组，
+  promtool 单测覆盖正反两面；把 Stalled 的 `unless` 改成 `and` 单测会失败），在线上 Prometheus 上求值无误报。
 
 ## 7. 风险与待查
 

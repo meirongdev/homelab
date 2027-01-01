@@ -1,12 +1,12 @@
 # Fluent Bit 的网络策略（2026-12-30，日志迁移方案第 5 步）
 #
 # monitoring 是基础设施 ns，按网络策略方案 §3.2 本来不加策略（依赖面宽、会漂移）。Fluent Bit 例外：
-# 它以 root 读节点上全部容器日志与审计日志，出口却很窄（apiserver 取 pod 元数据、DNS，切流量后再加 oracle 网关），
+# 它以 root 读节点上全部容器日志与审计日志，出口却很窄（apiserver 取 pod 元数据、DNS、oracle 的 OTel 网关），
 # 收成白名单收益大、漏写的风险小。写法约定见 docs/plans/2026-11-10-cilium-network-policy.md §3.3。
 #
-# 试跑期输出丢弃，出口只有 apiserver 与 DNS。切流量时在 egress 加 100.107.166.37/32:31318（node0 的 OTel 网关；
-# Tailscale IP 在策略里是 world，只能按 CIDR 写）。网关那头不用改：pod 出去时源地址换成节点的 tailnet IP，
-# 两个节点的 /32 在迁移第 3 步已进 otel-gateway-ingress（cloud/oracle/manifests/monitoring/network-policy.yaml）。
+# 2027-01-01 起发往 100.107.166.37:31318（node0 上 OTel 网关的 NodePort，经 Tailscale；tailnet 地址在策略里是 world，
+# 只能按 CIDR 写）。网关那头不用改：pod 出去时源地址换成节点的 tailnet IP，两个节点的 /32 在迁移第 3 步已进
+# otel-gateway-ingress（cloud/oracle/manifests/monitoring/network-policy.yaml）。
 # 被拒是静默丢包（客户端超时）：`just helm netpol-verdicts` 看明细，CiliumPolicyDrops 会响。
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -14,7 +14,7 @@ metadata:
   name: fluent-bit
   namespace: monitoring
 spec:
-  description: Fluent Bit 只连 apiserver 与 DNS，只让 Prometheus 抓指标
+  description: Fluent Bit 只连 apiserver、DNS 与 oracle 的 OTel 网关，只让 Prometheus 抓指标
   log:
     value: fluent-bit
   endpointSelector:
@@ -50,4 +50,11 @@ spec:
       toPorts:
         - ports:
             - port: "6443"
+              protocol: TCP
+    # 日志发往 oracle 的 OTel 网关（values 里 output gateway 的 host / port）
+    - toCIDR:
+        - 100.107.166.37/32
+      toPorts:
+        - ports:
+            - port: "31318"
               protocol: TCP

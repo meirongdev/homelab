@@ -1,7 +1,8 @@
 ---
 # 日志 / 追踪采集链的自监控（2026-12-29，随 OTel 网关一起加）。
 #
-# 链路：各节点采集端（homelab 的 otel-collector-agent、oracle 的 otel-collector）→ oracle 的 otel-gateway → Loki / Tempo。
+# 链路：各节点采集端（homelab 的 otel-collector-agent、oracle 的 otel-collector；逐台换成 Fluent Bit，见文件末的 fluent-bit 组）
+#       → oracle 的 otel-gateway → Loki / Tempo。
 # 数据在哪一段丢，只有那一段自己的指标知道：Loki 的丢弃计数只记它拒掉的，采集端重试用尽后丢掉的批次只在采集端计数里。
 # 12-19 homelab 采集端回放积压撞上 Loki 限速、整批 6114 条被丢，当时没有任何告警，事后从采集器日志才拼出来。
 #
@@ -156,3 +157,55 @@ spec:
             description: |
               {{ $labels.receiver }} 过去 15 分钟以上一直在拒收（最近 15 分钟 {{ $value }} 条）。
               先看进程内存（`otelcol_process_memory_rss`）是否贴着 limit，再看同一进程的 exporter 队列是否已满。
+
+    # Fluent Bit 节点采集端（2027-01-01 起逐台替换 otel-collector 的日志采集，迁移方案第 5 步）。
+    # homelab 的由 chart 的 PodMonitor 直抓（job="fluent-bit"，output 的 name 是别名 gateway）。oracle vps-1 上那份
+    # 不开指标抓取，它断了由 HostAuditLogMissing（Loki 规则）端到端兜底。
+    # 与上面的区别：Fluent Bit 的计数器进程一启动就带着 0 出现，没有「生来就带值」的问题，increase() 够用。
+    - name: fluent-bit
+      rules:
+        # 数据被丢掉了。三条路都记在这一个计数器上（src/flb_engine.c、src/flb_input_chunk.c，5.2.2）：
+        # 永久错误（4xx 等）、重试用尽（我们配的 retry_limit 是 no_limits，正常不会有），以及磁盘缓冲满了
+        # （storage.total_limit_size）按先进先出挤掉最早的 chunk——它不会暂停读取，满了就开始丢。
+        - alert: FluentBitDroppedLogs
+          expr: |
+            sum by (job, pod, name) (increase(fluentbit_output_dropped_records_total[15m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.pod }} 丢了日志（Fluent Bit output {{ $labels.name }}）"
+            description: |
+              最近 15 分钟 {{ $labels.pod }} 的 {{ $labels.name }} 丢了 {{ $value }} 条日志，不会再发。
+              看 `kubectl --context k3s-homelab -n monitoring logs {{ $labels.pod }} | grep -E 'evicted|error'`：
+              `evicted from output queue` = 磁盘缓冲满了（先前 FluentBitBufferFilling 应该响过，查下游为什么堵）；
+              `HTTP status=4xx` = 网关拒收（看网关日志）。
+
+        # 磁盘缓冲（output 的 storage.total_limit_size）用过一半并持续 15 分钟：下游不在或跟不上，满了就开始丢。
+        - alert: FluentBitBufferFilling
+          expr: |
+            min by (job, pod, name) (fluentbit_output_chunk_available_capacity_percent) < 50
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.pod }} 的发送缓冲只剩 {{ $value | humanize }}%（Fluent Bit output {{ $labels.name }}）"
+            description: |
+              {{ $labels.pod }} 积压的日志已占磁盘缓冲一半以上超过 15 分钟，满了会从最早的开始丢（FluentBitDroppedLogs）。
+              先看网关是否在线（OtelGatewayDown）、链路是否通，再看这个 pod 的日志里 `HTTP status` 与 `connection` 那几行。
+
+        # 一直在重试、15 分钟一条都没发出去：下游不在，或者有一批每次都被拒（同 OtelExporterStalled）。
+        # 缓冲有几百 MiB，等 FluentBitBufferFilling 过半要很久，所以单独报。按 pod 分，一台卡住不被别的掩盖。
+        - alert: FluentBitOutputStalled
+          expr: |
+            sum by (job, pod, name) (increase(fluentbit_output_retries_total[15m])) > 0
+            unless on (job, pod, name)
+            sum by (job, pod, name) (increase(fluentbit_output_proc_records_total[15m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.pod }} 发不出日志（Fluent Bit output {{ $labels.name }}）"
+            description: |
+              {{ $labels.pod }} 的 {{ $labels.name }} 在重试，但 25 分钟以上没有成功发出过一条。
+              `kubectl --context k3s-homelab -n monitoring logs {{ $labels.pod }} --tail=50`：连接超时 = 网关或链路不通
+              （网络策略拒绝是静默丢包，`just helm netpol-verdicts`）；`HTTP status=5xx` 反复出现 = 网关或 Loki 拒这一批。

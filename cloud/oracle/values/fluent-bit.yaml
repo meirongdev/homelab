@@ -200,7 +200,8 @@ config:
                 - host.name ${NODE_NAME}
     outputs:
       # OTel 网关，同 otel-collector 的 otlp_http/gateway。记录里的 log 字段是正文，其余字段作为日志属性。
-      # 重试不设上限、缓冲落盘：网关或 node0 停一阵，数据留在 /var/fluent-bit/data，上限 256MiB（满了暂停读取，不丢已读的）。
+      # 重试不设上限、缓冲落盘：网关或 node0 停一阵，数据留在 /var/fluent-bit/data，上限 256MiB。
+      # 满了按先进先出丢最早的 chunk（不是暂停读取），计入 fluentbit_output_dropped_records_total。
       - name: opentelemetry
         alias: gateway
         match: "*"

@@ -2,23 +2,27 @@
 # Chart: fluent/fluent-bit-collector（OCI）· ArgoCD `fluent-bit` App（多源，网络策略在 k8s/helm/manifests/fluent-bit/）
 # 为什么是这个 chart、版本怎么定、切换顺序：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md §5
 #
-# 2026-12-30 起只读试跑：只排到 k8s-worker-106，输出丢弃（null）。要看的是镜像能否在只到 x86-64-v2 的
-# J4105 上跑、CPU 与内存比同节点的 otel-collector 如何、首次启动读多少。这台的日志照旧由 otel-collector
-# 发往网关，Loki 里不会多出重复的流。
-# 试跑也是为切换铺路：读取位置记在宿主的 /var/fluent-bit/data（storage.enabled），试跑期间一直跟到文件末尾；
-# 切这一台时先把输出改成网关、再让 otel-collector 让出这台，Fluent Bit 从记下的位置接着读，不重发盘上的旧日志。
+# 2026-12-30 起在 k8s-worker-106 只读试跑（输出丢弃）；2027-01-01 起这台的日志由它发往 oracle 的 OTel 网关。
+# 切一台分两个提交：先把输出改成网关（两边同时发，短暂重复），再让 otel-collector 让出这台（它的 values 里 NotIn）。
+# 读取位置记在宿主的 /var/fluent-bit/data（storage.enabled），试跑期间一直跟到文件末尾，所以切过来不重发盘上的旧日志。
+#
+# 字段要与 otel-collector 发的逐个一致（Loki 标签、保留期、规则、面板都按它们选）：
+# · 路径里的 namespace / pod / uid / 容器 / 重启次数，与 oracle 侧（cloud/oracle/values/fluent-bit.yaml）同一段解析；
+# · homelab 的 otel-collector 还用 k8sattributes 补了工作负载与 service.*，这里由 kubernetes processor 取 pod 对象、
+#   再由 lua 照 k8sattributes v0.156.0 的规则算出来（规则见 lua 上方的注释）；
+# · 全部作为 OTLP 日志属性发出，由网关的 groupbyattrs/fluent-bit 把 Loki 索引标签那几个提到 resource 上。
 
 image:
   repository: ghcr.io/fluent/fluent-bit
   tag: "5.2.2"   # = chart 1.2.1 的 appVersion；升 chart 时一起改
-  # 多架构 index（amd64 / arm64 / arm/v7），oracle 侧以后用同一个
+  # 多架构 index（amd64 / arm64 / arm/v7），oracle 侧用同一个
   digest: sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
 
-# 不覆盖时对象名是 <release>-fluent-bit-collector；两个集群的 App 名不同（以后 oracle 的叫 fluent-bit-oracle），
+# 不覆盖时对象名是 <release>-fluent-bit-collector；两个集群的 App 名不同（oracle 的叫 fluent-bit-oracle），
 # 对象名统一成 fluent-bit。
 fullnameOverride: fluent-bit
 
-# 逐台切换靠 Git：Fluent Bit 按主机名 In，otel-collector 到时按主机名 NotIn，切一台一个提交，回退就是 revert。
+# 逐台切换靠 Git：Fluent Bit 按主机名 In，otel-collector 按主机名 NotIn，切一台一个提交，回退就是 revert。
 affinity:
   nodeAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:
@@ -28,10 +32,11 @@ affinity:
               operator: In
               values: [k8s-worker-106]
 
-# 试跑期非核心，内存吃紧时先让它走；切流量后改 high（同 otel-collector：它是本集群日志的出口）。
-priorityClassName: bulk
+# 同 otel-collector：它是本集群日志的出口，掉了 homelab 在 Loki 上失明。
+priorityClassName: high
 
-# 起步值，按试跑实测再定。CPU limit 与 otel-collector 相同，便于对比；准入要求 requests 与内存 limit。
+# 试跑（输出丢弃）一天里峰值 39MiB、CPU p99 约 7m；同节点 otel-collector 约 155MiB、90m。
+# 开始发送后多了序列化、压缩与 lua，requests 先不动，跑满几天再按实测收。准入要求 requests 与内存 limit。
 resources:
   requests:
     cpu: 20m
@@ -39,6 +44,12 @@ resources:
   limits:
     cpu: 200m
     memory: 256Mi
+
+env:
+  - name: NODE_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: spec.nodeName
 
 # 读取位置（tail 的 db）与发送缓冲落在宿主的 /var/fluent-bit/data，pod 重建不丢、不重读。
 storage:
@@ -76,22 +87,47 @@ config:
   service:
     log_level: info
     http_listen: 0.0.0.0
-    storage.metrics: true   # 指标里带上缓冲 chunk 数，试跑看积压
+    storage.metrics: true   # 指标里带上缓冲 chunk 数，看积压
+  parsers:
+    # /var/log/pods/<namespace>_<pod>_<uid>/<container>/<重启次数>.log（namespace 与 pod 名里不会有下划线）。同 oracle 侧。
+    - name: pod-log-path
+      format: regex
+      regex: '^/var/log/pods/(?<k8s_namespace>[^_/]+)_(?<k8s_pod>[^_/]+)_(?<k8s_uid>[^_/]+)/(?<k8s_container>[^/]+)/(?<k8s_restart>\d+)\.log$'
+    # kubernetes processor 从 tag 里取 namespace / pod / 容器去查 pod 对象。tag 由下面 k8s-logs 的 tag_regex 拼成
+    # kube.<namespace>.<pod>.<容器>；namespace 与容器名里没有点，pod 名理论上可以有，所以中间那段放宽。
+    - name: pod-tag
+      format: regex
+      regex: '^(?<namespace_name>[^.]+)\.(?<pod_name>.+)\.(?<container_name>[^.]+)$'
+    # apiserver 审计的事件时间取 requestReceivedTimestamp，同 otel-collector：断线后补发的事件时间才对
+    - name: apiserver-audit-time
+      format: regex
+      regex: '"requestReceivedTimestamp":"(?<audit_time>[^"]+)"'
+      time_key: audit_time
+      time_format: '%Y-%m-%dT%H:%M:%S.%L%z'
+      time_keep: false
+    # 宿主审计记录的事件时间 msg=audit(<epoch>.<ms>:<序号>)，同上
+    - name: audit-time
+      format: regex
+      regex: 'msg=audit\((?<audit_time>\d+\.\d+):'
+      time_key: audit_time
+      time_format: '%s.%L'
+      time_keep: false
   pipeline:
-    # 五路输入对应 otel-collector 现在的五个 filelog（k8s/helm/values/opentelemetry-collector.yaml），
-    # 从哪读也照它：容器日志与 hubble 从头读（chart 默认），两份审计只从末尾读（首次启动不回灌旧事件）。
-    # 之后都从 db 记下的位置接着读。
+    # 五路输入对应 otel-collector 的五个 filelog（k8s/helm/values/opentelemetry-collector.yaml），
+    # 从哪读也照它：容器日志与 hubble 从头读，两份审计只从末尾读（首次启动不回灌旧事件）；之后都从 db 记下的位置接着读。
     # · refresh_interval 10：新文件 10 秒内发现（默认 60 秒）。
     # · skip_long_lines：超过 buffer_max_size 的行跳过；不开的话遇到一行超长就整个文件不再读。
     #   容器日志被 containerd 切成 16KiB 一段，默认 32KiB 够；审计事件可能很大，给到 1MiB（同 otel 的 max_log_size）。
     inputs:
-      # 容器日志：chart 默认的那段，多排除自己的日志（同 otel-collector 不收自己），元数据不带 pod 标签与注解
-      # （同 otel-collector 的 extractAllPodLabels: false）。
+      # 容器日志。读 /var/log/pods（同 otel-collector；试跑时读的是 /var/log/containers 下指向这里的软链，
+      # db 按 inode 记位置，换成实际路径后接着读）。
       - name: tail
         alias: k8s-logs
-        path: /var/log/containers/*.log
-        exclude_path: /var/log/containers/fluent-bit-*_monitoring_collector-*.log
-        tag_regex: (?<pod_name>[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)_(?<namespace_name>[^_]+)_(?<container_name>.+)-
+        path: /var/log/pods/*/*/*.log
+        # 不收采集链自己的日志（自激），同 otel-collector
+        exclude_path: /var/log/pods/monitoring_fluent-bit-*/*/*.log,/var/log/pods/monitoring_otel-collector*/*/*.log
+        path_key: log.file.path
+        tag_regex: '^/var/log/pods/(?<namespace_name>[^_/]+)_(?<pod_name>[^_/]+)_[^_/]+/(?<container_name>[^/]+)/'
         tag: kube.<namespace_name>.<pod_name>.<container_name>
         read_from_head: true
         refresh_interval: 10
@@ -102,20 +138,109 @@ config:
         db: ${STORAGE_PATH}/k8s-logs.db
         processors:
           logs:
+            - name: parser
+              key_name: log.file.path
+              parser: pod-log-path
+              reserve_data: true
+              preserve_key: true
+            # 字段名照 otel-collector 的 container operator（Loki 里是 k8s_namespace_name、log_iostream、logtag 等）
+            - name: modify
+              rename:
+                - k8s_namespace k8s.namespace.name
+                - k8s_pod k8s.pod.name
+                - k8s_uid k8s.pod.uid
+                - k8s_container k8s.container.name
+                - k8s_restart k8s.container.restart_count
+                - stream log.iostream
+                - _p logtag
+              remove: time
+              add: k8s.node.name ${NODE_NAME}
+            # 取 pod 对象（经 apiserver，RBAC 由 chart 建），只为下面的 lua 提供 owner、标签与注解，lua 用完即删。
+            # · k8s-logging.*：关掉。开着的话 pod 能靠注解自己选解析器、把自己的日志排除在外，otel-collector 没有这种口子。
+            # · buffer_size 0：pod 对象带 managedFields，cilium agent 这类超过默认 32k 就拿不到元数据（试跑时报 cannot increase buffer）。
+            # · kube_meta_cache_ttl：同名重建的 pod（StatefulSet）不一直用旧对象。
             - name: kubernetes
               use_kubelet: ${KUBELET_ENDPOINT}
               kubelet_host: ${NODE_IP}
               kubelet_port: 10250
               kube_tag_prefix: kube.
-              regex_parser: kubernetes-tag
-              labels: false
-              annotations: false
-              # 拉 pod 元数据的 HTTP 缓冲默认 32k：API 返回的 pod 对象带 managedFields，cilium agent 这类超过它，
-              # 就拿不到元数据（试跑头一分钟报了 80 多次 `cannot increase buffer`，之后随这些 pod 的日志零星出现）。
-              # 0 = 按需扩；apiserver 单个对象本来有上限（etcd 请求上限约 1.5MiB）。
+              regex_parser: pod-tag
+              labels: true
+              annotations: true
+              owner_references: true
               buffer_size: 0
-              k8s-logging.parser: true
-              k8s-logging.exclude: true
+              kube_meta_cache_ttl: 300s
+              k8s-logging.parser: false
+              k8s-logging.exclude: false
+            # 照 k8sattributes v0.156.0（processor/k8sattributesprocessor/internal/kube/client.go 的 extractPodAttributes）
+            # 算工作负载与 service.*，先写的被后写的覆盖：
+            #   service.name：pod 名 → owner（ReplicaSet 名，带 pod-template-hash 后缀的再换成 Deployment 名；DaemonSet /
+            #   StatefulSet / Job 名，Job 名是「名字-8 位分钟数」且与时间相差一天内的再换成 CronJob 名）→ 标签
+            #   app.kubernetes.io/name → app.kubernetes.io/instance → 注解 resource.opentelemetry.io/service.name。
+            #   service.namespace = namespace；service.version = 标签 app.kubernetes.io/version；
+            #   注解 resource.opentelemetry.io/<键> 一律写成属性 <键>（otel_annotations）；service.instance.id = ns.pod.容器。
+            #   已有的字段不覆盖（同 k8sattributes 的 setResourceAttribute）。
+            # 与 k8sattributes 的差别：CronJob 的一天比的是日志时间而不是 pod 创建时间（取不到）；不带镜像名、镜像 tag、
+            # 由镜像推出的 service.version、pod 创建时间、集群 uid（都只进结构化元数据、仓库里没人用；
+            # Fluent Bit 拿到的是运行时报的镜像，与 k8sattributes 用的 spec 里的写法常常不同）。
+            - name: lua
+              call: k8s_workload
+              code: |
+                function k8s_workload(tag, ts, r)
+                  local k = r["kubernetes"]
+                  r["kubernetes"] = nil
+                  local ns, pod, ctr = r["k8s.namespace.name"], r["k8s.pod.name"], r["k8s.container.name"]
+                  if type(k) ~= "table" or ns == nil or k["namespace_name"] ~= ns or k["pod_name"] ~= pod then
+                    return 2, ts, r
+                  end
+                  local labels = k["labels"] or {}
+                  local a = {}
+                  a["service.name"] = pod
+                  a["service.namespace"] = ns
+                  for _, ref in ipairs(k["ownerReferences"] or {}) do
+                    local kind, name, uid = ref["kind"], ref["name"], ref["uid"]
+                    if kind == "ReplicaSet" then
+                      a["k8s.replicaset.uid"] = uid
+                      a["k8s.replicaset.name"] = name
+                      a["service.name"] = name
+                      local h = labels["pod-template-hash"]
+                      if h ~= nil and h ~= "" and #name > #h + 1 and string.sub(name, -(#h + 1)) == "-" .. h then
+                        local d = string.sub(name, 1, #name - #h - 1)
+                        a["k8s.deployment.name"] = d
+                        a["service.name"] = d
+                      end
+                    elseif kind == "DaemonSet" then
+                      a["k8s.daemonset.uid"] = uid
+                      a["k8s.daemonset.name"] = name
+                      a["service.name"] = name
+                    elseif kind == "StatefulSet" then
+                      a["k8s.statefulset.uid"] = uid
+                      a["k8s.statefulset.name"] = name
+                      a["service.name"] = name
+                    elseif kind == "Job" then
+                      a["k8s.job.uid"] = uid
+                      a["k8s.job.name"] = name
+                      a["service.name"] = name
+                      local cj, m = string.match(name, "^(.*)%-(%d%d%d%d%d%d%d%d)$")
+                      if cj ~= nil and math.abs(math.floor(ts / 60) - tonumber(m)) <= 1440 then
+                        a["k8s.cronjob.name"] = cj
+                        a["service.name"] = cj
+                      end
+                    end
+                  end
+                  if labels["app.kubernetes.io/name"] ~= nil then a["service.name"] = labels["app.kubernetes.io/name"] end
+                  if labels["app.kubernetes.io/instance"] ~= nil then a["service.name"] = labels["app.kubernetes.io/instance"] end
+                  if labels["app.kubernetes.io/version"] ~= nil then a["service.version"] = labels["app.kubernetes.io/version"] end
+                  for key, v in pairs(k["annotations"] or {}) do
+                    local attr = string.match(key, "^resource%.opentelemetry%.io/(.+)$")
+                    if attr ~= nil then a[attr] = v end
+                  end
+                  a["service.instance.id"] = ns .. "." .. pod .. "." .. ctr
+                  for key, v in pairs(a) do
+                    if r[key] == nil or r[key] == "" then r[key] = v end
+                  end
+                  return 2, ts, r
+                end
       # Cilium 流量日志：每行一条 JSON，原样送（过滤规则与字段在 k8s/cilium/values.yaml 的 hubble.export）。
       - name: tail
         alias: hubble-flows
@@ -127,6 +252,12 @@ config:
         skip_long_lines: true
         storage.type: ${STORAGE_TYPE_PREFER_FS}
         db: ${STORAGE_PATH}/hubble-flows.db
+        processors:
+          logs:
+            - name: modify
+              add:
+                - service.name hubble-flows
+                - log.file.name flows.log
       - name: tail
         alias: hubble-verdicts
         path: /var/run/cilium/hubble/verdicts.log
@@ -137,7 +268,14 @@ config:
         skip_long_lines: true
         storage.type: ${STORAGE_TYPE_PREFER_FS}
         db: ${STORAGE_PATH}/hubble-verdicts.db
-      # apiserver 审计：只有控制面 k8s-node 上有文件，worker 上匹配为空。带上轮转出的 audit-<时间>.log（轮转是改名）。
+        processors:
+          logs:
+            - name: modify
+              add:
+                - service.name hubble-verdicts
+                - log.file.name verdicts.log
+      # apiserver 审计 → {service_name="kube-apiserver-audit"}：只有控制面 k8s-node 上有文件，worker 上匹配为空。
+      # 带上轮转出的 audit-<时间>.log（轮转是改名）。
       - name: tail
         alias: apiserver-audit
         path: /var/log/kubernetes/audit/audit*.log
@@ -148,7 +286,17 @@ config:
         skip_long_lines: true
         storage.type: ${STORAGE_TYPE_PREFER_FS}
         db: ${STORAGE_PATH}/apiserver-audit.db
-      # 宿主 auditd（host-security 剧本装的）。带上轮转出的 audit.log.N，同上。
+        processors:
+          logs:
+            - name: parser
+              key_name: log
+              parser: apiserver-audit-time
+              reserve_data: true
+              preserve_key: true
+            - name: modify
+              add: service.name kube-apiserver-audit
+      # 宿主 auditd（host-security 剧本装的）→ {service_name="host-audit", service_instance_id="<节点名>"}，
+      # 告警与 90 天保留期都按这两个标签选。带上轮转出的 audit.log.N，同上。
       - name: tail
         alias: host-audit
         path: /var/log/audit/audit.log*
@@ -159,8 +307,37 @@ config:
         skip_long_lines: true
         storage.type: ${STORAGE_TYPE_PREFER_FS}
         db: ${STORAGE_PATH}/host-audit.db
-    # 试跑期全部丢弃。切流量时换成 opentelemetry 输出发网关（node0:31318），并在网络策略里放行。
+        processors:
+          logs:
+            - name: parser
+              key_name: log
+              parser: audit-time
+              reserve_data: true
+              preserve_key: true
+            - name: modify
+              add:
+                - service.name host-audit
+                - service.instance.id ${NODE_NAME}
+                - host.name ${NODE_NAME}
     outputs:
-      - name: "null"
-        alias: discard
+      # oracle 的 OTel 网关（node0 的 NodePort 31318，经 Tailscale），同 otel-collector 的 otlp_http/gateway。
+      # 记录里的 log 字段是正文，其余字段作为日志属性。
+      # 重试不设上限、缓冲落盘：网关或链路停一阵，数据留在 /var/fluent-bit/data，上限 512MiB（同 otel-collector 的队列）。
+      # 满了按先进先出丢最早的 chunk（不是暂停读取），计入 fluentbit_output_dropped_records_total。
+      - name: opentelemetry
+        alias: gateway
         match: "*"
+        host: 100.107.166.37
+        port: 31318
+        logs_uri: /v1/logs
+        logs_body_key: $log
+        logs_body_key_attributes: true
+        compress: gzip
+        retry_limit: no_limits
+        storage.total_limit_size: 512M
+        processors:
+          logs:
+            - name: modify
+              add:
+                - cluster homelab
+                - k8s.cluster.name homelab
