@@ -260,8 +260,11 @@ otel-collector 发的同一批流比：
   ServiceAccount、ServiceMonitor、ClusterRole 与 ClusterRoleBinding，没有 Namespace 与 PVC。
 - 删前核过：homelab 没有 pod 的环境变量指向 `otel-collector.monitoring.svc` 或 4317 / 4318，也没有网络策略按它的标签选。
   告警规则是按 `job` / `cluster` 泛写的，不用改；它的 ServiceMonitor 一走，`job="otel-collector", cluster="homelab"` 的序列随之停更。
-- 回退：revert 退役提交拿回的是 0 个 pod 的状态，再 revert 让出节点的两个提交（106、k8s-node 各一个）。读取位置已删（见上一节），
-  容器日志与两份审计从末尾读，hubble 两路当前文件整份重发一次。
+- 推送后约 1 分钟 root App 剪掉它，七个对象都已删除，其余 App 全部 Synced / Healthy。随后删了两台节点上的 `/var/lib/otelcol`
+  （hostPath，只剩网关的两个发送队列，没有进程占用），homelab AppProject 也去掉了 OTel 的 chart 源（等 App 删完才改，
+  免得它在删之前先报源不被允许）。
+- 回退：先 revert 去掉 chart 源的提交，再 revert 退役提交，拿回的是 0 个 pod 的状态，最后 revert 让出节点的两个提交
+  （106、k8s-node 各一个）。读取位置与队列都已删，容器日志与两份审计从末尾读，hubble 两路当前文件整份重发一次。
 
 ## 7. 风险与待查
 

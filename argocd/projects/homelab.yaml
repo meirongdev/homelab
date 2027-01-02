@@ -29,7 +29,6 @@ spec:
     - https://helm.cilium.io/                               # tetragon
     - https://prometheus-community.github.io/helm-charts    # kube-prometheus-stack
     - https://kubernetes-sigs.github.io/external-dns/       # external-dns
-    - https://open-telemetry.github.io/opentelemetry-helm-charts  # otel-collector
     - https://opencost.github.io/opencost-helm-chart        # opencost
     - https://slok.github.io/sloth                          # sloth
     - https://stakater.github.io/stakater-charts            # reloader（动态凭据换了就重启）
