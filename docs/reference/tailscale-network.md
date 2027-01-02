@@ -1,6 +1,6 @@
 # Tailscale Cross-Cluster Networking
 
-> Last updated: 2027-01-01
+> Last updated: 2027-01-02
 > Status: 生效事实
 
 ## 速览
@@ -15,8 +15,8 @@
 ## 三层分工
 
 1. **Tailscale（underlay）**：节点间可达。生产东西向一律走 `节点 TS IP + NodePort`：homelab→oracle
-   OTel 网关 `:31318`（日志 / 追踪写入，2026-12-30 起，PVE 宿主同）、Loki `:31080`（Grafana 查询）、Tempo `:31317`（旧写入口，迁移收尾时删；
-   Grafana 查 Tempo 走 `:31320`）；oracle→homelab Prometheus remote-write `:31090` /
+   OTel 网关 `:31318`（日志写入，2026-12-30 起，PVE 宿主同）、Loki `:31080` 与 Tempo `:31320`（只给 k8s-node 上的 Grafana 查询；
+   Tempo 原来的写入口 `:31317` 2027-01-02 删）；oracle→homelab Prometheus remote-write `:31090` /
    Vault `:31952`（ESO）/ K8s API `:6443`（ArgoCD 控制面在 oracle）；ClusterMesh 控制面 `:32379` 双向。
 2. **ClusterMesh（pod 数据面）**：跨集群 pod↔pod 是两节点 IP 之间的 VXLAN（udp/8472），外层包走 Tailscale。
 3. **Cloudflare Tunnel（南北向）**：各集群 cloudflared → 本集群 Cilium Gateway，不经 Tailscale。
@@ -201,7 +201,8 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | 运维终端 `mbpm5`、`phone` | 全部（含 pve 通告的两段 LAN） | 全部 | ssh、kubectl、pve UI、terraform / ansible |
 | agent 主机 `studio` | k8s-node、node0 | tcp 6443 | OIDC 只读 kubectl |
 | agent 主机 `studio` | m3 | tcp 22 | Studio 经 SSH 连 M3。单向：m3 → studio 全拒，OMLX / 指标 / mlx-serve 也不通（tests 里有 deny） |
-| k8s-node、worker | node0 | tcp 32379 / 31080 / 31317 / 31320 / 4240、icmp | ClusterMesh、Loki、Tempo 写入与查询、健康探测。刻意不含 LiteLLM 的 31400：homelab 应用走 ClusterMesh 全局 Service |
+| k8s-node | node0 | tcp 32379 / 31080 / 31318 / 31320 / 4240、icmp | ClusterMesh、OTel 网关（Fluent Bit 写日志）、Grafana 查 Loki / Tempo、健康探测。刻意不含 LiteLLM 的 31400：homelab 应用走 ClusterMesh 全局 Service |
+| worker | node0 | tcp 32379 / 31318 / 4240、icmp | 同上，但没有查询口：Grafana 的数据卷钉在 k8s-node（2027-01-02 起；原来 worker 在 31080 直写 Loki） |
 | k8s-node、worker（含两者 LAN IP） | node0 的 VCN IP `10.0.0.26` | tcp 4240、udp 8472、icmp | cilium-health、VXLAN 外层 |
 | k8s-node、worker | studio | tcp 8000 / 9090 / 9100 / 11236 | OMLX、macmon、node_exporter、mineru |
 | k8s-node、worker | m3 | tcp 8000 / 9090 / 9100 | OMLX（json-exporter 抓状态）、macmon、node_exporter。M3 的 k8s 只读身份还没部署，上线时另加一条 m3 → 两集群 API `6443` |
@@ -215,10 +216,9 @@ ACL 里没有 `tagOwners`，也没有任何规则引用 tag；`tailscale/terrafo
 | （无新增授权） | studio | tcp 11234 | mlx-serve 的 LTX 文生视频（2026-12-23 起由 `just mlx-serve mac-studio` 建 `tailscale serve`）：只有 `mbpm5`、`phone` 经上面「全部」那条够得着；node0 / k8s-node / worker / m3 刻意不通，tests 里有 deny |
 | node0 | m3 | tcp 8000 / 11234 | oracle 的 LiteLLM 调 M3 的 OMLX（embedding / TTS / ASR）与 mlx-serve（出图） |
 | node0 | k8s-node | tcp 6443 / 31090 / 31093 / 31952 / 32379 | ArgoCD、otel 远程写、Alertmanager、Vault、ClusterMesh |
-| node0、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 同上第 4 行的反方向 |
+| node0、`10.0.0.26` | k8s-node、worker 的 LAN IP | tcp 4240、udp 8472、icmp | 上面「k8s-node、worker → node0 的 VCN IP」那行的反方向 |
 | node0 | storage | tcp 22 | oracle 夜备 restic sftp |
-| pve、storage | node0 | tcp 31318 / 31080 | 宿主审计日志（2027-01-01 起是 `fluent-bit-host-audit`，此前 `otelcol-host-audit`）：2026-12-30 起发给 OTel 网关（31318）；直连 Loki 的 31080 留作回退，迁移收尾时删 |
-| k8s-node、worker | node0 | tcp 31318 | 采集器的日志 / 追踪发给 OTel 网关（2026-12-30 起，与第 4 行是同一条 grant；31080 之后只剩 Grafana 查询，31317 迁移收尾时删） |
+| pve、storage | node0 | tcp 31318 | 宿主审计日志（`fluent-bit-host-audit`）发给 OTel 网关（2026-12-30 起；原来直连 Loki 的 31080 2027-01-02 删） |
 
 - ☠️ **只有 allow、没有 deny**：任何一条 src 覆盖某台服务器的宽规则都会让它收不紧，所以服务器一律按 IP 点名，
   不用 `autogroup:member`（它会把所有用户设备一并放行）。
@@ -318,7 +318,7 @@ kubectl --context oracle-k3s  run t2 --rm -i --restart=Never --image=busybox:1.3
 # 节点 IP + NodePort 的生产路径（在对应的源节点上跑）
 nc -z 100.94.186.7  6443     # oracle → homelab K3s API (ArgoCD)
 nc -z 100.94.186.7  31090    # oracle → homelab Prometheus remote-write
-nc -z 100.107.166.37 31080   # homelab → oracle Loki
+nc -z 100.107.166.37 31080   # k8s-node → oracle Loki（Grafana 查询；worker、PVE 上不通是对的）
 nc -z 100.107.166.37 31318   # homelab / PVE → oracle OTel 网关
 ```
 

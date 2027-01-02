@@ -2,7 +2,7 @@
 # OTel Collector 网关（oracle-k3s）：两集群与宿主采集端的日志 / 追踪汇到这里，再写 Loki / Tempo
 # Chart: open-telemetry/opentelemetry-collector · Values: cloud/oracle/values/otel-gateway.yaml
 #
-# 2026-12-29 新增。为什么加网关、切换顺序与回退：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md
+# 2026-12-29 新增。为什么加网关与它的配置取舍：docs/decisions/log-pipeline-otel-gateway-fluent-bit.md
 # 全仓只有这个 App 用这个 chart（homelab 的 otel-collector App 2027-01-02 退役）；再有别的 App 用，CI 的 V1 强制同版本。
 apiVersion: argoproj.io/v1alpha1
 kind: Application

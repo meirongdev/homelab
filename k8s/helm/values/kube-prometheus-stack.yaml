@@ -213,7 +213,7 @@ grafana:
     - name: Tempo
       type: tempo
       uid: tempo
-      # 查询走 3200/HTTP 的 NodePort 31320，与写入用的 31317(OTLP gRPC) 是两个端口
+      # 查询走 3200/HTTP 的 NodePort 31320（Tempo 的写入只有 oracle 集群内的 OTel 网关，原来的写入口 31317 2027-01-02 删）
       url: http://100.107.166.37:31320
       access: proxy
       isDefault: false

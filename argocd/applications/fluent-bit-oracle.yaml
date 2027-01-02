@@ -6,7 +6,7 @@
 #   （要从 API 补 k8s.deployment.name；同一个 DaemonSet 没法只在一台上挂 token，所以分开，理由写在那份 values 的文件头）
 # 网络策略: cloud/oracle/manifests/fluent-bit/（values 源兼放策略）
 #
-# 2027-01-01 新增，先排到 vps-1，同日加 node0。方案与切换顺序：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md §5。
+# 2027-01-01 新增，先排到 vps-1，同日加 node0。为什么是 Fluent Bit 与这个 chart：docs/decisions/log-pipeline-otel-gateway-fluent-bit.md。
 # chart 版本与 homelab 的 fluent-bit App 相同（CI 的 V1 强制同一 chart 同一版本）。
 apiVersion: argoproj.io/v1alpha1
 kind: Application

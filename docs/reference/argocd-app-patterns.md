@@ -133,9 +133,9 @@ Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[�
 - **`otel-collector`**（homelab）：2027-01-02 退役（节点日志前一天换成 Fluent Bit，它已让出全部节点）。Loki 查询标签仍是 OTel 风格
   （`k8s_namespace_name`，非 `namespace`），Fluent Bit 照原样发。
 - **`loki` / `tempo`** 在 oracle；`sloth` 留 homelab（规则评估在 homelab，oracle 指标已 remote-write 过来）。
-- **`otel-gateway`**（oracle，2026-12-29）：chart `open-telemetry/opentelemetry-collector`，全仓只有它用；切换进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
+- **`otel-gateway`**（oracle，2026-12-29）：chart `open-telemetry/opentelemetry-collector`，全仓只有它用；取舍见 [ADR](../decisions/log-pipeline-otel-gateway-fluent-bit.md)。
 - **`fluent-bit`**（homelab，2026-12-30）：节点日志采集（2027-01-01 起取代 `otel-collector`），按主机名的 nodeAffinity 决定跑在哪几台（k8s-worker-106、k8s-node，新节点要加）；
-  git 源另带 `path: k8s/helm/manifests/fluent-bit`（网络策略，chart 不带）。进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
+  git 源另带 `path: k8s/helm/manifests/fluent-bit`（网络策略，chart 不带）。取舍见 [ADR](../decisions/log-pipeline-otel-gateway-fluent-bit.md)。
 - **`fluent-bit-oracle`**（oracle，2027-01-01）：同一个 chart、同一个版本装两个 release：`fluent-bit-oracle`（vps-1，
   `cloud/oracle/values/fluent-bit.yaml`，没有 RBAC）与 `fluent-bit-node0`（node0，`cloud/oracle/values/fluent-bit-node0.yaml`，
   只读 pods / namespaces RBAC）。第二个 Helm 源必须写 `helm.releaseName`，不写就用 App 名、两个源撞成同一个 release。

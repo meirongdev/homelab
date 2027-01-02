@@ -231,6 +231,8 @@
   - oracle Tetragon 占日志量 44%，其中约一半是 exit 事件。
   - `loki-rules.yaml` 里的规则只用到 `process_exec` 和 `process_kprobe`，没有规则消费 exit 事件。
 
+> 2026-12-29 用户定：加网关、节点采集换 Fluent Bit，即 (b)；2027-01-02 上线收尾，见 [ADR](../decisions/log-pipeline-otel-gateway-fluent-bit.md)。下面是当时的推荐。
+
 **推荐**：D7、D10 做任何一项，就在 oracle 加网关，即 (c)；两项都不做，保持 (a)。不管加不加，都做三件事：
 1. 升级到 ≥ v0.164，开 `skip_unmodified_files`，把 `poll_interval` 调到秒级。容器日志由运行时追加写入，mtime 可靠（推断）。
 2. Tetragon 导出在全局丢掉 `PROCESS_EXIT`。取证需不需要 exit 事件，由用户定。
@@ -450,7 +452,8 @@ homelab（承载约 3/4 的指标目标）                  oracle-k3s（node0�
 1. D1：接受 P1？要不要加一个两个故障域之外的第三方心跳？这要在外部服务开账号，由用户选服务。
 2. D6：Tempo 下线，还是为了学习留着？
 3. D7：归档放 R2 还是 OCI？归档哪些流？锁定期取 90 天还是更长？生命周期多久删？
-4. D5：Tetragon 的 `PROCESS_EXIT` 是否还有取证价值？做 D7 / D10 时在 oracle 加网关，接受吗？
+4. D5：Tetragon 的 `PROCESS_EXIT` 是否还有取证价值？（网关那一半已定：12-29 用户定走网关、节点采集换 Fluent Bit，2027-01-02 上线收尾，
+   见 [ADR](../decisions/log-pipeline-otel-gateway-fluent-bit.md)；D7 / D10 做的话接在网关上。）
 5. D8：SLO 周期 28 天还是 30 天？Prometheus 保留期拉长的磁盘账接受吗？低流量服务改用合成探测作 SLI 吗？
 6. R10：监控组件的升级节奏，例如每月一个窗口。
 7. 只在重新考虑 P2 / P3 时才需要回答：

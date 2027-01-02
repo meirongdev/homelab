@@ -32,8 +32,8 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
                                               fluent-bit (node0, vps-1) --> otel-gateway
 ```
 
-⚠️ Tempo 的写入口（4317/gRPC → 31317）与查询口（3200/HTTP → 31320）是两个端口，Loki gateway
-（:80 → 31080）一个口兼做写入与查询。只开 31317 的症状是「trace 写得进去、Grafana 查不出来」。
+⚠️ Loki gateway（:80 → 31080）一个口兼做写入与查询，Tempo 的写入（4317/gRPC）与查询（3200/HTTP → 31320）是两个端口。
+2027-01-02 起写入只有集群内的 OTel 网关：Tempo 的写入 NodePort 31317 已删，31080 在入口白名单里只放 Grafana 与运维终端。
 
 ## Cluster Label Strategy
 
@@ -77,7 +77,7 @@ vps-1 见下一节。node0 收容器日志、hubble 两份、apiserver 审计与
 ### edge 节点（vps-1）的日志
 
 `otel-collector` 不上 edge 节点。vps-1 的日志由 Fluent Bit 收（ArgoCD `fluent-bit-oracle`，values `cloud/oracle/values/fluent-bit.yaml`，2027-01-01），
-是 [迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md) 第 5 步在 oracle 上的第一台：宿主 auditd 日志、本节点 pod 日志与 hubble 流量日志。
+是 oracle 上第一台用 Fluent Bit 的节点（[ADR](../decisions/log-pipeline-otel-gateway-fluent-bit.md)）：宿主 auditd 日志、本节点 pod 日志与 hubble 流量日志。
 没有 RBAC、不挂 ServiceAccount token，所以不用 kubernetes processor：namespace / pod / uid / 容器 / 重启次数全取自 `/var/log/pods` 的文件路径，
 `k8s.node.name` 由环境变量补。每条记录的字段作为 OTLP 日志属性发到同一个 OTel 网关，网关的 `groupbyattrs/fluent-bit` 把会成为
 Loki 索引标签的那些提到 resource 上，Loki 里的标签与结构化元数据与 `otel-collector` 发的逐个相同（少一个没人用的 `observed_timestamp`）。
@@ -97,10 +97,32 @@ homelab 的流比 oracle 多出工作负载与 `service_*` 标签（k8sattribute
 发不出去、丢了、缓冲过半由 `FluentBitOutputStalled` / `FluentBitDroppedLogs` / `FluentBitBufferFilling` 报
 （`k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml`）；它的缓冲满了是丢最早的，不是暂停读取。
 
+### Fluent Bit 配置的约定与坑
+
+三份 values（`k8s/helm/values/fluent-bit.yaml`、`cloud/oracle/values/fluent-bit.yaml`、`cloud/oracle/values/fluent-bit-node0.yaml`）
+与 PVE 的模板（`security/host/templates/fluent-bit-host-audit.yaml.j2`）用同一套路径解析、审计时间解析与输出，改一处要同步另外几处。
+为什么是 Fluent Bit 加网关见 [ADR](../decisions/log-pipeline-otel-gateway-fluent-bit.md)。
+
+- **首次在一台上启动从哪读**：已有的文件一律从末尾读（`read_from_head: false`），不然会把盘上旧日志整份重发；
+  启动之后新出现的文件（新 pod、轮转出的新文件）从头读（`read_newly_discovered_files_from_head` 默认开）。
+  读取位置与发送缓冲落在宿主目录（k8s 节点是 `/var/fluent-bit/data`），pod 重建从记下的位置接着读。
+- **tail 路径不能匹配轮转出的文件**：只写正在写的那个文件，配 `rotate_wait: 30`（见[审计日志](#审计日志两集群--loki)）。
+  代价是 Fluent Bit 停着时发生轮转，停机到轮转之间写进旧文件的行收不到。
+- **kubernetes processor 的 `buffer_size: 0`**：默认 32k 装不下带 managedFields 的 pod 对象，cilium agent 这类就拿不到元数据
+  （日志里是 `cannot increase buffer`）。
+- **审计目录要 `DirectoryOrCreate`**：目录不存在时 tail 每次扫描（10 秒）报一条 `read error`；匹配不到文件则不报。
+- **审计事件时间从记录里解析**（`msg=audit(…)`、`requestReceivedTimestamp`），不用读到的时刻：断线后补发的事件时间才对。
+- **Fluent Bit 不收自己的日志**（自激），排查看 `kubectl logs`。
+- **新增集群内的发送方，先推网关的入口白名单**：白名单（`oracle-monitoring` App）比发送方的 App 晚同步时，发送方被静默丢包，
+  缓冲落盘、之后补发不丢，但丢包判定会灌进 hubble-verdicts、触发 `CiliumPolicyDrops`（2027-01-01 node0 上线时灌了约 4 分钟）。
+- **对账别按来源数行**：同一流里时间戳与内容都相同的行，Loki 有时只留一份、有时两份都留，换采集端重叠期间按来源分别数行证明不了完整。
+  拿一个封闭时间窗里宿主文件的行数对两边的并集，或对 `fluentbit_input_records_total`。
+- **换采集端要在对方队列为空时切**：otel-collector 改 exporter 名字会撂下旧名字的落盘队列，里面没发完的不会再发（队列按名字存）。
+
 ### OTel 网关（oracle）
 
 2026-12-29 起的汇聚层：采集端把日志、追踪发给它，由它写 Loki（经 `loki-gateway`）和 Tempo；指标不经过它。
-两集群的采集器与两台 PVE 宿主的审计日志采集器都已切过来（2026-12-30 起，集群外的经 Tailscale），后续步骤见[迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
+全部节点与两台 PVE 宿主的 Fluent Bit、oracle otel-collector 收的应用 OTLP 都经它写入（集群外的经 Tailscale），取舍见 [ADR](../decisions/log-pipeline-otel-gateway-fluent-bit.md)。
 
 - Helm chart `open-telemetry/opentelemetry-collector`、`mode: deployment`、contrib 镜像（与 oracle 采集器同一 digest），
   values `cloud/oracle/values/otel-gateway.yaml`，ArgoCD `otel-gateway` App。只开 OTLP/HTTP `:4318` 与自身指标 `:8888`；
@@ -108,6 +130,7 @@ homelab 的流比 oracle 多出工作负载与 `service_*` 标签（k8sattribute
 - 只汇聚、不改内容：resource 属性原样透传，Loki 标签与采集端直写时一样。
 - 发给 Loki 时按未压缩字节切批，每批 ≤1MiB。☠️ Loki 对单次推送有两道上限：gRPC 接收上限与突发上限（`cloud/oracle/values/loki.yaml`
   文件头，2026-12-29 调到 16MiB / 16MB），超了每次都 503 / 429，重试没用。Loki 内部格式比 OTLP 大：没进索引标签的 resource 属性被复制到每一行上。
+  写入速率仍是默认的 4MB/s：采集端断线后回放积压会被限速，网关照样重试，只是排空变慢；调不调高看实际情况。
 - 对 Loki 不限重试，队列落盘在 emptyDir（1GiB）：Loki 重启或限流时数据留在队列里，满了再回压给采集端。
   滚动更新换 pod 时，旧队列里没发完的会丢，积压期间别改网关配置。
 - 自监控：oracle 采集器的 `prometheus/otel-gateway` 按 pod 抓取，远程写回 homelab；告警在 `k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml`，
@@ -190,8 +213,7 @@ Loki 3.x 原生收 OTLP（`/otlp/v1/logs`），把 OTel resource attributes 提�
 本意是整串匹配时补上另一头的锚：`.*X` 写成 `.*X$`，`X.*` 写成 `^X.*`。简化器不认识 `^`、`$`，整条会回退到
 `^(?:…)$` 锚定的正则。本意就是「包含」的写成 `.*X.*`。
 
-filelog 有 `file_storage` checkpoint，collector 重启后从断点续读，不重复不漏采；只有首次部署因
-`start_at: end` 只采新增行。
+Fluent Bit 的读取位置记在宿主目录，重启后从记下的位置续读；首次在一台上启动只读新写的行（见 [Fluent Bit 配置的约定与坑](#fluent-bit-配置的约定与坑)）。
 
 ## 应用日志接入模式
 
@@ -402,8 +424,7 @@ Grafana 的 Tempo 数据源是 `http://100.107.166.37:31320`（oracle `tempo-que
 |------|---------|----------|------|
 | homelab | `prometheus-otlp-external` | 31090 | 收 oracle collector 的 remote_write |
 | oracle-k3s | `otel-gateway-external` | 31318 | 收 homelab 节点与 PVE 宿主的日志（OTLP/HTTP，2026-12-30 起） |
-| oracle-k3s | `loki-gateway-external` | 31080 | Grafana 日志查询口（2026-12-30 起不再有写入方） |
-| oracle-k3s | `tempo-otlp-external` | 31317 | 已无写入方（homelab 2026-12-30 改发网关），迁移收尾时删 |
+| oracle-k3s | `loki-gateway-external` | 31080 | Grafana 日志查询口（写入只放 OTel 网关，2027-01-02 起） |
 | oracle-k3s | `tempo-query-external` | 31320 | Grafana 追踪查询口（3200/HTTP） |
 
 清单：`k8s/helm/manifests/monitoring/monitoring-external.yaml`（homelab）·
@@ -487,8 +508,8 @@ Fluent Bit 发来的字段是日志属性，要由网关的 `groupbyattrs/fluent
 
 Loki 在 oracle，两集群的发送方都可能出问题：
 
-1. 在 homelab 节点上测连通性：写入口 `curl http://100.107.166.37:31318/v1/logs`（OTel 网关）、查询口 `curl http://100.107.166.37:31080/otlp/v1/logs`，
-   返回 4xx 而不是超时即通。
+1. 在 homelab 节点上测连通性：写入口 `curl http://100.107.166.37:31318/v1/logs`（OTel 网关，两台都能连），
+   查询口 `curl http://100.107.166.37:31080/`（只在 k8s-node 上测：31080 只对 Grafana 所在的这台和运维终端开），返回 HTTP 状态码而不是超时即通。
 2. oracle 侧 NodePort 在不在：`kubectl --context oracle-k3s -n monitoring get svc loki-gateway-external`。
 3. 发送方：各节点上的 Fluent Bit（`kubectl --context <k3s-homelab 或 oracle-k3s> -n monitoring logs daemonset/fluent-bit | grep -E 'error|warn'`，
    oracle 的 node0 是 `daemonset/fluent-bit-node0`；对照 `FluentBit*` 告警）。`connection timeout` 多半是网络策略静默丢包：
@@ -530,7 +551,7 @@ kubectl --context oracle-k3s -n monitoring get ds otel-collector \
 
 | 决策 | 选择 | 原因 |
 |------|------|------|
-| 采集层 | OTel Collector DaemonSet；2027-01-01 起节点日志换成 Fluent Bit | 取代 Promtail；logs/metrics/traces 统一 OTel 语义。换 Fluent Bit 的理由见[迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md) §1 |
+| 采集层 | OTel Collector DaemonSet；2027-01-01 起节点日志换成 Fluent Bit | 取代 Promtail；logs/metrics/traces 统一 OTel 语义。换 Fluent Bit、加网关的理由见 [ADR](../decisions/log-pipeline-otel-gateway-fluent-bit.md) |
 | 日志传输 | OTLP HTTP → Loki `/otlp` | `loki` exporter 在 contrib v0.145.0 已移除；OTLP 是 Loki 3.x 原生协议 |
 | 追踪传输 | OTLP gRPC → Tempo :4317 | gRPC 双向流更适合 trace；2026-12-30 起采集端用 OTLP/HTTP 发给 OTel 网关，由网关用 gRPC 写 Tempo |
 | 文件日志 | log-exporter sidecar，当前无实例 | 前提「linuxserver.io 镜像不写 stdout」已不成立，模式保留备用 |

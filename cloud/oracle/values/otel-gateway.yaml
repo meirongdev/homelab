@@ -1,6 +1,6 @@
 # OTel Collector 网关（oracle-k3s）：各节点采集端的日志 / 追踪先汇到这里，再由它统一写 Loki / Tempo。
 # Chart: open-telemetry/opentelemetry-collector（mode: deployment）· ArgoCD `otel-gateway` App（多源）
-# 为什么加网关、切换顺序与验收：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md
+# 为什么加网关与它的配置取舍：docs/decisions/log-pipeline-otel-gateway-fluent-bit.md
 #
 # 只做汇聚与转发，不采集：没有 filelog、不抓指标、不查 K8s API（所以不要 ClusterRole）。
 # 标签全部由采集端打好，网关原样透传 resource 属性，Loki 里的标签与直写时完全一样。

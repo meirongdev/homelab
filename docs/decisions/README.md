@@ -13,7 +13,8 @@
 | [manual-helm-to-argocd-adoption](manual-helm-to-argocd-adoption.md) | 采纳渲染等价性验证法 + `skipCrds` 解耦 CRD；跨集群同 chart 用 `helm.releaseName` 而非 `fullnameOverride` |
 | [manifests-directory-per-app](manifests-directory-per-app.md) | 一个 App 一个目录（目录即清单），废除 `directory.include` glob |
 | [no-helm-chart-for-in-house-apps](no-helm-chart-for-in-house-apps.md) | 自研应用一律 kustomize/目录源**不打 chart**；Helm 只用于消费上游 chart |
-| [otel-2026-alignment](otel-2026-alignment.md) | homelab collector 首次落地 + oracle 现代化（container operator、持久队列、0.120→0.156） |
+| [otel-2026-alignment](otel-2026-alignment.md) | homelab collector 首次落地（homelab 这份 2027-01-02 退役） + oracle 现代化（container operator、持久队列、0.120→0.156） |
+| [log-pipeline-otel-gateway-fluent-bit](log-pipeline-otel-gateway-fluent-bit.md) | 日志改走 oracle 上的 OTel 网关，节点采集换成 Fluent Bit（演练生产主流形态）；否决 Fluent Operator 与老 chart；Loki / Tempo 只收网关写入 |
 | [alerting-telegram-migration](alerting-telegram-migration.md) | gotify-bridge 并发崩溃 → 改 Alertmanager 原生 Telegram，Gotify 整体退役 |
 | [opencost-krr-data-sources](opencost-krr-data-sources.md) | 同一 cAdvisor 缺口：OpenCost 走 collector 旁路、KRR 补窄口径采集；否决 krr-enforcer |
 | [orphaned-resources](orphaned-resources.md) | 否决 kor（信噪比 0.6%、误判 secret），改用 ArgoCD 原生 `orphanedResources` + `warn: false` |

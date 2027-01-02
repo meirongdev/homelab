@@ -1,6 +1,6 @@
 # Fluent Bit — oracle-k3s 的 edge 节点 vps-1 的日志采集（release fluent-bit-oracle）
 # Chart: fluent/fluent-bit-collector（OCI）· ArgoCD `fluent-bit-oracle` App（多源，网络策略在 cloud/oracle/manifests/fluent-bit/）
-# 为什么是这个 chart、版本、切换顺序：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md §5。
+# 为什么是 Fluent Bit 与这个 chart：docs/decisions/log-pipeline-otel-gateway-fluent-bit.md。
 # 另外两份是 node0 的 cloud/oracle/values/fluent-bit-node0.yaml（同一个 App 的另一个 release，有只读 RBAC）与 homelab 的
 # k8s/helm/values/fluent-bit.yaml，三份的输入、解析与输出写法保持一致，改一份对照另外两份。
 #

@@ -1,5 +1,5 @@
 # Fluent Bit — oracle-k3s 控制面 node0（K8s 节点名 oracle-k3s）的日志采集，2027-01-01 起替换 otel-collector 的日志部分
-# （otel-collector 留着抓指标、收 OTLP，迁移方案 docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md §5）。
+# （otel-collector 留着抓指标、收 OTLP，取舍见 docs/decisions/log-pipeline-otel-gateway-fluent-bit.md）。
 # Chart: fluent/fluent-bit-collector（OCI）· ArgoCD `fluent-bit-oracle` App 的第二个 Helm 源（releaseName fluent-bit-node0），
 # 网络策略在 cloud/oracle/manifests/fluent-bit/。
 #
