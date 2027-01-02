@@ -14,12 +14,34 @@
 # ☠️ 教训 2(2026-07-12 晚):本 playbook 的 service 部署部分曾被 e0729d4
 # 意外覆盖丢失,service 一度只存在于主机上。改这个文件时别删部署任务。
 #
+# ☠️ 教训 3(2027-01-02):主机上曾留着两个手工装的旧服务 disable-lcd / disable-backlight,
+# 开机时直接写 fb0/blank、brightness、bl_power。背光被写成 0 后,面板供着电也是黑的,
+# 肉眼看不出没断电,按键唤醒也看不见东西。停用它们归本 playbook 管。
+# 当时 CRTC 一直 active=1 的原因没查明:单独重放这三条写入并不能复现,
+# 停用后定时器路径实测正常。宿主下次重启 10 分钟后跑一次 `just console-screen-check`。
+#
 # ℹ️ 屏幕亮着 ≠ 坏了:任何唤醒事件(键盘/触摸板/电源键/控制台输出)会点亮
 # 屏幕并重置 10 分钟计时,之后会自动再断电。只读诊断用 `just console-screen-check`。
 - name: Console screen auto power-off (pve-1 laptop panel)
   hosts: pve-1
   gather_facts: false
   tasks:
+    # 重建过的宿主上没有这两个文件,先看存在再停用,否则 systemd 模块会报找不到服务
+    - name: Look for leftover hand-made screen units
+      ansible.builtin.stat:
+        path: "/etc/systemd/system/{{ item }}"
+      loop:
+        - disable-lcd.service
+        - disable-backlight.service
+      register: legacy_screen_units
+
+    - name: Disable leftover hand-made screen units
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: false
+        state: stopped
+      loop: "{{ legacy_screen_units.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+
     - name: Deploy setterm-config service (blank 10 min + DPMS powerdown)
       ansible.builtin.copy:
         dest: /etc/systemd/system/setterm-config.service
