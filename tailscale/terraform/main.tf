@@ -38,10 +38,13 @@ locals {
       # agent 主机 Studio → M3 的 SSH（2026-12-23）：只开 22，不开 OMLX / 指标 / mlx-serve。方向刻意单向：
       #   m3 → studio 仍然什么都不通（tests 里有 deny）。M3 上没有 role=agent 凭据，Studio 带去的只是舰队通用的那把 SSH key。
       { src = ["studio"], dst = ["m3"], ip = ["tcp:22"] },
-      # A B homelab → oracle 的 NodePort（ClusterMesh、Loki、Tempo 写入与查询、OTel 网关）与 cilium-health
-      #   31318 = OTel 网关的 OTLP/HTTP 入口（2026-12-30 起日志 / 追踪经它写入）；31080 仍是 Grafana 查 Loki 的口，
-      #   31317 在迁移收尾时删（docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md 第 7 步）。
-      { src = ["k8s-node", "worker"], dst = ["node0"], ip = ["tcp:32379", "tcp:31080", "tcp:31317", "tcp:31318", "tcp:31320", "tcp:4240", "icmp:*"] },
+      # A B homelab → oracle 的 NodePort（ClusterMesh、OTel 网关、Grafana 查 Loki / Tempo）与 cilium-health
+      #   31318 = OTel 网关的 OTLP/HTTP 入口，两台节点的 Fluent Bit 经它写日志（2026-12-30 起）。
+      #   31080 / 31320 = Grafana 查 Loki / Tempo，只给 k8s-node：Grafana 的数据卷是 local-path，钉在这台。
+      #   2027-01-02 日志迁移收尾：删了 Tempo 的写入口 31317，worker 不再有 31080（它原来在那里直写 Loki），
+      #   取舍见 docs/decisions/log-pipeline-otel-gateway-fluent-bit.md。
+      { src = ["k8s-node"], dst = ["node0"], ip = ["tcp:32379", "tcp:31080", "tcp:31318", "tcp:31320", "tcp:4240", "icmp:*"] },
+      { src = ["worker"], dst = ["node0"], ip = ["tcp:32379", "tcp:31318", "tcp:4240", "icmp:*"] },
       # C homelab → node0 的 VCN IP：健康探测与 VXLAN
       { src = ["k8s-node", "worker", "k8s-node-lan", "worker-lan"], dst = ["node0-vcn"], ip = ["tcp:4240", "udp:8472", "icmp:*"] },
       # D homelab → Mac：OMLX 推理、指标、Studio mineru
@@ -61,9 +64,9 @@ locals {
       { src = ["node0", "node0-vcn"], dst = ["k8s-node-lan", "worker-lan"], ip = ["tcp:4240", "udp:8472", "icmp:*"] },
       # G oracle 夜备 → 106 的 restic sftp
       { src = ["node0"], dst = ["storage"], ip = ["tcp:22"] },
-      # I 两台 PVE 宿主的审计日志（2027-01-01 起 fluent-bit-host-audit）→ oracle 的 OTel 网关（31318，2026-12-30 起）；
-      #   31080（直连 Loki）留到迁移收尾再删，回退时还要用
-      { src = ["pve", "storage"], dst = ["node0"], ip = ["tcp:31080", "tcp:31318"] },
+      # I 两台 PVE 宿主的审计日志（2027-01-01 起 fluent-bit-host-audit）→ oracle 的 OTel 网关（31318，2026-12-30 起）。
+      #   原来直连 Loki 的 31080 2027-01-02 删。
+      { src = ["pve", "storage"], dst = ["node0"], ip = ["tcp:31318"] },
       # J homelab 的 Prometheus → vps-1 的 node_exporter（只监听 Tailscale 地址）
       { src = ["k8s-node", "worker"], dst = ["vps-1"], ip = ["tcp:9100"] },
       # L vps-1 作为 oracle 的 k3s agent（2026-12-20）→ oracle：API（k3s agent 走 node0 的 Tailscale 地址；Cilium 写死
@@ -83,11 +86,11 @@ locals {
     ]
     tests = [
       { src = "k8s-node",
-        accept = ["node0:32379", "node0:31080", "node0:31317", "node0:31318", "node0:31320", "node0:4240", "node0-vcn:4240",
+        accept = ["node0:32379", "node0:31080", "node0:31318", "node0:31320", "node0:4240", "node0-vcn:4240",
         "studio:9100", "studio:11236", "m3:8000", "m3:9100", "m3:9090", "vps-1:9100", "vps-1:4240"],
-      deny = ["node0:22", "node0:6443", "node0:31400", "storage:22", "m3:22", "m3:11234", "studio:11234", "pve:8006", "192.168.50.4:8006", "node0:31082", "vps-1:22"] },
-      { src = "worker", accept = ["node0:32379", "node0:31080", "node0:31318", "node0:4240", "node0-vcn:4240", "m3:8000", "m3:9100", "vps-1:9100", "vps-1:4240"],
-      deny = ["k8s-node:22", "storage:22", "studio:22", "studio:11234", "m3:22", "vps-1:22", "node0:31400"] },
+      deny = ["node0:22", "node0:6443", "node0:31400", "node0:31317", "storage:22", "m3:22", "m3:11234", "studio:11234", "pve:8006", "192.168.50.4:8006", "node0:31082", "vps-1:22"] },
+      { src = "worker", accept = ["node0:32379", "node0:31318", "node0:4240", "node0-vcn:4240", "m3:8000", "m3:9100", "vps-1:9100", "vps-1:4240"],
+      deny = ["k8s-node:22", "storage:22", "studio:22", "studio:11234", "m3:22", "vps-1:22", "node0:31400", "node0:31080", "node0:31317", "node0:31320"] },
       { src = "node0",
         accept = ["k8s-node:6443", "k8s-node:31090", "k8s-node:31093", "k8s-node:31952",
           "k8s-node:32379", "storage:22", "k8s-node-lan:4240", "worker-lan:4240",
@@ -100,8 +103,8 @@ locals {
       "m3:8000", "m3:9100", "m3:11234"] },
       # m3 目前什么都连不上：没有 k8s 只读身份，不该有 6443。加 k8s_agents 时把这条改成 accept。
       { src = "m3", deny = ["k8s-node:6443", "node0:6443", "k8s-node:22", "node0:31080", "node0:31318", "studio:8000", "studio:11234"] },
-      { src = "pve", accept = ["node0:31080", "node0:31318"], deny = ["node0:22", "k8s-node:6443"] },
-      { src = "storage", accept = ["node0:31080", "node0:31318"], deny = ["node0:22", "k8s-node:22"] },
+      { src = "pve", accept = ["node0:31318"], deny = ["node0:22", "node0:31080", "k8s-node:6443"] },
+      { src = "storage", accept = ["node0:31318"], deny = ["node0:22", "node0:31080", "k8s-node:22"] },
       { src = "mbpm5", accept = ["k8s-node:22", "node0:22", "storage:22", "studio:22", "studio:11234", "m3:22", "vps-1:22", "192.168.50.4:8006", "10.10.10.10:22"] },
       { src    = "vps-1",
         accept = ["node0:6443", "node0:4240", "node0-vcn:6443", "node0-vcn:4240"],
