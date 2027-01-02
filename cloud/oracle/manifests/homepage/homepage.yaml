@@ -259,13 +259,16 @@ data:
             href: https://grafana.meirong.dev
             description: 可视化监控面板
 
+        # 2027-01-02 按现状改描述：Prometheus 在 homelab，oracle 不跑 Prometheus，
+        # 由 otel-collector 抓完远程写过来；Loki / Tempo 在 oracle，两个集群与 PVE 宿主的
+        # 节点日志由 Fluent Bit 经 OTel 网关写入（docs/decisions/log-pipeline-otel-gateway-fluent-bit.md）。
         - Prometheus:
             icon: prometheus.png
-            description: 指标采集 (Agent → Homelab)
+            description: 指标存储 (Homelab，oracle 经 OTel 远程写入)
 
         - Loki:
             icon: loki.png
-            description: 日志聚合 (→ Homelab)
+            description: 日志聚合 (oracle-k3s，Fluent Bit → OTel 网关)
 
     - 基础设施:
         - PostgreSQL:
@@ -288,12 +291,12 @@ data:
         - ArgoCD:
             icon: argo-cd.png
             href: https://argocd.meirong.dev
-            description: GitOps 持续部署 (Homelab)
+            description: GitOps 持续部署 (控制面在 oracle-k3s，管两个集群)
 
         - ZITADEL:
             icon: zitadel.png
             href: https://auth.meirong.dev
-            description: 单点登录 / 身份中心 (Homelab)
+            description: 单点登录 / 身份中心 (oracle-k3s)
 
   widgets.yaml: |
     - datetime:
@@ -332,7 +335,7 @@ spec:
         # ☠️ 没有它就是静默失效：六个块全是 subPath 挂载，改配置后文件不刷新、进程不重启
         #    ⇒ ArgoCD Synced、pod Running，而仪表盘还是旧的（"我改了但页面没变"）。
         # 值由 `just gen-embedded-scripts` 写入（scripts/check-embedded-scripts.py），别手改。
-        checksum/config: "7e842dd7dcb379e2"
+        checksum/config: "55a0bd853e75227d"
       labels:
         app: homepage
     spec:
