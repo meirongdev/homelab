@@ -3,7 +3,7 @@
 # ☠️ 发现经过：homelab Prometheus 的 active targets 里**从来没有 cloudflared job**，
 # 集群里也没有任何 cloudflared 的 ServiceMonitor/PodMonitor —— `cloudflare/cloudflared-metrics`
 # 这个 Service 自建成起就无人采集，是个纯摆设。而当时有两处文档都声称它已被采集
-# （k8s/helm/values/opentelemetry-collector.yaml 的文件头 + reference/cloudflare-tunnel-observability.md），
+# （当时 homelab otel-collector 的 values 文件头 + reference/cloudflare-tunnel-observability.md），
 # 所以「文档说有」不能当证据，判据是 `/api/v1/targets` 里有没有这个 job。
 # 唯一存在的 cloudflared 序列是 cluster="oracle-k3s"（走 oracle OTel 的 remoteWrite）。
 #

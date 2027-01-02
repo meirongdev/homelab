@@ -9,6 +9,7 @@
 >       任何节点（留作回退），homelab 随之没有接应用 OTLP 的入口（§5：换之前 7 天无人用）；同日两台 PVE 宿主的
 >       otelcol-host-audit 换成 Fluent Bit（官方 .deb 钉版本与 sha256，§6）；同日最后一台 oracle node0 也切了
        （单独一个有只读 RBAC 的 release 补 `k8s.deployment.name`，otel-collector 只剩指标与 OTLP，§6），节点采集全部换完；
+>       2027-01-02 homelab 的 otel-collector App 退役（用户定不等观察期，§6）；
 >       第 6 步（脱敏、归档）待拍板；
 >       第 7 步收尾等观察期
 > 目标: 两个集群和两台 PVE 宿主的日志、追踪先汇到 oracle 上的 OTel 网关，再由它统一写 Loki / Tempo；
@@ -52,7 +53,7 @@ pve / storage-106 宿主采集端 ───────────→      │
 | 2 | oracle 的 otel-collector 把日志、追踪改发网关（`otel-gateway.monitoring.svc:4318`），发送队列改落盘 | 网关 `sent` 计数与采集器 `sent` 计数同步增长；Loki 里 `{cluster="oracle-k3s"}` 各流照常进新行、标签不变；`OtelExporter*` 不响 | revert；入口白名单里采集器直连 Loki / Tempo 的旧条目在第 7 步之前不删，就是为了这里 |
 | 3 | homelab 采集端改发网关：网关加 NodePort（31318），入口白名单加 `k8s-node`、`k8s-worker-106` 的 tailnet /32，Tailscale ACL 的 grant A/B 加端口并补 test（`tailscale/terraform`，要人跑 apply） | 同第 2 步，看 `{cluster="homelab"}`；审计流的保留期归类不变（按 `service_name` 选） | values 改回 31080 / 31317 |
 | 4 | pve、storage-106 的宿主采集端改发网关（`security/host/` 模板，跑 host-security 剧本），ACL grant I 加端口 | `{service_name="host-audit", service_instance_id=~"pve\|storage"}` 照常进新行，审计心跳告警不响 | 模板改回 31080，重跑剧本 |
-| 5 | Fluent Bit 逐台替换节点采集端（部署方式见 §5）：先在 `k8s-worker-106` 只读试跑（输出丢弃，看镜像能否在只到 x86-64-v2 的 J4105 上跑、CPU 与内存比 otel-collector 如何、字段长什么样、首次启动从哪读）；再切这一台（该节点不再跑 otel-collector），依次 `k8s-node`、两台 PVE 宿主（换掉 otelcol-host-audit）、oracle node0（放最后：只接管日志，otel-collector 留着管指标，最好与 D3 一起做） | 每切一台：Loki 标签逐个对照（`cluster`、`service_name`、`service_instance_id`、`k8s_namespace_name`、`k8s_container_name` 等）；保留期归类、Loki 规则、Grafana 面板、`hubble-flowlog.py` 都照常；观察几天再切下一台 | k8s 节点：revert 改 nodeAffinity 的那个提交；宿主：剧本改回 otelcol 重跑 |
+| 5 | Fluent Bit 逐台替换节点采集端（部署方式见 §5）：先在 `k8s-worker-106` 只读试跑（输出丢弃，看镜像能否在只到 x86-64-v2 的 J4105 上跑、CPU 与内存比 otel-collector 如何、字段长什么样、首次启动从哪读）；再切这一台（该节点不再跑 otel-collector），依次 `k8s-node`、两台 PVE 宿主（换掉 otelcol-host-audit）、oracle node0（放最后：只接管日志，otel-collector 留着管指标，最好与 D3 一起做） | 每切一台：Loki 标签逐个对照（`cluster`、`service_name`、`service_instance_id`、`k8s_namespace_name`、`k8s_container_name` 等）；保留期归类、Loki 规则、Grafana 面板、`hubble-flowlog.py` 都照常；观察几天再切下一台 | k8s 节点：revert 改 nodeAffinity 的那个提交（homelab 2027-01-02 起要先 revert App 的退役提交，§6）；宿主：剧本改回 otelcol 重跑 |
 | 6 | 网关上加脱敏（transform / redaction）与审计归档（awss3 → R2 锁定桶，Terraform 管桶与锁规则，令牌经 Vault → ESO 只给网关） | 脱敏规则用样例日志验；归档桶里有对象、锁规则生效 | 去掉对应处理器 / exporter |
 | 7 | 收尾：删 Loki 的写入口用法（31080 仍留给 Grafana 查询）与 Tempo 的写入 NodePort 31317、删入口白名单与 ACL 里的旧条目；结论回写 reference / decisions，删本方案 | 旧端口无流量（hubble-flows 里没有新连接） | — |
 
@@ -251,6 +252,16 @@ otel-collector 发的同一批流比：
   所以回退 homelab 也一样：容器日志与两份审计从末尾读（`start_at: end`），hubble 两路是 `start_at: beginning`，当前文件会整份重发一次。
   node0 这份 Fluent Bit 的自身指标由 otel-collector 抓（job `fluent-bit`），`FluentBit*` 告警两集群共用，按 `cluster` 分。
 - Fluent Bit 不收自己的日志（同 homelab）：交接前 node0 上它的日志由 otel-collector 顺带收着，交接后没有了，排查看 `kubectl logs`。
+
+### homelab 的 otel-collector 退役（2027-01-02）
+
+- 用户定不等观察期。删掉 `argocd/applications/otel-collector.yaml` 与它的 values（`k8s/helm/values/opentelemetry-collector.yaml`）；
+  root App 剪掉这个 Application，它的 finalizer 连带删掉 homelab 上的七个对象：DaemonSet（已是 0 个 pod）、ConfigMap、Service、
+  ServiceAccount、ServiceMonitor、ClusterRole 与 ClusterRoleBinding，没有 Namespace 与 PVC。
+- 删前核过：homelab 没有 pod 的环境变量指向 `otel-collector.monitoring.svc` 或 4317 / 4318，也没有网络策略按它的标签选。
+  告警规则是按 `job` / `cluster` 泛写的，不用改；它的 ServiceMonitor 一走，`job="otel-collector", cluster="homelab"` 的序列随之停更。
+- 回退：revert 退役提交拿回的是 0 个 pod 的状态，再 revert 让出节点的两个提交（106、k8s-node 各一个）。读取位置已删（见上一节），
+  容器日志与两份审计从末尾读，hubble 两路当前文件整份重发一次。
 
 ## 7. 风险与待查
 

@@ -1,7 +1,7 @@
 ---
 # homelab 两个 k8s 节点（k8s-node、k8s-worker-106）的宿主层安全监控：补丁状态 / Lynis 两个 textfile
-# 采集器 + auditd。审计日志由集群里的 OTel DaemonSet 读（k8s/helm/values/opentelemetry-collector.yaml
-# 的 filelog/host-audit），这里不装转发进程。共用任务在 security/host/，取舍见 docs/decisions/host-security-monitoring.md。
+# 采集器 + auditd。审计日志由集群里的 Fluent Bit DaemonSet 读（k8s/helm/values/fluent-bit.yaml
+# 的 host-audit 输入），这里不装转发进程。共用任务在 security/host/，取舍见 docs/decisions/host-security-monitoring.md。
 #
 # 用法（k8s/ansible/ 下）：just host-security       （根目录：just ansible host-security）
 #

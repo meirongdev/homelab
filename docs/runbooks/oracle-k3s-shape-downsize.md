@@ -1,6 +1,6 @@
 # oracle-k3s 改 A1 shape（缩容到 2 OCPU / 12GB 的 SOP）
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-02
 > Status: 生效 SOP。2026-08-05 已按本文缩到 2 OCPU / 12GB，下文的数字是那一次的实测，供下次改 shape 时参照
 > **触发条件**：需要改 `VM.Standard.A1.Flex` 的 shape（vendor 回收额度、腾额度开第二台、
 > 或事后要涨回去）。任何改 `ocpus` / `memory_gb` 的动作都走本文。
@@ -120,7 +120,7 @@ oracle 挂掉会连带的（Prometheus/Grafana/Alertmanager 在 homelab，告警
 | cloudflared | oracle 侧所有子域不可用 |
 | LiteLLM | 两个集群与各台 Mac 的模型调用全断（codex 直连 DGX 的除外） |
 | egress-proxy | DGX 的备用出口 `oracle-jp` 不可用 |
-| Loki / Tempo | 日志、追踪断档；homelab otel-collector 先排队后丢 |
+| Loki / Tempo | 日志、追踪断档；各节点的 Fluent Bit 先落盘缓冲，满了丢最早的 |
 | Uptime Kuma | 自己挂了不会报自己 |
 | external-dns(oracle) / opencost / trivy | 停摆，无数据面影响 |
 

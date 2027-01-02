@@ -1,13 +1,13 @@
-# Fluent Bit — homelab 节点日志采集（逐台替换 otel-collector 的日志采集）
+# Fluent Bit — homelab 节点日志采集（2027-01-01 起取代 otel-collector 的日志采集，otel-collector 的 App 2027-01-02 退役）
 # Chart: fluent/fluent-bit-collector（OCI）· ArgoCD `fluent-bit` App（多源，网络策略在 k8s/helm/manifests/fluent-bit/）
 # 为什么是这个 chart、版本怎么定、切换顺序：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md §5
 #
 # 2026-12-30 起在 k8s-worker-106 只读试跑（输出丢弃）；2027-01-01 起 k8s-worker-106 与 k8s-node 的日志由它发往 oracle 的 OTel 网关。
-# 切一台分两个提交：先把那台加进下面的 In（两边同时发，短暂重复），再让 otel-collector 让出这台（它的 values 里 NotIn）。
-# 首次在一台上启动时，已有的文件从末尾读（那台的旧日志 otel-collector 已发过，从头读就是整盘重发）；之后新出现的文件
+# 当时逐台切换：先把那台加进下面的 In（两边同时发，短暂重复），再让 otel-collector 让出这台。
+# 首次在一台上启动时，已有的文件从末尾读（切换时那台的旧日志 otel-collector 已发过，从头读就是整盘重发）；之后新出现的文件
 # 从头读，读取位置记在宿主的 /var/fluent-bit/data（storage.enabled），pod 重建从记下的位置接着读。
 #
-# 字段要与 otel-collector 发的逐个一致（Loki 标签、保留期、规则、面板都按它们选）：
+# 字段与 otel-collector 当时发的逐个一致（Loki 标签、保留期、规则、面板都按它们选），改字段要连这些一起改：
 # · 路径里的 namespace / pod / uid / 容器 / 重启次数，与 oracle 两份（cloud/oracle/values/fluent-bit{,-node0}.yaml）同一段解析；
 # · homelab 的 otel-collector 还用 k8sattributes 补了工作负载与 service.*，这里由 kubernetes processor 取 pod 对象、
 #   再由 lua 照 k8sattributes v0.156.0 的规则算出来（规则见 lua 上方的注释）；
@@ -23,7 +23,7 @@ image:
 # 对象名统一成 fluent-bit。
 fullnameOverride: fluent-bit
 
-# 逐台切换靠 Git：Fluent Bit 按主机名 In，otel-collector 按主机名 NotIn，切一台一个提交，回退就是 revert。
+# 按主机名 In：新节点要加进来，不加就没人收它的日志（homelab 没有别的节点日志采集端了）。
 affinity:
   nodeAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:
@@ -33,7 +33,7 @@ affinity:
               operator: In
               values: [k8s-worker-106, k8s-node]
 
-# 同 otel-collector：它是本集群日志的出口，掉了 homelab 在 Loki 上失明。
+# 它是本集群日志的出口，掉了 homelab 在 Loki 上失明（oracle 的 otel-collector 同档）。
 priorityClassName: high
 
 # 试跑（输出丢弃）一天里峰值 39MiB、CPU p99 约 7m；同节点 otel-collector 约 155MiB、90m。
@@ -114,7 +114,7 @@ config:
       time_format: '%s.%L'
       time_keep: false
   pipeline:
-    # 五路输入对应 otel-collector 的五个 filelog（k8s/helm/values/opentelemetry-collector.yaml），
+    # 五路输入对应原 otel-collector 的五个 filelog（它的 values 随 App 退役删了，要对照看 git 历史），
     # 从哪读：首次启动时已有的文件一律从末尾读（read_from_head: false；otel-collector 的容器日志也是 start_at: end），
     # 启动之后新出现的文件（新 pod、轮转出的新文件）从头读（read_newly_discovered_files_from_head，默认 true，
     # plugins/in_tail/tail.c）；有 db 记录的文件从记下的位置接着读。

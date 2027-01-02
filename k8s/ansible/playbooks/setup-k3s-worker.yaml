@@ -26,11 +26,10 @@
 #        踩过（k8s/cilium/values.yaml 里有全文）。
 #     ⚠️ 另有一条更硬的理由见下：本节点上的 DaemonSet 要直连 oracle 的 tailnet 地址。
 #
-#  ③b DaemonSet 的跨集群出口：节点日志采集端（monitoring/fluent-bit，按主机名 In，新节点要加进名单；
-#     不在名单里的节点上是 monitoring/otel-collector-agent）排到本节点，
-#     其 exporter 写死 oracle 的 tailnet NodePort（2026-12-30 起是 OTel 网关 http://100.107.166.37:31318，
-#     日志与追踪都走它）。节点不在 tailnet 上，这个 pod 就够不着——日志/追踪发不出去，
-#     只在落盘队列里越积越多（2026-12-30 起有 OtelExporterStalled 告警，此前是静默断流）。
+#  ③b DaemonSet 的跨集群出口：节点日志采集端（monitoring/fluent-bit，按主机名 In，新节点要加进名单，
+#     不加就没人收它的日志）排到本节点，其输出写死 oracle 的 tailnet NodePort（OTel 网关
+#     http://100.107.166.37:31318）。节点不在 tailnet 上，这个 pod 就够不着——日志发不出去，
+#     只在落盘缓冲里越积越多，满了丢最早的（FluentBitOutputStalled / FluentBitBufferFilling 会报）。
 #     这是「worker 必须入 tailnet」的第一理由。
 #
 #  ④ 预留：本节点 3G 内存 / 2 vCPU（控制面是 13G / 10 核）。reservation 按 3G

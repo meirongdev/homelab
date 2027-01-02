@@ -1,7 +1,7 @@
 # OTel 2026 对齐：homelab collector 首次落地 + oracle collector 现代化
 
 > 日期: 2026-07-31
-> 状态: ✅ 已实施
+> 状态: ✅ 已实施；homelab 这份 2027-01-01 被 Fluent Bit 取代、App 2027-01-02 退役（[迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)），oracle 这份仍在用
 
 ## 上下文
 

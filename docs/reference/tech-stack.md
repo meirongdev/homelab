@@ -1,6 +1,6 @@
 # Tech Stack — 技术栈全景
 
-> Last updated: 2027-01-01
+> Last updated: 2027-01-02
 > Status: 生效事实
 >
 > 这套系统由哪些技术组成、每个是干什么的、为什么是它、配置和版本钉在哪。
@@ -31,7 +31,7 @@ Service → Pod ────── 网络由 Cilium eBPF 承载；跨集群走 C
 |------|--------|
 | 部署 | `git push` → ArgoCD 轮询 → 同步到两个集群（Git 是唯一部署入口，不手动 `kubectl apply`） |
 | 密钥 | Vault 存 → ESO 拉成 Secret → Pod 挂载（Git 里没有明文密钥） |
-| 观测 | 应用 stdout → OTel Collector → Loki（日志）/ Prometheus（指标）/ Tempo（追踪）→ Grafana |
+| 观测 | 应用 stdout → 节点的 Fluent Bit → OTel 网关 → Loki（日志）；Prometheus（指标，oracle 的由 OTel Collector 远程写）；Tempo（追踪）→ Grafana |
 
 ## 2. 为什么是这些技术：五条贯穿全局的取舍
 
@@ -201,7 +201,7 @@ Cert-Manager（TLS 在边缘终结）· Crossplane · Vault HA · Thanos/Mimir �
 | 命令清单 | `just --list` |
 | 密钥 | Vault（`secret/homelab/*` · `secret/oracle-k3s/*`），Git 里只有 `ExternalSecret` |
 | Vault 的认证方式、policy、audit、数据库引擎 | `vault/terraform/`（`just vault plan` → `just vault apply`；KV 的值不在里面） |
-| 宿主层安全监控（采集器、auditd 规则、钉住的 trivy / otelcol 版本） | `security/host/`（四棵 ansible 树的 `host-security.yaml` 剧本共用） |
+| 宿主层安全监控（采集器、auditd 规则、钉住的 trivy / fluent-bit 版本） | `security/host/`（四棵 ansible 树的 `host-security.yaml` 剧本共用） |
 | 服务哪些顶级域名（Cloudflare zone） | `cloudflare/zones.yaml`（两条隧道的通配路由与每个 zone 的 WAF 都从它展开；external-dns 的 `domainFilters` 要手动跟上） |
 
 ⚠️ LiteLLM 网关的真相源是分裂的：模型/路由在 Git，虚拟 key 的模型白名单在 Postgres。

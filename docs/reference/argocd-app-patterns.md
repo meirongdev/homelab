@@ -1,6 +1,6 @@
 # ArgoCD Application Patterns
 
-> Last updated: 2027-01-01
+> Last updated: 2027-01-02
 > Status: 生效事实
 >
 > GitOps 现状：App 结构与源写法、控制面形态、Application 清单、新增 App 的坑；文末是未采用的备选 pattern。
@@ -108,7 +108,7 @@ kubectl --context oracle-k3s -n argocd get app <name> -o jsonpath='{.status.sync
 **project `homelab`（destination 显式 `https://100.94.186.7:6443`）**:
 `backup` · `cloudflare` · `databases` · `external-dns` · `fluent-bit` · `garage` · `gateway` · `jobs-sg` · `kube-bench` ·
 `kube-prometheus-stack` · `kyverno` · `kyverno-policies` · `litellm` · `media` · `monitoring-dashboards` ·
-`multica` · `namespace-guardrails` · `opencost` · `otel-collector` · `personal-services` · `rbac` · `reloader` · `sloth` ·
+`multica` · `namespace-guardrails` · `opencost` · `personal-services` · `rbac` · `reloader` · `sloth` ·
 `tetragon` · `tetragon-policies` · `trivy-operator` · `vault-eso`
 
 **project `oracle-k3s`（destination in-cluster `kubernetes.default.svc`）**:
@@ -130,13 +130,11 @@ Namespace 被 prune 会级联删光 ns 下一切，`Prune=false` 拦不住（[�
   ① App 名不能改（= release 名，进 Deployment 不可变 selector）；② CRD 由本 App 接管（`skipCrds` 已移除）
   且 `prune: true`：chart 移除某个 CRD 会级联删光该类型全部 CR，大版本升级前的核对（diff `crds/`、
   `status.storedVersions`）见该 Application 文件注释；③ webhook `caBundle` 已 ignoreDifferences（运行时 Job 注入）。
-- **`otel-collector`**（homelab）: 2027-01-01 起按主机名 `NotIn` 让出全部节点（日志换成 Fluent Bit），0 个 pod，留作回退；
-  刻意无 metrics 管道（kps 原生抓取）；Loki 查询标签是 OTel 风格
-  （`k8s_namespace_name`，非 `namespace`）。chart pin 与 oracle 镜像 tag 同 appVersion 一起动
-  （[决策](../decisions/otel-2026-alignment.md)）。
+- **`otel-collector`**（homelab）：2027-01-02 退役（节点日志前一天换成 Fluent Bit，它已让出全部节点）。Loki 查询标签仍是 OTel 风格
+  （`k8s_namespace_name`，非 `namespace`），Fluent Bit 照原样发。
 - **`loki` / `tempo`** 在 oracle；`sloth` 留 homelab（规则评估在 homelab，oracle 指标已 remote-write 过来）。
-- **`otel-gateway`**（oracle，2026-12-29）：与 homelab 的 `otel-collector` 用同一个 chart，版本由 CI 的 V1 绑在一起；切换进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
-- **`fluent-bit`**（homelab，2026-12-30）：逐台替换 `otel-collector` 的日志采集，按主机名的 nodeAffinity 决定跑在哪几台（2027-01-01 起 k8s-worker-106、k8s-node）；
+- **`otel-gateway`**（oracle，2026-12-29）：chart `open-telemetry/opentelemetry-collector`，全仓只有它用；切换进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
+- **`fluent-bit`**（homelab，2026-12-30）：节点日志采集（2027-01-01 起取代 `otel-collector`），按主机名的 nodeAffinity 决定跑在哪几台（k8s-worker-106、k8s-node，新节点要加）；
   git 源另带 `path: k8s/helm/manifests/fluent-bit`（网络策略，chart 不带）。进度见[方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
 - **`fluent-bit-oracle`**（oracle，2027-01-01）：同一个 chart、同一个版本装两个 release：`fluent-bit-oracle`（vps-1，
   `cloud/oracle/values/fluent-bit.yaml`，没有 RBAC）与 `fluent-bit-node0`（node0，`cloud/oracle/values/fluent-bit-node0.yaml`，

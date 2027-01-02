@@ -1,6 +1,6 @@
 # 宿主层安全告警的处置
 
-> Last updated: 2027-01-01
+> Last updated: 2027-01-02
 > Status: 生效 SOP
 > 触发条件：Telegram 收到宿主层安全监控的告警（共 13 条）：Prometheus 的 `host-patching`、`host-exposure`、`host-collectors` 三组（标签 `component: host`），或 Loki ruler 的 `host-audit` 组（`component: audit`）。每条的触发条件见 [reference §5](../reference/host-security-monitoring.md#5-告警)。
 > 成功判定：Telegram 收到对应的 `✅ RESOLVED`；在那之前，用 [§5](#5-验证) 的查询确认指标或心跳已回到正常。
@@ -187,8 +187,8 @@ LogQL 在 Grafana Explore → Loki 里跑，时间范围收在事件前后、别
 
 ### `HostAuditLogMissing`：心跳 2 小时没进 Loki
 
-链路：auditd 写 `audit.log` → `host-audit-heartbeat.timer` 每 30 分钟写一条心跳 → 读日志的一方（oracle 节点是集群里的
-OTel DaemonSet，homelab 两台 k8s 节点与 vps-1 是 Fluent Bit，PVE 是宿主上的 `fluent-bit-host-audit`）→ homelab 与 PVE 经 Tailscale、vps-1 经集群内网
+链路：auditd 写 `audit.log` → `host-audit-heartbeat.timer` 每 30 分钟写一条心跳 → 读日志的一方（都是 Fluent Bit：k8s 节点上是
+集群里的 DaemonSet，PVE 是宿主上的 `fluent-bit-host-audit`）→ homelab 与 PVE 经 Tailscale、oracle 的两台经集群内网
 发到 oracle 的 OTel 网关 → Loki。逐段查：
 
 1. **auditd 在写吗**（宿主上）：

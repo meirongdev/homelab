@@ -1,6 +1,6 @@
 # Homelab Changelog
 
-> Last updated: 2027-01-01
+> Last updated: 2027-01-02
 > 已经做完的事，一条一行，按时间倒着找。**这里只回答「做过什么」**——
 > 还剩什么没做看 [ROADMAP.md](ROADMAP.md)，现在是什么样看 [reference/](reference/README.md)。
 > 按年滚动：每年 1 月 1 日把上一年的整份挪进 `changelog/YYYY.md`。往年：[2026](changelog/2026.md)。
@@ -12,6 +12,7 @@
 
 | 时间 | 内容 |
 |------|------|
+| 2027-01-02 | **homelab 的 `otel-collector` App 退役**：节点日志前一天已全部换成 Fluent Bit，它让出了全部节点、0 个 pod；删掉 App 与 values，ArgoCD 连带删掉它的七个对象。homelab 仍没有接应用 OTLP 追踪的入口。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |
 | 2027-01-01 | **oracle node0 的日志也改由 Fluent Bit 送，节点日志采集全部换完**：单独一个带只读 RBAC 的 release（`fluent-bit-node0`）补 `k8s_deployment_name`，标签与原来逐个相同；`otel-collector` 只剩抓指标与收 OTLP。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |
 | 2027-01-01 | **两台 PVE 宿主的审计日志改由 Fluent Bit 送**（官方 .deb 钉版本与 sha256，`fluent-bit-host-audit.service`），原来的 `otelcol-host-audit` 已删。顺带修了 Fluent Bit 审计输入在日志轮转后整份重读的问题（只匹配正在写的文件）。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |
 | 2027-01-01 | **`k8s-node` 的日志也改由 Fluent Bit 送**：含 apiserver 审计，首次启动只读新写的行、不重发旧日志。homelab 的 `otel-collector` 已让出全部节点、留作回退，homelab 暂时没有接应用 OTLP 追踪的入口（之前 7 天无人使用）。见 [迁移方案](plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。 |

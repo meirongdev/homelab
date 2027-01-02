@@ -124,7 +124,7 @@ hubble:
       labels: { release: kube-prometheus-stack }
       interval: "60s"   # chart 默认 10s；计数器用 60s 足够，少给控制面添负担
   # 2026-11-15 流量日志 → Loki：agent 的环形缓冲只存几分钟（实测 40s–4min），夜间作业的调用看不到。
-  # agent 把选中的流量写成节点上的 JSON 文件，otel-collector（DaemonSet）的 filelog/hubble-* 收走送 Loki，
+  # agent 把选中的流量写成节点上的 JSON 文件，节点的 Fluent Bit（k8s/helm/values/fluent-bit.yaml 的 hubble-* 两路）收走送 Loki，
   # 流 {service_name="hubble-flows"|"hubble-verdicts"}，保留 30 天（cloud/oracle/values/loki.yaml）。
   # 用 dynamic 而不是 static：以后调过滤规则只改 ConfigMap cilium-flowlog-config，约 60s 生效、不重启 agent；
   # 配置写错只是那个导出器不工作，agent 照常跑（fail-open）。

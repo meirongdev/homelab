@@ -1,6 +1,6 @@
 # Multi-Cluster Observability Architecture
 
-> Last updated: 2027-01-01
+> Last updated: 2027-01-02
 > Status: 生效事实
 >
 > 遥测的**采集与汇聚侧**：三条管线怎么跨集群流动、应用怎么接日志/追踪、坏了怎么查。
@@ -28,8 +28,8 @@ homelab (100.94.186.7)                       oracle-k3s (100.107.166.37)
   fluent-bit  --logs--> :31318 ---> otel-gateway --> Loki / Tempo
   Grafana  --query-->  :31080 (Loki) / :31320 (Tempo)
   Prometheus :31090  <------- PRW ---------  otel-collector (prometheus/* receivers)
-                                              otel-collector (filelog / otlp) --> otel-gateway --> Loki / Tempo
-                                              fluent-bit (vps-1) --> otel-gateway
+                                              otel-collector (otlp) --> otel-gateway --> Loki / Tempo
+                                              fluent-bit (node0, vps-1) --> otel-gateway
 ```
 
 ⚠️ Tempo 的写入口（4317/gRPC → 31317）与查询口（3200/HTTP → 31320）是两个端口，Loki gateway
@@ -86,8 +86,9 @@ Loki 索引标签的那些提到 resource 上，Loki 里的标签与结构化元
 ### homelab 的节点日志（Fluent Bit）
 
 2027-01-01 起 homelab 两台节点（`k8s-node`、`k8s-worker-106`）的日志由 Fluent Bit 收（ArgoCD `fluent-bit`，values
-`k8s/helm/values/fluent-bit.yaml`，按主机名 `In`），经 Tailscale 发到 node0 的 NodePort 31318。`otel-collector-agent` 按主机名
-`NotIn` 让出这两台，现在不调度到任何节点，留着供回退（见下一节）。新节点要进 Fluent Bit 的 `In` 名单。
+`k8s/helm/values/fluent-bit.yaml`，按主机名 `In`），经 Tailscale 发到 node0 的 NodePort 31318。新节点要进 Fluent Bit 的 `In` 名单，
+不进就没人收它的日志。原来的 otel-collector 同日让出这两台，它的 ArgoCD App 2027-01-02 退役（要找回：revert 退役提交，
+回来的是 0 个 pod 的状态，再 revert 让出节点的那两个提交）。
 收的是容器日志、hubble 两份、apiserver 审计（只在 k8s-node 上有）与宿主 auditd，标签与 otel-collector 发的相同。
 homelab 的流比 oracle 多出工作负载与 `service_*` 标签（k8sattributes 给的），Fluent Bit 这边由 kubernetes processor 取 pod 对象、
 一段 lua 照 k8sattributes 的规则算，`service_name` 同样是「注解 → `app.kubernetes.io/instance` → `name` → 工作负载名」，
@@ -101,7 +102,7 @@ homelab 的流比 oracle 多出工作负载与 `service_*` 标签（k8sattribute
 2026-12-29 起的汇聚层：采集端把日志、追踪发给它，由它写 Loki（经 `loki-gateway`）和 Tempo；指标不经过它。
 两集群的采集器与两台 PVE 宿主的审计日志采集器都已切过来（2026-12-30 起，集群外的经 Tailscale），后续步骤见[迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md)。
 
-- Helm chart `open-telemetry/opentelemetry-collector`（与 homelab 采集器同版本）、`mode: deployment`、contrib 镜像（与 oracle 采集器同一 digest），
+- Helm chart `open-telemetry/opentelemetry-collector`、`mode: deployment`、contrib 镜像（与 oracle 采集器同一 digest），
   values `cloud/oracle/values/otel-gateway.yaml`，ArgoCD `otel-gateway` App。只开 OTLP/HTTP `:4318` 与自身指标 `:8888`；
   集群外的采集端经 NodePort 31318（`otel-gateway-external`，`cloud/oracle/manifests/monitoring/monitoring-external.yaml`）进来。
 - 只汇聚、不改内容：resource 属性原样透传，Loki 标签与采集端直写时一样。
@@ -110,7 +111,7 @@ homelab 的流比 oracle 多出工作负载与 `service_*` 标签（k8sattribute
 - 对 Loki 不限重试，队列落盘在 emptyDir（1GiB）：Loki 重启或限流时数据留在队列里，满了再回压给采集端。
   滚动更新换 pod 时，旧队列里没发完的会丢，积压期间别改网关配置。
 - 自监控：oracle 采集器的 `prometheus/otel-gateway` 按 pod 抓取，远程写回 homelab；告警在 `k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml`，
-  两集群的采集器一起覆盖。⚠️ 同一个计数器，homelab 直抓的不带 `_total`，oracle 远程写过来的带。网关和采集器自己的日志不进 Loki。
+  Fluent Bit 另有一组。⚠️ 远程写过来的计数器名带 `_total`（直抓的不带，规则两种都认）。网关和采集端自己的日志不进 Loki。
 - 入口白名单 `otel-gateway-ingress`（`cloud/oracle/manifests/monitoring/network-policy.yaml`）。
 
 ```bash
@@ -119,18 +120,6 @@ kubectl --context oracle-k3s -n monitoring logs deploy/otel-gateway --tail=50
 ```
 
 采集链丢没丢数据，在 Grafana Explore → Prometheus 查：`sum by (cluster, job, exporter) ({__name__=~"otelcol_exporter_send_failed_log_records(_total)?"})`。
-
-### homelab → OTel 网关 → Loki（oracle，跨 Tailscale）
-
-2027-01-01 起这一节的 otel-collector 不调度到任何节点（节点日志换成了 Fluent Bit，见上一节），配置留作回退。
-
-- Helm chart `open-telemetry/opentelemetry-collector` 0.165.0，镜像 `otel/opentelemetry-collector-k8s`（k8s 官方裁剪
-  发行版），values `k8s/helm/values/opentelemetry-collector.yaml`，ArgoCD `otel-collector` App（改 values → push → 自动同步）。
-- preset `logsCollection` 挂 `/var/log/pods` 并注入 filelog（`container` operator 自动解析路径、关联 pod）；
-  preset `kubernetesAttributes` 申请 RBAC，从 K8s API 补 pod metadata。
-- 2026-12-30 起日志与追踪都发给 oracle 的 OTel 网关 `http://100.107.166.37:31318`（exporter `otlp_http/gateway`），
-  发送队列落盘、按字节计（512MiB），不限重试次数；此前直连 Loki `:31080/otlp` 与 Tempo `:31317`。
-  oracle 侧不是这个形态，那边是手写清单。
 
 ### Cilium 流量日志（两集群 → Loki，2026-11-15 起）
 
@@ -380,14 +369,10 @@ kube-prometheus-stack 原生抓取，`scrapeClasses` 默认类打 `cluster: home
 ## Traces Pipeline
 
 oracle 的 collector 开 OTLP receiver（gRPC `:4317` / HTTP `:4318`），应用发给 ClusterIP
-`otel-collector.monitoring.svc`，collector 打 `cluster` 后转给 Tempo。
-⚠️ homelab 2027-01-01 起没有接应用 OTLP 的入口：节点采集换成 Fluent Bit 后 otel-collector 不再调度到任何节点，
-而 Fluent Bit 不开 OTLP 输入（换之前两集群节点采集器的 OTLP 接收端 7 天没收到过任何数据）。homelab 的应用要上追踪，先加入口。
-管道：`otlp → memory_limiter → resource → batch → exporter`，exporter 两集群不同：
-
-- homelab（2027-01-01 之前）：2026-12-30 起也经 OTel 网关（与日志同一个 `otlp_http/gateway`、同一个落盘队列，跨 Tailscale 写
-  `100.107.166.37:31318`）；此前直连 Tempo 的 31317。
-- oracle-k3s：经 OTel 网关（与日志同一个 `otlp_http/gateway`），网关转给 `tempo.monitoring.svc.cluster.local:4317`。
+`otel-collector.monitoring.svc`，collector 打 `cluster` 后经 OTel 网关（`otlp_http/gateway`）转给 `tempo.monitoring.svc.cluster.local:4317`。
+管道：`otlp → memory_limiter → resource → batch → otlp_http/gateway`。
+⚠️ homelab 没有接应用 OTLP 的入口：节点日志 2027-01-01 换成 Fluent Bit（它不开 OTLP 输入），兼收 OTLP 的 otel-collector
+2027-01-02 退役（换之前两集群节点采集器的 OTLP 接收端 7 天没收到过任何数据）。homelab 的应用要上追踪，先加入口。
 
 采样在应用 SDK 侧做 head sampling（`parentbased_traceidratio`，0.1）。`cluster` 由 collector 统一打，应用不用设。
 接入模板：
@@ -397,7 +382,7 @@ env:
   - name: OTEL_SERVICE_NAME
     value: "<service-name>"
   - name: OTEL_EXPORTER_OTLP_ENDPOINT
-    value: "http://otel-collector.monitoring.svc.cluster.local:4318"   # gRPC 用 :4317
+    value: "http://otel-collector.monitoring.svc.cluster.local:4318"   # 只在 oracle-k3s 有；gRPC 用 :4317
   - name: OTEL_EXPORTER_OTLP_PROTOCOL
     value: "http/protobuf"
   - name: OTEL_TRACES_SAMPLER
@@ -416,7 +401,7 @@ Grafana 的 Tempo 数据源是 `http://100.107.166.37:31320`（oracle `tempo-que
 | 集群 | Service | NodePort | 用途 |
 |------|---------|----------|------|
 | homelab | `prometheus-otlp-external` | 31090 | 收 oracle collector 的 remote_write |
-| oracle-k3s | `otel-gateway-external` | 31318 | 收 homelab 采集器与 PVE 宿主的日志 / 追踪（OTLP/HTTP，2026-12-30 起） |
+| oracle-k3s | `otel-gateway-external` | 31318 | 收 homelab 节点与 PVE 宿主的日志（OTLP/HTTP，2026-12-30 起） |
 | oracle-k3s | `loki-gateway-external` | 31080 | Grafana 日志查询口（2026-12-30 起不再有写入方） |
 | oracle-k3s | `tempo-otlp-external` | 31317 | 已无写入方（homelab 2026-12-30 改发网关），迁移收尾时删 |
 | oracle-k3s | `tempo-query-external` | 31320 | Grafana 追踪查询口（3200/HTTP） |
@@ -462,9 +447,8 @@ oracle 的容器指标经 OTel 进来，是 `job="kubelet-cadvisor"` 且没有 `
 ### 常用命令
 
 ```bash
-# collector 状态与日志（⚠️ DaemonSet 名两边不同：homelab 带 -agent 后缀；Service 都叫 otel-collector）
-kubectl --context k3s-homelab -n monitoring get ds otel-collector-agent  # 2027-01-01 起 0 个 pod，留作回退
-kubectl --context oracle-k3s  -n monitoring get ds otel-collector
+# 采集端状态与日志
+kubectl --context oracle-k3s  -n monitoring get ds otel-collector     # oracle 的指标与集群内 OTLP
 kubectl --context oracle-k3s  -n monitoring get ds fluent-bit            # Fluent Bit（oracle 的 vps-1）
 kubectl --context oracle-k3s  -n monitoring get ds fluent-bit-node0      # Fluent Bit（oracle 的 node0）
 kubectl --context k3s-homelab -n monitoring get ds fluent-bit            # Fluent Bit（homelab 的两台节点）
@@ -529,7 +513,7 @@ oracle 的指标是推过来的，查 collector：
 
 正常情况下不会发生，不用手动 rollout restart。oracle collector 的配置由 `cloud/oracle/manifests/` 下 kustomize 的
 `configMapGenerator` 生成：ConfigMap 名带内容哈希，并自动重写 DaemonSet 的 volume 引用，内容一变 DaemonSet
-就滚动，改 `otel-collector-config.yaml` 后 push 即可。homelab 侧本来就没这个问题（Helm chart 在 pod template 上打 checksum 注解）。
+就滚动，改 `otel-collector-config.yaml` 后 push 即可。
 
 ☠️ 这份配置必须留在 `configMapGenerator` 里。改回普通 ConfigMap 资源，「ConfigMap 变了 pod 不重启」的静默失败
 立刻回来，而 ArgoCD 照样 Synced/Healthy。经过见
@@ -546,7 +530,7 @@ kubectl --context oracle-k3s -n monitoring get ds otel-collector \
 
 | 决策 | 选择 | 原因 |
 |------|------|------|
-| 采集层 | OTel Collector DaemonSet | 取代 Promtail；logs/metrics/traces 统一 OTel 语义 |
+| 采集层 | OTel Collector DaemonSet；2027-01-01 起节点日志换成 Fluent Bit | 取代 Promtail；logs/metrics/traces 统一 OTel 语义。换 Fluent Bit 的理由见[迁移方案](../plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md) §1 |
 | 日志传输 | OTLP HTTP → Loki `/otlp` | `loki` exporter 在 contrib v0.145.0 已移除；OTLP 是 Loki 3.x 原生协议 |
 | 追踪传输 | OTLP gRPC → Tempo :4317 | gRPC 双向流更适合 trace；2026-12-30 起采集端用 OTLP/HTTP 发给 OTel 网关，由网关用 gRPC 写 Tempo |
 | 文件日志 | log-exporter sidecar，当前无实例 | 前提「linuxserver.io 镜像不写 stdout」已不成立，模式保留备用 |
@@ -560,7 +544,6 @@ collector 选型见 [decisions/otel-2026-alignment.md](../decisions/otel-2026-al
 
 - 节点日志（Fluent Bit）：`k8s/helm/values/fluent-bit.yaml`（homelab）· `cloud/oracle/values/fluent-bit-node0.yaml`（node0）·
   `cloud/oracle/values/fluent-bit.yaml`（vps-1）· `argocd/applications/fluent-bit.yaml`、`fluent-bit-oracle.yaml` · 网络策略在两侧 `manifests/fluent-bit/`
-- homelab collector（0 个 pod，留作回退）：`k8s/helm/values/opentelemetry-collector.yaml` · `argocd/applications/otel-collector.yaml`（chart 版本）
 - oracle collector（指标与 OTLP）：`cloud/oracle/manifests/monitoring/otel-collector-config.yaml`（管道）· `otel-collector.yaml`（RBAC/DS）
 - OTel 网关：`cloud/oracle/values/otel-gateway.yaml` · `argocd/applications/otel-gateway.yaml`（chart 版本）· 告警 `k8s/helm/manifests/monitoring/alerts/otel-pipeline-alerts.yaml`
 - Prometheus 抓取与 Grafana 数据源：`k8s/helm/values/kube-prometheus-stack.yaml`

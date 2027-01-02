@@ -1,16 +1,15 @@
 ---
 # 日志 / 追踪采集链的自监控（2026-12-29，随 OTel 网关一起加）。
 #
-# 链路：各节点采集端（oracle 的 otel-collector；homelab 两台节点与 vps-1 已换成 Fluent Bit，见文件末的 fluent-bit 组）
+# 链路：各节点采集端（2027-01-01 起全是 Fluent Bit，见文件末的 fluent-bit 组；oracle 的 otel-collector 只剩集群内应用的 OTLP）
 #       → oracle 的 otel-gateway → Loki / Tempo。
 # 数据在哪一段丢，只有那一段自己的指标知道：Loki 的丢弃计数只记它拒掉的，采集端重试用尽后丢掉的批次只在采集端计数里。
 # 12-19 homelab 采集端回放积压撞上 Loki 限速、整批 6114 条被丢，当时没有任何告警，事后从采集器日志才拼出来。
 #
 # 指标来源：
-#   · homelab 采集端：chart 的 ServiceMonitor 直抓（job="otel-collector"）。
-#   · oracle 采集端与网关：oracle 的 otel-collector 抓（prometheus/otel-collector、prometheus/otel-gateway），
-#     远程写过来，job 分别是 otel-collector / otel-gateway。
-# ☠️ 同一个计数器两种名字：collector 0.156 自己吐的计数器不带 `_total`（homelab 直抓看到的就是它），
+#   · oracle 的 otel-collector 与网关：oracle 的 otel-collector 抓（prometheus/otel-collector、prometheus/otel-gateway），
+#     远程写过来，job 分别是 otel-collector / otel-gateway。homelab 的 otel-collector（chart 的 ServiceMonitor 直抓）2027-01-02 退役。
+# ☠️ 同一个计数器两种名字：collector 0.156 自己吐的计数器不带 `_total`（直抓看到的就是它，退役前的 homelab 采集器就是这样），
 #    经 oracle 的 prometheusremotewrite 转一手会被补上 `_total`。所以下面一律写 `{__name__=~"<名字>(_total)?"}`。
 #    两种名字不会出现在同一个 target 上，所以 increase() 之后不会撞出重复的标签集；
 #    但别把 refused / failed、send / enqueue 合进同一个正则——那会撞（PromQL 直接报错，规则整组失效）。
@@ -125,7 +124,7 @@ spec:
         # 有积压，却 15 分钟一条都没发出去：下游不在，或者某一批每次都被拒、重试永远成功不了（「毒批次」，
         # 比如单批超过 Loki 的 gRPC / 突发上限，回的是可重试的 503 / 429）。网关对 Loki 是无限重试，这样一批会
         # 一直占着发送，而队列有 1GiB，等 OtelExporterQueueFilling 过半要好几个小时，所以单独报。
-        # 按 pod 分：homelab 两个采集器一个卡住、另一个照常发时，合起来算会被掩盖。
+        # 按 pod 分：同一个 job 有几个 pod 时，一个卡住、另一个照常发，合起来算会被掩盖。
         # `unless ... > 0` 而不是 `rate == 0`：从没成功发过的进程连 sent 计数器都还没有，那种也要报。
         - alert: OtelExporterStalled
           expr: |

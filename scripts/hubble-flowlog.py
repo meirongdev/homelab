@@ -3,7 +3,8 @@
 
 数据链：两集群 Cilium agent 的 hubble 动态导出器（k8s/cilium/values.yaml、
 cloud/oracle/values/cilium.yaml 的 hubble.export）把选中的流量写成节点上的 JSON 行
-→ otel-collector 的 filelog/hubble-* → Loki（oracle），保留 30 天：
+→ 各节点 Fluent Bit 的 hubble-flows / hubble-verdicts 两路输入（2027-01-01 前是 otel-collector 的 filelog/hubble-*）
+→ OTel 网关 → Loki（oracle），保留 30 天：
     {service_name="hubble-flows"}     新建连接（TCP 首个 SYN、UDP 首包），画调用图用
     {service_name="hubble-verdicts"}  DROPPED / AUDIT，网络策略翻 enforce 前后取证用
 

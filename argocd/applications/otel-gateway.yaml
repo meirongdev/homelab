@@ -3,7 +3,7 @@
 # Chart: open-telemetry/opentelemetry-collector · Values: cloud/oracle/values/otel-gateway.yaml
 #
 # 2026-12-29 新增。为什么加网关、切换顺序与回退：docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md
-# chart 版本与 homelab 的 otel-collector App 相同（CI 的 V1 强制同一 chart 同一版本）。
+# 全仓只有这个 App 用这个 chart（homelab 的 otel-collector App 2027-01-02 退役）；再有别的 App 用，CI 的 V1 强制同版本。
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
