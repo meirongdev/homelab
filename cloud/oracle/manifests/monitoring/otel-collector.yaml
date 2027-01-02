@@ -150,10 +150,14 @@ spec:
           # 实测 RSS 峰值 447Mi > limiter 的 400 —— 差额正是原注释说的 Go RSS > heap，
           # 所以容器 limit 必须显著高于 limit_mib，而不是贴着它设。
           # 768Mi 下 RSS 占比降到约 58%。**动 limit_mib 前先回来核这里的比例。**
+          # 2027-01-02: request 256Mi→384Mi。节点日志交给 Fluent Bit 后 RSS 反而从约 200Mi 升到约 300Mi
+          #（CPU 降到约 1/4；GC 后的堆不涨、各接收器零拒收，重启后重现同一水平，不是泄漏），
+          # 256Mi 低于常态用量，node0 内存吃紧时它会排进「用量超过 request」那批先被驱逐。
+          # 取值按仓库口径：对齐 RSS，7d 峰值 324Mi ×1.15 向上取整。limit 与 limit_mib 不动。
           resources:
             requests:
               cpu: 75m
-              memory: 256Mi
+              memory: 384Mi
             limits:
               cpu: 500m
               memory: 768Mi
