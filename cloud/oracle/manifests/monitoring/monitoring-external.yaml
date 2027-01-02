@@ -1,10 +1,9 @@
 ---
 # 跨集群可观测性的 NodePort 入口（oracle-k3s 侧）
 #
-# 2026-08-02 Loki/Tempo 从 homelab 迁到本集群后，跨 Tailscale 的写入方向反转：
-#   旧: oracle otel-collector → homelab 100.94.186.7:31080/:31317
-#   新: homelab otel-collector → oracle 100.107.166.37:31080/:31317
-# 端口号刻意与 homelab 侧原有配置保持一致，只换节点 IP，便于对照排查。
+# 2026-08-02 Loki/Tempo 从 homelab 迁到本集群后，跨 Tailscale 的写入方向反转（homelab 的采集器直写 31080 / 31317）。
+# 2026-12-30 起集群外的采集端改发 OTel 网关（31318），2027-01-02 日志迁移收尾：Tempo 的写入口 31317 删掉，
+# 31080 只剩 Grafana 查 Loki（写入取舍见 docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md）。
 #
 # 指标方向**没有**反转：Prometheus 仍在 homelab，oracle 的 prometheusremotewrite
 # 依旧打到 homelab 的 prometheus-otlp-external(31090)，见
@@ -13,7 +12,8 @@
 # selector 抄自 chart 生成的 Service 标签（loki 7.1.0 / tempo 1.24.4），
 # 与 homelab 原文件逐字一致——两侧同 chart 版本，标签不会漂移。
 ---
-# Loki Gateway — 供 homelab OTel Collector 推送日志（OTLP HTTP）
+# Loki Gateway — 供 homelab 的 Grafana 查询日志（nginx 的 gateway 一个口兼做写入与查询，写入只放 OTel 网关，
+# 由 network-policy.yaml 的 loki-gateway-ingress 按来源管）
 apiVersion: v1
 kind: Service
 metadata:
@@ -30,27 +30,10 @@ spec:
       nodePort: 31080
       name: http
 ---
-# Tempo gRPC receiver — 供 homelab OTel Collector 推送追踪（OTLP gRPC）
-apiVersion: v1
-kind: Service
-metadata:
-  name: tempo-otlp-external
-  namespace: monitoring
-spec:
-  type: NodePort
-  selector:
-    app.kubernetes.io/name: tempo
-  ports:
-    - port: 4317
-      targetPort: 4317
-      nodePort: 31317
-      protocol: TCP
-      name: otlp-grpc
----
 # Tempo 查询 API — 供仍在 homelab 的 Grafana 查询追踪。
 # ⚠️ 这条是 Loki 没有的对称项：Loki 的 gateway(:80) 同时承担写入与查询，
-# 一个 NodePort 就够；Tempo 则是 ingest(4317/gRPC) 与 query(3200/HTTP) 分离，
-# 只开 4317 会导致「trace 写得进去、Grafana 查不出来」。
+# 一个 NodePort 就够；Tempo 则是 ingest(4317/gRPC) 与 query(3200/HTTP) 分离。
+# 写入（4317）只有集群内的 OTel 网关，不对外开（原来的 tempo-otlp-external / 31317 2027-01-02 删）。
 apiVersion: v1
 kind: Service
 metadata:
@@ -68,9 +51,8 @@ spec:
       name: http
 ---
 # OTel 网关 — 供 homelab 两个节点与 PVE 宿主（pve、storage-106）的采集端推送日志 / 追踪（OTLP HTTP）。
-# 2026-12-30 起（迁移方案第 3、4 步，docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md），
-# 取代上面 loki-gateway-external（31080）与 tempo-otlp-external（31317）的写入用途；31080 仍留给 Grafana 查询，
-# 31317 在第 7 步收尾时删。只开 OTLP/HTTP，网关不开 gRPC。
+# 2026-12-30 起（docs/plans/2026-12-29-otel-gateway-and-fluent-bit-migration.md）是集群外采集端唯一的写入口，
+# 取代了 loki-gateway-external（31080）与已删的 tempo-otlp-external（31317）的写入用途。只开 OTLP/HTTP，网关不开 gRPC。
 # 准入两层都要放行 31318：Tailscale ACL（tailscale/terraform/main.tf 的 grant B、I）与
 # 本目录 network-policy.yaml 的 otel-gateway-ingress（按 tailnet /32 放行）。
 apiVersion: v1

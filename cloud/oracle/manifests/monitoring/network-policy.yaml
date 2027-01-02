@@ -16,6 +16,8 @@
 #   100.118.193.51 pve
 #   100.110.27.111 storage
 #   100.114.53.49  mbp-m5
+# 2027-01-02 起（日志迁移收尾）：写日志 / 追踪只有 OTel 网关一个入口（otel-gateway-ingress），Loki / Tempo 只收网关写入，
+# 集群外只剩查询：k8s-node 上的 Grafana 与 mbp-m5 手查。依据是 hubble-flows：12-30 各采集端改发网关之后，连 loki-gateway、tempo 的只有网关。
 # ☠️ 以后要让 vps-1 往 Loki / Tempo 推日志或追踪，必须在这里显式加它，别放宽成整段。
 # 2027-01-01 起 vps-1 上的 Fluent Bit 往 OTel 网关推日志：按 pod 身份放行（otel-gateway-ingress），不是放行 remote-node。
 #
@@ -29,7 +31,7 @@ metadata:
   name: loki-gateway-ingress
   namespace: monitoring
 spec:
-  description: loki-gateway 只接受本集群 otel-collector 和家里几台已知机器的推送 / 查询
+  description: loki-gateway 只接受 OTel 网关的写入，与 Grafana、运维终端的查询
   log:
     value: loki-gw-ingress
   endpointSelector:
@@ -37,15 +39,7 @@ spec:
       app.kubernetes.io/name: loki
       app.kubernetes.io/component: gateway
   ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: monitoring
-            app: otel-collector
-      toPorts:
-        - ports:
-            - port: "8080"
-              protocol: TCP
-    # OTel 网关（2026-12-29）：日志改由它统一写入。上面那条在 oracle 的采集器切到网关、观察期过后删
+    # OTel 网关（2026-12-29）：日志的唯一写入方
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: monitoring
@@ -54,12 +48,10 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
-    # 经 NodePort 31080 从 tailnet 进来，源地址保留为对端的 tailnet IP
+    # 查询：经 NodePort 31080 从 tailnet 进来，源地址保留为对端的 tailnet IP。k8s-node 是 Grafana（数据卷 local-path 钉在这台），
+    # mbp-m5 是手查。106 与两台 PVE 原来在这里直写日志，2027-01-02 删。
     - fromCIDR:
         - 100.94.186.7/32
-        - 100.74.162.97/32
-        - 100.118.193.51/32
-        - 100.110.27.111/32
         - 100.114.53.49/32
       toPorts:
         - ports:
@@ -110,22 +102,14 @@ metadata:
   name: tempo-ingress
   namespace: monitoring
 spec:
-  description: tempo 的 OTLP 写入口（4317）和查询口（3200）只给已知来源
+  description: tempo 的 OTLP 写入口（4317）只给 OTel 网关，查询口（3200）只给 Grafana
   log:
     value: tempo-ingress
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: tempo
   ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: monitoring
-            app: otel-collector
-      toPorts:
-        - ports:
-            - port: "4317"
-              protocol: TCP
-    # OTel 网关（2026-12-29），同 loki-gateway-ingress 里那条
+    # OTel 网关（2026-12-29）：追踪的唯一写入方
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: monitoring
@@ -134,14 +118,7 @@ spec:
         - ports:
             - port: "4317"
               protocol: TCP
-    # homelab 的 collector 推追踪（4317）；Grafana 查询（3200）经 k8s-node 出来
-    - fromCIDR:
-        - 100.94.186.7/32
-        - 100.74.162.97/32
-      toPorts:
-        - ports:
-            - port: "4317"
-              protocol: TCP
+    # Grafana 查询（3200）经 k8s-node 出来。homelab 采集器直推 4317 的那条 2027-01-02 删（NodePort 31317 同日删）
     - fromCIDR:
         - 100.94.186.7/32
       toPorts:
