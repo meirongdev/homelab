@@ -1,6 +1,6 @@
 # Ubuntu 发行版原地升级（三台 k3s 节点）
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-02
 > Status: SOP：2026-12-13 三台 24.04 → 26.04 按本文执行（见 §7）。流程全在剧本里，本文只讲顺序、停机面、回滚和剧本管不到的事。
 > 触发条件：新 LTS 出了第一个点版本（节点上 `do-release-upgrade -c` 提示 `New release 'XX.04.1 LTS'`），
 > 且 Cilium、Tetragon、k3s 在那一代内核上已有人跑通（26.04 那次，7.0 内核先在 `k8s-node` / oracle 上跑了几周）。
@@ -89,18 +89,22 @@ ssh -i ~/.ssh/vgio root@<宿主> 'qm delsnapshot <vmid> <快照名>'
   换掉了 `sysctl.conf`，留下的 `.dpkg-old` 两年没人看（2026-12-13 起改由 `setup-k3s.yaml` 写进单独的 sysctl 文件）。
 - **残留配置包**（`dpkg -l | grep ^rc`）：purge 会跑包的卸载脚本，有的会删数据（`docker.io` 会清空 `/var/lib/docker`）。
   先 `grep -n 'rm -r' /var/lib/dpkg/info/<包>.postrm` 看它删哪里、那里有什么，再 `apt-get purge`。
+  例行补丁之间也会冒出来：unattended-upgrades 删旧内核只 remove 不 purge，每换一次内核留下一组 `linux-image/modules-<版本>`
+  的 rc 和 `/lib/modules/<版本>` 下 depmod 生成的几个文件；这几个包的 postrm 只删那个目录，可以直接 purge（2027-01-02 清过一轮）。
 - **上一代的包**（旧发行版的内核、`libpython3.12*` 这类）：走 `os-release-cleanup`，每台要清什么写在剧本的
   `os_cleanup_per_host` 里（含为什么）；下一次升级照实际盘点重填。剧本先 `apt-get -s purge` 模拟，模拟结果与点名不完全一致
   （多删或少删）就拒绝执行，也拒绝清正在跑的内核，从不 autoremove。
   ☠️ 别按 `apt list '?obsolete'` 批量删：oracle 正在跑的内核来自 24.04 的 backport 线，版本号比 26.04 源里的还高，
   所以也被列成 obsolete。oracle 上的 `libpython3.12t64` 也先留着，正在跑的那个内核的 `linux-tools` 还依赖它（剧本里 oracle 一个包都不清）。
-  26.04 上的上一个内核（`k8s-node` 的 7.0.0-44、oracle 的 7.0.0-1016）不算「上一代」：那是 [os-patching.md](os-patching.md) §5 的回滚内核，要留。
+  同一发行版上的上一个内核不算「上一代」：那是 [os-patching.md](os-patching.md) §5 的回滚内核，要留（再往前的由 unattended-upgrades 删）。
 - **重复的 logrotate 配置**：升级新装了 `cloud-init-base`，旧 `cloud-init` 里留着字节相同的 `/etc/logrotate.d/` 配置，
   同一份日志被定义两次，`logrotate.service` 从升级后第一次每日轮转起天天失败（日志照常轮转，只是 unit 一直红）。
   `os-release-cleanup` 删掉 `cloud-init-base` 那份（字节一致才删）并实跑一次 unit 验证。
   ☠️ 升级当天的「无失败 unit」核对跑在第一次每日轮转之前，看不到它：收尾那天要再查一次 `systemctl --failed`。
 - **不用专门清**：没人用的容器镜像由 kubelet 在磁盘到 85% 时自己回收。要提前腾地方，就逐个 `crictl --timeout 60s rmi`，
-  并跳过 pause 镜像（`crictl rmi --prune` 会把它一起删，新 pod 就得等重新拉）。默认 2 秒超时下，删大镜像会报失败，
+  并跳过 pause 镜像（`crictl rmi --prune` 会把它一起删，新 pod 就得等重新拉）。挑要删的按「集群里有没有工作负载引用」
+  （Pod / Deployment / StatefulSet / DaemonSet / Job / CronJob 的镜像，按 tag 或 digest 比），别按「节点上有没有容器在用」：
+  CronJob 的镜像两次运行之间不在用，按后者会被删掉、下次运行再拉。默认 2 秒超时下，删大镜像会报失败，
   但其实已经删掉了。
 
 ## 6. 26.04 升级撞上的坑（剧本已处理）
